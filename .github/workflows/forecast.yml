@@ -10,8 +10,8 @@ on:
         description: The other end. The page shows flights in either direction
         default: HKG
       hours:
-        description: Hours ahead to cover. Pick the flight time on the page
-        default: "96"
+        description: Hours ahead to cover. The official forecast ends about 48 hours ahead and the page stops there
+        default: "48"
       flight:
         description: Flight the page starts on (optional)
         default: CX138

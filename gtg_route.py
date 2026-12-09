@@ -1087,10 +1087,14 @@ def gfs_hours_fields(cycle, base, hours, win, official=True, state=None):
                 log(f"  f{fhr:03d} ({valid:%d %b %H:%MZ}) {name}")
                 pairs += fetch_gfs_file(base + name, win, tmp)
                 names.append(name)
-            edr, cb, feats = gfs_hour_fields(pairs, want_predictors=True)
+            learn = official and not state.get("official_only")
+            edr, cb, feats = gfs_hour_fields(pairs, want_predictors=True) if learn else gfs_hour_fields(pairs) + (None,)
             if not edr:
                 raise SystemExit(f"No wind records found for f{fhr:03d} at {base}")
-            edr, cb = with_official(valid, edr, cb, official, state, feats if official else None)
+            edr, cb = with_official(valid, edr, cb, official, state, feats)
+            if state.get("official_only") and state.get("times") and valid not in state["times"]:
+                log(f"  the official maps end at {max(state['times']):%d %b %H:%MZ}; stopping there")
+                return
             yield valid, edr, cb, names
 
 
@@ -1138,6 +1142,11 @@ def gfs_source(cycle, files, has_cb, state=None):
                 f"two days it is {EST_NOTE}. Beyond them it is learned in this run from the official maps for "
                 f"this region: on official times held back as a check, it found {sk[0]:.0%} of the moderate-or-worse "
                 f"turbulence, and {sk[1]:.0%} of what it called moderate or worse was.")
+        if state.get("official_only"):
+            src["note"] = src["note"].replace(
+                f"Anything lighter, and any time the maps don't cover, is {EST_NOTE}.",
+                f"The forecast stops where those maps end. Anything lighter than they show is {EST_NOTE}, "
+                "and is never shown as more than smooth.")
         if state.get("cb"):
             src["cb_vars"] = ["WAFS cumulonimbus extent map images"] + src["cb_vars"]
     if state.get("broken"):
@@ -1198,6 +1207,7 @@ def route_file(args, a, b, thr):
     cycle, base, hours = choose_gfs_cycle(now, end)
     log(f"Using run {cycle:%Y-%m-%d %HZ}, forecast hours {hours[0]} to {hours[-1]}")
     times, edr_t, cb_t, used, levels, has_cb, state = [], [], [], [], None, False, {}
+    state["official_only"] = not (args.beyond_official or args.estimate_only)
     for valid, edr, cb, names in gfs_hours_fields(cycle, base, hours, win, not args.estimate_only, state):
         levels = levels or sorted(edr, reverse=True)
         rows, cbs = sample_route(route, edr, cb, levels, args.corridor_km)
@@ -1396,6 +1406,9 @@ def main(argv=None):
                     help="write the whole route for the next N hours instead of one flight, so the page "
                          "can show any flight between the two airports (GFS source only); "
                          "--dep, --duration and --flight then just set the page's starting flight")
+    ap.add_argument("--beyond-official", action="store_true",
+                    help="with --window-hours: keep going past the last official map (about two days ahead) "
+                         "with an estimate learned from the official forecast. By default the file stops there.")
     ap.add_argument("--estimate-only", action="store_true",
                     help="don't read the official WAFS map images; use the GFS-based estimate throughout")
     ap.add_argument("--source", choices=("gfs", "wafs"), default="gfs",

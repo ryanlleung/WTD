@@ -235,6 +235,7 @@ const depPlace = () => F.rev ? R.to : R.from;
 const depTz = () => { const tz = depPlace().tz; return tz && zoneOk(tz) ? tz : null; };
 
 // The saved flight for this pair of airports, else the one the file suggests, else one leaving now.
+let swapped = null;
 function pickFlight() {
   const df = R.default_flight, t0 = Date.parse(R.times_utc[0]), t1 = Date.parse(R.times_utc[R.times_utc.length - 1]);
   const ok = f => f && isFinite(f.depMs) && f.dur > 0 && f.depMs + f.dur * 60000 > Math.max(t0, Date.now() - 864e5) && f.depMs < t1;
@@ -242,6 +243,8 @@ function pickFlight() {
   const savedF = load(routeKey());
   F = ok(savedF) ? savedF : ok(fromFile) ? fromFile
     : { rev: false, depMs: Math.ceil(Date.now() / 3e5) * 3e5, dur: (fromFile || savedF || {}).dur || 540, cruise: 370, name: "" };
+  // say so when the flight the file was made for is still too far ahead to show
+  swapped = !ok(savedF) && fromFile && !ok(fromFile) && fromFile.depMs >= t1 ? fromFile : null;
   showFlight(); buildFlight();
 }
 function showFlight() {
@@ -261,6 +264,7 @@ function readFlight(changed) {
   if (dur >= 20 && dur <= 1440) F.dur = dur;
   if (cr >= 100 && cr <= 500) F.cruise = cr;
   F.name = $("fName").value.trim().slice(0, 12);
+  swapped = null;
   S.takeoff = null; S.manualT = 0; save("wtd:state", S); save(routeKey(), F);
   if (changed === "fDir") showFlight();
   buildFlight(); render();
@@ -297,13 +301,16 @@ function buildFlight() {
   $("manualT").max = String(Math.ceil(dur));
   const arr = F.depMs + dur * 60000, t0 = T[0], t1 = T[T.length - 1];
   const offTo = R.source && R.source.official_to_utc ? Date.parse(R.source.official_to_utc) : null;
-  const official = offTo == null ? "None of it is the official forecast: NOAA's maps couldn't be read, so it is all WTD's estimate. "
+  const stops = offTo != null && offTo >= t1;   // the file ends where the official forecast does
+  const official = stops ? (arr <= offTo ? "All of it is the official forecast. " : "It ends where the official forecast does, about two days ahead. ")
+    : offTo == null ? "None of it is the official forecast: NOAA's maps couldn't be read, so it is all WTD's estimate. "
     : arr <= offTo ? "This flight is inside the official forecast. "
     : F.depMs >= offTo ? `The official forecast ends ${day(offTo)}, before this flight, so this is WTD's estimate. Run the workflow again within two days of departure. `
     : `The official forecast ends ${day(offTo)}, part-way through this flight. The rest is WTD's estimate. `;
-  $("fMsg").textContent = `The forecast covers ${day(t0)} to ${day(t1)} (your phone's time zone). ` + official +
-    (F.depMs >= t1 || arr <= t0 ? "This flight is outside it, so there is nothing to show. Run the workflow closer to the flight."
-      : F.depMs < t0 || arr > t1 ? "Part of this flight is outside it." : "");
+  const later = swapped ? `${swapped.name || "Your flight"} on ${day(swapped.depMs)} is still beyond the forecast, so this shows a flight leaving now instead. Run the workflow again within two days of departure. ` : "";
+  $("fMsg").textContent = later + `The forecast covers ${day(t0)} to ${day(t1)} (your phone's time zone). ` + official +
+    (F.depMs >= t1 || arr <= t0 ? "This flight is outside it, so there is nothing to show. Run the workflow again within two days of departure."
+      : F.depMs < t0 || arr > t1 ? "Part of this flight is outside it. Run the workflow again closer to departure for the rest." : "");
 }
 
 // ---------- interpolation over (time, flight level)
