@@ -349,7 +349,7 @@ def test_archive_tracks():
     rows = [[-3600.0, -34.0, 150.0, "ground", 0]] + \
            [[k * 60.0, -34.0 + k * 0.12, 150.0, min(32000 + (2000 if k > 180 else 0), k * 2000, (360 - k) * 2000), 450] for k in range(1, 360)] + \
            [[9 * 3600.0, 9.0, 150.0, 30000, 450]]          # the aircraft's next flight, hours later
-    trace = {"icao": "780abc", "timestamp": float(first), "trace": rows}
+    trace = {"icao": "780abc", "r": "B-KPI", "t": "B77W", "timestamp": float(first), "trace": rows}
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as tar:
         for name, body in (("./traces/bc/trace_full_780abc.json", gzip.compress(js.dumps(trace).encode())),
@@ -386,6 +386,7 @@ def test_archive_tracks():
     tr.add_archive(files, now=first + 2 * 86400, reader=lambda day, wanted, deadline: got)
     kinds = [(t.get("hand"), t.get("src")) for t in files["XX1"]["tracks"]]
     assert kinds == [(True, None), (None, "adsb.lol")]                          # replaces OpenSky's path of that day
+    assert files["XX1"]["tracks"][1]["ac"] == "B77W B-KPI"
     tr.add_archive(files, now=first + 2 * 86400, reader=lambda *a: 1 / 0)       # nothing left to fetch
 
 
@@ -413,6 +414,10 @@ def test_wind_tile_and_sigmets():
     tile = g.wind_tile({h: (u, v) for h in g.WIND_MIRROR_HPA.values()})
     assert tile.shape == (181 * 3, 360, 3) and tuple(tile[0, 0]) == (178, 128, 0) and tile[1, 2, 1] == 103
     assert tile[180, 359, 0] == 255 and tile[181 + 1, 2, 1] == 103                         # clipped; every level present
+    assert abs(float(g.pressure_fl(25000)) - 340) < 3 and abs(float(g.pressure_fl(15000)) - 446) < 4 and abs(float(g.pressure_fl(101325))) < 1
+    top = np.full((721, 1440), np.nan); top[2, 5] = 20000.0               # one storm top inside the first 1 degree box
+    sky = g.wind_tile({**{h: (u, v) for h in g.WIND_MIRROR_HPA.values()}, "sky": (np.full((721, 1440), 11000.0), top)})
+    assert sky.shape == (181 * 4, 360, 3) and sky[543, 0, 0] == 120 and sky[543, 1, 1] == 129 and sky[543, 0, 1] == 0 and sky[544, 1, 1] == 0
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
     import sigmets as sg
     ring = [{"lat": 1, "lon": 2}, {"lat": 3, "lon": 4}, {"lat": 5, "lon": 6}]

@@ -91,7 +91,7 @@ label{font-size:14px;color:var(--sub)}
     <span><i style="background:#8b5cf6"></i>Storm cloud</span>
     <span><i style="background:var(--you)"></i>You</span>
   </div>
-  <div class="sub" style="margin-top:6px">Dashed line: planned climb, cruise and descent.</div>
+  <div class="sub" style="margin-top:6px">Dashed line: planned climb, cruise and descent. Purple marks: storm-cloud tops. Dotted line: the tropopause, when it is this low. Dark strip along the bottom: night.</div>
 </section>
 
 <section class="card">
@@ -109,6 +109,7 @@ label{font-size:14px;color:var(--sub)}
   <div class="sub" id="mapNote" style="margin-top:6px"></div>
   <div id="sigMsg" style="margin-top:8px;font-size:14px" hidden></div>
   <div id="windMsg" style="margin-top:8px;font-size:14px" hidden></div>
+  <div id="skyMsg" style="margin-top:8px;font-size:14px" hidden></div>
   <div id="apWx" style="margin-top:8px;font-size:14px" hidden></div>
   <div id="avoidBox" class="sub" style="margin-top:10px" hidden></div>
 </section>
@@ -353,7 +354,7 @@ function buildFlight() {
   const level = f => { if (!prof) return F.cruise; let v = prof[0][1]; for (const [at, fl] of prof) { if (at <= f + 1e-9) v = fl; else break; } return v; };
   const ownRamp = !!prof && prof[0][1] < 100;   // a recorded profile already has its climb and descent
   const steps = Math.max(2, Math.ceil(dur / 5));
-  const cut = (route, edr, cb, wind) => {
+  const cut = (route, edr, cb, wind, sky) => {
     const n = route.length, pts = [];
     for (let q = 0; q <= steps; q++) {
       const t = Math.min(dur, q * 5), f = t / dur, x = (F.rev ? 1 - f : f) * (n - 1);
@@ -366,6 +367,8 @@ function buildFlight() {
         fl: t <= 0 || t >= dur ? 0 : Math.round(ownRamp ? level(f) : Math.min(level(f), level(0) * t / climb, level(1) * (dur - t) / descent)),
         edr: R.levels_fl.map((_, j) => { const v = inside ? mix((k, i) => edr[k][i][j], i0, i1, wi, k0, k1, wk) : null; return v == null ? null : Math.round(v * 1000) / 1000; }),
         cb: inside && cb ? mix((k, i) => cb[k][i], i0, i1, wi, k0, k1, wk) : null,
+        trop: inside && sky && sky[k0] && sky[k1] ? Math.round(mix((k, i) => sky[k][i][0], i0, i1, wi, k0, k1, wk)) : null,
+        top: inside && sky && sky[k0] && sky[k1] ? Math.max(sky[k0][i0][1], sky[k0][i1][1], sky[k1][i0][1], sky[k1][i1][1]) : null,   // storm tops: the highest nearby
         wind: (() => {                     // [east, north] kt at the planned level
           if (!wind || !inside || !WN || !wind[k0] || !wind[k1]) return null;
           const lv = WN.levels_fl.map((_, j) => [0, 1].map(c => mix((k, i) => wind[k][i][j][c], i0, i1, wi, k0, k1, wk)));
@@ -375,7 +378,7 @@ function buildFlight() {
     }
     return pts;
   };
-  const pts = cut(R.route, R.edr, R.cb, R.world && !F.rev ? R.wind : null);
+  const pts = cut(R.route, R.edr, R.cb, R.world && !F.rev ? R.wind : null, R.world && !F.rev ? R.sky : null);
   const alts = R.world && !F.rev && Array.isArray(R.alts) ? R.alts.map(a => ({ day: a.day, hand: a.hand, points: cut(a.route, a.edr, null) })) : [];
   const levelNote = prof ? ` Altitudes follow what this flight flew before (${[...new Set(prof.map(q => "FL" + q[1]))].slice(0, 5).join(", then ")}); change Cruise FL to set your own.` : "";
   D = {
@@ -394,7 +397,9 @@ function buildFlight() {
     : `The official forecast ends ${day(offTo)}, part-way through this flight. The rest is WTD's estimate. `;
   const again = R.world ? "Open this page again within two days of departure." : "Run the workflow again within two days of departure.";
   const later = swapped ? `${swapped.name || "Your flight"} on ${day(swapped.depMs)} is still beyond the forecast, so this shows a flight leaving now instead. ${again} ` : "";
-  $("fMsg").textContent = later + tm.note + levelNote + ` The forecast covers ${day(t0)} to ${day(t1)} (your phone's time zone). ` + official +
+  const acs = R.world && !F.rev ? [...new Set((R.tracks || []).map(t => t.ac).filter(Boolean))] : [];
+  const acNote = acs.length ? ` Aircraft on recent days: ${acs.slice(0, 4).join(", ")}.` : "";
+  $("fMsg").textContent = later + tm.note + levelNote + acNote + ` The forecast covers ${day(t0)} to ${day(t1)} (your phone's time zone). ` + official +
     (F.depMs >= t1 || arr <= t0 ? "This flight is outside it, so there is nothing to show. " + again
       : F.depMs < t0 || arr > t1 ? "Part of this flight is outside it. " + again.replace("within two days of", "closer to") : "");
 }
@@ -593,6 +598,18 @@ function drawSection(st) {
   const hStep = W < 420 ? 2 : 1;
   for (let h = 0; h * 60 <= dur; h += hStep) g.fillText(h ? `+${h}h` : "0", X(h * 60), H - b + 6);
   g.textAlign = "right"; g.textBaseline = "middle"; g.fillText("storm", l - 6, 9);
+  // storm-cloud tops (purple marks), the tropopause (dotted) and night (dark strip under the chart)
+  const depMs = Date.parse(D.dep_utc);
+  for (let i = 0; i < P.length; i++) {
+    const x0 = X(i ? (P[i - 1].t + P[i].t) / 2 : 0), x1 = X(i < P.length - 1 ? (P[i].t + P[i + 1].t) / 2 : dur);
+    if (P[i].top >= 250) { g.fillStyle = "#8b5cf6"; g.fillRect(x0, Y(Math.min(f1, P[i].top)) - 1.5, x1 - x0 + .6, 3); }
+    if (!sunUp(P[i], depMs + P[i].t * 60000)) { g.fillStyle = ink; g.globalAlpha = .55; g.fillRect(x0, H - b, x1 - x0 + .6, 3); g.globalAlpha = 1; }
+  }
+  if (P.some(p => p.trop != null && p.trop < f1)) {
+    g.setLineDash([1, 4]); g.strokeStyle = sub; g.lineWidth = 2; g.beginPath(); let pen = false;
+    P.forEach(p => { if (p.trop == null || p.trop >= f1) { pen = false; return; } const y = Y(Math.max(f0, p.trop)); pen ? g.lineTo(X(p.t), y) : g.moveTo(X(p.t), y); pen = true; });
+    g.stroke(); g.setLineDash([]);
+  }
   // planned profile
   g.setLineDash([5, 4]); g.strokeStyle = ink; g.lineWidth = 1.5; g.beginPath();
   P.forEach((p, i) => { const y = Y(Math.max(f0, p.fl)); i ? g.lineTo(X(p.t), y) : g.moveTo(X(p.t), y); });
@@ -843,6 +860,29 @@ function drawMap(st) {
       `. Strongest ${Math.round(top.sp)} kt from ${String(Math.round(top.dir / 10) * 10).padStart(3, "0")}° around ${fmtT(top.t)}` + (top.sp >= 100 ? ", a jet stream: turbulence is likeliest along its edges" : "") +
       `. From NOAA's GFS forecast${D.source && R.wind_run ? " (run " + R.wind_run + ")" : ""}; arrows on the map show it at the slider's altitude.`);
   }
+  // storm tops, the tropopause and daylight along the route
+  const sk = $("skyMsg"), depAt = Date.parse(D.dep_utc), cr = P.filter(p => p.fl >= 250), parts = []; sk.textContent = "";
+  const tops = cr.filter(p => p.top >= 250);
+  if (cr.some(p => p.top != null)) {
+    if (!tops.length) parts.push("Storm clouds: none forecast as high as cruise level on the route.");
+    else {
+      const hi = tops.reduce((a, p) => p.top > a.top ? p : a), over = tops.filter(p => p.top >= p.fl - 20), span = a => fmtT(a[0].t) + (a.length > 1 ? "–" + fmtT(a[a.length - 1].t) : "");
+      parts.push(`Storm clouds: tops up to FL${Math.round(hi.top / 10) * 10} around ${fmtT(hi.t)}` + (over.length ? `; some reach your altitude or above ${over.length > 1 ? "at times between " + span(over).replace("–", " and ") : "around " + span(over)} (${over.length * 5} min in all), where crews usually steer round the cells` : "; all stay below your altitude") + ".");
+    }
+  }
+  const tr = cr.filter(p => p.trop != null);
+  if (tr.length) {
+    const lo = Math.min(...tr.map(p => p.trop)), hi = Math.max(...tr.map(p => p.trop)), near = tr.filter(p => Math.abs(p.trop - p.fl) <= 20);
+    parts.push(`Tropopause (the top of the weather): FL${Math.round(lo / 10) * 10}${hi - lo >= 20 ? "–FL" + Math.round(hi / 10) * 10 : ""}` +
+      (near.length ? `; you fly within 2,000 ft of it around ${fmtT(near[0].t)}${near.length > 1 ? "–" + fmtT(near[near.length - 1].t) : ""}, where bumps are more likely` : tr.every(p => p.fl < p.trop) ? "; you stay below it" : tr.every(p => p.fl > p.trop) ? "; you cruise above it" : "") + ".");
+  }
+  if (P.length > 2) {
+    const up = P.map(p => sunUp(p, depAt + p.t * 60000)), ev = [];
+    for (let i = 1; i < P.length; i++) if (up[i] !== up[i - 1]) ev.push(`${up[i] ? "sunrise" : "sunset"} about ${fmtT(P[i].t)} (${clock(depAt + P[i].t * 60000)})`);
+    parts.push(`Daylight: takeoff in ${up[0] ? "daylight" : "the dark"}${ev.length ? ", " + ev.slice(0, 3).join(", ") : ""}, landing in ${up[up.length - 1] ? "daylight" : "the dark"}.`);
+  }
+  sk.hidden = !parts.length;
+  parts.forEach(t => { const d = document.createElement("div"), i = t.indexOf(":"), b = document.createElement("b"); d.style.marginTop = "4px"; b.textContent = t.slice(0, i + 1); d.append(b, t.slice(i + 1)); sk.appendChild(d); });
   // did earlier flights go round the rough air? (scored by the site against the forecast issued before each)
   const av = (R && R.world && R.tracks ? R.tracks : []).filter(t => t.avoid && t.day), ab = $("avoidBox"); ab.textContent = ""; ab.hidden = !av.length;
   if (av.length) {
@@ -1071,6 +1111,18 @@ function windMix(levels, fl) {
   const L = WN.levels_fl, [j0, j1, w] = bracket(L, fl);
   return [levels[j0][0] * (1 - w) + levels[j1][0] * w, levels[j0][1] * (1 - w) + levels[j1][1] * w];
 }
+// [tropopause flight level, storm-cloud top flight level or 0] from the same image's fourth block.
+function skyPx(px, lat, lon) {
+  const [w, h] = WN.size, r = Math.min(h - 1, Math.max(0, Math.round(90 - lat))), c = ((Math.round(lon) % 360) + 360) % 360, i = ((WN.levels_fl.length * h + r) * w + c) * 4;
+  return i + 1 < px.length ? [px[i] * WN.sky_fl_per_step, px[i + 1] * WN.sky_fl_per_step] : null;
+}
+// The sun's height above the horizon in degrees (good to a fraction of a degree).
+function sunElev(lat, lon, ms) {
+  const d = ms / 864e5 - 10957.5, g = (357.529 + 0.98560028 * d) * rad, q = 280.459 + 0.98564736 * d, L = (q + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * rad, e = (23.439 - 3.6e-7 * d) * rad;
+  const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)), dec = Math.asin(Math.sin(e) * Math.sin(L)), H = ((18.697374558 + 24.06570982441908 * d) * 15 + lon) * rad - ra;
+  return Math.asin(Math.sin(lat * rad) * Math.sin(dec) + Math.cos(lat * rad) * Math.cos(dec) * Math.cos(H)) / rad;
+}
+const sunUp = (p, ms) => sunElev(p.lat, p.lon, ms) > (p.fl > 250 ? -3.2 : -0.8);   // from cruise level the horizon is about 3 degrees lower
 const windTileFor = ms => { const x = WN && WN.times.find(t => Date.parse(t.utc) === ms); return x ? x.file : null; };
 
 // ---------- SIGMETs: official warnings to aircraft in force now (mirrored by the site)
@@ -1269,20 +1321,23 @@ async function buildWorld(lead = "") {
     }
     if (run !== worldRun) return;
     const r3 = pts => pts.map(p => ({ lat: +p.lat.toFixed(3), lon: +p.lon.toFixed(3) }));
+    let sky = [];                          // [time][route point] = [tropopause FL, storm-top FL]
     let wind = null;                       // [time][route point][level] = [east, north] kt, where the site has winds
     if (WN) try {
       wind = [];
       for (let i = 0; i < T.length; i++) {
         const file = T[i] < dep - 3 * 3600e3 || T[i] > arr + 3 * 3600e3 ? null : windTileFor(T[i]), px = file ? await loadWind(file) : null;
         wind.push(px ? route.map(p => WN.levels_fl.map((_, k) => windPx(px, k, p.lat, p.lon))) : null);
+        sky.push(px && WN.sky_fl_per_step ? route.map(p => skyPx(px, p.lat, p.lon)) : null);
       }
+      if (sky.some(x => x && x.some(y => !y))) sky = sky.map(() => null);
       if (run !== worldRun) return;
     } catch (e) { wind = null; }
     const d = {
       version: 2, world: true, from: WF.from, to: WF.to,
       default_flight: { flight: WF.name, from: WF.from.code, dep_utc: new Date(WF.depMs).toISOString(), duration_min: WF.dur, cruise_fl: WF.cruise },
       corridor_km: 60, thresholds: WX.thresholds, levels_fl: L, times_utc: WX.times.map(x => x.utc),
-      route: r3(route), edr, cb, wind, wind_levels_fl: WN ? WN.levels_fl : null, wind_run: WN ? WN.run : null, tracks, flown, route_kind: kind, base: base && r3(base), bend: bent,
+      route: r3(route), edr, cb, wind, sky, wind_levels_fl: WN ? WN.levels_fl : null, wind_run: WN ? WN.run : null, tracks, flown, route_kind: kind, base: base && r3(base), bend: bent,
       alts: alts.map(a => ({ day: a.day, hand: a.hand, route: r3(a.route), edr: a.edr })), profile: WF.own ? null : prof,
       source: { kind: "wafs-maps", note: WX.note + " " + how, official_from_utc: WX.times[0].utc, official_to_utc: WX.times[WX.times.length - 1].utc,
                 wafs_runs: [...new Set(WX.times.map(x => x.run))], run_utc: WX.times[WX.times.length - 1].run },

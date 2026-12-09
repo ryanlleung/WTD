@@ -680,16 +680,37 @@ def mirror(out_dir, hours=51, now=None):
 WIND_MIRROR_HPA = {300: 300, 340: 250, 390: 200}   # flight level -> GFS pressure level
 
 
+def pressure_fl(pa):
+    """Flight level (hundreds of feet in the standard atmosphere) of a pressure in Pa."""
+    import numpy as np
+    hpa = np.asarray(pa, dtype="float64") / 100.0
+    with np.errstate(invalid="ignore", divide="ignore"):
+        low = 145366.45 * (1 - (hpa / 1013.25) ** 0.190284)                 # below 11 km
+        high = (11000 + 6341.62 * np.log(226.32 / hpa)) * 3.28084           # above it
+    return np.where(hpa >= 226.32, low, high) / 100.0
+
+
 def wind_tile(fields):
     """Winds as one RGB image, 1 degree per pixel, north at the top, 0E at the left: the
     levels of WIND_MIRROR_HPA stacked top to bottom. Red = eastward wind in knots / 2 + 128,
-    green = northward wind likewise. fields is {hPa: (u, v)} in m/s on the 0.25 degree grid."""
+    green = northward wind likewise. fields is {hPa: (u, v)} in m/s on the 0.25 degree grid.
+    If fields has "sky" = (tropopause height in standard-atmosphere metres, convective
+    cloud top pressure in Pa with NaN where there is none), a fourth block follows:
+    red = tropopause flight level / 3, green = storm-cloud top flight level / 3 (0 = none)."""
     import numpy as np
     rows = []
     for hpa in WIND_MIRROR_HPA.values():
         u, v = (np.asarray(x)[::4, ::4] * 1.943844 for x in fields[hpa])
         enc = lambda x: np.clip(np.rint(x / 2 + 128), 0, 255)
         rows.append(np.stack([enc(u), enc(v), np.zeros_like(u)], axis=-1))
+    if "sky" in fields:
+        trop, top = (np.asarray(x, dtype="float64") for x in fields["sky"])
+        # a storm top is a peak: keep the highest in each 1 degree box, not one sample of it
+        tfl = np.nan_to_num(pressure_fl(top), nan=0.0)
+        pad = np.zeros((724, 1440)); pad[:721] = tfl
+        peak = pad.reshape(181, 4, 360, 4).max(axis=(1, 3))
+        t = np.clip(np.rint(trop[::4, ::4] * 3.28084 / 100 / 3), 0, 255)
+        rows.append(np.stack([t, np.clip(np.rint(peak / 3), 0, 255), np.zeros_like(t)], axis=-1))
     return np.concatenate(rows).astype("uint8")
 
 
@@ -699,10 +720,11 @@ def fetch_gfs_winds(url, workdir):
     import numpy as np
     want = {f"{h} mb": h for h in WIND_MIRROR_HPA.values()}
     recs = [r for r in parse_idx(http_get(url + ".idx", timeout=60).decode("utf-8", "replace"))
-            if r.var in ("UGRD", "VGRD") and r.level in want]
-    if len(recs) != 2 * len(want):
+            if (r.var in ("UGRD", "VGRD") and r.level in want)
+            or (r.var, r.level) in (("ICAHT", "tropopause"), ("PRES", "convective cloud top level"))]
+    if sum(r.var in ("UGRD", "VGRD") for r in recs) != 2 * len(want):
         raise WafsMapError(f"{len(recs)} wind records in {url}")
-    path, out = os.path.join(workdir, "wind.sub"), {}
+    path, out, sky = os.path.join(workdir, "wind.sub"), {}, {}
     with open(path, "wb") as f:
         for se in merged_ranges(recs):
             f.write(http_get(url, rng=se, timeout=180))
@@ -713,15 +735,27 @@ def fetch_gfs_winds(url, workdir):
                 break
             try:
                 name, hpa = eccodes.codes_get(gid, "shortName"), int(eccodes.codes_get(gid, "level"))
+                kind = str(eccodes.codes_get(gid, "typeOfLevel"))
                 ni, nj = int(eccodes.codes_get(gid, "Ni")), int(eccodes.codes_get(gid, "Nj"))
-                grid = np.asarray(eccodes.codes_get_values(gid), dtype="float32").reshape(nj, ni)
+                vals = np.asarray(eccodes.codes_get_values(gid), dtype="float64")
+                if int(eccodes.codes_get(gid, "bitmapPresent")):
+                    vals[vals == float(eccodes.codes_get(gid, "missingValue"))] = np.nan
+                grid = vals.reshape(nj, ni)
                 if float(eccodes.codes_get(gid, "latitudeOfFirstGridPointInDegrees")) < 0:
                     grid = grid[::-1]
-                out.setdefault(hpa, {})[name] = grid
+                if kind == "tropopause":
+                    sky["trop"] = grid
+                elif kind.startswith("convectiveCloud"):
+                    sky["top"] = grid
+                else:
+                    out.setdefault(hpa, {})[name] = grid
             finally:
                 eccodes.codes_release(gid)
     os.remove(path)
-    return {h: (d["u"], d["v"]) for h, d in out.items()}
+    fields = {h: (d["u"], d["v"]) for h, d in out.items()}
+    if "trop" in sky and "top" in sky:
+        fields["sky"] = (sky["trop"], sky["top"])
+    return fields
 
 
 def mirror_winds(out_dir, hours=51, now=None):
@@ -763,12 +797,12 @@ def mirror_winds(out_dir, hours=51, now=None):
                 continue
             name = t.strftime("%Y%m%d%H") + ".png"
             Image.fromarray(wind_tile(fields), "RGB").save(os.path.join(out_dir, name), optimize=True)
-            times.append({"utc": t.strftime("%Y-%m-%dT%H:%M:%SZ"), "file": name})
+            times.append({"utc": t.strftime("%Y-%m-%dT%H:%M:%SZ"), "file": name, "sky": "sky" in fields})
     if not times:
         raise SystemExit("No GFS winds could be read.")
     with open(os.path.join(out_dir, "index.json"), "w") as f:
         json.dump({"version": 1, "run": cycle.strftime("%Y-%m-%dT%HZ"), "times": times, "levels_fl": list(WIND_MIRROR_HPA),
-                   "levels_hpa": list(WIND_MIRROR_HPA.values()), "size": [360, 181], "knots_per_step": 2, "zero": 128,
+                   "levels_hpa": list(WIND_MIRROR_HPA.values()), "size": [360, 181], "knots_per_step": 2, "zero": 128, "sky_fl_per_step": 3,
                    "note": "Winds from NOAA's GFS forecast."}, f, separators=(",", ":"))
     log(f"Mirrored winds for {len(times)} times from the {cycle:%d %b %HZ} GFS run into {out_dir}")
 
