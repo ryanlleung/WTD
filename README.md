@@ -2,7 +2,7 @@
 
 A turbulence estimate along your flight, with every altitude on one chart and your GPS position in flight, without clicking through altitudes or screenshotting before you board.
 
-- **`gtg_route.py`** downloads the wind and convective-cloud records from NOAA's newest GFS 0.25° forecast. It works out the Ellrod index (wind shear times deformation, a standard clear-air turbulence measure) on each pressure level and scales it to eddy dissipation rate (EDR). It then samples that along the great-circle route for every flight level and every forecast time in the next four days, and writes a small JSON file.
+- **`gtg_route.py`** rebuilds a GTG-style turbulence forecast from NOAA's newest GFS 0.25° forecast. GTG is the method behind the official aviation turbulence forecast that Turbli uses. The script downloads the wind, temperature, terrain and convective-cloud records, works out three clear-air turbulence indices and a mountain-wave term on each pressure level, and scales them to eddy dissipation rate (EDR) so they match NOAA's real GTG. It then samples that along the great-circle route for every flight level and every forecast time in the next four days, and writes a small JSON file.
 - **`site/`** is the phone page. It shows:
   - turbulence by flight time and altitude for the whole flight
   - the route map
@@ -46,16 +46,23 @@ Leave out `--window-hours` and give `--dep`, `--duration` and `--flight` to writ
 
 Copy `latest.json` to your phone and load it with **Choose file** on the page. The page also accepts the `forecast` zip that each workflow run attaches.
 
-Run `python tests/test_gtg_route.py` for the offline tests.
+Run `python tests/test_gtg_route.py` for the offline tests. `python gtg_route.py --calibrate` and `python tools/fit_to_gtg.py` redo the scaling against current data.
 
 ## What the numbers mean
 
-- **The turbulence is an estimate, not NOAA's GTG forecast.** NOAA moved the GTG grids (the WAFS hazard files) off its public server in 2024. They now need a WIFS account, which is only for aviation operators. The estimate uses one of the indices GTG combines, scaled the way GTG scales it. It finds jet-stream and wind-shear turbulence. It doesn't see mountain waves or the bumps inside and around storms, so read the storm strip as well.
+- **The turbulence is a GTG-style estimate, not the official GTG forecast.** NOAA moved the worldwide GTG grids (the WAFS hazard files) off its public server in 2024. They now need a WIFS account, which is only for aviation operators. WTD follows the published GTG recipe with the inputs that are public: three of GTG's clear-air indices (Ellrod, Brown and frontogenesis over Richardson number) averaged on a common scale, plus a mountain-wave term (rough terrain under strong 700 hPa wind), taking the larger.
+- **It is scaled and scored against real GTG.** NOAA still publishes GTG for the US. `tools/fit_to_gtg.py` fits the scale there and scores the result on times it wasn't fitted to. On 8–9 Dec 2026, over 950,000 grid points at FL240–FL440:
+  - The estimate called light, moderate and severe as often as GTG did (light or worse: 31% against GTG's 29%; moderate or worse: 2.1% against 2.1%).
+  - It gave the same category as GTG at 78% of points, and its EDR was within 0.02 of GTG's at half of them.
+  - It ranks rough against smooth air well (0.91 on a scale where 0.5 is chance and 1 is perfect, for GTG's moderate-or-worse areas).
+  - It is weakest on exactly where the small moderate patches sit: it had moderate at 27% of the grid points where GTG did. Treat a moderate patch as "rough air in this area", not as an exact position.
+  - That check covers two winter days over the US. It says nothing direct about the tropics.
+- **It doesn't see the bumps inside and around storms**, so read the storm strip as well.
 - **The storm strip** shows where GFS forecasts deep convective cloud (tops above about FL240) near the track.
 - **Categories** are by EDR: light from 0.10, moderate from 0.20 and severe from 0.45. Change them with `--thresholds`. EDR is the same for any aircraft, and large jets such as the 777 and A350 usually feel less than the category suggests.
 - **Each value** is the highest within 40 km of the track (`--corridor-km`), blended between forecast hours.
 - **The planned profile** assumes a 25-minute climb to `--cruise-fl` and a 30-minute descent.
-- **Differences from Turbli:** Turbli uses the GTG forecast, follows the route the pilots filed and adjusts for each aircraft's wing loading. WTD uses its own estimate, the great-circle route and the raw EDR.
+- **Differences from Turbli:** Turbli uses the official GTG forecast, follows the route the pilots filed and adjusts for each aircraft's wing loading. WTD uses its GTG-style estimate, the great-circle route and the raw EDR.
 
 ## Status
 

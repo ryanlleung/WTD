@@ -3,22 +3,26 @@
 
 NOAA's own turbulence forecast (GTG, in the WAFS 0.25-degree hazard files) left
 the public NOMADS server in 2024 and now needs a WIFS account, which is only for
-aviation operators. So by default this script estimates turbulence from the open
-GFS wind forecast instead:
+aviation operators. So by default this script rebuilds a GTG-style forecast from
+the open GFS files instead:
 
-  1. finds the newest GFS run that covers the whole flight (AWS, then NOMADS),
-  2. downloads only the wind and convective-cloud records (via .idx byte ranges),
-  3. works out the Ellrod index (wind shear times deformation) on each pressure
-     level and scales it to eddy dissipation rate (EDR),
-  4. samples that along a great-circle track for every flight level, blending
-     between forecast hours, and
+  1. finds the newest GFS run that covers the flight (AWS, then NOMADS),
+  2. downloads only the wind, temperature, terrain and convective-cloud records
+     (via .idx byte ranges),
+  3. works out three clear-air turbulence indices on each pressure level, averages
+     them and scales the result to eddy dissipation rate (EDR), adds a mountain-wave
+     term, and takes the larger. The scaling is fitted to NOAA's real GTG over the
+     US, the one region where it is still public (tools/fit_to_gtg.py),
+  4. samples that along a great-circle track for every flight level, and
   5. writes a small JSON file for the WTD phone page (index.html).
 
 --source wafs keeps the original GTG path for anyone who can still reach the files.
 
 Examples
+  python gtg_route.py --from SYD --to HKG --window-hours 96 --out latest.json
+      # the whole route for 4 days; pick the flight on the page
   python gtg_route.py --from SYD --to HKG --dep 2026-12-12T22:20+11:00 \\
-      --duration 9h --flight CX138 --out _site/data/latest.json
+      --duration 9h --flight CX138 --out latest.json       # one flight only
   python gtg_route.py --list      # WAFS only: show what the newest WAFS file contains
 
 Needs Python 3.10+, numpy and eccodes:  pip install numpy eccodes
@@ -26,6 +30,7 @@ Needs Python 3.10+, numpy and eccodes:  pip install numpy eccodes
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import math
 import os
@@ -64,15 +69,28 @@ GFS_MIRRORS = [
 GFS_FILES = ("gfs.t{hh}z.pgrb2.0p25.f{fhr:03d}", "gfs.t{hh}z.pgrb2b.0p25.f{fhr:03d}")
 GFS_STEP_H = 3          # forecast hours used; GFS is 3-hourly beyond f120
 GFS_MAX_FHR = 384
-WIND_HPA = list(range(125, 501, 25))   # winds fetched; estimates are made for 150-475 hPa
+WIND_HPA = list(range(125, 501, 25))   # levels fetched; estimates are made for 150-475 hPa
+LOW_HPA = 700           # wind level for the mountain-wave term
 CB_TOP_HPA = 400.0      # convective cloud counts as a storm when its top is above this level
 
-# Ellrod index -> EDR, the way GTG rescales its indices (Sharman & Pearson 2017):
-# ln(EDR) = EDR_LN_MEAN + EDR_LN_SD * (ln(TI) - TI_LN_MEAN) / TI_LN_SD.
-# The EDR numbers are their upper-level climatology. The TI numbers are the median
-# and upper spread of ln(TI) in global GFS 0.25-degree fields (see calibrate_ti).
-EDR_LN_MEAN, EDR_LN_SD = -2.572, 0.5067
-TI_LN_MEAN, TI_LN_SD = -15.706, 1.151
+# The estimate follows the published GTG recipe (Sharman & Pearson 2017): several
+# turbulence indices, each put on a common scale, averaged, then scaled to EDR, with a
+# separate mountain-wave term and the larger of the two taken.
+#
+# INDEX_STATS: median and upper spread of ln(index) in near-global GFS 0.25-degree
+# fields, from `python gtg_route.py --calibrate`.
+# CAT_FIT, MWT_FIT: ln(EDR) = a + b * x, fitted so the estimate has the same
+# distribution as NOAA's real GTG over the US, from tools/fit_to_gtg.py. x is the
+# averaged index score for CAT and ln(terrain roughness * 700 hPa wind) for MWT.
+INDEX_STATS = {
+    "ellrod1": (-15.701, 1.146),
+    "brown2": (-20.962, 1.633),
+    "frontRi": (-25.032, 2.266),
+}
+CAT_FIT = (-2.673, 0.4345)
+MWT_FIT = (-8.762, 0.7910)
+MWT_MIN = 1465          # terrain roughness (m) * wind (m/s) below which there is no mountain-wave term
+EDR_MAX = 1.0
 
 FILE_RE = re.compile(r'href="(?:[^"]*/)?([^"/]*?wafs[^"/]*?0p25[^"/]*?\.grib2)"', re.I)
 FHR_RE = re.compile(r"f(\d{2,3})\D*\.grib2$", re.I)
@@ -107,7 +125,7 @@ def http_get(url, rng=None, timeout=90, tries=4):
             if e.code in (403, 404):
                 raise
             err = e
-        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError, http.client.HTTPException) as e:
             err = e
         time.sleep(2 * (k + 1))
     raise RuntimeError(f"GET {url} failed: {err}")
@@ -471,39 +489,79 @@ def fetch_hour(url, edr_re, cb_re, win, workdir):
 
 # ------------------------------------------- estimate from GFS winds (Ellrod index)
 
-def deformation(u, v, lats, lons):
-    """Total horizontal deformation (1/s) of a wind field on a lat/lon grid."""
+def gradients(a, lats, lons):
+    """d/dx and d/dy (per metre) of a field on a lat/lon grid."""
     import numpy as np
     R = 6.371e6
     phi, lam = np.radians(np.asarray(lats, float)), np.radians(np.asarray(lons, float))
     cos = np.maximum(np.cos(phi), 0.05)[:, None]
-    du_dy, dv_dy = np.gradient(u, phi, axis=0) / R, np.gradient(v, phi, axis=0) / R
-    du_dx, dv_dx = np.gradient(u, lam, axis=1) / (R * cos), np.gradient(v, lam, axis=1) / (R * cos)
-    return np.hypot(du_dx - dv_dy, dv_dx + du_dy)
+    return np.gradient(a, lam, axis=1) / (R * cos), np.gradient(a, phi, axis=0) / R
+
+
+def deformation(u, v, lats, lons):
+    """Total horizontal deformation (1/s) of a wind field on a lat/lon grid."""
+    import numpy as np
+    ux, uy = gradients(u, lats, lons)
+    vx, vy = gradients(v, lats, lons)
+    return np.hypot(ux - vy, vx + uy)
 
 
 def hpa_to_m(p):
     return hpa_to_fl(p) * 30.48
 
 
-def ellrod_ti(winds, hpa, lats, lons):
-    """Ellrod TI1 (1/s^2) at level hpa: deformation times the vertical wind shear
-    between the levels above and below. winds: {hpa: (u, v)}. None if a neighbour is missing."""
+def cat_indices(u, v, t, hpa, lats, lons):
+    """Clear-air turbulence indices at level hpa. u, v, t: {hpa: 2-D array}.
+    Vertical differences use the levels above and below; None if either is missing.
+      ellrod1  vertical wind shear * deformation
+      brown2   sqrt(0.3 * absolute vorticity^2 + deformation^2) * shear^2
+      frontRi  frontogenesis / Richardson number"""
     import numpy as np
-    levs = sorted(winds)
+    levs = sorted(set(u) & set(v) & set(t))
+    if hpa not in levs:
+        return None
     k = levs.index(hpa)
     if k == 0 or k == len(levs) - 1:
         return None
-    (ua, va), (ub, vb) = winds[levs[k - 1]], winds[levs[k + 1]]
-    dz = hpa_to_m(levs[k - 1]) - hpa_to_m(levs[k + 1])
-    shear = np.hypot(ua - ub, va - vb) / dz
-    return shear * deformation(*winds[hpa], lats, lons)
+    pa, pb = levs[k - 1], levs[k + 1]          # above and below
+    dz = hpa_to_m(pa) - hpa_to_m(pb)
+    theta = lambda q: t[q] * (1000.0 / q) ** 0.2857
+    shear = np.hypot(u[pa] - u[pb], v[pa] - v[pb]) / dz
+    n2 = 9.80665 / theta(hpa) * (theta(pa) - theta(pb)) / dz
+    ri = np.maximum(n2, 1e-6) / np.maximum(shear ** 2, 1e-9)
+    ux, uy = gradients(u[hpa], lats, lons)
+    vx, vy = gradients(v[hpa], lats, lons)
+    tx, ty = gradients(theta(hpa), lats, lons)
+    de = np.hypot(ux - vy, vx + uy)
+    absvort = vx - uy + 2 * 7.292e-5 * np.sin(np.radians(np.asarray(lats, float)))[:, None]
+    front = np.abs(tx * tx * ux + ty * ty * vy + tx * ty * (vx + uy)) / np.maximum(np.hypot(tx, ty), 1e-9)
+    return {"ellrod1": shear * de, "brown2": np.sqrt(0.3 * absvort ** 2 + de ** 2) * shear ** 2, "frontRi": front / ri}
 
 
-def ti_to_edr(ti):
+def index_score(ind):
+    """Average of the indices, each as (ln(index) - median) / spread."""
     import numpy as np
-    z = (np.log(np.maximum(ti, 1e-12)) - TI_LN_MEAN) / TI_LN_SD
-    return np.minimum(1.0, np.exp(EDR_LN_MEAN + EDR_LN_SD * z))
+    zs = [np.clip((np.log(np.maximum(ind[n], 1e-30)) - m) / sd, -4, 6) for n, (m, sd) in INDEX_STATS.items()]
+    return np.mean(zs, axis=0)
+
+
+def cat_edr(ind):
+    import numpy as np
+    return np.minimum(EDR_MAX, np.exp(CAT_FIT[0] + CAT_FIT[1] * index_score(ind)))
+
+
+def terrain_roughness(h):
+    """Standard deviation of terrain height (m) in the 5x5 cells around each point."""
+    import numpy as np
+    from numpy.lib.stride_tricks import sliding_window_view
+    return sliding_window_view(np.pad(np.asarray(h, float), 2, mode="edge"), (5, 5)).std(axis=(2, 3))
+
+
+def mwt_edr(rough, speed):
+    """Mountain-wave turbulence: rough terrain under strong low-level wind. 0 elsewhere."""
+    import numpy as np
+    x = rough * speed
+    return np.where(x >= MWT_MIN, np.minimum(EDR_MAX, np.exp(MWT_FIT[0] + MWT_FIT[1] * np.log(np.maximum(x, 1e-9)))), 0.0)
 
 
 def gfs_hours(n0, n1, step=GFS_STEP_H):
@@ -514,11 +572,16 @@ def gfs_hours(n0, n1, step=GFS_STEP_H):
 
 
 def pick_gfs_records(recs):
-    """Wind records on WIND_HPA levels, plus the convective-cloud records."""
+    """Wind and temperature on WIND_HPA levels, the low-level wind and terrain height
+    for mountain waves, and the convective-cloud records."""
     out = []
     for r in recs:
         m = LEVEL_RE.match(r.level)
-        if r.var in ("UGRD", "VGRD") and m and float(m.group(1)) in WIND_HPA:
+        if r.var in ("UGRD", "VGRD", "TMP") and m and float(m.group(1)) in WIND_HPA:
+            out.append(r)
+        elif r.var in ("UGRD", "VGRD") and m and float(m.group(1)) == LOW_HPA:
+            out.append(r)
+        elif (r.var, r.level) == ("HGT", "surface"):
             out.append(r)
         elif (r.var, r.level) in (("PRES", "convective cloud top level"), ("TCDC", "convective cloud layer")) \
                 and "ave" not in r.desc:
@@ -569,26 +632,33 @@ def fetch_gfs_file(url, win, workdir):
     return pairs
 
 
+def sort_gfs(pairs):
+    """Decoded records -> ({var: {hpa: array}}, {name: Crop} for the single-level fields, a Crop for the grid)."""
+    lev, single, ref = {"UGRD": {}, "VGRD": {}, "TMP": {}}, {}, None
+    for rec, crop in pairs:
+        m = LEVEL_RE.match(rec.level)
+        if m and rec.var in lev:
+            lev[rec.var][float(m.group(1))] = crop.data.astype("float64")
+            ref = crop
+        elif not m:
+            single[rec.var] = crop
+    return lev, single, ref
+
+
 def gfs_hour_fields(pairs):
     """Turn one forecast hour's decoded records into ({hpa: EDR Crop}, storm Crop or None)."""
     import numpy as np
-    u, v, top, cover, ref = {}, {}, None, None, None
-    for rec, crop in pairs:
-        m = LEVEL_RE.match(rec.level)
-        if m and rec.var in ("UGRD", "VGRD"):
-            (u if rec.var == "UGRD" else v)[float(m.group(1))] = crop.data.astype("float64")
-            ref = crop
-        elif rec.var == "PRES":
-            top = crop
-        elif rec.var == "TCDC":
-            cover = crop
-    winds = {p: (u[p], v[p]) for p in u if p in v}
+    lev, single, ref = sort_gfs(pairs)
+    u, v, t = lev["UGRD"], lev["VGRD"], lev["TMP"]
+    mwt = 0.0
+    if "HGT" in single and LOW_HPA in u and LOW_HPA in v and single["HGT"].data.shape == u[LOW_HPA].shape:
+        mwt = mwt_edr(terrain_roughness(single["HGT"].data), np.hypot(u[LOW_HPA], v[LOW_HPA]))
     edr = {}
-    for p in sorted(winds):
-        ti = ellrod_ti(winds, p, ref.lats, ref.lons)
-        if ti is not None:
-            edr[p] = Crop(ref.lats, ref.lons, ti_to_edr(ti).astype("float32"))
-    cb = None
+    for p in sorted(u):
+        ind = cat_indices(u, v, t, p, ref.lats, ref.lons) if p != LOW_HPA else None
+        if ind is not None:
+            edr[p] = Crop(ref.lats, ref.lons, np.maximum(cat_edr(ind), mwt).astype("float32"))
+    top, cover, cb = single.get("PRES"), single.get("TCDC"), None
     if top is not None and cover is not None and top.data.shape == cover.data.shape:
         deep = top.data < CB_TOP_HPA * 100  # Pa; missing where there is no convective cloud
         cb = Crop(top.lats, top.lons, np.where(deep, np.nan_to_num(cover.data) / 100.0, 0.0).astype("float32"))
@@ -616,14 +686,16 @@ def gfs_hours_fields(cycle, base, hours, win):
 def gfs_source(cycle, files, has_cb):
     return {
         "cycle": cycle, "coverage": 1.0, "files": files,
-        "edr_vars": ["Ellrod TI1 from UGRD, VGRD"],
+        "edr_vars": ["CAT: " + ", ".join(INDEX_STATS) + " from UGRD, VGRD, TMP",
+                     "MWT: terrain roughness * %d mb wind" % LOW_HPA],
         "cb_vars": ["TCDC @ convective cloud layer, top above %d mb" % CB_TOP_HPA] if has_cb else [],
         "kind": "gfs-ellrod",
-        "provider": "Estimate from NOAA GFS 0.25-degree winds (Ellrod index scaled to EDR)",
-        "note": "Turbulence: an estimate from NOAA GFS winds (the Ellrod index: wind shear times "
-                "deformation, scaled to eddy dissipation rate), cut along a great-circle track. "
-                "It is not NOAA's GTG forecast, which is no longer public. Storm strip: deep "
-                "convective cloud in the GFS forecast.",
+        "provider": "GTG-style estimate from the NOAA GFS 0.25-degree forecast, scaled to NOAA's GTG",
+        "note": "Turbulence: a GTG-style estimate (eddy dissipation rate) from the NOAA GFS forecast, "
+                "cut along a great-circle track. It combines three clear-air turbulence indices and a "
+                "mountain-wave term, scaled to match NOAA's GTG where GTG is public (the US). It is "
+                "not the official GTG forecast, which is no longer public for the rest of the world. "
+                "Storm strip: deep convective cloud in the GFS forecast.",
     }
 
 
@@ -714,39 +786,36 @@ def route_file(args, a, b, thr):
         f"{len(route)} points, {len(levels)} levels" + (f", highest EDR {worst:.2f}" if worst is not None else ""))
 
 
-def calibrate_ti(hours=(24, 48, 72, 96)):
-    """Print the ln(TI) statistics behind TI_LN_MEAN and TI_LN_SD, from near-global fields."""
+def calibrate(hours=(24, 48, 72, 96)):
+    """Print INDEX_STATS: the median and upper spread of ln(index) in near-global fields."""
     import numpy as np
     now = datetime.now(timezone.utc)
     cycle, base, _ = choose_gfs_cycle(now + timedelta(hours=max(hours) - 12), now + timedelta(hours=max(hours) - 12))
-    win, hh, vals, wts = Window(-70, 70, 0, 359.75), cycle.strftime("%H"), [], []
+    win, hh, vals, wts = Window(-70, 70, 0, 359.75), cycle.strftime("%H"), {}, []
     with tempfile.TemporaryDirectory() as tmp:
         for fhr in hours:
             pairs = []
             for tmpl in GFS_FILES:
                 pairs += fetch_gfs_file(base + tmpl.format(hh=hh, fhr=fhr), win, tmp)
-            u, v, ref = {}, {}, None
-            for rec, crop in pairs:
-                m = LEVEL_RE.match(rec.level)
-                if m and rec.var in ("UGRD", "VGRD"):
-                    (u if rec.var == "UGRD" else v)[float(m.group(1))] = crop.data.astype("float64")
-                    ref = crop
-            winds = {p: (u[p], v[p]) for p in u if p in v}
+            lev, _, ref = sort_gfs(pairs)
             w = np.repeat(np.cos(np.radians(ref.lats))[:, None], len(ref.lons), axis=1)
-            for p in sorted(winds):
-                ti = ellrod_ti(winds, p, ref.lats, ref.lons)
-                if ti is not None:
-                    vals.append(np.log(np.maximum(ti, 1e-12))[:, ::2].ravel())
-                    wts.append(w[:, ::2].ravel())
-    x, w = np.concatenate(vals), np.concatenate(wts)
-    order = np.argsort(x)
-    x, cw = x[order], np.cumsum(w[order]) / w.sum()
-    q = lambda f: float(x[np.searchsorted(cw, f)])
-    # median, and the spread of the upper half (50th to 97.7th percentile is two SDs)
-    print(f"run {cycle:%Y-%m-%d %HZ}  hours {hours}")
-    print("percentiles of TI (1e-7 s^-2):", {f: round(math.exp(q(f)) * 1e7, 2) for f in (.1, .5, .84, .95, .977, .99, .999)})
-    print(f"TI_LN_MEAN, TI_LN_SD = {q(.5):.3f}, {(q(.977) - q(.5)) / 2:.3f}")
-
+            for p in sorted(lev["UGRD"]):
+                ind = cat_indices(lev["UGRD"], lev["VGRD"], lev["TMP"], p, ref.lats, ref.lons) if p != LOW_HPA else None
+                if ind is not None:
+                    for n, a in ind.items():
+                        vals.setdefault(n, []).append(np.log(np.maximum(a, 1e-30))[::2, ::2].ravel())
+                    wts.append(w[::2, ::2].ravel())
+    w = np.concatenate(wts)
+    print(f"# run {cycle:%Y-%m-%d %HZ}, forecast hours {hours}, 70S-70N, 150-475 hPa")
+    print("INDEX_STATS = {")
+    for n, parts in vals.items():
+        x = np.concatenate(parts)
+        order = np.argsort(x)
+        xs, cw = x[order], np.cumsum(w[order]) / w.sum()
+        q = lambda f: float(xs[np.searchsorted(cw, f)])
+        # the spread of the upper half: 50th to 97.7th percentile is two standard deviations
+        print(f'    "{n}": ({q(.5):.3f}, {(q(.977) - q(.5)) / 2:.3f}),')
+    print("}")
 
 # ------------------------------------------------------------------------ CLI
 
@@ -893,7 +962,7 @@ def main(argv=None):
     if args.list:
         return cmd_list(args)
     if args.calibrate:
-        return calibrate_ti()
+        return calibrate()
     a, b = parse_place(args.origin), parse_place(args.dest)
     if args.window_hours > 0:
         if args.source != "gfs":

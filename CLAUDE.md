@@ -1,11 +1,13 @@
 # WTD: notes for Claude
 
-A turbulence companion for flights. `gtg_route.py` estimates turbulence along a flight route from NOAA's GFS winds (Ellrod index scaled to EDR). `site/` is a phone page that shows every altitude at once, with GPS position in flight. See README.md for usage.
+A turbulence companion for flights. `gtg_route.py` builds a GTG-style turbulence estimate along a flight route from NOAA's GFS forecast. `site/` is a phone page that shows every altitude at once, with GPS position in flight. See README.md for usage.
 
 ## Where things stand (9 Dec 2026)
 
 - **NOAA's GTG grids are not public any more.** The WAFS 0.25° hazard files left NOMADS in Jan 2024 (NWS SCN 23-111) and aren't in the AWS GFS bucket. They are only on WIFS (aviationweather.gov/wifs), which approves aviation operators, not passengers. Don't spend time looking for them again.
-- The default source is now `--source gfs`: winds from `pgrb2.0p25` and `pgrb2b.0p25` (AWS first, NOMADS second), Ellrod TI1 on 150–475 hPa, scaled to EDR with `TI_LN_MEAN` and `TI_LN_SD`. `python gtg_route.py --calibrate` prints those two numbers from near-global fields. The storm strip is GFS convective cloud with tops above 400 hPa.
+- The default source is `--source gfs`: U, V and TMP on 125–500 hPa from `pgrb2.0p25` and `pgrb2b.0p25` (AWS first, NOMADS second), plus 700 hPa wind and terrain height. `cat_indices` works out three GTG indices (ellrod1, brown2, frontRi) for 150–475 hPa. They are averaged as scores (`INDEX_STATS`) and scaled to EDR (`CAT_FIT`). `mwt_edr` adds a mountain-wave term (`MWT_FIT`, `MWT_MIN`). The larger of the two is used. The storm strip is GFS convective cloud with tops above 400 hPa.
+- **The user wants it to match Turbli's standard.** Turbli uses the official GTG. The stand-in for that is NOAA's public GTG for the US (`dafs.YYYYMMDD/dafs.tHHz.gtg.3km.conus.fFFF.grib2` on NOMADS, two days kept, with CATEDR, MWTURB and EDPARM). `tools/fit_to_gtg.py` fits the scale to it and prints scores. `python gtg_route.py --calibrate` prints `INDEX_STATS` from near-global fields. Results of 9 Dec are in the README. When changing the method, rerun the tool and compare the scores.
+- Indices tried and not used, because they added little against GTG: 1/Ri, DEF²/Ri, w²/Ri, |div|/Ri, |∇T|, Ellrod 2, NCSU1, horizontal shear, speed × deformation.
 - The workflow runs `--window-hours 96`, which writes a version 2 file: the whole route at every 3-hourly forecast time. The page's **Your flight** card cuts any flight out of it (either direction, any departure, duration and cruise level) in `buildFlight`. Without `--window-hours` the script writes the old version 1 file for one flight, which the page still loads.
 - Airports and their time zones are in `AIRPORTS` in the script. The page gets the time zone from the file.
 - `--source wafs` is the original GTG code. It has never run against real files.
@@ -31,5 +33,6 @@ A turbulence companion for flights. `gtg_route.py` estimates turbulence along a 
 - Follow the filed route instead of the great circle.
 - Adjust for aircraft weight or wing loading, as Turbli does.
 - Overlay current SIGMETs and pilot reports from the public aviationweather.gov data API.
-- Add more GTG-style indices to the estimate (Richardson number, Ellrod-Knox divergence term) and average them.
-- Check the estimate's scale against pilot reports.
+- Score the estimate against GTG on more days and seasons, and against pilot reports.
+- Give the mountain-wave term a height dependence, as GTG does.
+- Convective turbulence near storms (GTG's newest versions include it).

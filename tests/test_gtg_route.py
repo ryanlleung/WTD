@@ -112,18 +112,44 @@ def test_deformation_of_known_flows():
     assert np.all(np.abs(solid[:, 1:-1]) < a * 2e-3)
 
 
-def test_ellrod_index_and_edr_scale():
-    lats, lons = np.linspace(5, -5, 41), np.linspace(100, 110, 41)
+def _layers(n=41):
+    """Three levels of a sheared flow: u = a*y + 10 m/s per level, uniform potential-temperature lapse."""
+    lats, lons = np.linspace(5, -5, n), np.linspace(100, 110, n)
     y = np.radians(lats)[:, None] * 6.371e6 + 0 * lons[None, :]
     a = 2e-5
-    winds = {200.0: (a * y + 20, 0 * y), 225.0: (a * y + 10, 0 * y), 250.0: (a * y, 0 * y)}
-    assert g.ellrod_ti(winds, 200.0, lats, lons) is None      # no level above
-    ti = g.ellrod_ti(winds, 225.0, lats, lons)
-    dz = g.hpa_to_m(200) - g.hpa_to_m(250)
-    assert np.allclose(ti, a * 20 / dz, rtol=1e-3)
-    assert math.isclose(float(g.ti_to_edr(math.exp(g.TI_LN_MEAN))), math.exp(g.EDR_LN_MEAN), rel_tol=1e-6)
-    e = g.ti_to_edr(np.array([1e-8, 1e-7, 1e-6, 1e-5, 1.0]))
-    assert np.all(np.diff(e) >= 0) and e[-1] == 1.0
+    levs = (200.0, 225.0, 250.0)
+    u = {p: a * y + 10 * k for k, p in enumerate(reversed(levs))}
+    v = {p: 0 * y for p in levs}
+    t = {p: np.full(y.shape, 330.0 - 0.004 * g.hpa_to_m(250) + 0.004 * g.hpa_to_m(p)) / (1000 / p) ** 0.2857 for p in levs}
+    return lats, lons, u, v, t, a
+
+
+def test_cat_indices_on_a_known_flow():
+    lats, lons, u, v, t, a = _layers()
+    assert g.cat_indices(u, v, t, 200.0, lats, lons) is None      # no level above
+    assert g.cat_indices(u, v, t, 300.0, lats, lons) is None      # level not there
+    ind = g.cat_indices(u, v, t, 225.0, lats, lons)
+    shear = 20 / (g.hpa_to_m(200) - g.hpa_to_m(250))
+    assert np.allclose(ind["ellrod1"], a * shear, rtol=1e-3)
+    f = 2 * 7.292e-5 * np.sin(np.radians(lats))[:, None]
+    assert np.allclose(ind["brown2"], np.sqrt(0.3 * (f - a) ** 2 + a ** 2) * shear ** 2 + 0 * lons, rtol=1e-3)
+    assert np.all(ind["frontRi"] < 1e-12)                         # no horizontal temperature gradient
+    assert set(ind) == set(g.INDEX_STATS)
+
+
+def test_edr_scales():
+    typical = {n: np.array([math.exp(m)]) for n, (m, sd) in g.INDEX_STATS.items()}
+    assert math.isclose(float(g.cat_edr(typical)[0]), math.exp(g.CAT_FIT[0]), rel_tol=1e-6)   # median index -> median EDR
+    strong = {n: np.array([math.exp(m + 2 * sd)]) for n, (m, sd) in g.INDEX_STATS.items()}
+    assert 0.12 < float(g.cat_edr(strong)[0]) < 0.25              # the top few percent sit around light to moderate
+    huge = {n: np.array([1e9]) for n in g.INDEX_STATS}
+    assert float(g.cat_edr(huge)[0]) <= g.EDR_MAX
+    h = np.zeros((9, 9)); h[4, 4] = 2500.0
+    rough = g.terrain_roughness(h)
+    assert rough.shape == h.shape and rough[0, 0] == 0 and rough[4, 4] > 400
+    m = g.mwt_edr(rough, np.full(h.shape, 25.0))
+    assert m[0, 0] == 0 and 0.05 <= m[4, 4] < 0.6                 # none over flat ground, some over the peak
+    assert np.all(g.mwt_edr(rough, np.zeros(h.shape)) == 0)       # no wind, no waves
 
 
 def test_gfs_hours_and_records():
@@ -132,16 +158,20 @@ def test_gfs_hours_and_records():
     idx = """1:0:d=2026120818:UGRD:250 mb:90 hour fcst:
 2:100:d=2026120818:VGRD:250 mb:90 hour fcst:
 3:200:d=2026120818:ABSV:250 mb:90 hour fcst:
-4:300:d=2026120818:UGRD:850 mb:90 hour fcst:
-5:400:d=2026120818:PRES:convective cloud top level:90 hour fcst:
-6:500:d=2026120818:TCDC:convective cloud layer:90 hour fcst:
-7:600:d=2026120818:TCDC:convective cloud layer:84-90 hour ave fcst:
+4:300:d=2026120818:TMP:250 mb:90 hour fcst:
+5:400:d=2026120818:UGRD:850 mb:90 hour fcst:
+6:500:d=2026120818:UGRD:700 mb:90 hour fcst:
+7:600:d=2026120818:HGT:surface:90 hour fcst:
+8:700:d=2026120818:TMP:surface:90 hour fcst:
+9:800:d=2026120818:PRES:convective cloud top level:90 hour fcst:
+10:900:d=2026120818:TCDC:convective cloud layer:90 hour fcst:
+11:1000:d=2026120818:TCDC:convective cloud layer:84-90 hour ave fcst:
 """
     recs = g.pick_gfs_records(g.parse_idx(idx))
     assert [(r.var, r.level) for r in recs] == [
-        ("UGRD", "250 mb"), ("VGRD", "250 mb"),
+        ("UGRD", "250 mb"), ("VGRD", "250 mb"), ("TMP", "250 mb"), ("UGRD", "700 mb"), ("HGT", "surface"),
         ("PRES", "convective cloud top level"), ("TCDC", "convective cloud layer")]
-    assert g.merged_ranges(recs) == [(0, 199), (400, 599)]
+    assert g.merged_ranges(recs) == [(0, 199), (300, 399), (500, 699), (800, 999)]
 
 
 def test_gfs_hour_fields_makes_edr_and_storm_strip():
@@ -150,13 +180,18 @@ def test_gfs_hour_fields_makes_edr_and_storm_strip():
     crop = lambda val: g.crop_grid(np.full(shape, float(val)), 90, -90, 0, 1.0, win)
     rec = lambda var, lev: g.Rec("1", 0, None, var, lev, "")
     top = np.full(shape, np.nan); top[90, 105] = 20000.0; top[91, 105] = 60000.0   # Pa
-    pairs = [(rec("UGRD", f"{p} mb"), crop(u)) for p, u in ((200, 30), (225, 20), (250, 10))]
-    pairs += [(rec("VGRD", f"{p} mb"), crop(0)) for p in (200, 225, 250)]
-    pairs += [(rec("PRES", "convective cloud top level"), g.crop_grid(top, 90, -90, 0, 1.0, win)),
+    hgt = np.zeros(shape); hgt[92, 103] = 3000.0
+    pairs = [(rec("UGRD", f"{p} mb"), crop(u)) for p, u in ((200, 30), (225, 20), (250, 10), (700, 30))]
+    pairs += [(rec("VGRD", f"{p} mb"), crop(0)) for p in (200, 225, 250, 700)]
+    pairs += [(rec("TMP", f"{p} mb"), crop(220)) for p in (200, 225, 250)]
+    pairs += [(rec("HGT", "surface"), g.crop_grid(hgt, 90, -90, 0, 1.0, win)),
+              (rec("PRES", "convective cloud top level"), g.crop_grid(top, 90, -90, 0, 1.0, win)),
               (rec("TCDC", "convective cloud layer"), crop(80))]
     edr, cb = g.gfs_hour_fields(pairs)
     assert sorted(edr) == [225.0]                 # only the level with neighbours above and below
     assert edr[225.0].data.shape == (11, 11)
+    flat, peak = g.corridor_max(edr[225.0], 4, 108, 0), g.corridor_max(edr[225.0], -2, 103, 0)
+    assert peak > flat and peak >= 0.05           # mountain-wave term over the peak
     assert math.isclose(g.corridor_max(cb, 0, 105, 0), 0.8, abs_tol=1e-6)   # deep cloud
     assert g.corridor_max(cb, -1, 105, 0) == 0    # shallow cloud doesn't count
     assert g.corridor_max(cb, 3, 102, 0) == 0     # no convective cloud
