@@ -120,7 +120,7 @@ label{font-size:14px;color:var(--sub)}
     <div style="flex:1"><label for="qTo">To</label><input type="text" id="qTo" placeholder="HKG or Hong Kong" autocomplete="off" style="width:100%"></div>
     <button id="qGo" type="button">Show</button>
   </div>
-  <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="qTrack"> Follow the path this flight flew on recent days</label>
+  <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="qTrack"> Use the paths and altitudes this flight flew on recent days</label>
   <div class="sub" id="qMsg"></div>
   <div class="row" id="qSaved" style="flex-wrap:wrap"></div>
 </section>
@@ -327,7 +327,7 @@ function timing() {
 }
 function buildFlight() {
   const tm = timing(), offMs = F.depMs + tm.out * 60000;
-  const n = R.route.length, T = R.times_utc.map(s => Date.parse(s)), dur = tm.up, climb = R.climb_min || 25, descent = R.descent_min || 30;
+  const T = R.times_utc.map(s => Date.parse(s)), dur = tm.up, climb = R.climb_min || 25, descent = R.descent_min || 30;
   const mix = (get, i0, i1, wi, k0, k1, wk) => {
     let s = 0, w = 0;
     for (const [k, a] of [[k0, 1 - wk], [k1, wk]]) for (const [i, b] of [[i0, 1 - wi], [i1, wi]]) {
@@ -335,24 +335,34 @@ function buildFlight() {
     }
     return w ? s / w : null;
   };
-  const pts = [], steps = Math.max(2, Math.ceil(dur / 5));
-  for (let q = 0; q <= steps; q++) {
-    const t = Math.min(dur, q * 5), f = t / dur, x = (F.rev ? 1 - f : f) * (n - 1);
-    const i0 = Math.min(n - 1, Math.floor(x)), i1 = Math.min(n - 1, i0 + 1), wi = x - i0;
-    const a = R.route[i0], b = R.route[i1], dl = ((b.lon - a.lon + 540) % 360) - 180;
-    const when = offMs + t * 60000, inside = when >= T[0] && when <= T[T.length - 1];
-    const [k0, k1, wk] = bracket(T, when);
-    pts.push({
-      t, lat: a.lat + (b.lat - a.lat) * wi, lon: a.lon + dl * wi,
-      fl: t <= 0 || t >= dur ? 0 : Math.round(F.cruise * Math.min(1, t / climb, (dur - t) / descent)),
-      edr: R.levels_fl.map((_, j) => { const v = inside ? mix((k, i) => R.edr[k][i][j], i0, i1, wi, k0, k1, wk) : null; return v == null ? null : Math.round(v * 1000) / 1000; }),
-      cb: inside && R.cb ? mix((k, i) => R.cb[k][i], i0, i1, wi, k0, k1, wk) : null
-    });
-  }
+  // the cruise levels this flight flew before, when the site has them: [[share of the flight, FL]]
+  const prof = R.world && !F.rev && Array.isArray(R.profile) && R.profile.length ? R.profile : null;
+  const level = f => { if (!prof) return F.cruise; let v = prof[0][1]; for (const [at, fl] of prof) { if (at <= f + 1e-9) v = fl; else break; } return v; };
+  const steps = Math.max(2, Math.ceil(dur / 5));
+  const cut = (route, edr, cb) => {
+    const n = route.length, pts = [];
+    for (let q = 0; q <= steps; q++) {
+      const t = Math.min(dur, q * 5), f = t / dur, x = (F.rev ? 1 - f : f) * (n - 1);
+      const i0 = Math.min(n - 1, Math.floor(x)), i1 = Math.min(n - 1, i0 + 1), wi = x - i0;
+      const a = route[i0], b = route[i1], dl = ((b.lon - a.lon + 540) % 360) - 180;
+      const when = offMs + t * 60000, inside = when >= T[0] && when <= T[T.length - 1];
+      const [k0, k1, wk] = bracket(T, when);
+      pts.push({
+        t, lat: a.lat + (b.lat - a.lat) * wi, lon: a.lon + dl * wi,
+        fl: t <= 0 || t >= dur ? 0 : Math.round(Math.min(level(f), level(0) * t / climb, level(1) * (dur - t) / descent)),
+        edr: R.levels_fl.map((_, j) => { const v = inside ? mix((k, i) => edr[k][i][j], i0, i1, wi, k0, k1, wk) : null; return v == null ? null : Math.round(v * 1000) / 1000; }),
+        cb: inside && cb ? mix((k, i) => cb[k][i], i0, i1, wi, k0, k1, wk) : null
+      });
+    }
+    return pts;
+  };
+  const pts = cut(R.route, R.edr, R.cb);
+  const alts = R.world && !F.rev && Array.isArray(R.alts) ? R.alts.map(a => ({ day: a.day, hand: a.hand, points: cut(a.route, a.edr, null) })) : [];
+  const levelNote = prof ? ` Altitudes follow what this flight flew before (${[...new Set(prof.map(q => "FL" + q[1]))].slice(0, 5).join(", then ")}); change Cruise FL to set your own.` : "";
   D = {
     version: 1, flight: F.name, from: F.rev ? R.to : R.from, to: F.rev ? R.from : R.to,
     dep_utc: new Date(offMs).toISOString(), sched_utc: new Date(F.depMs).toISOString(), sched_min: F.dur, timing_note: tm.note, duration_min: dur, cruise_fl: F.cruise, corridor_km: R.corridor_km,
-    thresholds: R.thresholds, levels_fl: R.levels_fl, points: pts, source: R.source, generated_utc: R.generated_utc
+    thresholds: R.thresholds, levels_fl: R.levels_fl, points: pts, alts, source: R.source, generated_utc: R.generated_utc
   };
   $("manualT").max = String(Math.ceil(dur));
   const arr = F.depMs + F.dur * 60000, t0 = T[0], t1 = T[T.length - 1];
@@ -365,7 +375,7 @@ function buildFlight() {
     : `The official forecast ends ${day(offTo)}, part-way through this flight. The rest is WTD's estimate. `;
   const again = R.world ? "Open this page again within two days of departure." : "Run the workflow again within two days of departure.";
   const later = swapped ? `${swapped.name || "Your flight"} on ${day(swapped.depMs)} is still beyond the forecast, so this shows a flight leaving now instead. ${again} ` : "";
-  $("fMsg").textContent = later + tm.note + ` The forecast covers ${day(t0)} to ${day(t1)} (your phone's time zone). ` + official +
+  $("fMsg").textContent = later + tm.note + levelNote + ` The forecast covers ${day(t0)} to ${day(t1)} (your phone's time zone). ` + official +
     (F.depMs >= t1 || arr <= t0 ? "This flight is outside it, so there is nothing to show. " + again
       : F.depMs < t0 || arr > t1 ? "Part of this flight is outside it. " + again.replace("within two days of", "closer to") : "");
 }
@@ -386,6 +396,15 @@ function edrAt(t, fl) {
     const v = P[i].edr[j]; if (v == null || a * b === 0) continue; s += v * a * b; w += a * b;
   }
   return w ? s / w : null;
+}
+// EDR at a flight level between two neighbouring points of any cut route (the higher of the two).
+function edrAt2(P, i, fl) {
+  const [j0, j1, wj] = bracket(D.levels_fl, fl); let m = null;
+  for (const p of [P[i], P[i + 1]]) {
+    const a = p.edr[j0], b = p.edr[j1], v = a == null ? b : b == null ? a : a * (1 - wj) + b * wj;
+    if (v != null && (m == null || v > m)) m = v;
+  }
+  return m;
 }
 function planFl(t) { const P = D.points, [i0, i1, w] = bracket(P, t, "t"); return P[i0].fl * (1 - w) + P[i1].fl * w; }
 function trackAt(t) {
@@ -414,13 +433,39 @@ function locate(lat, lon) {
   return best;
 }
 
+// The nearest place on a list of {lat, lon}: how far (km), where, and how far along (index, with a fraction).
+function nearestOn(P, lat, lon) {
+  let best = { d: Infinity, x: 0, lat: P[0].lat, lon: P[0].lon };
+  for (let i = 0; i < P.length - 1; i++) {
+    const a = P[i], b = P[i + 1], k = Math.cos(a.lat * Math.PI / 180), dx = l => ((((l - a.lon) + 540) % 360) - 180) * k * 111.2;
+    const bx = dx(b.lon), by = (b.lat - a.lat) * 111.2, px = dx(lon), py = (lat - a.lat) * 111.2;
+    const L2 = bx * bx + by * by, f = L2 ? Math.max(0, Math.min(1, (px * bx + py * by) / L2)) : 0, d = Math.hypot(px - f * bx, py - f * by);
+    if (d < best.d) best = { d, x: i + f, lat: a.lat + (b.lat - a.lat) * f, lon: a.lon + ((((b.lon - a.lon) + 540) % 360) - 180) * f };
+  }
+  return best;
+}
+// When a position fix is well off the planned route, the forecast is read again along a
+// route bent through the fix: the gap to the plan grows from the departure airport to
+// where you are and closes again by the destination. Works offline from the saved maps.
+let bend = null;
+function follow() {
+  if (!R || !R.world || !WF || !WX || !F || F.rev || !pos || Date.now() - pos.ts > 10 * 60000) return;
+  const base = R.base || R.route, key = WF.from.code + WF.to.code, mine = bend && bend.key === key;
+  const N = nearestOn(base, pos.lat, pos.lon), f = N.x / (base.length - 1);
+  if (N.d < (mine ? 25 : 40) || f < 0.02 || f > 0.98) { if (mine && N.d < 25) { bend = null; buildWorld(); } return; }
+  const dlat = pos.lat - N.lat, dlon = (((pos.lon - N.lon) + 540) % 360) - 180, age = mine ? Date.now() - bend.ts : Infinity;
+  if (mine && !pos.ife && age < 5 * 60000 && (age < 20000 || gcKm({ lat: N.lat + bend.dlat, lon: N.lon + bend.dlon }, pos) < 20)) return;
+  bend = { key, f, dlat, dlon, d: N.d, ts: Date.now() };
+  buildWorld();
+}
+
 // ---------- current state
 function current() {
   const dur = D.duration_min, depMs = Date.parse(D.dep_utc), tk = S.takeoff || depMs;
   const fresh = pos && Date.now() - pos.ts < 10 * 60000;
   let t, how, off = null;
   if (S.mode === "manual") { t = S.manualT; how = "set by hand"; }
-  else if (S.mode === "auto" && fresh) { const L = locate(pos.lat, pos.lon); t = L.t; off = L.d; how = `${pos.ife ? "seat-back map distances" : "GPS"}, ${Math.round(L.d)} km from the planned track`; }
+  else if (S.mode === "auto" && fresh) { const L = locate(pos.lat, pos.lon); t = L.t; off = L.d; how = (pos.ife ? "seat-back map distances" : "GPS") + (R && R.world && R.bend ? "" : `, ${Math.round(L.d)} km from the planned track`); }
   else { t = (Date.now() - tk) / 60000; how = S.takeoff ? (S.takeoffHow || "time since you took off") : "time since expected takeoff"; }
   const tc = Math.max(0, Math.min(dur, t));
   let fl, flHow, gpsFl = null;
@@ -460,7 +505,8 @@ function render() {
     ? `Departs in ${fmtT(-st.t).slice(1)} (${st.how.replace("time since", "going by")}). Showing the first hour.`
     : `${fmtT(st.t)} into the flight (${st.how}) · FL${Math.round(st.fl)} (${st.flHow})`;
   const here = st.off != null && pos ? `${pos.lat.toFixed(2)}°, ${pos.lon.toFixed(2)}°` : (() => { const p = trackAt(st.tc); return `est. ${p.lat.toFixed(1)}°, ${p.lon.toFixed(1)}°`; })();
-  $("nowWhere").textContent = `Position ${here}` + (st.off != null && st.off > 150 ? " · well off the planned track, so the forecast here is rougher" : "");
+  const bent = R && R.world && R.bend ? ` · ${Math.round(R.bend.d)} km from the planned route, so the forecast has been read again along a path through where you are` : "";
+  $("nowWhere").textContent = `Position ${here}` + (bent || (st.off != null && st.off > 150 ? " · well off the planned track, so the forecast here is rougher" : ""));
 
   // next hour
   let peak = -1, peakV = 0, first = null;
@@ -570,6 +616,16 @@ function drawMap(st) {
   };
   const flown = R && R.world && R.tracks ? R.tracks : [];
   flown.forEach(t => thin(t.pts, []));
+  if (R && R.world && R.base) thin(R.base.map(p => [p.lat, p.lon]), [2, 4]);
+  for (const a of D.alts || []) {          // the other flown routes, coloured where they would be rough
+    g.lineWidth = 2.5; g.lineCap = "round";
+    for (let i = 0; i < a.points.length - 1; i++) {
+      const p = a.points[i], q = a.points[i + 1], c = cat(edrAt2(a.points, i, S.alt === "fixed" ? S.fl : (p.fl + q.fl) / 2));
+      if (c < 1) continue;
+      const x0 = X(p.lon), x1 = X(q.lon); if (Math.abs(x1 - x0) > W / 2) continue;
+      g.strokeStyle = catColor(c); g.beginPath(); g.moveTo(x0, Y(p.lat)); g.lineTo(x1, Y(q.lat)); g.stroke();
+    }
+  }
   if (flown.length) thin(Array.from({ length: 41 }, (_, i) => { const p = gcPoint(D.from, D.to, i / 40); return [p.lat, p.lon]; }), [4, 5]);
   g.lineWidth = 5; g.lineCap = "round";
   for (let i = 0; i < P.length - 1; i++) {
@@ -588,7 +644,7 @@ function drawMap(st) {
   fresh ? g.fill() : (g.lineWidth = 3, g.strokeStyle = css("--you"));
   g.stroke();
   $("mapNote").textContent = (fresh ? "Blue dot: your GPS position." : "Ring: estimated position from the clock.") +
-    " Line colour: turbulence at " + (S.alt === "fixed" ? `FL${S.fl}.` : "the planned altitude.") + (flown.length ? " Thin lines: where this flight flew on recent days. Dashed: the shortest path." : "") + (land ? "" : " Coastlines load once you're online.");
+    " Line colour: turbulence at " + (S.alt === "fixed" ? `FL${S.fl}.` : "the planned altitude.") + (flown.length ? " Thin lines: where this flight flew on recent days, coloured where the forecast is rough along them. Dashed: the shortest path." : "") + (R && R.world && R.base ? " Dotted: the planned route, before it was moved to your position." : "") + (land ? "" : " Coastlines load once you're online.");
 }
 
 function listPatches(st) {
@@ -603,7 +659,18 @@ function listPatches(st) {
   }
   if (cur) out.push(cur);
   const el = $("patches"); el.textContent = "";
-  if (!out.length) { el.textContent = D.points.some(p => p.edr.some(v => v != null)) ? "Smooth at this altitude for the whole flight." : "No forecast for this flight's time."; return; }
+  const spread = () => {                   // the same question asked of every route this flight flew recently
+    const A = (D.alts || []).filter(a => a.points.some(p => p.edr.some(v => v != null))); if (A.length < 2) return;
+    const worst = A.map(a => { let m = 0, mins = 0; for (let i = 0; i < a.points.length - 1; i++) { const p = a.points[i]; if (p.fl <= 0) continue; const c = cat(edrAt2(a.points, i, S.alt === "fixed" ? S.fl : p.fl)); if (c > m) m = c; if (c >= 2) mins += a.points[i + 1].t - p.t; } return { m, mins }; });
+    const count = k => worst.filter(w => w.m === k).length, parts = [];
+    [[3, "severe at worst"], [2, "moderate at worst"], [1, "light at worst"], [0, "smooth throughout"]].forEach(([k, label]) => { if (count(k)) parts.push(`${label} on ${count(k)}`); });
+    const rough = worst.filter(w => w.m >= 2).map(w => w.mins), d = document.createElement("div"); d.style.marginTop = "8px";
+    d.textContent = `Across the ${A.length} routes this flight took recently, at the same times and altitudes: ${parts.join(", ")}.` +
+      (rough.length ? ` Where it is moderate or worse, that lasts ${Math.round(Math.min(...rough))}${Math.max(...rough) > Math.min(...rough) ? "–" + Math.round(Math.max(...rough)) : ""} min.` : "") +
+      " Which route is flown on the day isn't known in advance.";
+    el.appendChild(d);
+  };
+  if (!out.length) { el.textContent = D.points.some(p => p.edr.some(v => v != null)) ? "Smooth at this altitude for the whole flight." : "No forecast for this flight's time."; spread(); return; }
   const ul = document.createElement("ul"); ul.style.margin = "0"; ul.style.paddingLeft = "18px";
   out.slice(0, 12).forEach(s => {
     const li = document.createElement("li");
@@ -615,6 +682,7 @@ function listPatches(st) {
   });
   el.appendChild(ul);
   if (out.length > 12) { const m = document.createElement("div"); m.textContent = `…and ${out.length - 12} more.`; el.appendChild(m); }
+  spread();
 }
 
 // ---------- GPS
@@ -625,7 +693,7 @@ function gpsStart() {
   watchId = navigator.geolocation.watchPosition(p => {
     pos = { lat: p.coords.latitude, lon: p.coords.longitude, alt: p.coords.altitude, acc: p.coords.accuracy, ts: p.timestamp || Date.now() };
     $("gpsMsg").textContent = `Fix ±${Math.round(pos.acc)} m at ${clock(pos.ts)}` + (pos.alt != null ? ` · ${Math.round(pos.alt * 3.28084).toLocaleString()} ft` : "");
-    render();
+    follow(); render();
   }, e => {
     $("gpsMsg").textContent = e.code === 1 ? "Location permission is off for this site. Allow it in Chrome's site settings." :
       e.code === 3 ? "Still no fix. Keep the phone near a window." : "No GPS fix yet.";
@@ -762,7 +830,7 @@ async function recentTracks(name, from, to) {
   if (r.status === 404) return null;
   if (!r.ok) throw new Error("HTTP " + r.status);
   const j = await r.json();
-  return j && j.from === from && j.to === to && Array.isArray(j.tracks) ? j.tracks : null;
+  return j && j.from === from && j.to === to && Array.isArray(j.tracks) ? j : null;
 }
 // How much of a flown path OpenSky actually saw: legs shorter than 400 km, as a share of the whole.
 function trackCover(path) {
@@ -832,40 +900,53 @@ async function buildWorld(lead = "") {
     const T = WX.times.map(x => Date.parse(x.utc)), t1 = T[T.length - 1];
     const inside = WF.depMs + WF.dur * 60000 > Math.max(T[0], Date.now() - 864e5) && WF.depMs < t1;   // as pickFlight decides
     const dep = inside ? WF.depMs : soon(), arr = dep + WF.dur * 60000;
-    let path = [WF.from, WF.to], tracks = [], flown = [], kind = "direct", how = "Following the shortest path between the airports.";
+    let path = [WF.from, WF.to], tracks = [], flown = [], file = null, kind = "direct", how = "Following the shortest path between the airports.";
+    const whole = t => [WF.from, ...t.pts.map(([lat, lon]) => ({ lat, lon })), WF.to];
+    if (WF.name) try { file = await recentTracks(WF.name, WF.from.code, WF.to.code); if (file && Array.isArray(file.flown)) flown = file.flown; } catch (e) { file = undefined; }
     if (WF.follow && !WF.name) how = "I can only look for flown paths when the flight has a flight number. " + how;
     if (WF.follow && WF.name) {
       say("Looking for this flight's recent paths…");
       try {
-        const got = await recentTracks(WF.name, WF.from.code, WF.to.code);
-        tracks = got || [];
+        if (file === undefined) throw new Error("no answer");
+        const got = file;
+        tracks = got ? got.tracks.filter(t => t && Array.isArray(t.pts) && t.pts.length) : [];
+        tracks = [...tracks.filter(t => t.hand), ...tracks.filter(t => !t.hand).map(t => [Math.round(trackCover(whole(t)) * 4), t]).sort((a, b) => b[0] - a[0] || b[1].day - a[1].day).map(x => x[1])];   // the fullest first, then the newest
         if (tracks.length) {
-          const flown = [WF.from, ...tracks[0].pts.map(([lat, lon]) => ({ lat, lon })), WF.to], cover = trackCover(flown);
+          const flown = whole(tracks[0]), cover = trackCover(flown);
           if (tracks[0].hand) { path = flown; kind = "track"; throw { sparse: "Following the path read by hand from a flight-tracking app's map of a recent flight, good to about 100 km. Today's flight may route differently. ", done: true }; }
-          if (cover < 0.3) throw { sparse: `OpenSky's receivers saw only ${Math.round(cover * 100)}% of this flight's latest path, mostly near the airports, which is too little to follow. ` };
+          if (cover < 0.3) throw { sparse: `Receivers on the ground saw only ${Math.round(cover * 100)}% of this flight's latest path, mostly near the airports, which is too little to follow. ` };
           path = flown; kind = "track";
-          how = `Following the path flown on ${new Date(tracks[0].day).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })} (OpenSky saw ${Math.round(cover * 100)}% of it; gaps are joined with straight lines). Today's flight may route differently.`;
+          how = `Following the path flown on ${new Date(tracks[0].day).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })} (receivers on the ground saw ${Math.round(cover * 100)}% of it; gaps are joined with straight lines). Today's flight may route differently.`;
         } else how = (got ? "OpenSky has no recent path for this flight yet. " : `Flown paths are only collected for flights listed in the repository's flights.txt, and ${WF.name} ${WF.from.code}→${WF.to.code} isn't there. `) + how;
       } catch (e) { how = e.done ? e.sparse : (e.sparse || `Couldn't load flown paths (${e.message || "no answer"}). `) + how; }
     }
-    if (WF.name) try {
-      const r = await fetch(`data/tracks/${encodeURIComponent(WF.name)}.json`, { cache: "no-store" });
-      if (r.ok) { const j = await r.json(); if (j && j.from === WF.from.code && j.to === WF.to.code && Array.isArray(j.flown)) flown = j.flown; }
-    } catch (e) {}
-    const route = densify(path), L = WX.levels_fl, edr = [], cb = [];
+    let route = densify(path), base = null, bent = null;
+    const L = WX.levels_fl, edr = [], cb = [];
+    if (bend && (bend.key !== WF.from.code + WF.to.code || Date.now() - bend.ts > 30 * 60000)) bend = null;
+    if (bend) {                            // through where you really are
+      const n = route.length; base = route; bent = { d: bend.d, f: bend.f };
+      route = route.map((p, i) => { const x = i / (n - 1), w = x <= bend.f ? x / bend.f : (1 - x) / (1 - bend.f); return { lat: Math.max(-89, Math.min(89, p.lat + bend.dlat * w)), lon: p.lon + bend.dlon * w }; });
+      how += ` Your position is ${Math.round(bend.d)} km from that, so the forecast is read along a path through where you are.`;
+    }
+    // every route this flight is known to have flown, for the spread between them
+    const alts = tracks.filter(t => t.hand || trackCover(whole(t)) >= 0.6).slice(0, 7).map(t => ({ day: t.day, hand: !!t.hand, route: densify(whole(t)), edr: [] }));
+    const prof = !WF.follow ? null : file && Array.isArray(file.levels) && file.levels.length ? file.levels
+      : ((tracks.find(t => Array.isArray(t.prof) && t.prof.length > 3 && trackCover(whole(t)) >= 0.6) || {}).prof || null);
     say("Loading the official forecast…");
     for (let i = 0; i < T.length; i++) {
-      if (T[i] < dep - 3 * 3600e3 || T[i] > arr + 3 * 3600e3) { edr.push(route.map(() => L.map(() => null))); cb.push(route.map(() => null)); continue; }
-      const t = await loadTile(WX.times[i].file);
-      edr.push(route.map(p => L.map((_, k) => tileValue(t, k, p.lat, p.lon))));
-      cb.push(route.map(p => tileValue(t, L.length, p.lat, p.lon)));
+      const out = T[i] < dep - 3 * 3600e3 || T[i] > arr + 3 * 3600e3, t = out ? null : await loadTile(WX.times[i].file);
+      edr.push(route.map(p => L.map((_, k) => out ? null : tileValue(t, k, p.lat, p.lon))));
+      cb.push(route.map(p => out ? null : tileValue(t, L.length, p.lat, p.lon)));
+      for (const a of alts) a.edr.push(a.route.map(p => L.map((_, k) => out ? null : tileValue(t, k, p.lat, p.lon))));
     }
     if (run !== worldRun) return;
+    const r3 = pts => pts.map(p => ({ lat: +p.lat.toFixed(3), lon: +p.lon.toFixed(3) }));
     const d = {
       version: 2, world: true, from: WF.from, to: WF.to,
       default_flight: { flight: WF.name, from: WF.from.code, dep_utc: new Date(WF.depMs).toISOString(), duration_min: WF.dur, cruise_fl: WF.cruise },
       corridor_km: 60, thresholds: WX.thresholds, levels_fl: L, times_utc: WX.times.map(x => x.utc),
-      route: route.map(p => ({ lat: +p.lat.toFixed(3), lon: +p.lon.toFixed(3) })), edr, cb, tracks, flown, route_kind: kind,
+      route: r3(route), edr, cb, tracks, flown, route_kind: kind, base: base && r3(base), bend: bent,
+      alts: alts.map(a => ({ day: a.day, hand: a.hand, route: r3(a.route), edr: a.edr })), profile: WF.own ? null : prof,
       source: { kind: "wafs-maps", note: WX.note + " " + how, official_from_utc: WX.times[0].utc, official_to_utc: WX.times[WX.times.length - 1].utc,
                 wafs_runs: [...new Set(WX.times.map(x => x.run))], run_utc: WX.times[WX.times.length - 1].run },
       generated_utc: WX.generated_utc
@@ -882,7 +963,7 @@ function worldEdited(id) {
   if (id === "fDir" && F.rev) { [WF.from, WF.to] = [WF.to, WF.from]; WF.name = ""; WF.callsign = null; WF.depMs = F.depMs; }
   else if (id === "fDep") WF.depMs = F.depMs;
   else if (id === "fDur") WF.dur = F.dur;
-  else if (id === "fCruise") WF.cruise = F.cruise;
+  else if (id === "fCruise") { WF.cruise = F.cruise; WF.own = true; }
   else if (id === "fName") WF.name = F.name;
   fillFind(); saveWF(); buildWorld();
 }
@@ -968,7 +1049,7 @@ async function ifeFix() {
     if (fix.rms > 300) throw new Error(`Those distances don't fit together (off by about ${Math.round(fix.rms)} km). Check the cities, the numbers and the unit.`);
     pos = { lat: fix.lat, lon: fix.lon, alt: null, ts: Date.now(), ife: true };
     S.takeoff = Date.now() - L.t * 60000; S.takeoffHow = "seat-back map distances"; S.ife = { p: [1, 2, 3].map(k => $("ifeP" + k).value), unit: $("ifeUnit").value };
-    save("wtd:state", S); render();
+    save("wtd:state", S); follow(); render();
     const left = D.duration_min - L.t;
     msg(`Using ${obs.map(o => `${o.p.name} (${o.p.code})`).join(", ")}. You're about ${fmtT(L.t).slice(1)} into the flight with ${fmtT(Math.max(0, left)).slice(1)} to go` +
       (obs.length > 1 ? `, ${Math.round(L.d)} km from the planned route. The distances agree to within ${Math.round(fix.rms)} km.` : `. With one distance I've assumed you're on the planned route.`) +
