@@ -750,10 +750,11 @@ async function buildWorld(lead = "") {
         tracks = got || [];
         if (tracks.length) {
           const flown = [WF.from, ...tracks[0].pts.map(([lat, lon]) => ({ lat, lon })), WF.to], cover = trackCover(flown);
+          if (cover < 0.3) throw { sparse: `OpenSky's receivers saw only ${Math.round(cover * 100)}% of this flight's latest path, mostly near the airports, which is too little to follow. ` };
           path = flown; kind = "track";
           how = `Following the path flown on ${new Date(tracks[0].day).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })} (OpenSky saw ${Math.round(cover * 100)}% of it; gaps are joined with straight lines). Today's flight may route differently.`;
         } else how = (got ? "OpenSky has no recent path for this flight yet. " : `Flown paths are only collected for flights listed in the repository's flights.txt, and ${WF.name} ${WF.from.code}→${WF.to.code} isn't there. `) + how;
-      } catch (e) { how = `Couldn't load flown paths (${e.message || "no answer"}). ` + how; }
+      } catch (e) { how = (e.sparse || `Couldn't load flown paths (${e.message || "no answer"}). `) + how; }
     }
     const route = densify(path), L = WX.levels_fl, edr = [], cb = [];
     say("Loading the official forecast…");
