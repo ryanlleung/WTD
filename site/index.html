@@ -98,15 +98,17 @@ label{font-size:14px;color:var(--sub)}
   <h2>Route</h2>
   <div class="fig" style="height:320px"><canvas id="map" role="img" aria-label="Map of the route coloured by turbulence at the planned altitude"></canvas>
     <div id="zoomBox" style="position:absolute;right:6px;top:6px;display:flex;flex-direction:column;gap:6px">
-      <button type="button" id="zIn" aria-label="Zoom in" style="min-width:44px;padding:0">+</button>
-      <button type="button" id="zOut" aria-label="Zoom out" style="min-width:44px;padding:0">−</button>
-      <button type="button" id="zFit" aria-label="Show the whole route" style="min-width:44px;padding:0;font-size:12px" hidden>Fit</button>
+      <button type="button" id="zIn" aria-label="Zoom in" style="min-width:36px;min-height:36px;padding:0;opacity:.85">+</button>
+      <button type="button" id="zOut" aria-label="Zoom out" style="min-width:36px;min-height:36px;padding:0;opacity:.85">−</button>
+      <button type="button" id="zFit" aria-label="Show the whole route" style="min-width:36px;min-height:36px;padding:0;font-size:12px;opacity:.85" hidden>Fit</button>
     </div></div>
   <div id="layerBox" hidden style="margin-top:8px">
     <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="layerOn"> <span id="layerOut">Turbulence areas</span></label>
     <input type="range" id="layerFl" min="0" max="7" step="1" aria-label="Altitude of the turbulence areas on the map">
   </div>
   <div class="sub" id="mapNote" style="margin-top:6px"></div>
+  <div id="sigMsg" style="margin-top:8px;font-size:14px" hidden></div>
+  <div id="windMsg" style="margin-top:8px;font-size:14px" hidden></div>
   <div id="apWx" style="margin-top:8px;font-size:14px" hidden></div>
   <div id="avoidBox" class="sub" style="margin-top:10px" hidden></div>
 </section>
@@ -349,8 +351,9 @@ function buildFlight() {
   // the cruise levels this flight flew before, when the site has them: [[share of the flight, FL]]
   const prof = R.world && !F.rev && Array.isArray(R.profile) && R.profile.length ? R.profile : null;
   const level = f => { if (!prof) return F.cruise; let v = prof[0][1]; for (const [at, fl] of prof) { if (at <= f + 1e-9) v = fl; else break; } return v; };
+  const ownRamp = !!prof && prof[0][1] < 100;   // a recorded profile already has its climb and descent
   const steps = Math.max(2, Math.ceil(dur / 5));
-  const cut = (route, edr, cb) => {
+  const cut = (route, edr, cb, wind) => {
     const n = route.length, pts = [];
     for (let q = 0; q <= steps; q++) {
       const t = Math.min(dur, q * 5), f = t / dur, x = (F.rev ? 1 - f : f) * (n - 1);
@@ -360,14 +363,19 @@ function buildFlight() {
       const [k0, k1, wk] = bracket(T, when);
       pts.push({
         t, lat: a.lat + (b.lat - a.lat) * wi, lon: a.lon + dl * wi,
-        fl: t <= 0 || t >= dur ? 0 : Math.round(Math.min(level(f), level(0) * t / climb, level(1) * (dur - t) / descent)),
+        fl: t <= 0 || t >= dur ? 0 : Math.round(ownRamp ? level(f) : Math.min(level(f), level(0) * t / climb, level(1) * (dur - t) / descent)),
         edr: R.levels_fl.map((_, j) => { const v = inside ? mix((k, i) => edr[k][i][j], i0, i1, wi, k0, k1, wk) : null; return v == null ? null : Math.round(v * 1000) / 1000; }),
-        cb: inside && cb ? mix((k, i) => cb[k][i], i0, i1, wi, k0, k1, wk) : null
+        cb: inside && cb ? mix((k, i) => cb[k][i], i0, i1, wi, k0, k1, wk) : null,
+        wind: (() => {                     // [east, north] kt at the planned level
+          if (!wind || !inside || !WN || !wind[k0] || !wind[k1]) return null;
+          const lv = WN.levels_fl.map((_, j) => [0, 1].map(c => mix((k, i) => wind[k][i][j][c], i0, i1, wi, k0, k1, wk)));
+          return lv.some(x => x[0] == null) ? null : windMix(lv, Math.max(WN.levels_fl[0], level(f))).map(x => Math.round(x));
+        })()
       });
     }
     return pts;
   };
-  const pts = cut(R.route, R.edr, R.cb);
+  const pts = cut(R.route, R.edr, R.cb, R.world && !F.rev ? R.wind : null);
   const alts = R.world && !F.rev && Array.isArray(R.alts) ? R.alts.map(a => ({ day: a.day, hand: a.hand, points: cut(a.route, a.edr, null) })) : [];
   const levelNote = prof ? ` Altitudes follow what this flight flew before (${[...new Set(prof.map(q => "FL" + q[1]))].slice(0, 5).join(", then ")}); change Cruise FL to set your own.` : "";
   D = {
@@ -741,6 +749,34 @@ function drawMap(st) {
       g.globalAlpha = 1;
     }
   }
+  const sigs = R && R.world ? sigLive() : [];   // warnings in force now, as outlines
+  const sigSeen = new Set();               // so labels of warnings sharing an area don't sit on each other
+  for (const sg of sigs) {
+    const hz = HAZ[sg.hazard]; g.save(); g.strokeStyle = hz[1]; g.fillStyle = hz[1]; g.lineWidth = 1.5; g.setLineDash([5, 3]); g.beginPath();
+    const x0 = X(sg.pts[0][1]); let cx = 0, cy = 0;
+    sg.pts.forEach(([la, lo], i) => { const x = x0 + ((((lo - sg.pts[0][1]) + 540) % 360) - 180) * k0 * s, y = Y(la); cx += x; cy += y; i ? g.lineTo(x, y) : g.moveTo(x, y); });
+    g.closePath(); g.stroke(); g.globalAlpha = 0.08; g.fill(); g.globalAlpha = 1;
+    cx /= sg.pts.length; cy /= sg.pts.length;
+    if (cx > 0 && cx < W && cy > 0 && cy < H) {
+      let key = Math.round(cx / 30) + ":" + Math.round(cy / 12); while (sigSeen.has(key)) { cy += 12; key = Math.round(cx / 30) + ":" + Math.round(cy / 12); } sigSeen.add(key);
+      g.font = "600 10px system-ui,sans-serif"; g.textAlign = "center"; g.fillText(hz[2], cx, cy + 3);
+    }
+    g.restore();
+  }
+  if (lay && lay.wind && R.wind_levels_fl) {    // wind arrows at the slider's level
+    const wd = lay.wind, WL = R.wind_levels_fl, fl = Math.max(WL[0], Math.min(WL[WL.length - 1], D.levels_fl[layerLevel(st)])), [j0, j1, wj] = bracket(WL, fl);
+    const stride = Math.max(1, Math.ceil(30 / (wd.ws * s))), cell = wd.ws * s * stride;
+    g.save(); g.strokeStyle = css("--sub"); g.fillStyle = css("--sub"); g.globalAlpha = 0.65; g.lineWidth = 1.2;
+    for (let y = 0; y < wd.wy; y += stride) for (let x = 0; x < wd.wx; x += stride) {
+      const i = y * wd.wx + x, u = wd.u[j0][i] * (1 - wj) + wd.u[j1][i] * wj, v = wd.v[j0][i] * (1 - wj) + wd.v[j1][i] * wj, sp = Math.hypot(u, v);
+      if (sp < 30) continue;
+      const px = Xraw(lay.lo0 + (x + 0.5) * wd.ws), py = Y(lay.la0 + (y + 0.5) * wd.ws); if (px < -20 || px > W + 20 || py < -20 || py > H + 20) continue;
+      const len = Math.min(cell * 0.95, cell * 0.95 * sp / 150 + 5), ux = u / sp, uy = -v / sp, ex = px + ux * len / 2, ey = py + uy * len / 2;
+      g.beginPath(); g.moveTo(px - ux * len / 2, py - uy * len / 2); g.lineTo(ex, ey); g.stroke();
+      g.beginPath(); g.moveTo(ex, ey); g.lineTo(ex - ux * 5 - uy * 2.5, ey - uy * 5 + ux * 2.5); g.lineTo(ex - ux * 5 + uy * 2.5, ey - uy * 5 - ux * 2.5); g.closePath(); g.fill();
+    }
+    g.restore();
+  }
   g.strokeStyle = css("--line"); g.lineWidth = 1; g.font = "11px system-ui,sans-serif"; g.fillStyle = css("--sub");
   for (let la = Math.ceil(la0 / 10) * 10; la <= la1; la += 10) { g.beginPath(); g.moveTo(0, Y(la)); g.lineTo(W, Y(la)); g.stroke(); g.fillText(`${Math.abs(la)}°${la < 0 ? "S" : la > 0 ? "N" : ""}`, 4, Y(la) - 3); }
   for (let lo = Math.ceil(lo0 / 10) * 10; lo <= lo1; lo += 10) { g.beginPath(); g.moveTo(Xraw(lo), 0); g.lineTo(Xraw(lo), H); g.stroke(); }
@@ -778,6 +814,35 @@ function drawMap(st) {
   wx.forEach((x, i) => { if (!x || !x.short) return; const p = i ? P[P.length - 1] : P[0], lu = i ? lonsU[lonsU.length - 1] : lonsU[0]; g.fillText(x.short, Xraw(lu) + 8, Y(p.lat) + 17); });
   const box = $("apWx"); box.textContent = ""; box.hidden = !wx.some(x => x);
   wx.forEach(x => { if (!x) return; const d = document.createElement("div"); d.style.marginTop = "4px"; const b = document.createElement("b"); b.textContent = x.head; d.append(b, " " + x.text); box.appendChild(d); });
+  // warnings on the route, and the wind along it
+  const sm = $("sigMsg"), hits = R && R.world ? sigOnRoute() : []; sm.textContent = ""; sm.hidden = !(R && R.world && SG);
+  if (R && R.world && SG) {
+    const h = document.createElement("b"); h.textContent = hits.length ? "Warnings on your route (SIGMETs in force now):" : `No warnings on your route right now (of ${sigs.length} SIGMETs in force worldwide).`; sm.appendChild(h);
+    hits.slice(0, 6).forEach(({ s: sg, t0, t1 }) => {
+      const d = document.createElement("div"), pass = st.tk + t0 * 60000, lv = sg.top != null ? `${sg.base ? flOf(sg.base) + " to " : "up to "}${flOf(sg.top)}` : "";
+      d.style.marginTop = "4px";
+      d.textContent = `${HAZ[sg.hazard][0]}${sg.hazard === "TS" && sg.qual ? " (" + ({ EMBD: "hidden in cloud", FRQ: "frequent", OBSC: "obscured", SQL: "in a line", OCNL: "occasional" }[sg.qual] || sg.qual.toLowerCase()) + ")" : sg.hazard === "VA" && sg.qual ? " (" + sg.qual.toLowerCase().replace("eruption ", "") + ")" : ""}${lv ? ", " + lv : ""}, around ${fmtT(t0)}${t1 > t0 ? "–" + fmtT(t1) : ""} of the flight. In force until ${clock(sg.to * 1000)}` +
+        (pass > sg.to * 1000 ? `; you pass about ${clock(pass)}, after it ends, so look again nearer the time.` : pass + (t1 - t0) * 60000 < sg.from * 1000 ? "." : ", which covers when you pass.");
+      sm.appendChild(d);
+    });
+    const f = document.createElement("div"); f.className = "sub"; f.style.marginTop = "4px";
+    f.textContent = `Read ${clock(SG.fetched * 1000)}. These warnings last a few hours and are reissued, so they only tell you about a flight that is close. Outlines on the map: ${[...new Set(sigs.map(x => HAZ[x.hazard][2] + " " + HAZ[x.hazard][0].toLowerCase()))].join(", ") || "none"}.`;
+    sm.appendChild(f);
+  }
+  const wm = $("windMsg"), wp = P.filter(p => p.wind && p.fl >= 250); wm.textContent = ""; wm.hidden = wp.length < 3;
+  if (wp.length >= 3) {
+    let tail = 0, mins = 0, top = null, saved = 0;
+    for (let i = 0; i < P.length - 1; i++) {
+      const p = P[i], q = P[i + 1]; if (!p.wind || p.fl < 250) continue;
+      const dl = ((((q.lon - p.lon) + 540) % 360) - 180) * Math.cos(p.lat * rad), b = Math.atan2(dl, q.lat - p.lat), tw = p.wind[0] * Math.sin(b) + p.wind[1] * Math.cos(b), m = q.t - p.t, sp = Math.hypot(p.wind[0], p.wind[1]);
+      tail += tw * m; mins += m; saved += m * tw / 485; if (!top || sp > top.sp) top = { sp, t: p.t, dir: (Math.atan2(-p.wind[0], -p.wind[1]) / rad + 360) % 360 };
+    }
+    const avg = tail / mins, b = document.createElement("b"); b.textContent = "Wind at cruise level: "; wm.appendChild(b);
+    wm.append(`${Math.abs(avg) < 5 ? "little head- or tailwind on average" : `${Math.round(Math.abs(avg))} kt ${avg > 0 ? "tailwind" : "headwind"} on average`}` +
+      (Math.abs(saved) >= 3 ? `, about ${Math.round(Math.abs(saved))} min ${saved > 0 ? "quicker" : "slower"} than in still air` : "") +
+      `. Strongest ${Math.round(top.sp)} kt from ${String(Math.round(top.dir / 10) * 10).padStart(3, "0")}° around ${fmtT(top.t)}` + (top.sp >= 100 ? ", a jet stream: turbulence is likeliest along its edges" : "") +
+      `. From NOAA's GFS forecast${D.source && R.wind_run ? " (run " + R.wind_run + ")" : ""}; arrows on the map show it at the slider's altitude.`);
+  }
   // did earlier flights go round the rough air? (scored by the site against the forecast issued before each)
   const av = (R && R.world && R.tracks ? R.tracks : []).filter(t => t.avoid && t.day), ab = $("avoidBox"); ab.textContent = ""; ab.hidden = !av.length;
   if (av.length) {
@@ -979,6 +1044,62 @@ function tileValue(t, k, lat, lon) {
   }
   return m < 0 ? null : m / 100;
 }
+// ---------- winds near cruise level (NOAA's GFS forecast, mirrored by the site as small images)
+// One image per time: three flight levels stacked, 1 degree per pixel from 90N and 0E;
+// red and green hold the eastward and northward wind.
+let WN = null; const windTiles = new Map();
+async function loadWinds() {
+  try { const r = await fetch("data/wind/index.json", { cache: "no-store" }); if (!r.ok) return; const j = await r.json(); if (j && Array.isArray(j.times) && j.times.length) { WN = j; if (WF) buildWorld(); } } catch (e) {}
+}
+async function loadWind(file) {
+  if (windTiles.has(file)) return windTiles.get(file);
+  const r = await fetch("data/wind/" + file); if (!r.ok) throw new Error("no wind image");
+  const bmp = await createImageBitmap(await r.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+  const cv = document.createElement("canvas"); cv.width = bmp.width; cv.height = bmp.height;
+  const g = cv.getContext("2d", { willReadFrequently: true }); g.drawImage(bmp, 0, 0);
+  const px = g.getImageData(0, 0, cv.width, cv.height).data;
+  if (windTiles.size >= 10) windTiles.delete(windTiles.keys().next().value);
+  windTiles.set(file, px); return px;
+}
+// [eastward, northward] wind in knots at one of the stored levels.
+function windPx(px, k, lat, lon) {
+  const [w, h] = WN.size, r = Math.min(h - 1, Math.max(0, Math.round(90 - lat))), c = ((Math.round(lon) % 360) + 360) % 360, i = ((k * h + r) * w + c) * 4;
+  return [(px[i] - WN.zero) * WN.knots_per_step, (px[i + 1] - WN.zero) * WN.knots_per_step];
+}
+// The same at any flight level, between the stored ones.
+function windMix(levels, fl) {
+  const L = WN.levels_fl, [j0, j1, w] = bracket(L, fl);
+  return [levels[j0][0] * (1 - w) + levels[j1][0] * w, levels[j0][1] * (1 - w) + levels[j1][1] * w];
+}
+const windTileFor = ms => { const x = WN && WN.times.find(t => Date.parse(t.utc) === ms); return x ? x.file : null; };
+
+// ---------- SIGMETs: official warnings to aircraft in force now (mirrored by the site)
+let SG = load("wtd:sigmets");
+async function loadSigmets() {
+  try { const r = await fetch("data/sigmet/latest.json", { cache: "no-store" }); if (!r.ok) return; const j = await r.json(); if (j && Array.isArray(j.sigmets)) { SG = j; save("wtd:sigmets", j); render(); } } catch (e) {}
+}
+const HAZ = { TS: ["Thunderstorms", "#8b5cf6", "TS"], TURB: ["Severe turbulence", "#dc2626", "TURB"], MTW: ["Mountain waves", "#b45309", "MTW"], ICE: ["Severe icing", "#0891b2", "ICE"], VA: ["Volcanic ash", "#525252", "ASH"], TC: ["Tropical cyclone", "#be123c", "TC"] };
+function inRing(pts, lat, lon) {           // is a place inside a warning's outline? [[lat, lon]]
+  const x = l => ((((l - pts[0][1]) + 540) % 360) - 180); let inside = false; const px = x(lon);
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const yi = pts[i][0], yj = pts[j][0], xi = x(pts[i][1]), xj = x(pts[j][1]);
+    if ((yi > lat) !== (yj > lat) && px < (xj - xi) * (lat - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+const sigLive = () => (SG && SG.sigmets || []).filter(s => HAZ[s.hazard] && s.to * 1000 > Date.now());
+// Warnings the planned route passes through: [{ s, t0, t1 }] with flight minutes.
+function sigOnRoute() {
+  const out = [];
+  for (const s of sigLive()) {
+    let t0 = null, t1 = null;
+    for (const p of D.points) if (inRing(s.pts, p.lat, p.lon)) { if (t0 == null) t0 = p.t; t1 = p.t; }
+    if (t0 != null) out.push({ s, t0, t1 });
+  }
+  return out.sort((a, b) => a.t0 - b.t0);
+}
+const flOf = ft => ft == null ? null : ft <= 0 ? "the surface" : "FL" + String(Math.round(ft / 100)).padStart(3, "0");
+
 // The official maps round the route as a grid, for the map's turbulence layer: one value
 // (EDR x 100) per 0.4 degree cell and flight level. Each cell shows the forecast for the
 // time the flight is abeam of it, so a patch is where it will be when you get there.
@@ -1008,7 +1129,21 @@ async function makeLayer(run) {
       }
     }
   }
-  LAYER = { la0, lo0, step, nx, ny, lev };
+  let wind = null;                         // winds on a 2 degree grid, for the map's arrows
+  if (WN) try {
+    const ws = 2, wx = Math.ceil((lo1 - lo0) / ws), wy = Math.ceil((la1 - la0) / ws), got = new Map(), u = WN.levels_fl.map(() => new Int16Array(wx * wy)), v = WN.levels_fl.map(() => new Int16Array(wx * wy));
+    for (let y = 0; y < wy; y++) for (let x = 0; x < wx; x++) {
+      const la = la0 + (y + 0.5) * ws, lo = lo0 + (x + 0.5) * ws, k = Math.cos(la * rad);
+      let best = Infinity, bt = 0;
+      for (let i = 0; i < P.length; i += 2) { const dx = (lo - lonsU[i]) * k, dy = la - P[i].lat, d = dx * dx + dy * dy; if (d < best) { best = d; bt = P[i].t; } }
+      const [k0, k1, wk] = bracket(T, off + bt * 60000), kk = wk < 0.5 ? k0 : k1, file = windTileFor(T[kk]);
+      if (!file) continue;
+      if (!got.has(file)) { got.set(file, await loadWind(file)); if (run !== worldRun) return; }
+      WN.levels_fl.forEach((_, j) => { const w = windPx(got.get(file), j, la, lo); u[j][y * wx + x] = w[0]; v[j][y * wx + x] = w[1]; });
+    }
+    wind = { ws, wx, wy, u, v };
+  } catch (e) { wind = null; }
+  LAYER = { la0, lo0, step, nx, ny, lev, wind };
 }
 const layerLevel = st => {                 // which flight level the layer shows: the slider's, else the one nearest your altitude
   const L = D.levels_fl; if (S.layerK != null && S.layerK < L.length) return S.layerK;
@@ -1134,11 +1269,20 @@ async function buildWorld(lead = "") {
     }
     if (run !== worldRun) return;
     const r3 = pts => pts.map(p => ({ lat: +p.lat.toFixed(3), lon: +p.lon.toFixed(3) }));
+    let wind = null;                       // [time][route point][level] = [east, north] kt, where the site has winds
+    if (WN) try {
+      wind = [];
+      for (let i = 0; i < T.length; i++) {
+        const file = T[i] < dep - 3 * 3600e3 || T[i] > arr + 3 * 3600e3 ? null : windTileFor(T[i]), px = file ? await loadWind(file) : null;
+        wind.push(px ? route.map(p => WN.levels_fl.map((_, k) => windPx(px, k, p.lat, p.lon))) : null);
+      }
+      if (run !== worldRun) return;
+    } catch (e) { wind = null; }
     const d = {
       version: 2, world: true, from: WF.from, to: WF.to,
       default_flight: { flight: WF.name, from: WF.from.code, dep_utc: new Date(WF.depMs).toISOString(), duration_min: WF.dur, cruise_fl: WF.cruise },
       corridor_km: 60, thresholds: WX.thresholds, levels_fl: L, times_utc: WX.times.map(x => x.utc),
-      route: r3(route), edr, cb, tracks, flown, route_kind: kind, base: base && r3(base), bend: bent,
+      route: r3(route), edr, cb, wind, wind_levels_fl: WN ? WN.levels_fl : null, wind_run: WN ? WN.run : null, tracks, flown, route_kind: kind, base: base && r3(base), bend: bent,
       alts: alts.map(a => ({ day: a.day, hand: a.hand, route: r3(a.route), edr: a.edr })), profile: WF.own ? null : prof,
       source: { kind: "wafs-maps", note: WX.note + " " + how, official_from_utc: WX.times[0].utc, official_to_utc: WX.times[WX.times.length - 1].utc,
                 wafs_runs: [...new Set(WX.times.map(x => x.run))], run_utc: WX.times[WX.times.length - 1].run },
@@ -1167,7 +1311,7 @@ async function startWorld() {
     const j = await r.json(); if (!j || !Array.isArray(j.times) || !j.times.length) return false;
     WX = j;
   } catch (e) { return false; }
-  $("findCard").hidden = false; fillFind(); showSaved(); airports().catch(() => {}); loadAirportWx(); loadRunways();
+  $("findCard").hidden = false; fillFind(); showSaved(); airports().catch(() => {}); loadAirportWx(); loadRunways(); loadSigmets(); loadWinds();
   $("dataMsg").textContent = `Official forecast read ${day(Date.parse(WX.generated_utc))}; it runs to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}.`;
   if (WF && WF.from && WF.to) buildWorld();
   else { $("qMsg").textContent = "Type a flight number and press Look up, or type two airports and press Show."; if (!D) $("nowDetail").textContent = "Pick a flight below to start."; }

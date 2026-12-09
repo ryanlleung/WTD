@@ -406,6 +406,24 @@ def test_avoidance_score():
     assert low["flown"]["light"] == 0
 
 
+def test_wind_tile_and_sigmets():
+    import numpy as np
+    u, v = np.zeros((721, 1440)), np.zeros((721, 1440))
+    u[0, 0], v[4, 8], u[720, 1436] = 51.44, -25.72, 400.0              # m/s: 100 kt east, 50 kt south, off the scale
+    tile = g.wind_tile({h: (u, v) for h in g.WIND_MIRROR_HPA.values()})
+    assert tile.shape == (181 * 3, 360, 3) and tuple(tile[0, 0]) == (178, 128, 0) and tile[1, 2, 1] == 103
+    assert tile[180, 359, 0] == 255 and tile[181 + 1, 2, 1] == 103                         # clipped; every level present
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+    import sigmets as sg
+    ring = [{"lat": 1, "lon": 2}, {"lat": 3, "lon": 4}, {"lat": 5, "lon": 6}]
+    rows = [{"hazard": "TS", "qualifier": "EMBD", "validTimeFrom": 50, "validTimeTo": 200, "top": 45000, "coords": ring},
+            {"hazard": "TURB", "validTimeTo": 90, "coords": ring},                          # over
+            {"hazard": "VA", "validTimeTo": 300, "coords": [ring, ring[:2]]},               # two areas, one too small
+            {"hazard": "ICE", "validTimeTo": 300, "coords": []}]
+    out = sg.slim(rows, 100)
+    assert [(s["hazard"], len(s["pts"])) for s in out] == [("TS", 3), ("VA", 3)] and out[0]["pts"][0] == [1, 2] and out[0]["top"] == 45000
+
+
 def test_airport_weather_list():
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
     import airport_wx as aw

@@ -677,6 +677,102 @@ def mirror(out_dir, hours=51, now=None):
     return index
 
 
+WIND_MIRROR_HPA = {300: 300, 340: 250, 390: 200}   # flight level -> GFS pressure level
+
+
+def wind_tile(fields):
+    """Winds as one RGB image, 1 degree per pixel, north at the top, 0E at the left: the
+    levels of WIND_MIRROR_HPA stacked top to bottom. Red = eastward wind in knots / 2 + 128,
+    green = northward wind likewise. fields is {hPa: (u, v)} in m/s on the 0.25 degree grid."""
+    import numpy as np
+    rows = []
+    for hpa in WIND_MIRROR_HPA.values():
+        u, v = (np.asarray(x)[::4, ::4] * 1.943844 for x in fields[hpa])
+        enc = lambda x: np.clip(np.rint(x / 2 + 128), 0, 255)
+        rows.append(np.stack([enc(u), enc(v), np.zeros_like(u)], axis=-1))
+    return np.concatenate(rows).astype("uint8")
+
+
+def fetch_gfs_winds(url, workdir):
+    """{hPa: (u, v)} for the mirror's levels from one GFS file, whole globe, m/s."""
+    import eccodes
+    import numpy as np
+    want = {f"{h} mb": h for h in WIND_MIRROR_HPA.values()}
+    recs = [r for r in parse_idx(http_get(url + ".idx", timeout=60).decode("utf-8", "replace"))
+            if r.var in ("UGRD", "VGRD") and r.level in want]
+    if len(recs) != 2 * len(want):
+        raise WafsMapError(f"{len(recs)} wind records in {url}")
+    path, out = os.path.join(workdir, "wind.sub"), {}
+    with open(path, "wb") as f:
+        for se in merged_ranges(recs):
+            f.write(http_get(url, rng=se, timeout=180))
+    with open(path, "rb") as f:
+        while True:
+            gid = eccodes.codes_grib_new_from_file(f)
+            if gid is None:
+                break
+            try:
+                name, hpa = eccodes.codes_get(gid, "shortName"), int(eccodes.codes_get(gid, "level"))
+                ni, nj = int(eccodes.codes_get(gid, "Ni")), int(eccodes.codes_get(gid, "Nj"))
+                grid = np.asarray(eccodes.codes_get_values(gid), dtype="float32").reshape(nj, ni)
+                if float(eccodes.codes_get(gid, "latitudeOfFirstGridPointInDegrees")) < 0:
+                    grid = grid[::-1]
+                out.setdefault(hpa, {})[name] = grid
+            finally:
+                eccodes.codes_release(gid)
+    os.remove(path)
+    return {h: (d["u"], d["v"]) for h, d in out.items()}
+
+
+def mirror_winds(out_dir, hours=51, now=None):
+    """Winds near cruise level for the next two days, from NOAA's GFS forecast, as one
+    small image per 3-hourly time plus index.json, for the page's wind arrows and
+    head- and tailwind."""
+    import tempfile
+    from PIL import Image
+    now = now or datetime.now(timezone.utc)
+    t0 = now.replace(minute=0, second=0, microsecond=0)
+    t0 -= timedelta(hours=t0.hour % 3 + 3)
+    valid = [t0 + timedelta(hours=3 * k) for k in range(int((hours + 6) // 3) + 1)]
+    c = now.replace(minute=0, second=0, microsecond=0)
+    c -= timedelta(hours=c.hour % 6)
+    cycle = base = None
+    for k in range(1, 6):                 # the newest run that already has its last needed hour
+        cyc = c - timedelta(hours=6 * k)
+        hh, fhr = cyc.strftime("%H"), int((valid[-1] - cyc).total_seconds() // 3600)
+        b = GFS_MIRRORS[0].format(ymd=cyc.strftime("%Y%m%d"), hh=hh)
+        try:
+            http_get(b + GFS_FILES[0].format(hh=hh, fhr=fhr) + ".idx", timeout=30, tries=2)
+        except Exception:
+            continue
+        cycle, base = cyc, b
+        break
+    if cycle is None:
+        raise SystemExit("Couldn't find a complete GFS run for the winds.")
+    os.makedirs(out_dir, exist_ok=True)
+    times = []
+    with tempfile.TemporaryDirectory() as work:
+        for t in valid:
+            fhr = int((t - cycle).total_seconds() // 3600)
+            if fhr < 0:
+                continue
+            try:
+                fields = fetch_gfs_winds(base + GFS_FILES[0].format(hh=cycle.strftime("%H"), fhr=fhr), work)
+            except Exception as e:
+                log(f"  winds for {t:%d %b %H:%MZ} didn't load: {e}")
+                continue
+            name = t.strftime("%Y%m%d%H") + ".png"
+            Image.fromarray(wind_tile(fields), "RGB").save(os.path.join(out_dir, name), optimize=True)
+            times.append({"utc": t.strftime("%Y-%m-%dT%H:%M:%SZ"), "file": name})
+    if not times:
+        raise SystemExit("No GFS winds could be read.")
+    with open(os.path.join(out_dir, "index.json"), "w") as f:
+        json.dump({"version": 1, "run": cycle.strftime("%Y-%m-%dT%HZ"), "times": times, "levels_fl": list(WIND_MIRROR_HPA),
+                   "levels_hpa": list(WIND_MIRROR_HPA.values()), "size": [360, 181], "knots_per_step": 2, "zero": 128,
+                   "note": "Winds from NOAA's GFS forecast."}, f, separators=(",", ":"))
+    log(f"Mirrored winds for {len(times)} times from the {cycle:%d %b %HZ} GFS run into {out_dir}")
+
+
 def fit_to_official(est_vals, off_vals, default=None):
     """Match the upper distribution of the estimate to the official forecast's.
     Returns (a, b) for ln(official) = a + b * ln(estimate). The official values are
@@ -1466,6 +1562,9 @@ def main(argv=None):
     ap.add_argument("--mirror", metavar="DIR",
                     help="copy the official forecast maps for the next two days into DIR for the page to "
                          "read (needs pillow only), then stop")
+    ap.add_argument("--mirror-winds", metavar="DIR",
+                    help="copy GFS winds near cruise level for the next two days into DIR for the page "
+                         "(needs pillow and eccodes), then stop")
     ap.add_argument("--beyond-official", action="store_true",
                     help="with --window-hours: keep going past the last official map (about two days ahead) "
                          "with an estimate learned from the official forecast. By default the file stops there.")
@@ -1484,6 +1583,9 @@ def main(argv=None):
 
     if args.list:
         return cmd_list(args)
+    if args.mirror_winds:
+        mirror_winds(args.mirror_winds)
+        return 0
     if args.mirror:
         mirror(args.mirror)
         return 0
