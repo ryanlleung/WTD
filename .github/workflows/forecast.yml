@@ -34,7 +34,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install numpy and pillow
-        run: pip install numpy pillow
+        run: pip install numpy pillow eccodes
 
       - name: Offline tests
         run: python tests/test_gtg_route.py
@@ -54,6 +54,16 @@ jobs:
           OPENSKY_CLIENT_SECRET: ${{ secrets.OPENSKY_CLIENT_SECRET }}
           WTD_SITE: https://ryanlleung.github.io/WTD
         run: python tools/tracks.py flights.txt _site/data/tracks
+
+      - name: Mirror winds near cruise level (GFS)
+        continue-on-error: true
+        timeout-minutes: 10
+        run: python gtg_route.py --mirror-winds _site/data/wind
+
+      - name: Mirror current SIGMETs
+        continue-on-error: true
+        timeout-minutes: 5
+        run: python tools/sigmets.py _site/data/sigmet
 
       - name: Mirror airport weather (METAR and TAF)
         continue-on-error: true
