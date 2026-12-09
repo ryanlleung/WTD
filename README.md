@@ -57,6 +57,7 @@ Run `python tests/test_gtg_route.py` for the offline tests. `python gtg_route.py
   - It ranks rough against smooth air well (0.91 on a scale where 0.5 is chance and 1 is perfect, for GTG's moderate-or-worse areas).
   - It is weakest on exactly where the small moderate patches sit: it had moderate at 27% of the grid points where GTG did. Treat a moderate patch as "rough air in this area", not as an exact position.
   - That check covers two winter days over the US. It says nothing direct about the tropics.
+- **It is also scored against pilot reports**, next to real GTG, by `tools/score_pireps.py`. On 184 reports over the US on 9 Dec 2026 (00:21–04:24 UTC, FL200–FL440), the two were about equal at telling moderate-or-worse reports from the rest: WTD 0.65 and GTG 0.66, where 0.5 is chance and 1 is perfect. GTG gave higher values at the rough reports (EDR 0.15 or more at 36% of them, against WTD's 24%). One evening is a small sample.
 - **It doesn't see the bumps inside and around storms**, so read the storm strip as well.
 - **The storm strip** shows where GFS forecasts deep convective cloud (tops above about FL240) near the track.
 - **Categories** are by EDR: light from 0.10, moderate from 0.20 and severe from 0.45. Change them with `--thresholds`. EDR is the same for any aircraft, and large jets such as the 777 and A350 usually feel less than the category suggests.

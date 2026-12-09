@@ -32,12 +32,13 @@ LATS, LONS = np.arange(24, 50.01, 0.25), np.arange(235, 293.01, 0.25)
 THR = (0.10, 0.20, 0.45)
 
 
-def gtg_case(cyc, fhr):
-    """GTG fields averaged onto the 0.25-degree grid: {(var, hpa): 2-D array}."""
+def gtg_case(cyc, fhr, metres=None, names=("EDPARM", "CATEDR", "MWTURB")):
+    """GTG fields averaged onto the 0.25-degree grid: {(var, key): 2-D array}.
+    metres: {GTG level in metres: key}; by default the levels that match GFS pressure levels."""
     import eccodes
     url = DAFS.format(ymd=cyc.strftime("%Y%m%d"), hh=cyc.strftime("%H"), fhr=fhr)
-    want = {f"{m} m above mean sea level": p for p, m in GTG_M.items()}
-    recs = [r for r in g.parse_idx(g.http_get(url + ".idx").decode()) if r.var in ("EDPARM", "CATEDR", "MWTURB") and r.level in want]
+    want = {f"{m} m above mean sea level": p for m, p in (metres or {m: p for p, m in GTG_M.items()}).items()}
+    recs = [r for r in g.parse_idx(g.http_get(url + ".idx").decode()) if r.var in names and r.level in want]
     with ThreadPoolExecutor(5) as ex:
         parts = list(ex.map(lambda se: g.http_get(url, rng=se, timeout=300), g.merged_ranges(recs)))
     out, cell, n_all, size = {}, None, None, len(LATS) * len(LONS)
