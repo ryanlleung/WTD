@@ -2,7 +2,7 @@
 
 The official turbulence forecast along your flight, with every altitude on one chart and your GPS position in flight, without clicking through altitudes or screenshotting before you board.
 
-- **`gtg_route.py`** reads the official WAFS turbulence forecast, the one NOAA and the UK Met Office make for airlines and the one Turbli uses, from the public map images on [aviationweather.gov/wafs](https://aviationweather.gov/wafs/). Where those images show nothing (light turbulence, and anything more than about two days ahead) it fills in with its own GTG-style estimate from NOAA's GFS forecast, rescaled to the official values. It samples the result along the great-circle route for every flight level and every forecast time in the next four days, and writes a small JSON file.
+- **`gtg_route.py`** reads the official WAFS turbulence forecast, the one NOAA and the UK Met Office make for airlines and the one Turbli uses, from the public map images on [aviationweather.gov/wafs](https://aviationweather.gov/wafs/). The forecast stops where those images end, about two days ahead. Below the lightest value the images show (EDR 0.14) it fills in with its own estimate from NOAA's GFS forecast, which never counts as more than smooth. It samples the result along the great-circle route for every flight level and every official forecast time, and writes a small JSON file.
 - **`site/`** is the phone page. It shows:
   - turbulence by flight time and altitude for the whole flight
   - the route map
@@ -11,23 +11,22 @@ The official turbulence forecast along your flight, with every altitude on one c
   - the rough patches at your altitude
 
   It keeps working offline once it has been opened online.
-- **`.github/workflows/forecast.yml`** runs the script on GitHub's servers and publishes the page with the forecast to GitHub Pages. You can start it from your phone.
+- **`.github/workflows/forecast.yml`** runs by itself every three hours on GitHub's servers. It copies NOAA's official maps for the next two days to the site (`python gtg_route.py --mirror`), so the page can read them for any flight. You don't need to start it or give it anything.
 
 ## One-time setup
 
 1. Go to **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**.
-2. GitHub Pages on a private repository needs a paid plan. On the free plan you have two choices:
-   - Make the repository public. Anyone with the link could then see the flight number and date.
-   - Host the page somewhere else and load the forecast file by hand (see below).
+2. Go to **Actions → Turbulence forecast → Run workflow** once, to publish the page straight away. After that it refreshes itself. GitHub pauses scheduled workflows after 60 days with no commits; press **Run workflow** again if that happens.
 
 ## Before a flight
 
-The official forecast reaches about two days ahead. Run the workflow within two days of departure, and again on the day.
+The official forecast reaches about two days ahead, so open the page within two days of departure.
 
-1. Go to **Actions → Turbulence forecast → Run workflow**. The defaults cover every flight between Sydney and Hong Kong, in either direction, for the next 96 hours. Change the two airports for another route. It takes about 3 minutes.
-2. Open `https://ryanlleung.github.io/wtd/` in Chrome on your phone. Under **Your flight**, pick the direction and enter the scheduled departure (in the departure airport's time), the flight time and the cruise level. The page remembers them. You can switch to another flight on the same route at any time, with no new run.
-3. Tap **Start GPS** and allow location access.
-4. Keep that tab open, or use Chrome's menu → **Add to home screen**. Run the workflow again closer to departure for a fresher forecast, then tap **Check for new forecast**.
+1. Open `https://ryanlleung.github.io/WTD/` in Chrome on your phone.
+2. Under **Find a flight**, type the flight number and tap **Look up**, or type the two airport codes and tap **Show**. The look-up (from [adsbdb](https://www.adsbdb.com/)) is sometimes out of date; correct the airports if so.
+3. Under **Your flight**, enter the scheduled departure (in the departure airport's time), the flight time and the cruise level. The page remembers your flights as buttons.
+4. Optional: tick **Follow the path this flight flew on recent days**. The page asks the [OpenSky Network](https://opensky-network.org/) for the flight's recent tracks, draws them on the map and reads the forecast along the latest one instead of the shortest path. OpenSky is built from volunteers' receivers, so tracks have gaps over oceans and remote land, and today's flight may route differently.
+5. Tap **Start GPS** and allow location access. Use Chrome's menu → **Add to home screen** to keep it as an app. Open it once more shortly before boarding so the newest forecast is saved for the flight.
 
 In the air:
 
@@ -37,14 +36,16 @@ In the air:
 ## Running it on a laptop instead
 
 ```bash
-conda create -n wtd -c conda-forge python=3.12 numpy eccodes pillow
+conda create -n wtd -c conda-forge python=3.12 numpy eccodes pillow scikit-learn
 conda activate wtd
-python gtg_route.py --from SYD --to HKG --window-hours 96 --out latest.json
+python gtg_route.py --from SYD --to HKG --window-hours 48 --out latest.json
 ```
 
 Leave out `--window-hours` and give `--dep`, `--duration` and `--flight` to write a smaller file for one flight only.
 
-Copy `latest.json` to your phone and load it with **Choose file** on the page. The page also accepts the `forecast` zip that each workflow run attaches.
+Copy `latest.json` to your phone and load it with **Choose file** on the page. This route also gives the GFS-based fill below EDR 0.14 and, with `--beyond-official`, the estimate past two days; the page's own flight finder shows the official maps only.
+
+The airport list in `site/airports.json` comes from [mwgg/Airports](https://github.com/mwgg/Airports) (MIT licence).
 
 Run `python tests/test_gtg_route.py` for the offline tests. `python gtg_route.py --calibrate` and `python tools/fit_to_gtg.py` redo the scaling against current data.
 
@@ -52,7 +53,10 @@ Run `python tests/test_gtg_route.py` for the offline tests. `python gtg_route.py
 
 - **Within about two days of the flight, moderate and worse turbulence is the official forecast.** The official grids need a WIFS account, which is only for aviation operators, but NOAA draws them as public map images. WTD reads the colours back into numbers: EDR from 0.14 up in steps of 0.02, at FL140, 180, 240, 270, 300, 340, 390 and 450, every 3 hours from 6 to 48 hours after each 6-hourly run. Values between those flight levels are interpolated. The idea of decoding these images comes from the open-source [jetcalm-data](https://github.com/JuicyPasta/jetcalm-data) project.
 - **Everything else is WTD's estimate.** That is EDR below 0.14 (so most of the "light" category), and any time the images don't cover. The page says which applies to your flight. The estimate follows the published GTG recipe with the inputs that are public: three of GTG's clear-air indices (Ellrod, Brown and frontogenesis over Richardson number) averaged on a common scale, plus a mountain-wave term (rough terrain under strong 700 hPa wind), taking the larger. Each run rescales it to the official values where both exist.
-- **How good the estimate is where the official forecast ends.** Against the official forecast worldwide (9 Dec 2026, six forecast times, 70°S–70°N, on times it wasn't fitted to): it called EDR 0.20 or more over 4.5% of the airspace against the official 4.9%, found 47% of the official grid points at that level, and was right at 51% of the ones it called. It ranks rough against smooth air well (0.92 where 0.5 is chance and 1 is perfect). So beyond two days, read it as "rough air in this area".
+- **By default the forecast stops where the official maps end.** Run within two days of the flight. `--beyond-official` keeps going with the estimate described next.
+- **With `--beyond-official`, each run learns the estimate from the official forecast.** The official maps cover about 16 forecast times. For those times the run has both the GFS forecast and the official answer, over the route's own region and in the current weather. It trains a model (boosted trees, scikit-learn) from 14 GFS quantities (the three indices and their parts, wind speed, storm cloud, the mountain-wave input, latitude and level) to the official EDR, and uses it for the times the maps don't reach. Every fourth official time is held back to set the scale and to check the result, and the page shows that check. If the model does no better than the formula there, or scikit-learn isn't installed, the formula is used.
+- **How good that is.** On the SYD–HKG run of 9 Dec 2026, on four held-back official times, the learned estimate found 62% of the official moderate-or-worse (EDR 0.20+) grid points and was right at 59% of the ones it called; the formula found 34% and was right at 42%. In a stricter test, trained on the first 36 hours and compared with the official forecast along the route at 45 and 48 hours, it called light-or-worse over 9.4% and 5.9% of the route cross-section against the official 5.6% and 5.6%; the formula called 21.6% and 19.9%. These checks are all inside the two days where the official forecast exists. Further out the GFS forecast itself is less sure of where the jet streams will be, so read days three and four as "rough air in this area".
+- **The formula alone, against the official forecast worldwide** (9 Dec 2026, six forecast times, 70°S–70°N, on times it wasn't fitted to): it called EDR 0.20 or more over 4.5% of the airspace against the official 4.9%, found 47% of the official grid points at that level, and was right at 51% of the ones it called.
 - **The estimate was first built and scored against NOAA's US-only GTG grids.** `tools/fit_to_gtg.py` fits its scale there and scores the result on times it wasn't fitted to. On 8–9 Dec 2026, over 950,000 grid points at FL240–FL440:
   - The estimate called light, moderate and severe as often as GTG did (light or worse: 31% against GTG's 29%; moderate or worse: 2.1% against 2.1%).
   - It gave the same category as GTG at 78% of points, and its EDR was within 0.02 of GTG's at half of them.
