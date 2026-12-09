@@ -639,12 +639,14 @@ def fit_to_official(est_vals, off_vals, default=None):
     return (float(a), float(b)) if 0.3 < b < 3 else default
 
 
+def rescale_values(e, fit):
+    import numpy as np
+    return np.minimum(EDR_MAX, np.exp(fit[0] + fit[1] * np.log(np.maximum(e, 1e-4))))
+
+
 def rescale(edr, fit):
     """Apply an (a, b) fit to {hpa: Crop} of estimated EDR."""
-    import numpy as np
-    a, b = fit
-    return {p: Crop(c.lats, c.lons, np.minimum(EDR_MAX, np.exp(a + b * np.log(np.maximum(c.data, 1e-4)))).astype("float32"))
-            for p, c in edr.items()}
+    return {p: Crop(c.lats, c.lons, rescale_values(c.data, fit).astype("float32")) for p, c in edr.items()}
 
 
 def paired(est, wafs, step=3):
@@ -682,9 +684,143 @@ def blend_official(est, wafs):
     return out
 
 
-def with_official(valid, edr, cb, use, state):
-    """Blend one valid time with the official forecast if there is one, and rescale the
-    estimate to it either way. state carries the fit and what was used."""
+LEARN_MIN_HOURS = 4     # official times needed before the estimate is learned from them
+LEARN_STEP = 2          # every 2nd grid point goes into the training set
+LEARN_BELOW = 0.08      # stands in for "below what the maps show" when learning
+LEARN_SMOOTH = 3        # the model's output is averaged over 3x3 grid points; point by point it is too speckled
+
+
+def smooth(a, k=LEARN_SMOOTH):
+    """Mean over k x k grid points."""
+    import numpy as np
+    from numpy.lib.stride_tricks import sliding_window_view
+    return sliding_window_view(np.pad(a, k // 2, mode="edge"), (k, k)).mean(axis=(2, 3))
+
+
+def model_field(gbm, feat):
+    """The model's smoothed output for one level. feat: predictors [n, ny, nx]."""
+    return smooth(gbm.predict(feat.reshape(feat.shape[0], -1).T).reshape(feat.shape[1:]))
+
+
+def learn_grids(feats, edr, wafs):
+    """One official time in full, for checking: [(predictors, official EDR, formula EDR)] per official level."""
+    efl = {p: hpa_to_fl(p) for p in feats}
+    out = []
+    for fl, w in wafs.items():
+        p = min(efl, key=lambda q: abs(efl[q] - fl))
+        if abs(efl[p] - fl) <= 15:
+            out.append((feats[p], w, edr[p].data))
+    return out
+
+
+def learn_rows(feats, wafs, step=LEARN_STEP):
+    """Training rows from one official time: predictors and the official EDR at the
+    same places, on the estimate level nearest each official flight level."""
+    import numpy as np
+    efl = {p: hpa_to_fl(p) for p in feats}
+    X, y = [], []
+    for fl, w in wafs.items():
+        p = min(efl, key=lambda q: abs(efl[q] - fl))
+        if abs(efl[p] - fl) <= 15:
+            f = feats[p][:, ::step, ::step]
+            x, o = f.reshape(f.shape[0], -1).T, w[::step, ::step].ravel()
+            ok = ~np.isnan(o)
+            X.append(x[ok])
+            y.append(o[ok])
+    return (np.concatenate(X), np.concatenate(y)) if X else None
+
+
+def quantile_map(pred, official):
+    """How to turn the model's output into EDR with the official forecast's own
+    distribution: (model quantiles, official quantiles, model value where the maps start)."""
+    import numpy as np
+    qs = np.concatenate([np.linspace(1, 99, 197), np.linspace(99.05, 99.99, 95)])
+    shown = float(np.mean(official >= WAFS_MIN))
+    return np.percentile(pred, qs), np.percentile(official, qs), float(np.percentile(pred, 100 * (1 - shown)))
+
+
+def apply_map(pred, qmap):
+    """Model output -> EDR. Below what the maps show, a smooth fall-off that stays under WAFS_MIN."""
+    import numpy as np
+    qp, qo, start = qmap
+    v = np.interp(pred, qp, qo)
+    low = np.minimum(WAFS_MIN - 0.01, WAFS_MIN * np.exp(np.minimum(pred - start, 0.0)))
+    return np.minimum(EDR_MAX, np.where(v >= WAFS_MIN, v, low))
+
+
+def skill(est, official, thr):
+    """(share of official values >= thr that the estimate also has >= thr, share of the
+    estimate's >= thr that are official too), or None if there is too little to count."""
+    import numpy as np
+    e, o = np.asarray(est) >= thr, np.asarray(official) >= thr
+    if o.sum() < 50 or e.sum() < 50:
+        return None
+    return float((e & o).sum() / o.sum()), float((e & o).sum() / e.sum())
+
+
+def learn_estimate(state):
+    """Learn the estimate from this run's official times: boosted trees from the GFS
+    predictors to the official EDR, for this route's own region and weather. Every
+    fourth official time is held back, to set the scale and to score the result.
+    Returns the model, or None (no scikit-learn, or too little official data), in
+    which case the fixed formula is used."""
+    if not state.get("learn_dirty"):
+        return state.get("model")
+    state["learn_dirty"] = False
+    rows = state.get("rows", [])
+    if len(rows) < LEARN_MIN_HOURS:
+        return None
+    try:
+        from sklearn.ensemble import HistGradientBoostingRegressor
+    except ImportError:
+        if not state.get("learn_warned"):
+            log("  scikit-learn isn't installed, so the estimate uses the fixed formula")
+            state["learn_warned"] = True
+        return None
+    import numpy as np
+    held = [r[2] for r in rows if r[2]]
+    Xa, oa = (np.concatenate([r[k] for r in rows if not r[2]]) for k in (0, 1))
+    ok = [~np.isnan(o) for grids in held for _, o, _ in grids]
+    ob = np.concatenate([o[k] for (_, o, _), k in zip((g for grids in held for g in grids), ok)])
+    if not held or float(np.mean(ob >= WAFS_MIN)) < 0.005 or ob.size < 5000:
+        return None
+    target = lambda o: np.where(o >= WAFS_MIN, np.log(np.maximum(o, WAFS_MIN)), math.log(LEARN_BELOW))
+    gbm = HistGradientBoostingRegressor(max_iter=150, learning_rate=0.1, max_leaf_nodes=63).fit(Xa, target(oa))
+    flat = [g for grids in held for g in grids]
+    pb = np.concatenate([model_field(gbm, f)[k] for (f, _, _), k in zip(flat, ok)])
+    eb = np.concatenate([e[k] for (_, _, e), k in zip(flat, ok)])
+    qmap = quantile_map(pb, ob)
+    learned, formula = apply_map(pb, qmap), rescale_values(eb, state["fit"])
+    score = {f"{thr:.2f}": {"learned": skill(learned, ob, thr), "formula": skill(formula, ob, thr)} for thr in (0.14, 0.20, 0.30)}
+    a, b = score["0.20"]["learned"], score["0.20"]["formula"]
+    if a is None or (b is not None and sum(a) < sum(b)):
+        log("  the learned estimate did no better than the formula on the held-back times; keeping the formula")
+        state["model"] = None
+        return None
+    log(f"  estimate learned from {len(rows) - len(held)} official times ({Xa.shape[0]:,} points). On {len(held)} more held back, "
+        f"moderate or worse: finds {a[0]:.0%}, right {a[1]:.0%}"
+        + (f" (formula: finds {b[0]:.0%}, right {b[1]:.0%})" if b else ""))
+    state["model"] = (gbm, qmap)
+    state["model_score"] = {"official_times": len(rows) - len(held), "held_back": len(held), "points": int(Xa.shape[0]),
+                            "skill": {k: {m: (None if s is None else [round(s[0], 3), round(s[1], 3)]) for m, s in v.items()}
+                                      for k, v in score.items()}}
+    return state["model"]
+
+
+def learned_edr(model, feats, like):
+    """Apply the learned estimate to one time. feats: {hpa: predictors}; like: {hpa: Crop}."""
+    import numpy as np
+    gbm, qmap = model
+    out = {}
+    for p, crop in like.items():
+        out[p] = Crop(crop.lats, crop.lons, apply_map(model_field(gbm, feats[p]), qmap).astype("float32"))
+    return out
+
+
+def with_official(valid, edr, cb, use, state, feats=None):
+    """Blend one valid time with the official forecast if there is one. Where there is
+    none, use the estimate learned from the official times (given feats), or else the
+    formula rescaled to them. state carries the fit, the model and what was used."""
     state.setdefault("fit", EST_TO_WAFS)
     if not use:
         return edr, cb
@@ -697,6 +833,10 @@ def with_official(valid, edr, cb, use, state):
             log(f"WARNING: can't read NOAA's WAFS maps ({e}). Using the estimate only.")
             state["broken"] = str(e)
     if got is None:
+        model = learn_estimate(state) if feats else None
+        if model:
+            state.setdefault("learned_times", []).append(valid)
+            return learned_edr(model, feats, edr), cb
         return rescale(edr, state["fit"]), cb
     w_edr, w_cb, run = got
     e, o = paired(edr, w_edr)
@@ -704,6 +844,11 @@ def with_official(valid, edr, cb, use, state):
     state.setdefault("o", []).append(o)
     import numpy as np
     state["fit"] = fit_to_official(np.concatenate(state["e"]), np.concatenate(state["o"]), state["fit"])
+    if feats:
+        got_rows, rows = learn_rows(feats, w_edr), state.setdefault("rows", [])
+        if got_rows:                      # every fourth official time is kept whole and held back
+            rows.append((None, None, learn_grids(feats, edr, w_edr)) if len(rows) % 4 == 2 else got_rows + (None,))
+            state["learn_dirty"] = True
     state.setdefault("times", []).append(valid)
     state.setdefault("runs", set()).add(run)
     if w_cb is not None:
@@ -740,12 +885,14 @@ def hpa_to_m(p):
     return hpa_to_fl(p) * 30.48
 
 
-def cat_indices(u, v, t, hpa, lats, lons):
-    """Clear-air turbulence indices at level hpa. u, v, t: {hpa: 2-D array}.
-    Vertical differences use the levels above and below; None if either is missing.
-      ellrod1  vertical wind shear * deformation
-      brown2   sqrt(0.3 * absolute vorticity^2 + deformation^2) * shear^2
-      frontRi  frontogenesis / Richardson number"""
+PREDICTORS = ("ellrod1", "brown2", "frontRi", "shear", "deformation", "stability", "speed", "theta_gradient",
+              "divergence", "vorticity", "mountain_wave", "storm", "latitude", "level")
+
+
+def cat_parts(u, v, t, hpa, lats, lons):
+    """The pieces the turbulence indices are built from, at level hpa. u, v, t:
+    {hpa: 2-D array}. Vertical differences use the levels above and below; None if
+    either is missing."""
     import numpy as np
     levs = sorted(set(u) & set(v) & set(t))
     if hpa not in levs:
@@ -757,15 +904,41 @@ def cat_indices(u, v, t, hpa, lats, lons):
     dz = hpa_to_m(pa) - hpa_to_m(pb)
     theta = lambda q: t[q] * (1000.0 / q) ** 0.2857
     shear = np.hypot(u[pa] - u[pb], v[pa] - v[pb]) / dz
-    n2 = 9.80665 / theta(hpa) * (theta(pa) - theta(pb)) / dz
-    ri = np.maximum(n2, 1e-6) / np.maximum(shear ** 2, 1e-9)
+    n2 = np.maximum(9.80665 / theta(hpa) * (theta(pa) - theta(pb)) / dz, 1e-6)
+    ri = n2 / np.maximum(shear ** 2, 1e-9)
     ux, uy = gradients(u[hpa], lats, lons)
     vx, vy = gradients(v[hpa], lats, lons)
     tx, ty = gradients(theta(hpa), lats, lons)
     de = np.hypot(ux - vy, vx + uy)
     absvort = vx - uy + 2 * 7.292e-5 * np.sin(np.radians(np.asarray(lats, float)))[:, None]
-    front = np.abs(tx * tx * ux + ty * ty * vy + tx * ty * (vx + uy)) / np.maximum(np.hypot(tx, ty), 1e-9)
-    return {"ellrod1": shear * de, "brown2": np.sqrt(0.3 * absvort ** 2 + de ** 2) * shear ** 2, "frontRi": front / ri}
+    tgrad = np.hypot(tx, ty)
+    front = np.abs(tx * tx * ux + ty * ty * vy + tx * ty * (vx + uy)) / np.maximum(tgrad, 1e-9)
+    return {"ellrod1": shear * de, "brown2": np.sqrt(0.3 * absvort ** 2 + de ** 2) * shear ** 2,
+            "frontRi": front / ri, "shear": shear, "deformation": de, "stability": n2,
+            "speed": np.hypot(u[hpa], v[hpa]), "theta_gradient": tgrad, "divergence": np.abs(ux + vy),
+            "vorticity": np.abs(absvort)}
+
+
+def cat_indices(u, v, t, hpa, lats, lons):
+    """Clear-air turbulence indices at level hpa:
+      ellrod1  vertical wind shear * deformation
+      brown2   sqrt(0.3 * absolute vorticity^2 + deformation^2) * shear^2
+      frontRi  frontogenesis / Richardson number"""
+    parts = cat_parts(u, v, t, hpa, lats, lons)
+    return parts and {n: parts[n] for n in INDEX_STATS}
+
+
+def predictors(parts, hpa, lats, mwt_x, storm):
+    """What the learned estimate sees at one level, as an array [len(PREDICTORS), ny, nx].
+    mwt_x: terrain roughness * low-level wind; storm: deep convective cloud cover, 0 to 1."""
+    import numpy as np
+    ln = lambda a: np.log(np.maximum(a, 1e-30))
+    shape = parts["speed"].shape
+    full = lambda a: np.broadcast_to(np.asarray(a, float), shape)
+    rows = [ln(parts[n]) for n in ("ellrod1", "brown2", "frontRi", "shear", "deformation", "stability")]
+    rows += [parts["speed"], ln(parts["theta_gradient"]), parts["divergence"], parts["vorticity"],
+             ln(np.maximum(full(mwt_x), 1.0)), full(storm), full(np.abs(np.asarray(lats, float))[:, None]), full(hpa)]
+    return np.stack(rows).astype("float32")
 
 
 def index_score(ind):
@@ -875,24 +1048,29 @@ def sort_gfs(pairs):
     return lev, single, ref
 
 
-def gfs_hour_fields(pairs):
-    """Turn one forecast hour's decoded records into ({hpa: EDR Crop}, storm Crop or None)."""
+def gfs_hour_fields(pairs, want_predictors=False):
+    """Turn one forecast hour's decoded records into ({hpa: EDR Crop}, storm Crop or None),
+    and with want_predictors also {hpa: predictors array} for the learned estimate."""
     import numpy as np
     lev, single, ref = sort_gfs(pairs)
     u, v, t = lev["UGRD"], lev["VGRD"], lev["TMP"]
-    mwt = 0.0
+    mwt, mwt_x = 0.0, 0.0
     if "HGT" in single and LOW_HPA in u and LOW_HPA in v and single["HGT"].data.shape == u[LOW_HPA].shape:
-        mwt = mwt_edr(terrain_roughness(single["HGT"].data), np.hypot(u[LOW_HPA], v[LOW_HPA]))
-    edr = {}
-    for p in sorted(u):
-        ind = cat_indices(u, v, t, p, ref.lats, ref.lons) if p != LOW_HPA else None
-        if ind is not None:
-            edr[p] = Crop(ref.lats, ref.lons, np.maximum(cat_edr(ind), mwt).astype("float32"))
+        rough, low = terrain_roughness(single["HGT"].data), np.hypot(u[LOW_HPA], v[LOW_HPA])
+        mwt, mwt_x = mwt_edr(rough, low), rough * low
     top, cover, cb = single.get("PRES"), single.get("TCDC"), None
     if top is not None and cover is not None and top.data.shape == cover.data.shape:
         deep = top.data < CB_TOP_HPA * 100  # Pa; missing where there is no convective cloud
         cb = Crop(top.lats, top.lons, np.where(deep, np.nan_to_num(cover.data) / 100.0, 0.0).astype("float32"))
-    return edr, cb
+    edr, feats = {}, {}
+    for p in sorted(u):
+        parts = cat_parts(u, v, t, p, ref.lats, ref.lons) if p != LOW_HPA else None
+        if parts is not None:
+            edr[p] = Crop(ref.lats, ref.lons, np.maximum(cat_edr(parts), mwt).astype("float32"))
+            if want_predictors:
+                storm = cb.data if cb is not None and cb.data.shape == edr[p].data.shape else 0.0
+                feats[p] = predictors(parts, p, ref.lats, mwt_x, storm)
+    return (edr, cb, feats) if want_predictors else (edr, cb)
 
 
 def gfs_hours_fields(cycle, base, hours, win, official=True, state=None):
@@ -909,10 +1087,10 @@ def gfs_hours_fields(cycle, base, hours, win, official=True, state=None):
                 log(f"  f{fhr:03d} ({valid:%d %b %H:%MZ}) {name}")
                 pairs += fetch_gfs_file(base + name, win, tmp)
                 names.append(name)
-            edr, cb = gfs_hour_fields(pairs)
+            edr, cb, feats = gfs_hour_fields(pairs, want_predictors=True)
             if not edr:
                 raise SystemExit(f"No wind records found for f{fhr:03d} at {base}")
-            edr, cb = with_official(valid, edr, cb, official, state)
+            edr, cb = with_official(valid, edr, cb, official, state, feats if official else None)
             yield valid, edr, cb, names
 
 
@@ -951,6 +1129,15 @@ def gfs_source(cycle, files, has_cb, state=None):
                        "in the GFS forecast where they have none." if state.get("cb") else
                        "Storm strip: deep convective cloud in the GFS forecast."),
         })
+        if state.get("model_score") and state.get("learned_times"):
+            sk = state["model_score"]["skill"]["0.20"]["learned"]
+            src["estimate_model"] = dict(state["model_score"], predictors=list(PREDICTORS))
+            src["note"] = src["note"].replace(
+                f"any time the maps don't cover, is {EST_NOTE}.",
+                f"any time the maps don't cover, is an estimate from the NOAA GFS forecast. Inside the maps' "
+                f"two days it is {EST_NOTE}. Beyond them it is learned in this run from the official maps for "
+                f"this region: on official times held back as a check, it found {sk[0]:.0%} of the moderate-or-worse "
+                f"turbulence, and {sk[1]:.0%} of what it called moderate or worse was.")
         if state.get("cb"):
             src["cb_vars"] = ["WAFS cumulonimbus extent map images"] + src["cb_vars"]
     if state.get("broken"):

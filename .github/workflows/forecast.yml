@@ -47,11 +47,11 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install eccodes, numpy and pillow
+      - name: Install eccodes, numpy, pillow and scikit-learn
         run: |
           sudo apt-get update -y
           sudo apt-get install -y libeccodes-dev
-          pip install numpy eccodes pillow
+          pip install numpy eccodes pillow scikit-learn
 
       - name: Offline tests
         run: python tests/test_gtg_route.py

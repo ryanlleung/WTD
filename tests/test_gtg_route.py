@@ -248,6 +248,64 @@ def test_fit_to_official_matches_distributions():
     assert math.isclose(c, math.exp(a + b * math.log(0.1)), rel_tol=1e-4)
 
 
+def test_predictors_and_training_rows():
+    lats, lons = np.arange(-10, 10.1, 0.5), np.arange(100, 130.1, 0.5)
+    yy, xx = np.meshgrid(lats, lons, indexing="ij")
+    levs = [200.0, 225.0, 250.0, 275.0, 300.0]
+    u = {p: 20 + (300 - p) * 0.2 + yy for p in levs}
+    v = {p: 0.3 * xx for p in levs}
+    t = {p: 220 + (p - 200) * 0.25 + 0.1 * yy for p in levs}
+    parts = g.cat_parts(u, v, t, 250.0, lats, lons)
+    assert g.cat_parts(u, v, t, 200.0, lats, lons) is None           # no level above
+    assert set(g.cat_indices(u, v, t, 250.0, lats, lons)) == set(g.INDEX_STATS)
+    f = g.predictors(parts, 250.0, lats, 0.0, 0.0)
+    assert f.shape == (len(g.PREDICTORS), len(lats), len(lons)) and np.isfinite(f).all()
+    assert f[g.PREDICTORS.index("level")].max() == 250 and f[g.PREDICTORS.index("latitude")].min() == 0
+    off = np.full(yy.shape, 0.2); off[0, 0] = np.nan                   # one point outside the map
+    X, y = g.learn_rows({250.0: f}, {340: off, 140: off}, step=2)     # FL140 has no estimate level near it
+    assert X.shape == (y.size, len(g.PREDICTORS)) and y.size == yy[::2, ::2].size - 1
+
+
+def test_model_output_to_edr():
+    a = np.zeros((5, 5)); a[2, 2] = 9
+    assert math.isclose(g.smooth(a)[2, 2], 1) and math.isclose(g.smooth(a)[0, 0], 0) and g.smooth(a).shape == a.shape
+    rng = np.random.default_rng(2)
+    pred = rng.normal(-2.4, 0.3, 50000)
+    off = np.round(np.exp(pred + 0.5) / 0.02) * 0.02; off[off < g.WAFS_MIN] = 0
+    edr = g.apply_map(pred, g.quantile_map(pred, off))
+    for thr in (0.14, 0.2, 0.3):                                      # the same share of rough air as the official
+        assert abs(np.mean(edr >= thr) - np.mean(off >= thr)) < 0.01
+    low = edr[edr < g.WAFS_MIN]
+    assert low.max() <= g.WAFS_MIN - 0.01 + 1e-9 and low.min() > 0     # graded below what the maps show
+    assert g.skill(edr, off, 0.2)[0] > 0.9 and g.skill(edr[:10], off[:10], 0.2) is None
+
+
+def test_learned_estimate():
+    try:
+        import sklearn  # noqa: F401
+    except ImportError:
+        return                                                        # optional: without it the formula is used
+    rng = np.random.default_rng(3)
+    rows = []
+    for i in range(8):
+        f = rng.normal(0, 1, (len(g.PREDICTORS), 60, 80)).astype("float32")
+        off = np.round(np.exp(-2.3 + 0.45 * f[0] + 0.25 * f[3]) / 0.02) * 0.02; off[off < g.WAFS_MIN] = 0
+        formula = np.exp(-2.3 + 0.3 * f[1])                            # an estimate that knows nothing useful
+        rows.append((None, None, [(f, off, formula)]) if i % 4 == 2 else
+                    (f.reshape(len(g.PREDICTORS), -1).T, off.ravel(), None))
+    quiet, g.log = g.log, lambda *a: None
+    try:
+        state = {"rows": rows, "fit": g.EST_TO_WAFS, "learn_dirty": True}
+        model = g.learn_estimate(state)
+        assert g.learn_estimate({"rows": rows[:3], "fit": g.EST_TO_WAFS, "learn_dirty": True}) is None   # too few times
+    finally:
+        g.log = quiet
+    assert model is not None and state["model_score"]["held_back"] == 2
+    f = rows[2][2][0][0]
+    out = g.learned_edr(model, {250.0: f}, {250.0: g.Crop(np.arange(60.0), np.arange(80.0), f[0])})[250.0].data
+    assert out.shape == (60, 80) and 0 < out.min() and out.max() <= g.EDR_MAX
+
+
 def test_parsers():
     assert g.parse_place("hkg")["tz"] == "Asia/Hong_Kong"
     assert g.parse_duration("9h") == 540
