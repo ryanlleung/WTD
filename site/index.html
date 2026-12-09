@@ -777,6 +777,9 @@ async function buildWorld(lead = "") {
     };
     try { localStorage.removeItem("wtd:flight:" + [d.from.code, d.to.code].sort().join("-")); } catch (e) {}
     setData(d); say(how);
+    const sw = "serviceWorker" in navigator && navigator.serviceWorker.controller;
+    $("dataMsg").textContent = `Official forecast read ${day(Date.parse(WX.generated_utc))}; it runs to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}. ` +
+      (sw ? "This flight is saved on this phone and will open without a connection." : "Reload this page once while online so it can open without a connection.");
   } catch (e) { say(e.message || "Something went wrong."); }
 }
 // A change in the "Your flight" card, when the flight came from the maps.

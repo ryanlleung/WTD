@@ -336,6 +336,15 @@ def test_track_list_and_paths():
     assert abs(tr.km([-33.95, 151.18], [22.31, 113.92]) - 7394) < 15
 
 
+def test_site_files_are_whole():
+    site = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "site")
+    sw = open(os.path.join(site, "sw.js"), encoding="utf-8").read()
+    for needle in ('addEventListener("install"', 'addEventListener("fetch"', "caches.match", "./index.html"):
+        assert needle in sw, "sw.js has lost " + needle             # without it the page can't open offline
+    page = open(os.path.join(site, "index.html"), encoding="utf-8").read()
+    assert 'serviceWorker.register("sw.js")' in page and page.rstrip().endswith("</html>")
+
+
 def test_parsers():
     assert g.parse_place("hkg")["tz"] == "Asia/Hong_Kong"
     assert g.parse_duration("9h") == 540
