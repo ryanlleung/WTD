@@ -229,6 +229,9 @@ def archive_parts(day):
     return best[1]
 
 
+AIRCRAFT = {}           # {icao24: "B77W B-KPI"}, filled as archives are read
+
+
 def read_archive(day, wanted, deadline):
     """{icao24: trace rows as [unix time, lat, lon, altitude ft or "ground" or None]} for
     the wanted aircraft on one UTC day. None if the day isn't published or reading failed."""
@@ -250,6 +253,7 @@ def read_archive(day, wanted, deadline):
                 j = json.loads(raw)
                 t0 = float(j.get("timestamp") or 0)
                 out[h] = [[t0 + r[0], r[1], r[2], r[3]] for r in j.get("trace", []) if len(r) >= 4]
+                AIRCRAFT[h] = " ".join(str(x) for x in (j.get("t"), j.get("r")) if x)   # type and registration
                 if len(out) == len(names):
                     break
     except Exception as e:
@@ -323,6 +327,8 @@ def add_archive(files, now=None, reader=read_archive):
             continue
         d["tracks"] = [t for t in d["tracks"] if t.get("hand") or t.get("src") == "adsb.lol" or t.get("day") != s["first"] * 1000]
         d["tracks"].append({"day": s["first"] * 1000, "src": "adsb.lol", "pts": pts, "prof": prof})
+        if AIRCRAFT.get(s["icao24"].lower()):
+            d["tracks"][-1]["ac"] = AIRCRAFT[s["icao24"].lower()]
         log(f"  {name}: archive path of {utc_day(s['first'])}: {len(pts)} points")
     for d in files.values():               # by hand first, then the archive's newest, then OpenSky's
         tr = d.get("tracks", [])
