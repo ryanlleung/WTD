@@ -97,6 +97,10 @@ label{font-size:14px;color:var(--sub)}
 <section class="card">
   <h2>Route</h2>
   <div class="fig" style="height:320px"><canvas id="map" role="img" aria-label="Map of the route coloured by turbulence at the planned altitude"></canvas></div>
+  <div id="layerBox" hidden style="margin-top:8px">
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="layerOn"> <span id="layerOut">Turbulence areas</span></label>
+    <input type="range" id="layerFl" min="0" max="7" step="1" aria-label="Altitude of the turbulence areas on the map">
+  </div>
   <div class="sub" id="mapNote" style="margin-top:6px"></div>
 </section>
 
@@ -605,6 +609,25 @@ function drawMap(st) {
       g.fill("evenodd");
     }
   }
+  const lay = R && R.world && LAYER && S.layerOn !== false ? LAYER : null;
+  $("layerBox").hidden = !(R && R.world && LAYER);
+  if (R && R.world && LAYER) {
+    const k = layerLevel(st); $("layerFl").max = String(D.levels_fl.length - 1); $("layerFl").value = String(k); $("layerOn").checked = S.layerOn !== false;
+    $("layerOut").textContent = `Turbulence areas at FL${D.levels_fl[k]}` + (S.layerK == null ? " (nearest your altitude; slide to change)" : "");
+    if (lay) {
+      const v = lay.lev[k], cw = lay.step * k0 * s + 0.6, ch = lay.step * s + 0.6, T = D.thresholds;
+      g.globalAlpha = 0.5;
+      for (let y = 0; y < lay.ny; y++) {
+        const yy = Y(lay.la0 + (y + 1) * lay.step); if (yy > H || yy + ch < 0) continue;
+        for (let x = 0; x < lay.nx; x++) {
+          const e = v[y * lay.nx + x] / 100; if (e < T.light) continue;
+          const xx = Xraw(lay.lo0 + x * lay.step); if (xx > W || xx + cw < 0) continue;
+          g.fillStyle = catColor(e >= T.severe ? 3 : e >= T.moderate ? 2 : 1); g.fillRect(xx, yy, cw, ch);
+        }
+      }
+      g.globalAlpha = 1;
+    }
+  }
   g.strokeStyle = css("--line"); g.lineWidth = 1; g.font = "11px system-ui,sans-serif"; g.fillStyle = css("--sub");
   for (let la = Math.ceil(la0 / 10) * 10; la <= la1; la += 10) { g.beginPath(); g.moveTo(0, Y(la)); g.lineTo(W, Y(la)); g.stroke(); g.fillText(`${Math.abs(la)}°${la < 0 ? "S" : la > 0 ? "N" : ""}`, 4, Y(la) - 3); }
   for (let lo = Math.ceil(lo0 / 10) * 10; lo <= lo1; lo += 10) { g.beginPath(); g.moveTo(Xraw(lo), 0); g.lineTo(Xraw(lo), H); g.stroke(); }
@@ -644,7 +667,7 @@ function drawMap(st) {
   fresh ? g.fill() : (g.lineWidth = 3, g.strokeStyle = css("--you"));
   g.stroke();
   $("mapNote").textContent = (fresh ? "Blue dot: your GPS position." : "Ring: estimated position from the clock.") +
-    " Line colour: turbulence at " + (S.alt === "fixed" ? `FL${S.fl}.` : "the planned altitude.") + (flown.length ? " Thin lines: where this flight flew on recent days, coloured where the forecast is rough along them. Dashed: the shortest path." : "") + (R && R.world && R.base ? " Dotted: the planned route, before it was moved to your position." : "") + (land ? "" : " Coastlines load once you're online.");
+    " Line colour: turbulence at " + (S.alt === "fixed" ? `FL${S.fl}.` : "the planned altitude.") + (flown.length ? " Thin lines: where this flight flew on recent days, coloured where the forecast is rough along them. Dashed: the shortest path." : "") + (R && R.world && R.base ? " Dotted: the planned route, before it was moved to your position." : "") + (lay ? " Shaded areas: the forecast at the slider's altitude, for the time the flight passes each place." : "") + (land ? "" : " Coastlines load once you're online.");
 }
 
 function listPatches(st) {
@@ -821,6 +844,41 @@ function tileValue(t, k, lat, lon) {
   }
   return m < 0 ? null : m / 100;
 }
+// The official maps round the route as a grid, for the map's turbulence layer: one value
+// (EDR x 100) per 0.4 degree cell and flight level. Each cell shows the forecast for the
+// time the flight is abeam of it, so a patch is where it will be when you get there.
+let LAYER = null;
+async function makeLayer(run) {
+  LAYER = null;
+  if (!WX || !D || !R || !R.world) return;
+  const P = D.points, T = WX.times.map(x => Date.parse(x.utc)), L = WX.levels_fl.length, step = 0.4, off = Date.parse(D.dep_utc);
+  const lonsU = [P[0].lon]; for (let i = 1; i < P.length; i++) lonsU.push(lonsU[i - 1] + ((P[i].lon - lonsU[i - 1] + 540) % 360) - 180);
+  const lats = P.map(p => p.lat), la0 = Math.max(-WX.lat, Math.min(...lats) - 14), la1 = Math.min(WX.lat, Math.max(...lats) + 14);
+  const lo0 = Math.min(...lonsU) - 22, lo1 = Math.min(lo0 + 359, Math.max(...lonsU) + 22);
+  const nx = Math.ceil((lo1 - lo0) / step), ny = Math.ceil((la1 - la0) / step), lev = Array.from({ length: L }, () => new Uint8Array(nx * ny));
+  const [w, h] = WX.size, merc = la => Math.log(Math.tan(Math.PI / 4 + la * rad / 2)), top = merc(WX.lat), used = new Map();
+  for (let y = 0; y < ny; y++) {
+    const la = la0 + (y + 0.5) * step, k = Math.cos(la * rad), r = Math.min(h - 1, Math.max(0, Math.floor((top - merc(la)) / (2 * top) * h)));
+    for (let x = 0; x < nx; x++) {
+      const lo = lo0 + (x + 0.5) * step;
+      let best = Infinity, bt = 0;                         // the flight time of the nearest point on the route
+      for (let i = 0; i < P.length; i += 2) { const dx = (lo - lonsU[i]) * k, dy = la - P[i].lat, d = dx * dx + dy * dy; if (d < best) { best = d; bt = P[i].t; } }
+      const when = off + bt * 60000, [k0, k1, wk] = bracket(T, when);
+      const c = Math.min(w - 1, Math.max(0, Math.floor(((((lo + 180) % 360) + 360) % 360 - 180 + WX.lon) / (2 * WX.lon) * w)));
+      for (const kk of k0 === k1 ? [k0] : [k0, k1]) if (!used.has(kk)) { try { used.set(kk, await loadTile(WX.times[kk].file)); } catch (e) { used.set(kk, null); } if (run !== worldRun) return; }
+      const a = used.get(k0), b = used.get(k1);
+      for (let j = 0; j < L; j++) {
+        const va = a ? a[(j * h + r) * w + c] : 0, vb = b ? b[(j * h + r) * w + c] : 0;
+        lev[j][y * nx + x] = Math.round((va === WX.no_data ? 0 : va) * (1 - wk) + (vb === WX.no_data ? 0 : vb) * wk);
+      }
+    }
+  }
+  LAYER = { la0, lo0, step, nx, ny, lev };
+}
+const layerLevel = st => {                 // which flight level the layer shows: the slider's, else the one nearest your altitude
+  const L = D.levels_fl; if (S.layerK != null && S.layerK < L.length) return S.layerK;
+  const fl = st.t >= 0 && st.t <= st.dur && st.fl > 100 ? st.fl : S.alt === "fixed" ? S.fl : planFl(st.dur / 2); let k = 0; L.forEach((v, i) => { if (Math.abs(v - fl) < Math.abs(L[k] - fl)) k = i; }); return k;
+};
 // Paths this flight flew on recent days. The site's workflow collects them from the
 // OpenSky Network (free, built from volunteers' receivers, so there are gaps over oceans
 // and remote land) for the flights listed in flights.txt, because OpenSky needs a
@@ -953,6 +1011,7 @@ async function buildWorld(lead = "") {
     };
     try { localStorage.removeItem("wtd:flight:" + [d.from.code, d.to.code].sort().join("-")); } catch (e) {}
     setData(d); say(how);
+    makeLayer(run).then(() => { if (run === worldRun) render(); });
     const sw = "serviceWorker" in navigator && navigator.serviceWorker.controller;
     $("dataMsg").textContent = `Official forecast read ${day(Date.parse(WX.generated_utc))}; it runs to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}. ` +
       (sw ? "This flight is saved on this phone and will open without a connection." : "Reload this page once while online so it can open without a connection.");
@@ -1110,6 +1169,8 @@ $("refresh").addEventListener("click", async () => { tiles.clear(); if (!await s
 
 // ---------- settings
 const bind = (id, key, num) => { const el = $(id); el.value = S[key]; el.addEventListener("input", () => { S[key] = num ? Number(el.value) : el.value; save("wtd:state", S); render(); }); };
+$("layerFl").addEventListener("input", () => { S.layerK = Number($("layerFl").value); save("wtd:state", S); render(); });
+$("layerOn").addEventListener("change", () => { S.layerOn = $("layerOn").checked; if (!S.layerOn) S.layerK = null; save("wtd:state", S); render(); });
 bind("mode", "mode"); bind("alt", "alt"); bind("fl", "fl", true); bind("manualT", "manualT", true);
 $("tookOff").addEventListener("click", () => { S.takeoff = Date.now(); S.takeoffHow = null; save("wtd:state", S); render(); });
 $("resetTk").addEventListener("click", () => { S.takeoff = null; S.takeoffHow = null; save("wtd:state", S); render(); });
