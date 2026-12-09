@@ -131,11 +131,22 @@ label{font-size:14px;color:var(--sub)}
     <div class="row"><input type="datetime-local" id="fDep" style="flex:1"></div>
   </div>
   <div class="row" style="align-items:flex-end">
-    <div style="flex:1"><label for="fDur">Flight time</label><input type="text" id="fDur" inputmode="text" placeholder="9h00" style="width:100%"></div>
+    <div style="flex:1"><label for="fDur">Gate to gate</label><input type="text" id="fDur" inputmode="text" placeholder="9h00" style="width:100%"></div>
     <div style="flex:1"><label for="fCruise">Cruise FL</label><input type="number" id="fCruise" min="200" max="450" step="10" style="width:100%"></div>
     <div style="flex:1"><label for="fName">Flight no.</label><input type="text" id="fName" placeholder="optional" style="width:100%"></div>
   </div>
   <div class="sub" id="fMsg"></div>
+</section>
+
+<section class="card set" id="ifeCard">
+  <h2 style="margin:0">Position from the seat-back map</h2>
+  <div class="sub">No GPS fix? Type the distances the in-flight map shows to one, two or three cities. One distance places you along the route; two or more also show how far off it you are.</div>
+  <div class="row"><input type="text" id="ifeP1" placeholder="City or airport code" autocomplete="off" style="flex:2;min-width:0"><input type="number" id="ifeD1" placeholder="Distance" min="0" inputmode="decimal" style="flex:1;min-width:0"></div>
+  <div class="row"><input type="text" id="ifeP2" placeholder="Second city (optional)" autocomplete="off" style="flex:2;min-width:0"><input type="number" id="ifeD2" placeholder="Distance" min="0" inputmode="decimal" style="flex:1;min-width:0"></div>
+  <div class="row"><input type="text" id="ifeP3" placeholder="Third city (optional)" autocomplete="off" style="flex:2;min-width:0"><input type="number" id="ifeD3" placeholder="Distance" min="0" inputmode="decimal" style="flex:1;min-width:0"></div>
+  <div class="row"><select id="ifeUnit" aria-label="Distance unit" style="flex:1"><option value="1">km</option><option value="1.609344">miles</option><option value="1.852">nautical miles</option></select>
+    <button id="ifeGo" type="button" class="primary">Set position</button><button id="ifeClear" type="button">Clear</button></div>
+  <div class="sub" id="ifeMsg"></div>
 </section>
 
 <section class="card set">
@@ -281,13 +292,36 @@ function readFlight(changed) {
   if (cr >= 100 && cr <= 500) F.cruise = cr;
   F.name = $("fName").value.trim().slice(0, 12);
   swapped = null;
-  S.takeoff = null; S.manualT = 0; save("wtd:state", S); save(routeKey(), F);
+  S.takeoff = null; S.takeoffHow = null; S.manualT = 0; save("wtd:state", S); save(routeKey(), F);
   if (changed === "fDir") showFlight();
   buildFlight(); render();
 }
 // Cut one flight out of the route file, in the shape of a version 1 file.
+// Scheduled times are gate to gate. Takeoff and time in the air come from how this flight
+// actually ran on recent days when the site has that (R.flown: [[takeoff, landing] in
+// seconds]), else from typical taxi times.
+const TAXI_OUT = 20, TAXI_IN = 10;
+const median = a => { const b = a.slice().sort((x, y) => x - y), m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
+function timing() {
+  const sched = F.dur, flown = (R.world && !F.rev && R.flown) || [], late = [], air = [];
+  for (const [off, on] of flown) {
+    const d = ((((off * 1000 - F.depMs) / 60000) % 1440) + 1440 + 360) % 1440 - 360;   // minutes after the scheduled time of day
+    if (d > -20 && d < 240) late.push(d);
+    if (on && on > off) { const a = (on - off) / 60; if (a > sched * 0.6 && a < sched * 1.3) air.push(a); }
+  }
+  const out = late.length ? Math.round(median(late)) : TAXI_OUT;
+  const up = air.length ? Math.round(median(air)) : Math.max(15, sched - out - TAXI_IN);
+  const span = a => { const lo = Math.round(Math.min(...a)), hi = Math.round(Math.max(...a)); return lo === hi ? `${lo}` : `${lo}–${hi}`; };
+  const note = late.length
+    ? `On ${late.length} recent day${late.length > 1 ? "s" : ""} this flight took off ${span(late)} min after its scheduled departure` +
+      (air.length ? ` and was in the air ${fmtDur(Math.min(...air))}${air.length > 1 && Math.round(Math.max(...air)) !== Math.round(Math.min(...air)) ? "–" + fmtDur(Math.max(...air)) : ""}` : "") +
+      `. Using takeoff ${out} min after schedule and ${fmtDur(up)} in the air.`
+    : `Assuming takeoff ${TAXI_OUT} min after the scheduled departure and landing ${TAXI_IN} min before the scheduled arrival.`;
+  return { out, up, note, measured: late.length > 0 };
+}
 function buildFlight() {
-  const n = R.route.length, T = R.times_utc.map(s => Date.parse(s)), dur = F.dur, climb = R.climb_min || 25, descent = R.descent_min || 30;
+  const tm = timing(), offMs = F.depMs + tm.out * 60000;
+  const n = R.route.length, T = R.times_utc.map(s => Date.parse(s)), dur = tm.up, climb = R.climb_min || 25, descent = R.descent_min || 30;
   const mix = (get, i0, i1, wi, k0, k1, wk) => {
     let s = 0, w = 0;
     for (const [k, a] of [[k0, 1 - wk], [k1, wk]]) for (const [i, b] of [[i0, 1 - wi], [i1, wi]]) {
@@ -300,7 +334,7 @@ function buildFlight() {
     const t = Math.min(dur, q * 5), f = t / dur, x = (F.rev ? 1 - f : f) * (n - 1);
     const i0 = Math.min(n - 1, Math.floor(x)), i1 = Math.min(n - 1, i0 + 1), wi = x - i0;
     const a = R.route[i0], b = R.route[i1], dl = ((b.lon - a.lon + 540) % 360) - 180;
-    const when = F.depMs + t * 60000, inside = when >= T[0] && when <= T[T.length - 1];
+    const when = offMs + t * 60000, inside = when >= T[0] && when <= T[T.length - 1];
     const [k0, k1, wk] = bracket(T, when);
     pts.push({
       t, lat: a.lat + (b.lat - a.lat) * wi, lon: a.lon + dl * wi,
@@ -311,11 +345,11 @@ function buildFlight() {
   }
   D = {
     version: 1, flight: F.name, from: F.rev ? R.to : R.from, to: F.rev ? R.from : R.to,
-    dep_utc: new Date(F.depMs).toISOString(), duration_min: dur, cruise_fl: F.cruise, corridor_km: R.corridor_km,
+    dep_utc: new Date(offMs).toISOString(), sched_utc: new Date(F.depMs).toISOString(), sched_min: F.dur, timing_note: tm.note, duration_min: dur, cruise_fl: F.cruise, corridor_km: R.corridor_km,
     thresholds: R.thresholds, levels_fl: R.levels_fl, points: pts, source: R.source, generated_utc: R.generated_utc
   };
   $("manualT").max = String(Math.ceil(dur));
-  const arr = F.depMs + dur * 60000, t0 = T[0], t1 = T[T.length - 1];
+  const arr = F.depMs + F.dur * 60000, t0 = T[0], t1 = T[T.length - 1];
   const offTo = R.source && R.source.official_to_utc ? Date.parse(R.source.official_to_utc) : null;
   const stops = offTo != null && offTo >= t1;   // the file ends where the official forecast does
   const official = stops ? (arr <= offTo ? "All of it is the official forecast. " : "It ends where the official forecast does, about two days ahead. ")
@@ -325,7 +359,7 @@ function buildFlight() {
     : `The official forecast ends ${day(offTo)}, part-way through this flight. The rest is WTD's estimate. `;
   const again = R.world ? "Open this page again within two days of departure." : "Run the workflow again within two days of departure.";
   const later = swapped ? `${swapped.name || "Your flight"} on ${day(swapped.depMs)} is still beyond the forecast, so this shows a flight leaving now instead. ${again} ` : "";
-  $("fMsg").textContent = later + `The forecast covers ${day(t0)} to ${day(t1)} (your phone's time zone). ` + official +
+  $("fMsg").textContent = later + tm.note + ` The forecast covers ${day(t0)} to ${day(t1)} (your phone's time zone). ` + official +
     (F.depMs >= t1 || arr <= t0 ? "This flight is outside it, so there is nothing to show. " + again
       : F.depMs < t0 || arr > t1 ? "Part of this flight is outside it. " + again.replace("within two days of", "closer to") : "");
 }
@@ -380,8 +414,8 @@ function current() {
   const fresh = pos && Date.now() - pos.ts < 10 * 60000;
   let t, how, off = null;
   if (S.mode === "manual") { t = S.manualT; how = "set by hand"; }
-  else if (S.mode === "auto" && fresh) { const L = locate(pos.lat, pos.lon); t = L.t; off = L.d; how = `GPS, ${Math.round(L.d)} km from the planned track`; }
-  else { t = (Date.now() - tk) / 60000; how = S.takeoff ? "time since you took off" : "time since scheduled departure"; }
+  else if (S.mode === "auto" && fresh) { const L = locate(pos.lat, pos.lon); t = L.t; off = L.d; how = `${pos.ife ? "seat-back map distances" : "GPS"}, ${Math.round(L.d)} km from the planned track`; }
+  else { t = (Date.now() - tk) / 60000; how = S.takeoff ? (S.takeoffHow || "time since you took off") : "time since expected takeoff"; }
   const tc = Math.max(0, Math.min(dur, t));
   let fl, flHow, gpsFl = null;
   if (fresh && pos.alt != null && pos.alt > 1500) gpsFl = pos.alt * 3.28084 / 100;
@@ -402,7 +436,7 @@ function render() {
   if (!D) return;
   const st = current(), T = D.thresholds;
   $("title").textContent = (D.flight ? D.flight + " " : "") + `${D.from.code} → ${D.to.code}`;
-  $("route").textContent = `${D.from.name} to ${D.to.name} · departs ${day(st.depMs)} · ${fmtT(D.duration_min).slice(1)}`;
+  $("route").textContent = `${D.from.name} to ${D.to.name} · ${D.sched_utc ? "takeoff about" : "departs"} ${day(st.depMs)} · ${fmtT(D.duration_min).slice(1)}${D.sched_utc ? " in the air" : ""}`;
   const runMs = Date.parse(D.source.run_utc.replace(/Z$/, ":00Z")), ageH = (Date.now() - runMs) / 3.6e6;
   $("fresh").textContent = isFinite(ageH) && ageH >= 0 ? `Forecast ${Math.round(ageH)} h old` : "Forecast";
   $("fresh").className = "badge" + (ageH > 24 ? " warn" : "");
@@ -436,7 +470,8 @@ function render() {
 
   $("manualOut").textContent = `${fmtT(S.manualT)} into the flight`;
   $("flOut").textContent = `FL${S.fl}`;
-  $("tkOut").textContent = S.takeoff ? `Took off ${clock(S.takeoff)}` : `Scheduled ${clock(st.depMs)} (your phone's time zone)`;
+  $("tkOut").textContent = S.takeoff ? `Took off ${clock(S.takeoff)}${S.takeoffHow ? " (worked out from the " + S.takeoffHow + ")" : ""}`
+    : `Expected takeoff ${clock(st.depMs)}${D.sched_utc ? ", scheduled departure " + clock(Date.parse(D.sched_utc)) : ""} (your phone's time zone)`;
   $("manualT").hidden = S.mode !== "manual"; $("manualOut").hidden = S.mode !== "manual";
   $("fl").hidden = S.alt !== "fixed"; $("flOut").hidden = S.alt !== "fixed";
 
@@ -741,7 +776,7 @@ async function buildWorld(lead = "") {
     const T = WX.times.map(x => Date.parse(x.utc)), t1 = T[T.length - 1];
     const inside = WF.depMs + WF.dur * 60000 > Math.max(T[0], Date.now() - 864e5) && WF.depMs < t1;   // as pickFlight decides
     const dep = inside ? WF.depMs : soon(), arr = dep + WF.dur * 60000;
-    let path = [WF.from, WF.to], tracks = [], kind = "direct", how = "Following the shortest path between the airports.";
+    let path = [WF.from, WF.to], tracks = [], flown = [], kind = "direct", how = "Following the shortest path between the airports.";
     if (WF.follow && !WF.name) how = "I can only look for flown paths when the flight has a flight number. " + how;
     if (WF.follow && WF.name) {
       say("Looking for this flight's recent paths…");
@@ -750,11 +785,17 @@ async function buildWorld(lead = "") {
         tracks = got || [];
         if (tracks.length) {
           const flown = [WF.from, ...tracks[0].pts.map(([lat, lon]) => ({ lat, lon })), WF.to], cover = trackCover(flown);
+          if (tracks[0].hand) { path = flown; kind = "track"; throw { sparse: "Following the path read by hand from a flight-tracking app's map of a recent flight, good to about 100 km. Today's flight may route differently. ", done: true }; }
+          if (cover < 0.3) throw { sparse: `OpenSky's receivers saw only ${Math.round(cover * 100)}% of this flight's latest path, mostly near the airports, which is too little to follow. ` };
           path = flown; kind = "track";
           how = `Following the path flown on ${new Date(tracks[0].day).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })} (OpenSky saw ${Math.round(cover * 100)}% of it; gaps are joined with straight lines). Today's flight may route differently.`;
         } else how = (got ? "OpenSky has no recent path for this flight yet. " : `Flown paths are only collected for flights listed in the repository's flights.txt, and ${WF.name} ${WF.from.code}→${WF.to.code} isn't there. `) + how;
-      } catch (e) { how = `Couldn't load flown paths (${e.message || "no answer"}). ` + how; }
+      } catch (e) { how = e.done ? e.sparse : (e.sparse || `Couldn't load flown paths (${e.message || "no answer"}). `) + how; }
     }
+    if (WF.name) try {
+      const r = await fetch(`data/tracks/${encodeURIComponent(WF.name)}.json`, { cache: "no-store" });
+      if (r.ok) { const j = await r.json(); if (j && j.from === WF.from.code && j.to === WF.to.code && Array.isArray(j.flown)) flown = j.flown; }
+    } catch (e) {}
     const route = densify(path), L = WX.levels_fl, edr = [], cb = [];
     say("Loading the official forecast…");
     for (let i = 0; i < T.length; i++) {
@@ -768,13 +809,16 @@ async function buildWorld(lead = "") {
       version: 2, world: true, from: WF.from, to: WF.to,
       default_flight: { flight: WF.name, from: WF.from.code, dep_utc: new Date(WF.depMs).toISOString(), duration_min: WF.dur, cruise_fl: WF.cruise },
       corridor_km: 60, thresholds: WX.thresholds, levels_fl: L, times_utc: WX.times.map(x => x.utc),
-      route: route.map(p => ({ lat: +p.lat.toFixed(3), lon: +p.lon.toFixed(3) })), edr, cb, tracks, route_kind: kind,
+      route: route.map(p => ({ lat: +p.lat.toFixed(3), lon: +p.lon.toFixed(3) })), edr, cb, tracks, flown, route_kind: kind,
       source: { kind: "wafs-maps", note: WX.note + " " + how, official_from_utc: WX.times[0].utc, official_to_utc: WX.times[WX.times.length - 1].utc,
                 wafs_runs: [...new Set(WX.times.map(x => x.run))], run_utc: WX.times[WX.times.length - 1].run },
       generated_utc: WX.generated_utc
     };
     try { localStorage.removeItem("wtd:flight:" + [d.from.code, d.to.code].sort().join("-")); } catch (e) {}
     setData(d); say(how);
+    const sw = "serviceWorker" in navigator && navigator.serviceWorker.controller;
+    $("dataMsg").textContent = `Official forecast read ${day(Date.parse(WX.generated_utc))}; it runs to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}. ` +
+      (sw ? "This flight is saved on this phone and will open without a connection." : "Reload this page once while online so it can open without a connection.");
   } catch (e) { say(e.message || "Something went wrong."); }
 }
 // A change in the "Your flight" card, when the flight came from the maps.
@@ -803,6 +847,81 @@ $("qGo").addEventListener("click", showPair);
 $("qNo").addEventListener("keydown", e => { if (e.key === "Enter") lookUp(); });
 ["qFrom", "qTo"].forEach(id => $(id).addEventListener("keydown", e => { if (e.key === "Enter") showPair(); }));
 $("qTrack").addEventListener("change", () => { if (WF) { WF.follow = $("qTrack").checked; saveWF(); buildWorld(); } });
+
+// ---------- position from the seat-back map's distances to cities
+// One distance: the place on the route that far from the city (the one nearest where
+// the clock says you are, if two fit). Two or more: the place on the map that fits
+// them all best, which may be off the route. The clock is then set to match, so the
+// position keeps moving after the fix.
+const ptKm = (lat, lon, p) => gcKm({ lat, lon }, p);
+async function ifePlace(text) {
+  const q = String(text || "").trim(); if (!q) return null;
+  const ap = await airports(), up = q.toUpperCase();
+  if (ap.has(up)) return ap.get(up);
+  const low = q.toLowerCase(), seen = new Set(), hits = [];
+  for (const a of ap.values()) { if (seen.has(a.code)) continue; seen.add(a.code); const n = a.name.toLowerCase(); if (n === low || n.startsWith(low)) hits.push(a); }
+  if (!hits.length) throw new Error(`I don't know "${q}". Try the airport code, or another city on the map.`);
+  const P = D.points, near = a => Math.min(...P.filter((_, i) => i % 4 === 0).map(p => gcKm(p, a)));   // of same-named places, the one nearest the route
+  return hits.sort((a, b) => (a.name.toLowerCase() === low ? 0 : 1) - (b.name.toLowerCase() === low ? 0 : 1) || near(a) - near(b))[0];
+}
+function ifeSolve(obs, tGuess) {
+  const P = D.points, cost = (lat, lon) => obs.reduce((s, o) => s + (ptKm(lat, lon, o.p) - o.km) ** 2, 0);
+  // along the route, in fine steps; keep every dip in the misfit
+  const cand = []; let prev = null, prev2 = null;
+  for (let i = 0; i < P.length - 1; i++) for (let k = 0; k < 10; k++) {
+    const f = k / 10, dl = ((P[i + 1].lon - P[i].lon + 540) % 360) - 180;
+    const q = { lat: P[i].lat + (P[i + 1].lat - P[i].lat) * f, lon: P[i].lon + dl * f, t: P[i].t + (P[i + 1].t - P[i].t) * f };
+    q.c = cost(q.lat, q.lon);
+    if (prev && prev2 && prev.c <= prev2.c && prev.c <= q.c) cand.push(prev);
+    prev2 = prev; prev = q;
+  }
+  if (prev && prev2 && prev.c < prev2.c) cand.push(prev);
+  if (prev && !cand.length) cand.push(prev);
+  const good = cand.filter(c => c.c <= Math.max(Math.min(...cand.map(x => x.c)) * 4, obs.length * 60 * 60));
+  let best = good.sort((a, b) => Math.abs(a.t - tGuess) - Math.abs(b.t - tGuess))[0] || cand.sort((a, b) => a.c - b.c)[0];
+  let { lat, lon } = best, c = best.c;
+  if (obs.length > 1) for (let step = 2; step > 0.005; step /= 2) {      // let it leave the route
+    for (let moved = true, n = 0; moved && n < 60; n++) {
+      moved = false;
+      for (const [a, b] of [[step, 0], [-step, 0], [0, step], [0, -step]]) {
+        const la = Math.max(-89, Math.min(89, lat + a)), lo = lon + b, v = cost(la, lo);
+        if (v < c - 1e-9) { lat = la; lon = lo; c = v; moved = true; }
+      }
+    }
+  }
+  return { lat, lon: ((lon + 540) % 360) - 180, rms: Math.sqrt(c / obs.length) };
+}
+async function ifeFix() {
+  const msg = t => { $("ifeMsg").textContent = t; };
+  if (!D) { msg("Pick a flight first."); return; }
+  try {
+    const unit = Number($("ifeUnit").value) || 1, obs = [];
+    for (const k of [1, 2, 3]) {
+      const txt = $("ifeP" + k).value, d = Number($("ifeD" + k).value);
+      if (!txt.trim() && !$("ifeD" + k).value) continue;
+      if (!txt.trim() || !(d >= 0) || $("ifeD" + k).value === "") throw new Error(`Row ${k} needs both a city and a distance.`);
+      obs.push({ p: await ifePlace(txt), km: d * unit });
+    }
+    if (!obs.length) throw new Error("Type at least one city and its distance.");
+    const st = current(), fix = ifeSolve(obs, st.tc), L = locate(fix.lat, fix.lon);
+    if (fix.rms > 300) throw new Error(`Those distances don't fit together (off by about ${Math.round(fix.rms)} km). Check the cities, the numbers and the unit.`);
+    pos = { lat: fix.lat, lon: fix.lon, alt: null, ts: Date.now(), ife: true };
+    S.takeoff = Date.now() - L.t * 60000; S.takeoffHow = "seat-back map distances"; S.ife = { p: [1, 2, 3].map(k => $("ifeP" + k).value), unit: $("ifeUnit").value };
+    save("wtd:state", S); render();
+    const left = D.duration_min - L.t;
+    msg(`Using ${obs.map(o => `${o.p.name} (${o.p.code})`).join(", ")}. You're about ${fmtT(L.t).slice(1)} into the flight with ${fmtT(Math.max(0, left)).slice(1)} to go` +
+      (obs.length > 1 ? `, ${Math.round(L.d)} km from the planned route. The distances agree to within ${Math.round(fix.rms)} km.` : `. With one distance I've assumed you're on the planned route.`) +
+      ` The clock now runs from this fix. City centres and airports differ by up to about 40 km.`);
+  } catch (e) { msg(e.message || "Couldn't work that out."); }
+}
+$("ifeGo").addEventListener("click", ifeFix);
+$("ifeClear").addEventListener("click", () => {
+  [1, 2, 3].forEach(k => { $("ifeD" + k).value = ""; });
+  if (pos && pos.ife) pos = null;
+  if (S.takeoffHow) { S.takeoff = null; S.takeoffHow = null; save("wtd:state", S); }
+  $("ifeMsg").textContent = "Cleared. Back to the expected takeoff time."; render();
+});
+if (S.ife) { [1, 2, 3].forEach(k => { $("ifeP" + k).value = (S.ife.p || [])[k - 1] || ""; }); $("ifeUnit").value = S.ife.unit || "1"; }
 
 // ---------- data loading
 async function fetchSite(manual) {
@@ -850,8 +969,8 @@ $("refresh").addEventListener("click", async () => { tiles.clear(); if (!await s
 // ---------- settings
 const bind = (id, key, num) => { const el = $(id); el.value = S[key]; el.addEventListener("input", () => { S[key] = num ? Number(el.value) : el.value; save("wtd:state", S); render(); }); };
 bind("mode", "mode"); bind("alt", "alt"); bind("fl", "fl", true); bind("manualT", "manualT", true);
-$("tookOff").addEventListener("click", () => { S.takeoff = Date.now(); save("wtd:state", S); render(); });
-$("resetTk").addEventListener("click", () => { S.takeoff = null; save("wtd:state", S); render(); });
+$("tookOff").addEventListener("click", () => { S.takeoff = Date.now(); S.takeoffHow = null; save("wtd:state", S); render(); });
+$("resetTk").addEventListener("click", () => { S.takeoff = null; S.takeoffHow = null; save("wtd:state", S); render(); });
 
 ["fDir", "fDep", "fDur", "fCruise", "fName"].forEach(id => $(id).addEventListener("change", () => { if (!R) return; readFlight(id); if (WX && WF && R.world) worldEdited(id); }));
 

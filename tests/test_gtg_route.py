@@ -322,16 +322,29 @@ def test_track_list_and_paths():
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
     import tracks as tr
     assert tr.parse_list("# note\ncx138 syd hkg\nUO814 HKG KMQ hke814  # callsign given\nbad line\n") == \
-        [("CX138", "SYD", "HKG", None), ("UO814", "HKG", "KMQ", "HKE814")]
+        [("CX138", "SYD", "HKG", None, []), ("UO814", "HKG", "KMQ", "HKE814", [])]
+    assert tr.parse_list("cx138 syd hkg via -23.5,140.25 -12.4,130.9 junk 99,999") == \
+        [("CX138", "SYD", "HKG", None, [[-23.5, 140.25], [-12.4, 130.9]])]
     rows = [{"icao24": "a", "callsign": "CPA138  ", "firstSeen": 100, "estArrivalAirport": "VHHH"},
             {"icao24": "b", "callsign": "CPA138", "firstSeen": 200, "estArrivalAirport": None},
             {"icao24": "c", "callsign": "CPA138", "firstSeen": 300, "estArrivalAirport": "YMML"},
             {"icao24": "d", "callsign": "QFA127", "firstSeen": 400, "estArrivalAirport": "VHHH"}]
     assert [f["icao24"] for f in tr.pick_flights(rows, "CPA138", "VHHH")] == ["b", "a"]
+    seen = [dict(r, lastSeen=r["firstSeen"] + 50) for r in rows[:2]]
+    assert tr.flown_times(seen, "VHHH") == [[200, None], [100, 150]]   # landing time only when seen arriving
     path = [[0, -33.9, 151.2, 0, 0, True], [1, -33.8, 151.2, 900, 0, False], [2, -33.79, 151.2, 1000, 0, False],
             [3, None, None, 0, 0, False], [4, -33.0, 151.0, 9000, 0, False]]
     assert tr.thin_path(path) == [[-33.8, 151.2], [-33.0, 151.0]]      # on the ground, too close and empty rows dropped
     assert abs(tr.km([-33.95, 151.18], [22.31, 113.92]) - 7394) < 15
+
+
+def test_site_files_are_whole():
+    site = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "site")
+    sw = open(os.path.join(site, "sw.js"), encoding="utf-8").read()
+    for needle in ('addEventListener("install"', 'addEventListener("fetch"', "caches.match", "./index.html"):
+        assert needle in sw, "sw.js has lost " + needle             # without it the page can't open offline
+    page = open(os.path.join(site, "index.html"), encoding="utf-8").read()
+    assert 'serviceWorker.register("sw.js")' in page and page.rstrip().endswith("</html>")
 
 
 def test_parsers():

@@ -1,5 +1,7 @@
 # Flights whose recent flown paths the site collects from the OpenSky Network.
 # One per line: flight number, from, to (airport codes). An optional fourth word is the
 # radio callsign, if the automatic look-up gets it wrong (for example CPA138 for CX138).
+# A path entered by hand can follow the word VIA, as lat,lon points in flying order,
+# for flights the free networks can't see: CX138 SYD HKG VIA -23.5,140.2 -12.4,130.9
 CX138 SYD HKG
 UO814 HKG KMQ
