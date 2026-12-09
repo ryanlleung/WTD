@@ -330,6 +330,8 @@ def test_track_list_and_paths():
             {"icao24": "c", "callsign": "CPA138", "firstSeen": 300, "estArrivalAirport": "YMML"},
             {"icao24": "d", "callsign": "QFA127", "firstSeen": 400, "estArrivalAirport": "VHHH"}]
     assert [f["icao24"] for f in tr.pick_flights(rows, "CPA138", "VHHH")] == ["b", "a"]
+    seen = [dict(r, lastSeen=r["firstSeen"] + 50) for r in rows[:2]]
+    assert tr.flown_times(seen, "VHHH") == [[200, None], [100, 150]]   # landing time only when seen arriving
     path = [[0, -33.9, 151.2, 0, 0, True], [1, -33.8, 151.2, 900, 0, False], [2, -33.79, 151.2, 1000, 0, False],
             [3, None, None, 0, 0, False], [4, -33.0, 151.0, 9000, 0, False]]
     assert tr.thin_path(path) == [[-33.8, 151.2], [-33.0, 151.0]]      # on the ground, too close and empty rows dropped

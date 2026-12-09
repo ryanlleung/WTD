@@ -31,7 +31,14 @@ The official forecast reaches about two days ahead, so open the page within two 
 In the air:
 
 - Airplane mode leaves GPS on. The page uses your position to find where you are along the route, and GPS altitude for your flight level when the phone reports it.
-- Without a GPS fix, it goes by time since takeoff. Tap **Took off now** when the wheels leave the ground.
+- **No GPS fix?** Under **Position from the seat-back map**, type the distance the in-flight map shows to one, two or three cities (city name or airport code). One distance places you along the planned route. Two or more also show how far off it you are. The page then sets its clock from that fix, so the position keeps moving.
+- Without either, it goes by the clock. Tap **Took off now** when the wheels leave the ground.
+
+How it times the flight:
+
+- You enter the scheduled departure and the gate-to-gate time. The page assumes takeoff 20 minutes after the scheduled departure and landing 10 minutes before the scheduled arrival.
+- For flights in `flights.txt`, it uses what OpenSky recorded on recent days instead: how long after the scheduled time the flight was first seen, and how long it was in the air. The **Your flight** card says which it is using.
+- It does not have today's live delay. Free flight-status feeds need a key, and you are offline once on board; **Took off now**, GPS or a seat-back map fix correct the clock in the air.
 
 ## Running it on a laptop instead
 

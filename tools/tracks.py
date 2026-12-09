@@ -99,8 +99,16 @@ def pick_flights(rows, callsign, to_icao):
     return sorted(hit, key=lambda f: -f["firstSeen"])
 
 
+def flown_times(found, to_icao):
+    """[[first seen, last seen]] per flight, newest first. The last time is None unless
+    OpenSky saw the aircraft arrive at the destination."""
+    return [[f["firstSeen"], f["lastSeen"] if f.get("estArrivalAirport") == to_icao and f.get("lastSeen") else None]
+            for f in sorted(found, key=lambda f: -f["firstSeen"])]
+
+
 def collect(flight, frm, to, callsign, token, now=None):
-    """The newest flown paths of one flight: [{"day": ms, "pts": [[lat, lon]]}]."""
+    """(the newest flown paths of one flight, [{"day": ms, "pts": [[lat, lon]]}];
+    when it was first and last seen on each recent day, [[takeoff, landing or None]] in seconds)."""
     now = int(now or time.time())
     auth = {"Authorization": "Bearer " + token}
     found = []
@@ -113,8 +121,6 @@ def collect(flight, frm, to, callsign, token, now=None):
             log(f"  {flight}: departures from {frm['icao']} answered HTTP {status}: {text[:160]}")
             break
         found += pick_flights(json.loads(text), callsign, to["icao"])
-        if len(found) >= WANT:
-            break
     tracks = []
     for f in found[:WANT]:
         status, text = http(f"{API}/tracks/all?icao24={f['icao24']}&time={f['firstSeen'] + 900}", headers=auth)
@@ -125,7 +131,7 @@ def collect(flight, frm, to, callsign, token, now=None):
         if len(pts) >= 8:
             tracks.append({"day": f["firstSeen"] * 1000, "pts": pts})
     log(f"  {flight} ({callsign}): {len(found)} recent flights seen, {len(tracks)} paths kept")
-    return tracks
+    return tracks, flown_times(found, to["icao"])
 
 
 def main(argv):
@@ -159,11 +165,11 @@ def main(argv):
             rest = [t for t in (old.get("tracks") or []) if not t.get("hand")] if same else []
             old = {"flight": flight, "from": a, "to": b, "fetched": 0, "tracks": hand + rest}
             same = True
-        if same and not via and old.get("tracks") and time.time() - old.get("fetched", 0) < FRESH_H * 3600:
+        if same and not via and old.get("tracks") and "flown" in old and time.time() - old.get("fetched", 0) < FRESH_H * 3600:
             log(f"  {flight}: keeping the {len(old['tracks'])} paths fetched {((time.time() - old['fetched']) / 3600):.0f} h ago")
             json.dump(old, open(path, "w"), separators=(",", ":"))
             continue
-        tracks = None
+        tracks, flown = None, None
         if cid and secret:
             token = token or get_token(cid, secret)
             if token:
@@ -175,18 +181,21 @@ def main(argv):
                         log(f"  {flight}: couldn't look up its callsign (HTTP {status}); add it as a fourth word in the list")
                 if callsign:
                     try:
-                        tracks = collect(flight, airports[a], airports[b], callsign, token)
+                        tracks, flown = collect(flight, airports[a], airports[b], callsign, token)
                     except Exception as e:
                         log(f"  {flight}: {e!r}")
         else:
             log("  no OpenSky client id and secret in the environment")
         if not tracks and same and old.get("tracks"):
             log(f"  {flight}: nothing new, keeping the older paths")
+            if flown:
+                old["flown"] = flown
             json.dump(old, open(path, "w"), separators=(",", ":"))
         else:
             hand = [t for t in (old or {}).get("tracks", []) if t.get("hand")] if same else []
             json.dump({"flight": flight, "from": a, "to": b, "callsign": callsign, "fetched": int(time.time()),
-                       "source": "OpenSky Network", "tracks": hand + (tracks or [])}, open(path, "w"), separators=(",", ":"))
+                       "source": "OpenSky Network", "tracks": hand + (tracks or []),
+                       "flown": flown or (old or {}).get("flown", []) if same else flown or []}, open(path, "w"), separators=(",", ":"))
     json.dump({"flights": [f[0] for f in flights]}, open(os.path.join(out_dir, "index.json"), "w"))
     return 0
 
