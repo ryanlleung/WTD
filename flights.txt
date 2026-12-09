@@ -1,0 +1,5 @@
+# Flights whose recent flown paths the site collects from the OpenSky Network.
+# One per line: flight number, from, to (airport codes). An optional fourth word is the
+# radio callsign, if the automatic look-up gets it wrong (for example CPA138 for CX138).
+CX138 SYD HKG
+UO814 HKG KMQ
