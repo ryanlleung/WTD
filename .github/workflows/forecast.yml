@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["site/**", "gtg_route.py", ".github/workflows/forecast.yml"]
+    paths: ["site/**", "gtg_route.py", "tools/tracks.py", "flights.txt", ".github/workflows/forecast.yml"]
 
 permissions:
   contents: read
@@ -44,6 +44,14 @@ jobs:
           mkdir -p _site
           cp -r site/* _site/
           python gtg_route.py --mirror _site/data/wafs
+
+      - name: Collect recent flown paths for the flights in flights.txt
+        continue-on-error: true
+        env:
+          OPENSKY_CLIENT_ID: ${{ secrets.OPENSKY_CLIENT_ID }}
+          OPENSKY_CLIENT_SECRET: ${{ secrets.OPENSKY_CLIENT_SECRET }}
+          WTD_SITE: https://ryanlleung.github.io/WTD
+        run: python tools/tracks.py flights.txt _site/data/tracks
 
       - uses: actions/configure-pages@v5
 
