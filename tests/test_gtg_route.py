@@ -322,7 +322,9 @@ def test_track_list_and_paths():
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
     import tracks as tr
     assert tr.parse_list("# note\ncx138 syd hkg\nUO814 HKG KMQ hke814  # callsign given\nbad line\n") == \
-        [("CX138", "SYD", "HKG", None), ("UO814", "HKG", "KMQ", "HKE814")]
+        [("CX138", "SYD", "HKG", None, []), ("UO814", "HKG", "KMQ", "HKE814", [])]
+    assert tr.parse_list("cx138 syd hkg via -23.5,140.25 -12.4,130.9 junk 99,999") == \
+        [("CX138", "SYD", "HKG", None, [[-23.5, 140.25], [-12.4, 130.9]])]
     rows = [{"icao24": "a", "callsign": "CPA138  ", "firstSeen": 100, "estArrivalAirport": "VHHH"},
             {"icao24": "b", "callsign": "CPA138", "firstSeen": 200, "estArrivalAirport": None},
             {"icao24": "c", "callsign": "CPA138", "firstSeen": 300, "estArrivalAirport": "YMML"},

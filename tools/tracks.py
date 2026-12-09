@@ -53,12 +53,24 @@ def get_token(client_id, secret):
 
 
 def parse_list(text):
-    """[(flight, from, to, callsign or None)] from the lines of flights.txt."""
+    """[(flight, from, to, callsign or None, via)] from the lines of flights.txt. via is
+    the hand-entered path, [[lat, lon]], from the words after VIA; [] if there is none."""
     out = []
     for line in text.splitlines():
         w = line.split("#")[0].upper().split()
+        via = []
+        if "VIA" in w:
+            k = w.index("VIA")
+            for word in w[k + 1:]:
+                try:
+                    la, lo = (float(x) for x in word.split(","))
+                except ValueError:
+                    continue
+                if abs(la) <= 90 and abs(lo) <= 180:
+                    via.append([round(la, 2), round(lo, 2)])
+            w = w[:k]
         if len(w) >= 3:
-            out.append((w[0], w[1], w[2], w[3] if len(w) > 3 else None))
+            out.append((w[0], w[1], w[2], w[3] if len(w) > 3 else None, via))
     return out
 
 
@@ -128,7 +140,7 @@ def main(argv):
     cid, secret = os.environ.get("OPENSKY_CLIENT_ID"), os.environ.get("OPENSKY_CLIENT_SECRET")
     site = os.environ.get("WTD_SITE", "").rstrip("/")
     token = None
-    for flight, a, b, callsign in flights:
+    for flight, a, b, callsign, via in flights:
         if a not in airports or b not in airports:
             log(f"  {flight}: unknown airport in {a} {b}; skipped")
             continue
@@ -142,7 +154,12 @@ def main(argv):
                 except ValueError:
                     old = None
         same = old and old.get("from") == a and old.get("to") == b
-        if same and old.get("tracks") and time.time() - old.get("fetched", 0) < FRESH_H * 3600:
+        if via:                            # a path entered by hand goes first and is followed as it stands
+            hand = [{"day": None, "hand": True, "pts": via}]
+            rest = [t for t in (old.get("tracks") or []) if not t.get("hand")] if same else []
+            old = {"flight": flight, "from": a, "to": b, "fetched": 0, "tracks": hand + rest}
+            same = True
+        if same and not via and old.get("tracks") and time.time() - old.get("fetched", 0) < FRESH_H * 3600:
             log(f"  {flight}: keeping the {len(old['tracks'])} paths fetched {((time.time() - old['fetched']) / 3600):.0f} h ago")
             json.dump(old, open(path, "w"), separators=(",", ":"))
             continue
@@ -167,8 +184,9 @@ def main(argv):
             log(f"  {flight}: nothing new, keeping the older paths")
             json.dump(old, open(path, "w"), separators=(",", ":"))
         else:
+            hand = [t for t in (old or {}).get("tracks", []) if t.get("hand")] if same else []
             json.dump({"flight": flight, "from": a, "to": b, "callsign": callsign, "fetched": int(time.time()),
-                       "source": "OpenSky Network", "tracks": tracks or []}, open(path, "w"), separators=(",", ":"))
+                       "source": "OpenSky Network", "tracks": hand + (tracks or [])}, open(path, "w"), separators=(",", ":"))
     json.dump({"flights": [f[0] for f in flights]}, open(os.path.join(out_dir, "index.json"), "w"))
     return 0
 
