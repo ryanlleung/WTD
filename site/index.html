@@ -104,7 +104,7 @@ label{font-size:14px;color:var(--sub)}
     </div></div>
   <div id="layerBox" hidden style="margin-top:8px">
     <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="layerOn"> <span id="layerOut">Turbulence areas</span></label>
-    <input type="range" id="layerFl" min="0" max="7" step="1" aria-label="Altitude of the turbulence areas on the map">
+    <input type="range" id="layerFl" min="140" max="450" step="10" aria-label="Altitude of the turbulence areas on the map">
   </div>
   <div class="sub" id="mapNote" style="margin-top:6px"></div>
   <div id="sigMsg" style="margin-top:8px;font-size:14px" hidden></div>
@@ -413,19 +413,29 @@ function bracket(arr, v, key) {
   while (hi - lo > 1) { const m = (lo + hi) >> 1; if (g(m) <= v) lo = m; else hi = m; }
   return [lo, hi, (v - g(lo)) / ((g(hi) - g(lo)) || 1)];
 }
+// EDR at any flight level from one point's values at the forecast's levels: a straight line between the
+// level below and the level above. The official maps only say "below 0.14" where it is calm, so a calm level
+// counts as CALM here; with zero instead, a patch would vanish a few hundred feet off its own level.
+const CALM = 0.10;
+function edrFl(e, fl) {
+  const [j0, j1, wj] = bracket(D.levels_fl, fl), a = e[j0], b = e[j1];
+  if (a == null || b == null || j0 === j1 || wj === 0) return a == null ? b : a;
+  const up = v => v > 0 ? v : CALM;        // a real low value (from an estimate) is kept as it is
+  return up(a) * (1 - wj) + up(b) * wj;
+}
 function edrAt(t, fl) {
-  const P = D.points, [i0, i1, wi] = bracket(P, t, "t"), [j0, j1, wj] = bracket(D.levels_fl, fl);
+  const P = D.points, [i0, i1, wi] = bracket(P, t, "t");
   let s = 0, w = 0;
-  for (const [i, a] of [[i0, 1 - wi], [i1, wi]]) for (const [j, b] of [[j0, 1 - wj], [j1, wj]]) {
-    const v = P[i].edr[j]; if (v == null || a * b === 0) continue; s += v * a * b; w += a * b;
+  for (const [i, a] of [[i0, 1 - wi], [i1, wi]]) {
+    const v = edrFl(P[i].edr, fl); if (v == null || a === 0) continue; s += v * a; w += a;
   }
   return w ? s / w : null;
 }
 // EDR at a flight level between two neighbouring points of any cut route (the higher of the two).
 function edrAt2(P, i, fl) {
-  const [j0, j1, wj] = bracket(D.levels_fl, fl); let m = null;
+  let m = null;
   for (const p of [P[i], P[i + 1]]) {
-    const a = p.edr[j0], b = p.edr[j1], v = a == null ? b : b == null ? a : a * (1 - wj) + b * wj;
+    const v = edrFl(p.edr, fl);
     if (v != null && (m == null || v > m)) m = v;
   }
   return m;
@@ -572,14 +582,15 @@ function drawSection(st) {
   g.globalAlpha = .28; g.fillStyle = catColor(0); g.fillRect(l, t, W - l - r, H - t - b);
   for (let i = 0; i < P.length; i++) {
     const x0 = X(i ? (P[i - 1].t + P[i].t) / 2 : 0), x1 = X(i < P.length - 1 ? (P[i].t + P[i + 1].t) / 2 : dur);
-    for (let j = 0; j < L.length; j++) {
-      const y0 = Y(j < L.length - 1 ? (L[j] + L[j + 1]) / 2 : f1), y1 = Y(j ? (L[j - 1] + L[j]) / 2 : f0);
-      const c = cat(P[i].edr[j]);
-      if (c === 0) continue;
-      g.globalAlpha = c < 0 ? .5 : 1;
-      g.fillStyle = catColor(c);
-      g.fillRect(x0, y0, x1 - x0 + .6, y1 - y0 + .6);
+    // every 500 ft, read between the forecast's levels; rows of one colour are drawn as one bar
+    const bar = (c, a, z) => { if (c === 0) return; g.globalAlpha = c < 0 ? .5 : 1; g.fillStyle = catColor(c); g.fillRect(x0, Y(z), x1 - x0 + .6, Y(a) - Y(z) + .6); };
+    let from = f0, last = null;
+    for (let f = f0; f < f1; f += 5) {
+      const c = cat(edrFl(P[i].edr, f + 2.5));
+      if (last != null && c !== last) { bar(last, from, f); from = f; }
+      last = c;
     }
+    bar(last, from, f1);
   }
   g.globalAlpha = 1;
   // storm-cloud strip
@@ -750,15 +761,15 @@ function drawMap(st) {
   const lay = R && R.world && LAYER && S.layerOn !== false ? LAYER : null;
   $("layerBox").hidden = !(R && R.world && LAYER);
   if (R && R.world && LAYER) {
-    const k = layerLevel(st); $("layerFl").max = String(D.levels_fl.length - 1); $("layerFl").value = String(k); $("layerOn").checked = S.layerOn !== false;
-    $("layerOut").textContent = `Turbulence areas at FL${D.levels_fl[k]}` + (S.layerK == null ? " (nearest your altitude; slide to change)" : "");
+    const k = layerLevel(st), LL = D.levels_fl; $("layerFl").min = String(LL[0]); $("layerFl").max = String(LL[LL.length - 1]); $("layerFl").value = String(k); $("layerOn").checked = S.layerOn !== false;
+    $("layerOut").textContent = `Turbulence areas at FL${k}` + (S.layerFl == null ? " (your altitude; slide to change)" : "");
     if (lay) {
-      const v = lay.lev[k], cw = lay.step * k0 * s + 0.6, ch = lay.step * s + 0.6, T = D.thresholds;
+      const [j0, j1, wj] = bracket(LL, k), va = lay.lev[j0], vb = lay.lev[j1], calm = CALM * 100, cw = lay.step * k0 * s + 0.6, ch = lay.step * s + 0.6, T = D.thresholds;
       g.globalAlpha = 0.5;
       for (let y = 0; y < lay.ny; y++) {
         const yy = Y(lay.la0 + (y + 1) * lay.step); if (yy > H || yy + ch < 0) continue;
         for (let x = 0; x < lay.nx; x++) {
-          const e = v[y * lay.nx + x] / 100; if (e < T.light) continue;
+          const q = y * lay.nx + x, e = (j0 === j1 || wj === 0 ? va[q] : (va[q] || calm) * (1 - wj) + (vb[q] || calm) * wj) / 100; if (e < T.light) continue;
           const xx = Xraw(lay.lo0 + x * lay.step); if (xx > W || xx + cw < 0) continue;
           g.fillStyle = catColor(e >= T.severe ? 3 : e >= T.moderate ? 2 : 1); g.fillRect(xx, yy, cw, ch);
         }
@@ -781,7 +792,7 @@ function drawMap(st) {
     g.restore();
   }
   if (lay && lay.wind && R.wind_levels_fl) {    // wind arrows at the slider's level
-    const wd = lay.wind, WL = R.wind_levels_fl, fl = Math.max(WL[0], Math.min(WL[WL.length - 1], D.levels_fl[layerLevel(st)])), [j0, j1, wj] = bracket(WL, fl);
+    const wd = lay.wind, WL = R.wind_levels_fl, fl = Math.max(WL[0], Math.min(WL[WL.length - 1], layerLevel(st))), [j0, j1, wj] = bracket(WL, fl);
     const stride = Math.max(1, Math.ceil(30 / (wd.ws * s))), cell = wd.ws * s * stride;
     g.save(); g.strokeStyle = css("--sub"); g.fillStyle = css("--sub"); g.globalAlpha = 0.65; g.lineWidth = 1.2;
     for (let y = 0; y < wd.wy; y += stride) for (let x = 0; x < wd.wx; x += stride) {
@@ -1198,8 +1209,8 @@ async function makeLayer(run) {
   LAYER = { la0, lo0, step, nx, ny, lev, wind };
 }
 const layerLevel = st => {                 // which flight level the layer shows: the slider's, else the one nearest your altitude
-  const L = D.levels_fl; if (S.layerK != null && S.layerK < L.length) return S.layerK;
-  const fl = st.t >= 0 && st.t <= st.dur && st.fl > 100 ? st.fl : S.alt === "fixed" ? S.fl : planFl(st.dur / 2); let k = 0; L.forEach((v, i) => { if (Math.abs(v - fl) < Math.abs(L[k] - fl)) k = i; }); return k;
+  const L = D.levels_fl, clip = v => Math.max(L[0], Math.min(L[L.length - 1], Math.round(v / 10) * 10)); if (S.layerFl != null) return clip(S.layerFl);
+  const fl = st.t >= 0 && st.t <= st.dur && st.fl > 100 ? st.fl : S.alt === "fixed" ? S.fl : planFl(st.dur / 2); return clip(fl);
 };
 // Paths this flight flew on recent days. The site's workflow collects them from the
 // OpenSky Network (free, built from volunteers' receivers, so there are gaps over oceans
@@ -1503,8 +1514,8 @@ $("refresh").addEventListener("click", async () => { tiles.clear(); if (!await s
 
 // ---------- settings
 const bind = (id, key, num) => { const el = $(id); el.value = S[key]; el.addEventListener("input", () => { S[key] = num ? Number(el.value) : el.value; save("wtd:state", S); render(); }); };
-$("layerFl").addEventListener("input", () => { S.layerK = Number($("layerFl").value); save("wtd:state", S); render(); });
-$("layerOn").addEventListener("change", () => { S.layerOn = $("layerOn").checked; if (!S.layerOn) S.layerK = null; save("wtd:state", S); render(); });
+$("layerFl").addEventListener("input", () => { S.layerFl = Number($("layerFl").value); save("wtd:state", S); render(); });
+$("layerOn").addEventListener("change", () => { S.layerOn = $("layerOn").checked; if (!S.layerOn) S.layerFl = null; save("wtd:state", S); render(); });
 bind("mode", "mode"); bind("alt", "alt"); bind("fl", "fl", true); bind("manualT", "manualT", true);
 $("tookOff").addEventListener("click", () => { S.takeoff = Date.now(); S.takeoffHow = null; save("wtd:state", S); render(); });
 $("resetTk").addEventListener("click", () => { S.takeoff = null; S.takeoffHow = null; save("wtd:state", S); render(); });
