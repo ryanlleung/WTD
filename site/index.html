@@ -19,6 +19,11 @@
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-variant-numeric:tabular-nums;overflow-x:clip}
 main{max-width:760px;margin:0 auto;padding:12px 12px 40px}
+#sug{position:absolute;z-index:20;display:none;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 18px rgba(0,0,0,.25);overflow:hidden}
+#sug div{padding:0 12px;min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:15px;border-top:1px solid var(--line);cursor:pointer}
+#sug div:first-child{border-top:0}
+#sug div.on{background:var(--line)}
+#sug small{opacity:.7;white-space:nowrap}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 12px}
 h1{font-size:20px;line-height:1.2;margin:0;font-weight:600}
 h2{font-size:15px;margin:0 0 8px;font-weight:600}
@@ -111,8 +116,8 @@ label{font-size:14px;color:var(--sub)}
     <button id="qLook" type="button" class="primary">Look up</button>
   </div>
   <div class="row" style="align-items:flex-end">
-    <div style="flex:1"><label for="qFrom">From</label><input type="text" id="qFrom" placeholder="SYD" maxlength="4" autocapitalize="characters" autocomplete="off" style="width:100%"></div>
-    <div style="flex:1"><label for="qTo">To</label><input type="text" id="qTo" placeholder="HKG" maxlength="4" autocapitalize="characters" autocomplete="off" style="width:100%"></div>
+    <div style="flex:1"><label for="qFrom">From</label><input type="text" id="qFrom" placeholder="SYD or Sydney" autocomplete="off" style="width:100%"></div>
+    <div style="flex:1"><label for="qTo">To</label><input type="text" id="qTo" placeholder="HKG or Hong Kong" autocomplete="off" style="width:100%"></div>
     <button id="qGo" type="button">Show</button>
   </div>
   <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="qTrack"> Follow the path this flight flew on recent days</label>
@@ -191,6 +196,7 @@ label{font-size:14px;color:var(--sub)}
 </footer>
 </main>
 
+<div id="sug"></div>
 <script>
 {
 const $ = id => document.getElementById(id);
@@ -665,11 +671,61 @@ async function airports() {
   for (const [code, icao, name, lat, lon, z] of j.airports) { const a = { code, icao, name, lat, lon, tz: j.tz[z] }; m.set(code, a); m.set(icao, a); }
   return AP = m;
 }
+// Airports matching what has been typed so far: the code first, then names that are or
+// start with it, then names with a later word that starts with it.
+const HUBS = new Set("ATL PEK PVG PKX DXB LAX HND NRT ORD LHR LGW HKG CDG AMS DEL CAN FRA DFW ICN IST SIN DEN BKK JFK EWR KUL MAD SFO CTU SZX CGK BCN SEA LAS MCO YYZ YVR YUL MIA CLT MUC SYD MEL BNE PER AKL FCO MNL BOM MEX SHA KIX ITM NGO FUK CTS OKA TPE KHH GRU GIG EZE SCL BOG LIM DOH AUH RUH JED CAI JNB CPT NBO ADD ZRH VIE CPH ARN OSL HEL DUB MAN EDI LIS BRU ATH WAW PRG BUD MXP SVO DME LED SGN HAN DAD DMK HKT DPS CEB PNH RGN DAC CMB KTM MLE BLR MAA HYD CCU ISB KHI LHE TLV AMM BOS IAD DCA PHL PHX IAH MSP DTW SLC SAN HNL ANC YYC BER HAM DUS TXL NCE GVA CMN LOS ACC KMQ TAO XIY CKG KMG WUH HGH NKG XMN TSN MFM".split(" "));   // the large airports, so "Sydney" means SYD first
+function suggest(ap, text, max, near) {
+  const q = String(text || "").trim().toLowerCase(); if (!q) return [];
+  const seen = new Set(), hits = [];
+  for (const a of ap.values()) {
+    if (seen.has(a.code)) continue; seen.add(a.code);
+    const n = a.name.toLowerCase(), c = a.code.toLowerCase(), ic = (a.icao || "").toLowerCase();
+    const rank = c === q || ic === q ? 0 : n === q ? 1 : n.startsWith(q) ? 2 : q.length <= 3 && c.startsWith(q) ? 3 : q.length >= 2 && n.includes(" " + q) ? 4 : -1;
+    if (rank >= 0) hits.push({ a, rank, d: near ? near(a) : 0 });
+  }
+  return hits.sort((x, y) => x.rank - y.rank || (near ? x.d - y.d : HUBS.has(y.a.code) - HUBS.has(x.a.code)) || x.a.name.length - y.a.name.length || (x.a.code < y.a.code ? -1 : 1)).slice(0, max).map(h => h.a);
+}
+// The list under a place box while typing. fill(a) gives the text a choice puts in the box.
+function autoComplete(id, fill, near) {
+  const el = $(id), box = $("sug"); let items = [], on = -1, seq = 0;
+  const hide = () => { box.style.display = "none"; items = []; on = -1; };
+  const pick = a => { el.value = fill(a); hide(); el.dispatchEvent(new Event("change", { bubbles: true })); };
+  const mark = () => [...box.children].forEach((c, i) => c.classList.toggle("on", i === on));
+  async function show() {
+    const my = ++seq, text = el.value; let ap;
+    try { ap = await airports(); } catch (e) { return; }
+    if (my !== seq || document.activeElement !== el) return;
+    items = suggest(ap, text, 6, near && near());
+    if (!items.length || (items.length === 1 && fill(items[0]) === text)) return hide();
+    box.textContent = "";
+    items.forEach(a => {
+      const d = document.createElement("div"), n = document.createElement("span"), c = document.createElement("small");
+      n.textContent = a.name; c.textContent = a.code; d.append(n, c);
+      d.addEventListener("pointerdown", e => { e.preventDefault(); pick(a); });
+      box.append(d);
+    });
+    const r = el.getBoundingClientRect(), w = Math.max(r.width, 220);
+    box.style.width = w + "px"; box.style.top = (r.bottom + scrollY + 4) + "px";
+    box.style.left = Math.max(8, Math.min(r.left + scrollX, document.documentElement.clientWidth - w - 8)) + "px";
+    box.style.display = "block"; on = -1;
+    const vh = window.visualViewport ? visualViewport.height : innerHeight;   // keep the list clear of the keyboard
+    if (box.getBoundingClientRect().bottom > vh - 4) scrollBy(0, box.getBoundingClientRect().bottom - vh + 12);
+  }
+  el.addEventListener("input", show);
+  el.addEventListener("focus", () => { if (el.value) show(); });
+  el.addEventListener("blur", () => { seq++; hide(); });
+  el.addEventListener("keydown", e => {
+    if (!items.length) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); on = (on + (e.key === "ArrowDown" ? 1 : items.length - 1) + (on < 0 && e.key === "ArrowUp" ? 1 : 0)) % items.length; mark(); }
+    else if (e.key === "Enter" && on >= 0) { e.preventDefault(); e.stopImmediatePropagation(); pick(items[on]); }
+    else if (e.key === "Escape") hide();
+  });
+}
 async function place(code) {
   code = String(code || "").trim().toUpperCase();
   if (!code) throw new Error("Type both airports.");
-  const a = (await airports()).get(code);
-  if (!a) throw new Error(`I don't know the airport "${code}". Use its three-letter code.`);
+  const a = (await airports()).get(code) || suggest(await airports(), code, 1)[0];
+  if (!a) throw new Error(`I don't know the airport "${code}". Type its city or three-letter code.`);
   return a;
 }
 async function loadTile(file) {
@@ -845,6 +901,11 @@ async function startWorld() {
 $("qLook").addEventListener("click", lookUp);
 $("qGo").addEventListener("click", showPair);
 $("qNo").addEventListener("keydown", e => { if (e.key === "Enter") lookUp(); });
+["qFrom", "qTo"].forEach(id => autoComplete(id, a => a.code));
+[1, 2, 3].forEach(k => autoComplete("ifeP" + k, a => `${a.name} (${a.code})`, () => {
+  const P = D && D.points ? D.points.filter((_, i) => i % 4 === 0) : null;
+  return P && P.length ? a => Math.min(...P.map(p => gcKm(p, a))) : null;
+}));
 ["qFrom", "qTo"].forEach(id => $(id).addEventListener("keydown", e => { if (e.key === "Enter") showPair(); }));
 $("qTrack").addEventListener("change", () => { if (WF) { WF.follow = $("qTrack").checked; saveWF(); buildWorld(); } });
 
@@ -856,7 +917,7 @@ $("qTrack").addEventListener("change", () => { if (WF) { WF.follow = $("qTrack")
 const ptKm = (lat, lon, p) => gcKm({ lat, lon }, p);
 async function ifePlace(text) {
   const q = String(text || "").trim(); if (!q) return null;
-  const ap = await airports(), up = q.toUpperCase();
+  const ap = await airports(), tag = /\(([A-Za-z0-9]{3,4})\)\s*$/.exec(q), up = (tag ? tag[1] : q).toUpperCase();
   if (ap.has(up)) return ap.get(up);
   const low = q.toLowerCase(), seen = new Set(), hits = [];
   for (const a of ap.values()) { if (seen.has(a.code)) continue; seen.add(a.code); const n = a.name.toLowerCase(); if (n === low || n.startsWith(low)) hits.push(a); }
