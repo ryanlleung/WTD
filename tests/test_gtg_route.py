@@ -100,7 +100,156 @@ def test_sample_track_blends_in_time():
     assert pts[3]["cb"] is None
 
 
+def test_deformation_of_known_flows():
+    lats = np.linspace(10, -10, 81)
+    lons = np.linspace(100, 120, 81)
+    y = np.radians(lats)[:, None] * 6.371e6 + 0 * lons[None, :]
+    a = 2e-5
+    shear = g.deformation(a * y, 0 * y, lats, lons)           # u = a*y: pure shearing deformation
+    assert np.allclose(shear, a, rtol=1e-3)
+    x = np.radians(lons)[None, :] * 6.371e6 + 0 * lats[:, None]
+    solid = g.deformation((-a * y)[38:43], (a * x)[38:43], lats[38:43], lons)   # rotation near the equator: none
+    assert np.all(np.abs(solid[:, 1:-1]) < a * 2e-3)
+
+
+def _layers(n=41):
+    """Three levels of a sheared flow: u = a*y + 10 m/s per level, uniform potential-temperature lapse."""
+    lats, lons = np.linspace(5, -5, n), np.linspace(100, 110, n)
+    y = np.radians(lats)[:, None] * 6.371e6 + 0 * lons[None, :]
+    a = 2e-5
+    levs = (200.0, 225.0, 250.0)
+    u = {p: a * y + 10 * k for k, p in enumerate(reversed(levs))}
+    v = {p: 0 * y for p in levs}
+    t = {p: np.full(y.shape, 330.0 - 0.004 * g.hpa_to_m(250) + 0.004 * g.hpa_to_m(p)) / (1000 / p) ** 0.2857 for p in levs}
+    return lats, lons, u, v, t, a
+
+
+def test_cat_indices_on_a_known_flow():
+    lats, lons, u, v, t, a = _layers()
+    assert g.cat_indices(u, v, t, 200.0, lats, lons) is None      # no level above
+    assert g.cat_indices(u, v, t, 300.0, lats, lons) is None      # level not there
+    ind = g.cat_indices(u, v, t, 225.0, lats, lons)
+    shear = 20 / (g.hpa_to_m(200) - g.hpa_to_m(250))
+    assert np.allclose(ind["ellrod1"], a * shear, rtol=1e-3)
+    f = 2 * 7.292e-5 * np.sin(np.radians(lats))[:, None]
+    assert np.allclose(ind["brown2"], np.sqrt(0.3 * (f - a) ** 2 + a ** 2) * shear ** 2 + 0 * lons, rtol=1e-3)
+    assert np.all(ind["frontRi"] < 1e-12)                         # no horizontal temperature gradient
+    assert set(ind) == set(g.INDEX_STATS)
+
+
+def test_edr_scales():
+    typical = {n: np.array([math.exp(m)]) for n, (m, sd) in g.INDEX_STATS.items()}
+    assert math.isclose(float(g.cat_edr(typical)[0]), math.exp(g.CAT_FIT[0]), rel_tol=1e-6)   # median index -> median EDR
+    strong = {n: np.array([math.exp(m + 2 * sd)]) for n, (m, sd) in g.INDEX_STATS.items()}
+    assert 0.12 < float(g.cat_edr(strong)[0]) < 0.25              # the top few percent sit around light to moderate
+    huge = {n: np.array([1e9]) for n in g.INDEX_STATS}
+    assert float(g.cat_edr(huge)[0]) <= g.EDR_MAX
+    h = np.zeros((9, 9)); h[4, 4] = 2500.0
+    rough = g.terrain_roughness(h)
+    assert rough.shape == h.shape and rough[0, 0] == 0 and rough[4, 4] > 400
+    m = g.mwt_edr(rough, np.full(h.shape, 25.0))
+    assert m[0, 0] == 0 and 0.05 <= m[4, 4] < 0.6                 # none over flat ground, some over the peak
+    assert np.all(g.mwt_edr(rough, np.zeros(h.shape)) == 0)       # no wind, no waves
+
+
+def test_gfs_hours_and_records():
+    assert g.gfs_hours(89.3, 98.3) == [87, 90, 93, 96, 99]
+    assert g.gfs_hours(-2.0, 7.0) == [0, 3, 6, 9]
+    idx = """1:0:d=2026120818:UGRD:250 mb:90 hour fcst:
+2:100:d=2026120818:VGRD:250 mb:90 hour fcst:
+3:200:d=2026120818:ABSV:250 mb:90 hour fcst:
+4:300:d=2026120818:TMP:250 mb:90 hour fcst:
+5:400:d=2026120818:UGRD:850 mb:90 hour fcst:
+6:500:d=2026120818:UGRD:700 mb:90 hour fcst:
+7:600:d=2026120818:HGT:surface:90 hour fcst:
+8:700:d=2026120818:TMP:surface:90 hour fcst:
+9:800:d=2026120818:PRES:convective cloud top level:90 hour fcst:
+10:900:d=2026120818:TCDC:convective cloud layer:90 hour fcst:
+11:1000:d=2026120818:TCDC:convective cloud layer:84-90 hour ave fcst:
+"""
+    recs = g.pick_gfs_records(g.parse_idx(idx))
+    assert [(r.var, r.level) for r in recs] == [
+        ("UGRD", "250 mb"), ("VGRD", "250 mb"), ("TMP", "250 mb"), ("UGRD", "700 mb"), ("HGT", "surface"),
+        ("PRES", "convective cloud top level"), ("TCDC", "convective cloud layer")]
+    assert g.merged_ranges(recs) == [(0, 199), (300, 399), (500, 699), (800, 999)]
+
+
+def test_gfs_hour_fields_makes_edr_and_storm_strip():
+    win = g.Window(-5, 5, 100, 110)
+    shape = (181, 360)
+    crop = lambda val: g.crop_grid(np.full(shape, float(val)), 90, -90, 0, 1.0, win)
+    rec = lambda var, lev: g.Rec("1", 0, None, var, lev, "")
+    top = np.full(shape, np.nan); top[90, 105] = 20000.0; top[91, 105] = 60000.0   # Pa
+    hgt = np.zeros(shape); hgt[92, 103] = 3000.0
+    pairs = [(rec("UGRD", f"{p} mb"), crop(u)) for p, u in ((200, 30), (225, 20), (250, 10), (700, 30))]
+    pairs += [(rec("VGRD", f"{p} mb"), crop(0)) for p in (200, 225, 250, 700)]
+    pairs += [(rec("TMP", f"{p} mb"), crop(220)) for p in (200, 225, 250)]
+    pairs += [(rec("HGT", "surface"), g.crop_grid(hgt, 90, -90, 0, 1.0, win)),
+              (rec("PRES", "convective cloud top level"), g.crop_grid(top, 90, -90, 0, 1.0, win)),
+              (rec("TCDC", "convective cloud layer"), crop(80))]
+    edr, cb = g.gfs_hour_fields(pairs)
+    assert sorted(edr) == [225.0]                 # only the level with neighbours above and below
+    assert edr[225.0].data.shape == (11, 11)
+    flat, peak = g.corridor_max(edr[225.0], 4, 108, 0), g.corridor_max(edr[225.0], -2, 103, 0)
+    assert peak > flat and peak >= 0.05           # mountain-wave term over the peak
+    assert math.isclose(g.corridor_max(cb, 0, 105, 0), 0.8, abs_tol=1e-6)   # deep cloud
+    assert g.corridor_max(cb, -1, 105, 0) == 0    # shallow cloud doesn't count
+    assert g.corridor_max(cb, 3, 102, 0) == 0     # no convective cloud
+
+
+def test_route_points_and_sampling():
+    a, b = (-33.95, 151.18), (22.31, 113.92)
+    route = g.build_route(a, b)
+    assert abs(g.gc_km(a, b) / (len(route) - 1) - 60) < 1
+    assert math.isclose(route[0]["lat"], a[0]) and math.isclose(route[-1]["lon"], b[1])
+    win = g.route_window(route)
+    grid = np.tile(np.arange(360.0) / 1000, (181, 1))                    # value = longitude / 1000
+    crop = g.crop_grid(grid, 90, -90, 0, 1.0, win)
+    rows, cbs = g.sample_route(route, {250.0: crop}, None, [300.0, 250.0], 0)
+    assert len(rows) == len(route) and cbs == [None] * len(route)
+    assert rows[0] == [None, 0.15] and rows[-1] == [None, 0.11]           # level without data, then 151E and 114E
+    rows, cbs = g.sample_route(route[:2], {250.0: crop}, crop, [250.0], 0)
+    assert cbs[0] == 0.15
+
+
+def test_official_map_colours_and_geometry():
+    assert g.ramp_value((255, 255, 255), g.WAFS_EDR_RAMP) == 0
+    for rgb, v in (((204, 255, 153), 14), ((204, 255, 0), 20), ((224, 234, 0), 24), ((255, 204, 0), 30), ((255, 0, 0), 60), ((77, 0, 0), 100)):
+        assert abs(g.ramp_value(rgb, g.WAFS_EDR_RAMP) - v) < 0.3, rgb
+    assert g.ramp_value((0, 0, 255), g.WAFS_EDR_RAMP) is None            # not on the scale: refuse to guess
+    row, col = g.wafs_pixels([75.9, 0.0, -75.9, 80.0], [-179.9, 0.0, 179.9, 190.0])
+    assert list(row) == [0, 300, 599, -1]                                # equator in the middle, nothing past 76 N
+    assert list(col) == [0, 450, 899, 24]                                # 190 E is 170 W
+    img = np.zeros((600, 900), "float32"); img[300, 450] = 30
+    grid = g.wafs_on_grid(img, [-0.1, 80.0], [0.1, 10.0])
+    assert grid[0, 0] == 30 and grid[0, 1] == 0 and np.isnan(grid[1, 0])
+
+
+def test_blend_official_with_estimate():
+    lats, lons = np.array([0.0, 1.0]), np.array([100.0, 101.0])
+    est = {p: g.Crop(lats, lons, np.full((2, 2), e, "float32")) for p, e in ((300.0, 0.30), (250.0, 0.08))}
+    w300 = np.array([[0.25, 0.0], [0.0, np.nan]]); w340 = np.array([[0.0, 0.0], [0.17, np.nan]])
+    out = g.blend_official(est, {300: w300, 340: w340})
+    a, b = out[300.0].data, out[250.0].data                              # FL301 and FL340
+    assert math.isclose(a[0, 0], 0.25, abs_tol=0.005)                    # official value wins
+    assert math.isclose(a[0, 1], 0.13, abs_tol=0.005)                    # estimate held below what the map would show
+    assert math.isclose(b[0, 0], 0.08, abs_tol=0.005) and math.isclose(b[1, 0], 0.17, abs_tol=0.005)
+    assert math.isclose(b[1, 1], 0.08, abs_tol=0.005)                    # outside the map: the estimate as it is
+
+
+def test_fit_to_official_matches_distributions():
+    rng = np.random.default_rng(1)
+    est = np.exp(rng.normal(-2.7, 0.4, 40000))
+    off = np.exp(0.3 + 0.9 * np.log(est)); off[off < g.WAFS_MIN] = 0     # the maps are blank below 0.14
+    a, b = g.fit_to_official(est, off)
+    assert abs(a - 0.3) < 0.08 and abs(b - 0.9) < 0.05
+    assert g.fit_to_official(est[:100], off[:100]) == g.EST_TO_WAFS      # too little to fit: keep the default
+    c = g.rescale({250.0: g.Crop([0.0], [0.0], np.array([[0.1]], "float32"))}, (a, b))[250.0].data[0, 0]
+    assert math.isclose(c, math.exp(a + b * math.log(0.1)), rel_tol=1e-4)
+
+
 def test_parsers():
+    assert g.parse_place("hkg")["tz"] == "Asia/Hong_Kong"
     assert g.parse_duration("9h") == 540
     assert g.parse_duration("9h05") == 545
     assert g.parse_duration("9:05") == 545

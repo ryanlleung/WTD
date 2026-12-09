@@ -1,8 +1,8 @@
 # WTD: flight turbulence companion
 
-NOAA's GTG turbulence forecast cut along your flight, with every altitude on one chart and your GPS position in flight. It's the same family of data Turbli uses, without clicking through altitudes or screenshotting before you board.
+The official turbulence forecast along your flight, with every altitude on one chart and your GPS position in flight, without clicking through altitudes or screenshotting before you board.
 
-- **`gtg_route.py`** downloads NOAA's WAFS 0.25° hazard file for the newest model run. That file holds the GTG turbulence (eddy dissipation rate, EDR) on pressure levels and the storm-cloud fields. The script fetches only those records, samples them along the great-circle route for every flight level and forecast hour, and writes a small JSON file.
+- **`gtg_route.py`** reads the official WAFS turbulence forecast, the one NOAA and the UK Met Office make for airlines and the one Turbli uses, from the public map images on [aviationweather.gov/wafs](https://aviationweather.gov/wafs/). Where those images show nothing (light turbulence, and anything more than about two days ahead) it fills in with its own GTG-style estimate from NOAA's GFS forecast, rescaled to the official values. It samples the result along the great-circle route for every flight level and every forecast time in the next four days, and writes a small JSON file.
 - **`site/`** is the phone page. It shows:
   - turbulence by flight time and altitude for the whole flight
   - the route map
@@ -22,11 +22,12 @@ NOAA's GTG turbulence forecast cut along your flight, with every altitude on one
 
 ## Before a flight
 
-NOAA's turbulence forecast reaches about 36–48 hours ahead, so start within that window.
+The official forecast reaches about two days ahead. Run the workflow within two days of departure, and again on the day.
 
-1. Go to **Actions → Turbulence forecast → Run workflow**. Fill in the flight, the from and to airports, the departure time with its time zone and the flight time. It takes about 3 minutes.
-2. Open `https://ryanlleung.github.io/wtd/` in Chrome on your phone, tap **Start GPS** and allow location access.
-3. Keep that tab open, or use Chrome's menu → **Add to home screen**. Run the workflow again closer to departure for a fresher forecast, then tap **Check for new forecast**.
+1. Go to **Actions → Turbulence forecast → Run workflow**. The defaults cover every flight between Sydney and Hong Kong, in either direction, for the next 96 hours. Change the two airports for another route. It takes about 3 minutes.
+2. Open `https://ryanlleung.github.io/wtd/` in Chrome on your phone. Under **Your flight**, pick the direction and enter the scheduled departure (in the departure airport's time), the flight time and the cruise level. The page remembers them. You can switch to another flight on the same route at any time, with no new run.
+3. Tap **Start GPS** and allow location access.
+4. Keep that tab open, or use Chrome's menu → **Add to home screen**. Run the workflow again closer to departure for a fresher forecast, then tap **Check for new forecast**.
 
 In the air:
 
@@ -36,26 +37,36 @@ In the air:
 ## Running it on a laptop instead
 
 ```bash
-conda create -n wtd -c conda-forge python=3.12 numpy eccodes
+conda create -n wtd -c conda-forge python=3.12 numpy eccodes pillow
 conda activate wtd
-python gtg_route.py --from SYD --to HKG --dep 2026-12-12T22:20+11:00 \
-    --duration 9h --flight CX138 --out latest.json
+python gtg_route.py --from SYD --to HKG --window-hours 96 --out latest.json
 ```
+
+Leave out `--window-hours` and give `--dep`, `--duration` and `--flight` to write a smaller file for one flight only.
 
 Copy `latest.json` to your phone and load it with **Choose file** on the page. The page also accepts the `forecast` zip that each workflow run attaches.
 
-`python gtg_route.py --list` shows what NOAA's newest file contains. Run `python tests/test_gtg_route.py` for the offline tests.
+Run `python tests/test_gtg_route.py` for the offline tests. `python gtg_route.py --calibrate` and `python tools/fit_to_gtg.py` redo the scaling against current data.
 
 ## What the numbers mean
 
-- **Categories** are by EDR: light from 0.10, moderate from 0.20 and severe from 0.45. Change them with `--thresholds`. EDR is the same for any aircraft, and large jets such as the 777 and A350 usually feel less than the category suggests.
+- **Within about two days of the flight, moderate and worse turbulence is the official forecast.** The official grids need a WIFS account, which is only for aviation operators, but NOAA draws them as public map images. WTD reads the colours back into numbers: EDR from 0.14 up in steps of 0.02, at FL140, 180, 240, 270, 300, 340, 390 and 450, every 3 hours from 6 to 48 hours after each 6-hourly run. Values between those flight levels are interpolated. The idea of decoding these images comes from the open-source [jetcalm-data](https://github.com/JuicyPasta/jetcalm-data) project.
+- **Everything else is WTD's estimate.** That is EDR below 0.14 (so most of the "light" category), and any time the images don't cover. The page says which applies to your flight. The estimate follows the published GTG recipe with the inputs that are public: three of GTG's clear-air indices (Ellrod, Brown and frontogenesis over Richardson number) averaged on a common scale, plus a mountain-wave term (rough terrain under strong 700 hPa wind), taking the larger. Each run rescales it to the official values where both exist.
+- **How good the estimate is where the official forecast ends.** Against the official forecast worldwide (9 Dec 2026, six forecast times, 70°S–70°N, on times it wasn't fitted to): it called EDR 0.20 or more over 4.5% of the airspace against the official 4.9%, found 47% of the official grid points at that level, and was right at 51% of the ones it called. It ranks rough against smooth air well (0.92 where 0.5 is chance and 1 is perfect). So beyond two days, read it as "rough air in this area".
+- **The estimate was first built and scored against NOAA's US-only GTG grids.** `tools/fit_to_gtg.py` fits its scale there and scores the result on times it wasn't fitted to. On 8–9 Dec 2026, over 950,000 grid points at FL240–FL440:
+  - The estimate called light, moderate and severe as often as GTG did (light or worse: 31% against GTG's 29%; moderate or worse: 2.1% against 2.1%).
+  - It gave the same category as GTG at 78% of points, and its EDR was within 0.02 of GTG's at half of them.
+  - It ranks rough against smooth air well (0.91 on a scale where 0.5 is chance and 1 is perfect, for GTG's moderate-or-worse areas).
+  - It is weakest on exactly where the small moderate patches sit: it had moderate at 27% of the grid points where GTG did. Treat a moderate patch as "rough air in this area", not as an exact position.
+  - That check covers two winter days over the US. It says nothing direct about the tropics.
+- **The estimate is also scored against pilot reports**, next to real GTG, by `tools/score_pireps.py`. On 184 reports over the US on 9 Dec 2026 (00:21–04:24 UTC, FL200–FL440), the two were about equal at telling moderate-or-worse reports from the rest: WTD 0.65 and GTG 0.66, where 0.5 is chance and 1 is perfect. GTG gave higher values at the rough reports (EDR 0.15 or more at 36% of them, against WTD's 24%). One evening is a small sample.
+- **It doesn't see the bumps inside and around storms**, so read the storm strip as well.
+- **The storm strip** shows storm-cloud (cumulonimbus) cover from the official maps where they have it. Elsewhere it shows where GFS forecasts deep convective cloud (tops above about FL240) near the track.
+- **Categories** are by EDR: light from 0.14, moderate from 0.20 and severe from 0.45. Light starts at 0.14 because that is the lowest value the official maps show. Change them with `--thresholds`. EDR is the same for any aircraft, and large jets such as the 777 and A350 usually feel less than the category suggests.
 - **Each value** is the highest within 40 km of the track (`--corridor-km`), blended between forecast hours.
 - **The planned profile** assumes a 25-minute climb to `--cruise-fl` and a 30-minute descent.
-- **Differences from Turbli:** Turbli follows the route the pilots filed and adjusts for each aircraft's wing loading. WTD uses the great-circle route and the raw EDR.
+- **Differences from Turbli:** Turbli has the official forecast as numbers at every altitude, follows the route the pilots filed and adjusts for each aircraft's wing loading. WTD reads the same forecast from map images (8 flight levels, nothing below EDR 0.14), uses the great-circle route and shows the raw EDR.
 
 ## Status
 
-This was written without internet access and hasn't yet run against live NOAA data. If the first workflow run fails:
-
-1. Open the run log. The "Show what NOAA's newest WAFS file contains" step lists the variable names and file locations.
-2. Adjust `--edr-var`, `--cb-var` or `NOMADS_DIRS` in `gtg_route.py` to match.
+First run against live NOAA data: 9 Dec 2026, for CX138 on 12 Dec. `--source wafs` keeps the original GTG code for anyone with access to the WAFS files. It has never run against real files.

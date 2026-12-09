@@ -3,20 +3,23 @@ name: Turbulence forecast
 on:
   workflow_dispatch:
     inputs:
-      flight:
-        description: Flight label shown on the page
-        default: CX138
       from:
-        description: From (airport code or lat,lon)
+        description: One end of the route (airport code or lat,lon)
         default: SYD
       to:
-        description: To (airport code or lat,lon)
+        description: The other end. The page shows flights in either direction
         default: HKG
+      hours:
+        description: Hours ahead to cover. Pick the flight time on the page
+        default: "96"
+      flight:
+        description: Flight the page starts on (optional)
+        default: CX138
       dep:
-        description: Scheduled departure, with time zone
+        description: Its scheduled departure, with time zone (optional)
         default: "2026-12-12T22:20+11:00"
       duration:
-        description: Flight time (9h, 9h05 or 545m)
+        description: Its flight time (9h, 9h05 or 545m)
         default: 9h
       cruise_fl:
         description: Planned cruise flight level
@@ -44,20 +47,16 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install eccodes and numpy
+      - name: Install eccodes, numpy and pillow
         run: |
           sudo apt-get update -y
           sudo apt-get install -y libeccodes-dev
-          pip install numpy eccodes
+          pip install numpy eccodes pillow
 
       - name: Offline tests
         run: python tests/test_gtg_route.py
 
-      - name: Show what NOAA's newest WAFS file contains
-        continue-on-error: true
-        run: python gtg_route.py --list
-
-      - name: Cut the NOAA turbulence forecast along the route
+      - name: Read the official forecast and the GFS estimate along the route, for any flight in the window
         env:
           FLIGHT: ${{ inputs.flight }}
           FROM: ${{ inputs.from }}
@@ -65,12 +64,13 @@ jobs:
           DEP: ${{ inputs.dep }}
           DURATION: ${{ inputs.duration }}
           CRUISE_FL: ${{ inputs.cruise_fl }}
+          HOURS: ${{ inputs.hours }}
         run: |
           mkdir -p _site/data
           cp site/* _site/
-          python gtg_route.py --flight "$FLIGHT" --from "$FROM" --to "$TO" \
-            --dep "$DEP" --duration "$DURATION" --cruise-fl "$CRUISE_FL" \
-            --out _site/data/latest.json
+          set -- --from "$FROM" --to "$TO" --window-hours "$HOURS" --cruise-fl "$CRUISE_FL"
+          if [ -n "$DEP" ]; then set -- "$@" --flight "$FLIGHT" --dep "$DEP" --duration "$DURATION"; fi
+          python gtg_route.py "$@" --out _site/data/latest.json
 
       - uses: actions/upload-artifact@v4
         with:

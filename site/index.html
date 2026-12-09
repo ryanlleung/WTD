@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>WTD turbulence</title>
-<meta name="description" content="Flight turbulence companion: NOAA GTG turbulence forecast along your route, every altitude at once, with your GPS position in flight.">
+<meta name="description" content="Flight turbulence companion: a turbulence forecast from NOAA data along your route, every altitude at once, with your GPS position in flight.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <meta name="theme-color" content="#141517">
@@ -27,6 +27,8 @@ h2{font-size:15px;margin:0 0 8px;font-weight:600}
 button,select,input[type=file]::file-selector-button{font:inherit;font-size:15px;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
 button.primary{background:var(--you);border-color:var(--you);color:#fff}
 select{padding:0 10px}
+[hidden]{display:none!important}
+input[type=text],input[type=number],input[type=datetime-local]{font:inherit;font-size:15px;min-height:44px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);box-sizing:border-box;min-width:0}
 input[type=range]{width:100%;min-height:36px;accent-color:var(--you)}
 label{font-size:14px;color:var(--sub)}
 .fig{position:relative}
@@ -102,6 +104,24 @@ label{font-size:14px;color:var(--sub)}
 .set{display:grid;gap:14px}
 .set .row>select{flex:1}
 </style>
+<section class="card set" id="flightCard" hidden>
+  <h2 style="margin:0">Your flight</h2>
+  <div>
+    <label for="fDir">Direction</label>
+    <div class="row"><select id="fDir"></select></div>
+  </div>
+  <div>
+    <label for="fDep" id="fDepLabel">Scheduled departure</label>
+    <div class="row"><input type="datetime-local" id="fDep" style="flex:1"></div>
+  </div>
+  <div class="row" style="align-items:flex-end">
+    <div style="flex:1"><label for="fDur">Flight time</label><input type="text" id="fDur" inputmode="text" placeholder="9h00" style="width:100%"></div>
+    <div style="flex:1"><label for="fCruise">Cruise FL</label><input type="number" id="fCruise" min="200" max="450" step="10" style="width:100%"></div>
+    <div style="flex:1"><label for="fName">Flight no.</label><input type="text" id="fName" placeholder="optional" style="width:100%"></div>
+  </div>
+  <div class="sub" id="fMsg"></div>
+</section>
+
 <section class="card set">
   <h2 style="margin:0">Settings</h2>
   <div>
@@ -138,7 +158,7 @@ label{font-size:14px;color:var(--sub)}
 </section>
 
 <footer class="sub" style="padding:0 4px">
-  <p id="source">Turbulence: NOAA GTG forecast (eddy dissipation rate) from the WAFS 0.25° grids, cut along a great-circle track.</p>
+  <p id="source"></p>
   <p id="thr"></p>
   <p>A guide only. The crew and the seatbelt sign know better. Big jets like the 777 and A350 usually feel less than the category suggests.</p>
 </footer>
@@ -152,7 +172,7 @@ const LAND_URL = "https://cdn.jsdelivr.net/npm/world-atlas@2/land-110m.json";
 const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 const S = Object.assign({ mode: "auto", alt: "auto", fl: 370, takeoff: null, manualT: 0, gps: false }, load("wtd:state") || {});
-let D = null, pos = null, watchId = null, land = load("wtd:land");
+let D = null, R = null, F = null, pos = null, watchId = null, land = load("wtd:land");
 
 // Canvas can't read light-dark() variables, so resolve them through a hidden element.
 const probe = document.createElement("span");
@@ -165,16 +185,125 @@ const fmtT = m => { const s = m < 0 ? "−" : "+"; m = Math.abs(Math.round(m)); 
 const clock = ms => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const day = ms => new Date(ms).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
-function valid(d) {
+// Two kinds of forecast file. Version 1 is one flight. Version 2 is the whole route for
+// several days, and the flight (direction, departure, duration) is chosen on this page.
+function validFlight(d) {
   return d && d.version === 1 && Array.isArray(d.points) && d.points.length > 1 &&
     Array.isArray(d.levels_fl) && d.levels_fl.length > 0 && typeof d.dep_utc === "string";
 }
+function validRoute(d) {
+  return d && d.version === 2 && Array.isArray(d.route) && d.route.length > 1 && Array.isArray(d.times_utc) &&
+    d.times_utc.length > 0 && Array.isArray(d.edr) && d.edr.length === d.times_utc.length &&
+    Array.isArray(d.levels_fl) && d.levels_fl.length > 0 && d.from && d.to;
+}
+const valid = d => validFlight(d) || validRoute(d);
 function setData(d, from) {
   if (!valid(d)) throw new Error("That isn't a WTD forecast file.");
-  D = d; save("wtd:data", d);
-  $("dataMsg").textContent = `Loaded from ${from}.`;
-  $("manualT").max = String(Math.ceil(d.duration_min));
+  save("wtd:data", d);
+  if (validRoute(d)) { R = d; pickFlight(); }
+  else { R = null; D = d; $("flightCard").hidden = true; $("manualT").max = String(Math.ceil(d.duration_min)); }
+  if (from) $("dataMsg").textContent = `Loaded from ${from}.`;
   render();
+}
+
+// ---------- choosing a flight on a route file
+// Wall-clock time at an airport <-> UTC, without a time zone library.
+function tzOffsetMin(ms, tz) {
+  const f = new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const p = {}; f.formatToParts(ms).forEach(x => p[x.type] = x.value);
+  return (Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(ms / 1000) * 1000) / 60000;
+}
+function zoneOk(tz) { try { tzOffsetMin(0, tz); return true; } catch (e) { return false; } }
+function wallToUtc(str, tz) {
+  const naive = Date.parse(str.slice(0, 16) + ":00Z");
+  if (!tz || isNaN(naive)) return naive;
+  const guess = naive - tzOffsetMin(naive, tz) * 60000;
+  return naive - tzOffsetMin(guess, tz) * 60000;
+}
+const utcToWall = (ms, tz) => new Date(ms + (tz ? tzOffsetMin(ms, tz) : 0) * 60000).toISOString().slice(0, 16);
+function parseDur(str) {
+  const s = String(str).trim().toLowerCase().replace(/\s/g, "");
+  let m = s.match(/^(\d+(?:\.\d+)?)h(?:(\d+)m?)?$/); if (m) return m[1] * 60 + Number(m[2] || 0);
+  m = s.match(/^(\d+):(\d{2})$/); if (m) return m[1] * 60 + Number(m[2]);
+  m = s.match(/^(\d+)m(?:in)?$/); if (m) return Number(m[1]);
+  m = s.match(/^\d+(?:\.\d+)?$/); if (m) return s * 60;
+  return NaN;
+}
+const fmtDur = m => `${Math.floor(m / 60)}h${pad(Math.round(m % 60))}`;
+const routeKey = () => "wtd:flight:" + [R.from.code, R.to.code].sort().join("-");
+const depPlace = () => F.rev ? R.to : R.from;
+const depTz = () => { const tz = depPlace().tz; return tz && zoneOk(tz) ? tz : null; };
+
+// The saved flight for this pair of airports, else the one the file suggests, else one leaving now.
+function pickFlight() {
+  const df = R.default_flight, t0 = Date.parse(R.times_utc[0]), t1 = Date.parse(R.times_utc[R.times_utc.length - 1]);
+  const ok = f => f && isFinite(f.depMs) && f.dur > 0 && f.depMs + f.dur * 60000 > Math.max(t0, Date.now() - 864e5) && f.depMs < t1;
+  const fromFile = df ? { rev: df.from === R.to.code, depMs: Date.parse(df.dep_utc), dur: df.duration_min, cruise: df.cruise_fl || 370, name: df.flight || "" } : null;
+  const savedF = load(routeKey());
+  F = ok(savedF) ? savedF : ok(fromFile) ? fromFile
+    : { rev: false, depMs: Math.ceil(Date.now() / 3e5) * 3e5, dur: (fromFile || savedF || {}).dur || 540, cruise: 370, name: "" };
+  showFlight(); buildFlight();
+}
+function showFlight() {
+  $("flightCard").hidden = false;
+  const sel = $("fDir"); sel.textContent = "";
+  [[R.from, R.to], [R.to, R.from]].forEach(([a, b], i) => { const o = document.createElement("option"); o.value = String(i); o.textContent = `${a.name} → ${b.name}`; sel.appendChild(o); });
+  sel.value = F.rev ? "1" : "0";
+  $("fDepLabel").textContent = `Scheduled departure (${depTz() ? depPlace().name + " time" : "UTC"})`;
+  $("fDep").value = utcToWall(F.depMs, depTz());
+  $("fDur").value = fmtDur(F.dur); $("fCruise").value = F.cruise; $("fName").value = F.name || "";
+}
+function readFlight(changed) {
+  const wasTz = depTz(), wall = $("fDep").value;
+  F.rev = $("fDir").value === "1";
+  const ms = wallToUtc(wall, changed === "fDir" ? depTz() : wasTz), dur = parseDur($("fDur").value), cr = Number($("fCruise").value);
+  if (isFinite(ms)) F.depMs = ms;
+  if (dur >= 20 && dur <= 1440) F.dur = dur;
+  if (cr >= 100 && cr <= 500) F.cruise = cr;
+  F.name = $("fName").value.trim().slice(0, 12);
+  S.takeoff = null; S.manualT = 0; save("wtd:state", S); save(routeKey(), F);
+  if (changed === "fDir") showFlight();
+  buildFlight(); render();
+}
+// Cut one flight out of the route file, in the shape of a version 1 file.
+function buildFlight() {
+  const n = R.route.length, T = R.times_utc.map(s => Date.parse(s)), dur = F.dur, climb = R.climb_min || 25, descent = R.descent_min || 30;
+  const mix = (get, i0, i1, wi, k0, k1, wk) => {
+    let s = 0, w = 0;
+    for (const [k, a] of [[k0, 1 - wk], [k1, wk]]) for (const [i, b] of [[i0, 1 - wi], [i1, wi]]) {
+      const v = get(k, i); if (v == null || a * b === 0) continue; s += v * a * b; w += a * b;
+    }
+    return w ? s / w : null;
+  };
+  const pts = [], steps = Math.max(2, Math.ceil(dur / 5));
+  for (let q = 0; q <= steps; q++) {
+    const t = Math.min(dur, q * 5), f = t / dur, x = (F.rev ? 1 - f : f) * (n - 1);
+    const i0 = Math.min(n - 1, Math.floor(x)), i1 = Math.min(n - 1, i0 + 1), wi = x - i0;
+    const a = R.route[i0], b = R.route[i1], dl = ((b.lon - a.lon + 540) % 360) - 180;
+    const when = F.depMs + t * 60000, inside = when >= T[0] && when <= T[T.length - 1];
+    const [k0, k1, wk] = bracket(T, when);
+    pts.push({
+      t, lat: a.lat + (b.lat - a.lat) * wi, lon: a.lon + dl * wi,
+      fl: t <= 0 || t >= dur ? 0 : Math.round(F.cruise * Math.min(1, t / climb, (dur - t) / descent)),
+      edr: R.levels_fl.map((_, j) => { const v = inside ? mix((k, i) => R.edr[k][i][j], i0, i1, wi, k0, k1, wk) : null; return v == null ? null : Math.round(v * 1000) / 1000; }),
+      cb: inside && R.cb ? mix((k, i) => R.cb[k][i], i0, i1, wi, k0, k1, wk) : null
+    });
+  }
+  D = {
+    version: 1, flight: F.name, from: F.rev ? R.to : R.from, to: F.rev ? R.from : R.to,
+    dep_utc: new Date(F.depMs).toISOString(), duration_min: dur, cruise_fl: F.cruise, corridor_km: R.corridor_km,
+    thresholds: R.thresholds, levels_fl: R.levels_fl, points: pts, source: R.source, generated_utc: R.generated_utc
+  };
+  $("manualT").max = String(Math.ceil(dur));
+  const arr = F.depMs + dur * 60000, t0 = T[0], t1 = T[T.length - 1];
+  const offTo = R.source && R.source.official_to_utc ? Date.parse(R.source.official_to_utc) : null;
+  const official = offTo == null ? "None of it is the official forecast: NOAA's maps couldn't be read, so it is all WTD's estimate. "
+    : arr <= offTo ? "This flight is inside the official forecast. "
+    : F.depMs >= offTo ? `The official forecast ends ${day(offTo)}, before this flight, so this is WTD's estimate. Run the workflow again within two days of departure. `
+    : `The official forecast ends ${day(offTo)}, part-way through this flight. The rest is WTD's estimate. `;
+  $("fMsg").textContent = `The forecast covers ${day(t0)} to ${day(t1)} (your phone's time zone). ` + official +
+    (F.depMs >= t1 || arr <= t0 ? "This flight is outside it, so there is nothing to show. Run the workflow closer to the flight."
+      : F.depMs < t0 || arr > t1 ? "Part of this flight is outside it." : "");
 }
 
 // ---------- interpolation over (time, flight level)
@@ -202,7 +331,7 @@ function trackAt(t) {
 }
 function cat(v) {
   if (v == null) return -1;
-  const T = D.thresholds || { light: .1, moderate: .2, severe: .45 };
+  const T = D.thresholds || { light: .14, moderate: .2, severe: .45 };
   return v >= T.severe ? 3 : v >= T.moderate ? 2 : v >= T.light ? 1 : 0;
 }
 
@@ -256,6 +385,8 @@ function render() {
   $("thr").textContent = `Categories by EDR: light from ${T.light}, moderate from ${T.moderate}, severe from ${T.severe}. ` +
     `Values are the highest within ${D.corridor_km} km of the track. Model run ${D.source.run_utc}, made ${D.generated_utc.replace("T", " ").replace("Z", " UTC")}.`;
 
+  $("source").textContent = D.source.note || "Turbulence: " + (D.source.provider || "forecast") + ".";
+
   const v = edrAt(st.tc, st.fl), c = cat(v);
   const dial = $("dial");
   dial.style.borderColor = c >= 0 ? catColor(c) : css("--na");
@@ -275,6 +406,7 @@ function render() {
     if (first == null && cc >= 1) first = { tt, cc };
   }
   $("nextHour").textContent = st.t > st.dur ? "" :
+    peak < 0 ? "Next hour: no forecast for this time." :
     first == null ? "Next hour: smooth all the way." :
     `Next hour: ${CATS[first.cc].toLowerCase()} from ${fmtT(first.tt)} (${clock(st.tk + first.tt * 60000)}), peaking ${CATS[peak].toLowerCase()} (EDR ${peakV.toFixed(2)}).`;
 
@@ -398,7 +530,7 @@ function listPatches(st) {
   }
   if (cur) out.push(cur);
   const el = $("patches"); el.textContent = "";
-  if (!out.length) { el.textContent = "Smooth at this altitude for the whole flight."; return; }
+  if (!out.length) { el.textContent = D.points.some(p => p.edr.some(v => v != null)) ? "Smooth at this altitude for the whole flight." : "No forecast for this flight's time."; return; }
   const ul = document.createElement("ul"); ul.style.margin = "0"; ul.style.paddingLeft = "18px";
   out.slice(0, 12).forEach(s => {
     const li = document.createElement("li");
@@ -440,7 +572,8 @@ async function fetchSite(manual) {
     const r = await fetch("data/latest.json", { cache: "no-store" });
     if (!r.ok) throw new Error(r.status === 404 ? "No forecast on the site yet. Run the workflow." : "HTTP " + r.status);
     const d = await r.json();
-    if (!D || !D.generated_utc || d.generated_utc > D.generated_utc || manual) setData(d, "the site");
+    const have = R || D;
+    if (!have || !have.generated_utc || d.generated_utc > have.generated_utc || manual) setData(d, "the site");
     else $("dataMsg").textContent = "You already have the newest forecast.";
   } catch (e) {
     $("dataMsg").textContent = (D ? "Using the saved forecast. " : "") + (navigator.onLine ? e.message : "Offline.");
@@ -482,6 +615,8 @@ bind("mode", "mode"); bind("alt", "alt"); bind("fl", "fl", true); bind("manualT"
 $("tookOff").addEventListener("click", () => { S.takeoff = Date.now(); save("wtd:state", S); render(); });
 $("resetTk").addEventListener("click", () => { S.takeoff = null; save("wtd:state", S); render(); });
 
+["fDir", "fDep", "fDur", "fCruise", "fName"].forEach(id => $(id).addEventListener("change", () => { if (R) readFlight(id); }));
+
 // ---------- coastlines (cached for offline)
 function topoLand(topo) {
   const tr = topo.transform, kx = tr ? tr.scale[0] : 1, ky = tr ? tr.scale[1] : 1, dx = tr ? tr.translate[0] : 0, dy = tr ? tr.translate[1] : 0;
@@ -501,7 +636,7 @@ async function loadLand() {
 
 // ---------- start
 const saved = load("wtd:data");
-if (valid(saved)) { D = saved; $("dataMsg").textContent = "Loaded the saved forecast."; render(); }
+if (valid(saved)) { setData(saved); $("dataMsg").textContent = "Loaded the saved forecast."; }
 fetchSite(false); loadLand();
 if (S.gps) gpsStart();
 setInterval(render, 15000);
