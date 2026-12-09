@@ -1,20 +1,25 @@
 #!/usr/bin/env python3
-"""Cut NOAA's GTG turbulence forecast out along a flight route.
+"""Estimate turbulence along a flight route from NOAA's GFS forecast.
 
-NOAA publishes a 0.25-degree WAFS aviation hazard file with each GFS run on
-NOMADS. It holds the GTG turbulence forecast as eddy dissipation rate (EDR) on
-pressure levels, plus cumulonimbus (storm cloud) fields. This script:
+NOAA's own turbulence forecast (GTG, in the WAFS 0.25-degree hazard files) left
+the public NOMADS server in 2024 and now needs a WIFS account, which is only for
+aviation operators. So by default this script estimates turbulence from the open
+GFS wind forecast instead:
 
-  1. finds the newest GFS run whose WAFS files cover the whole flight,
-  2. downloads only the turbulence and storm-cloud records (via .idx byte ranges),
-  3. samples them along a great-circle track for every flight level, blending
+  1. finds the newest GFS run that covers the whole flight (AWS, then NOMADS),
+  2. downloads only the wind and convective-cloud records (via .idx byte ranges),
+  3. works out the Ellrod index (wind shear times deformation) on each pressure
+     level and scales it to eddy dissipation rate (EDR),
+  4. samples that along a great-circle track for every flight level, blending
      between forecast hours, and
-  4. writes a small JSON file for the WTD phone page (index.html).
+  5. writes a small JSON file for the WTD phone page (index.html).
+
+--source wafs keeps the original GTG path for anyone who can still reach the files.
 
 Examples
   python gtg_route.py --from SYD --to HKG --dep 2026-12-12T22:20+11:00 \\
       --duration 9h --flight CX138 --out _site/data/latest.json
-  python gtg_route.py --list      # show what the newest WAFS file contains
+  python gtg_route.py --list      # WAFS only: show what the newest WAFS file contains
 
 Needs Python 3.10+, numpy and eccodes:  pip install numpy eccodes
 """
@@ -51,6 +56,24 @@ NOMADS_DIRS = [
     "https://nomads.ncep.noaa.gov/pub/data/nccf/com/wafs/prod/wafs.{ymd}/{hh}/grib2/0p25/",
     "https://nomads.ncep.noaa.gov/pub/data/nccf/com/wafs/prod/wafs.{ymd}/{hh}/",
 ]
+# NOAA's open GFS files, used for the wind-based estimate. Tried in order.
+GFS_MIRRORS = [
+    "https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.{ymd}/{hh}/atmos/",
+    "https://nomads.ncep.noaa.gov/pub/data/nccf/com/gfs/prod/gfs.{ymd}/{hh}/atmos/",
+]
+GFS_FILES = ("gfs.t{hh}z.pgrb2.0p25.f{fhr:03d}", "gfs.t{hh}z.pgrb2b.0p25.f{fhr:03d}")
+GFS_STEP_H = 3          # forecast hours used; GFS is 3-hourly beyond f120
+GFS_MAX_FHR = 384
+WIND_HPA = list(range(125, 501, 25))   # winds fetched; estimates are made for 150-475 hPa
+CB_TOP_HPA = 400.0      # convective cloud counts as a storm when its top is above this level
+
+# Ellrod index -> EDR, the way GTG rescales its indices (Sharman & Pearson 2017):
+# ln(EDR) = EDR_LN_MEAN + EDR_LN_SD * (ln(TI) - TI_LN_MEAN) / TI_LN_SD.
+# The EDR numbers are their upper-level climatology. The TI numbers are the median
+# and upper spread of ln(TI) in global GFS 0.25-degree fields (see calibrate_ti).
+EDR_LN_MEAN, EDR_LN_SD = -2.572, 0.5067
+TI_LN_MEAN, TI_LN_SD = -15.706, 1.151
+
 FILE_RE = re.compile(r'href="(?:[^"]*/)?([^"/]*?wafs[^"/]*?0p25[^"/]*?\.grib2)"', re.I)
 FHR_RE = re.compile(r"f(\d{2,3})\D*\.grib2$", re.I)
 LEVEL_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*mb\s*$", re.I)
@@ -446,6 +469,200 @@ def fetch_hour(url, edr_re, cb_re, win, workdir):
     return decode_fields(path, wanted, win), edr, cb
 
 
+# ------------------------------------------- estimate from GFS winds (Ellrod index)
+
+def deformation(u, v, lats, lons):
+    """Total horizontal deformation (1/s) of a wind field on a lat/lon grid."""
+    import numpy as np
+    R = 6.371e6
+    phi, lam = np.radians(np.asarray(lats, float)), np.radians(np.asarray(lons, float))
+    cos = np.maximum(np.cos(phi), 0.05)[:, None]
+    du_dy, dv_dy = np.gradient(u, phi, axis=0) / R, np.gradient(v, phi, axis=0) / R
+    du_dx, dv_dx = np.gradient(u, lam, axis=1) / (R * cos), np.gradient(v, lam, axis=1) / (R * cos)
+    return np.hypot(du_dx - dv_dy, dv_dx + du_dy)
+
+
+def hpa_to_m(p):
+    return hpa_to_fl(p) * 30.48
+
+
+def ellrod_ti(winds, hpa, lats, lons):
+    """Ellrod TI1 (1/s^2) at level hpa: deformation times the vertical wind shear
+    between the levels above and below. winds: {hpa: (u, v)}. None if a neighbour is missing."""
+    import numpy as np
+    levs = sorted(winds)
+    k = levs.index(hpa)
+    if k == 0 or k == len(levs) - 1:
+        return None
+    (ua, va), (ub, vb) = winds[levs[k - 1]], winds[levs[k + 1]]
+    dz = hpa_to_m(levs[k - 1]) - hpa_to_m(levs[k + 1])
+    shear = np.hypot(ua - ub, va - vb) / dz
+    return shear * deformation(*winds[hpa], lats, lons)
+
+
+def ti_to_edr(ti):
+    import numpy as np
+    z = (np.log(np.maximum(ti, 1e-12)) - TI_LN_MEAN) / TI_LN_SD
+    return np.minimum(1.0, np.exp(EDR_LN_MEAN + EDR_LN_SD * z))
+
+
+def gfs_hours(n0, n1, step=GFS_STEP_H):
+    """Forecast hours (multiples of step) that bracket [n0, n1] hours after the run."""
+    h0 = max(0, int(math.floor(n0 / step)) * step)
+    h1 = max(h0, int(math.ceil(n1 / step)) * step)
+    return list(range(h0, h1 + 1, step))
+
+
+def pick_gfs_records(recs):
+    """Wind records on WIND_HPA levels, plus the convective-cloud records."""
+    out = []
+    for r in recs:
+        m = LEVEL_RE.match(r.level)
+        if r.var in ("UGRD", "VGRD") and m and float(m.group(1)) in WIND_HPA:
+            out.append(r)
+        elif (r.var, r.level) in (("PRES", "convective cloud top level"), ("TCDC", "convective cloud layer")) \
+                and "ave" not in r.desc:
+            out.append(r)
+    return sorted({r.num: r for r in out}.values(), key=lambda r: r.start)
+
+
+def choose_gfs_cycle(dep, arr, now=None, back=8):
+    """Newest GFS run whose files for the whole flight are published. Returns (cycle, base, hours)."""
+    now = now or datetime.now(timezone.utc)
+    c = now.replace(minute=0, second=0, microsecond=0)
+    c -= timedelta(hours=c.hour % 6)
+    for k in range(back):
+        cyc = c - timedelta(hours=6 * k)
+        hours = gfs_hours((dep - cyc).total_seconds() / 3600, (arr - cyc).total_seconds() / 3600)
+        if hours[-1] > GFS_MAX_FHR:
+            raise SystemExit(f"The flight is more than {GFS_MAX_FHR // 24} days away, beyond the GFS forecast.")
+        ymd, hh = cyc.strftime("%Y%m%d"), cyc.strftime("%H")
+        for mirror in GFS_MIRRORS:
+            base = mirror.format(ymd=ymd, hh=hh)
+            try:  # the last hour is published last, so it shows the run is complete enough
+                for tmpl in GFS_FILES:
+                    http_get(base + tmpl.format(hh=hh, fhr=hours[-1]) + ".idx", timeout=30, tries=2)
+            except Exception:
+                continue
+            log(f"  {cyc:%Y-%m-%d %HZ}: f{hours[0]:03d}-f{hours[-1]:03d} available")
+            return cyc, base, hours
+        log(f"  {cyc:%Y-%m-%d %HZ}: not published yet")
+    raise SystemExit("Couldn't find a GFS run on AWS or NOMADS. Try again later.")
+
+
+def fetch_gfs_file(url, win, workdir):
+    """Download and decode the wind and convective-cloud records of one GFS file."""
+    from concurrent.futures import ThreadPoolExecutor
+    recs = pick_gfs_records(parse_idx(http_get(url + ".idx", timeout=60).decode("utf-8", "replace")))
+    if not recs:
+        return []
+    with ThreadPoolExecutor(6) as ex:
+        parts = list(ex.map(lambda se: http_get(url, rng=se, timeout=180), merged_ranges(recs)))
+    path = os.path.join(workdir, os.path.basename(url) + ".sub")
+    with open(path, "wb") as f:
+        for part in parts:
+            f.write(part)
+    pairs = decode_fields(path, recs, win)
+    os.remove(path)
+    if len(pairs) != len(recs):
+        raise SystemExit(f"Decoded {len(pairs)} of {len(recs)} records from {url}")
+    return pairs
+
+
+def gfs_hour_fields(pairs):
+    """Turn one forecast hour's decoded records into ({hpa: EDR Crop}, storm Crop or None)."""
+    import numpy as np
+    u, v, top, cover, ref = {}, {}, None, None, None
+    for rec, crop in pairs:
+        m = LEVEL_RE.match(rec.level)
+        if m and rec.var in ("UGRD", "VGRD"):
+            (u if rec.var == "UGRD" else v)[float(m.group(1))] = crop.data.astype("float64")
+            ref = crop
+        elif rec.var == "PRES":
+            top = crop
+        elif rec.var == "TCDC":
+            cover = crop
+    winds = {p: (u[p], v[p]) for p in u if p in v}
+    edr = {}
+    for p in sorted(winds):
+        ti = ellrod_ti(winds, p, ref.lats, ref.lons)
+        if ti is not None:
+            edr[p] = Crop(ref.lats, ref.lons, ti_to_edr(ti).astype("float32"))
+    cb = None
+    if top is not None and cover is not None and top.data.shape == cover.data.shape:
+        deep = top.data < CB_TOP_HPA * 100  # Pa; missing where there is no convective cloud
+        cb = Crop(top.lats, top.lons, np.where(deep, np.nan_to_num(cover.data) / 100.0, 0.0).astype("float32"))
+    return edr, cb
+
+
+def collect_gfs(dep, arr, win):
+    log("Looking for NOAA GFS runs:")
+    cycle, base, hours = choose_gfs_cycle(dep, arr)
+    log(f"Using run {cycle:%Y-%m-%d %HZ}, forecast hours {', '.join(str(h) for h in hours)}")
+    edr_fields, cb_fields, used = {}, {}, []
+    hh = cycle.strftime("%H")
+    with tempfile.TemporaryDirectory() as tmp:
+        for fhr in hours:
+            valid = cycle + timedelta(hours=fhr)
+            pairs = []
+            for tmpl in GFS_FILES:
+                name = tmpl.format(hh=hh, fhr=fhr)
+                log(f"  f{fhr:03d} ({valid:%d %b %H:%MZ}) {name}")
+                pairs += fetch_gfs_file(base + name, win, tmp)
+                used.append(name)
+            edr, cb = gfs_hour_fields(pairs)
+            if not edr:
+                raise SystemExit(f"No wind records found for f{fhr:03d} at {base}")
+            edr_fields[valid] = edr
+            if cb is not None:
+                cb_fields[valid] = cb
+    return {
+        "cycle": cycle, "coverage": 1.0, "files": used, "edr_fields": edr_fields, "cb_fields": cb_fields,
+        "edr_vars": ["Ellrod TI1 from UGRD, VGRD"],
+        "cb_vars": ["TCDC @ convective cloud layer, top above %d mb" % CB_TOP_HPA] if cb_fields else [],
+        "kind": "gfs-ellrod",
+        "provider": "Estimate from NOAA GFS 0.25-degree winds (Ellrod index scaled to EDR)",
+        "note": "Turbulence: an estimate from NOAA GFS winds (the Ellrod index: wind shear times "
+                "deformation, scaled to eddy dissipation rate), cut along a great-circle track. "
+                "It is not NOAA's GTG forecast, which is no longer public. Storm strip: deep "
+                "convective cloud in the GFS forecast.",
+    }
+
+
+def calibrate_ti(hours=(24, 48, 72, 96)):
+    """Print the ln(TI) statistics behind TI_LN_MEAN and TI_LN_SD, from near-global fields."""
+    import numpy as np
+    now = datetime.now(timezone.utc)
+    cycle, base, _ = choose_gfs_cycle(now + timedelta(hours=max(hours) - 12), now + timedelta(hours=max(hours) - 12))
+    win, hh, vals, wts = Window(-70, 70, 0, 359.75), cycle.strftime("%H"), [], []
+    with tempfile.TemporaryDirectory() as tmp:
+        for fhr in hours:
+            pairs = []
+            for tmpl in GFS_FILES:
+                pairs += fetch_gfs_file(base + tmpl.format(hh=hh, fhr=fhr), win, tmp)
+            u, v, ref = {}, {}, None
+            for rec, crop in pairs:
+                m = LEVEL_RE.match(rec.level)
+                if m and rec.var in ("UGRD", "VGRD"):
+                    (u if rec.var == "UGRD" else v)[float(m.group(1))] = crop.data.astype("float64")
+                    ref = crop
+            winds = {p: (u[p], v[p]) for p in u if p in v}
+            w = np.repeat(np.cos(np.radians(ref.lats))[:, None], len(ref.lons), axis=1)
+            for p in sorted(winds):
+                ti = ellrod_ti(winds, p, ref.lats, ref.lons)
+                if ti is not None:
+                    vals.append(np.log(np.maximum(ti, 1e-12))[:, ::2].ravel())
+                    wts.append(w[:, ::2].ravel())
+    x, w = np.concatenate(vals), np.concatenate(wts)
+    order = np.argsort(x)
+    x, cw = x[order], np.cumsum(w[order]) / w.sum()
+    q = lambda f: float(x[np.searchsorted(cw, f)])
+    # median, and the spread of the upper half (50th to 97.7th percentile is two SDs)
+    print(f"run {cycle:%Y-%m-%d %HZ}  hours {hours}")
+    print("percentiles of TI (1e-7 s^-2):", {f: round(math.exp(q(f)) * 1e7, 2) for f in (.1, .5, .84, .95, .977, .99, .999)})
+    print(f"TI_LN_MEAN, TI_LN_SD = {q(.5):.3f}, {(q(.977) - q(.5)) / 2:.3f}")
+
+
 # ------------------------------------------------------------------------ CLI
 
 def parse_place(s):
@@ -492,6 +709,50 @@ def parse_thresholds(s):
     return dict(zip(("light", "moderate", "severe"), vals))
 
 
+def collect_wafs(dep, arr, win, args):
+    edr_re = re.compile(args.edr_var, re.I)
+    cb_re = re.compile(args.cb_var, re.I) if args.cb_var else None
+    log("Looking for NOAA WAFS runs on NOMADS:")
+    cycle, base, files, cov = choose_cycle(dep, arr, args.base_url)
+    log(f"Using run {cycle:%Y-%m-%d %HZ}, forecast hours {', '.join(str(h) for h in files)}")
+
+    edr_fields, cb_fields, edr_vars, cb_vars, used = {}, {}, set(), set(), []
+    with tempfile.TemporaryDirectory() as tmp:
+        for fhr, name in sorted(files.items()):
+            url = base + name
+            valid = cycle + timedelta(hours=fhr)
+            log(f"  f{fhr:03d} ({valid:%d %b %H:%MZ}) {name}")
+            pairs, er, cr = fetch_hour(url, edr_re, cb_re, win, tmp)
+            used.append(name)
+            for rec, crop in pairs:
+                m = LEVEL_RE.match(rec.level)
+                if m and edr_re.search(rec.var):
+                    hpa = float(m.group(1))
+                    edr_vars.add(rec.var)
+                    slot = edr_fields.setdefault(valid, {})
+                    if hpa in slot:  # e.g. mean and max EDR: keep the higher (conservative)
+                        import numpy as np
+                        slot[hpa] = Crop(crop.lats, crop.lons, np.fmax(slot[hpa].data, crop.data))
+                    else:
+                        slot[hpa] = crop
+                elif cb_re and cb_re.search(rec.var):
+                    cb_vars.add(f"{rec.var} @ {rec.level}")
+                    prev = cb_fields.get(valid)
+                    if prev is None:
+                        cb_fields[valid] = crop
+                    else:
+                        import numpy as np
+                        if prev.data.shape == crop.data.shape:
+                            cb_fields[valid] = Crop(crop.lats, crop.lons, np.fmax(prev.data, crop.data))
+    return {
+        "cycle": cycle, "coverage": cov, "files": used, "edr_fields": edr_fields, "cb_fields": cb_fields,
+        "edr_vars": sorted(edr_vars), "cb_vars": sorted(cb_vars), "kind": "wafs-gtg",
+        "provider": "NOAA/NCEP WAFS 0.25-degree hazard grids (GTG turbulence, EDR) via NOMADS",
+        "note": "Turbulence: NOAA GTG forecast (eddy dissipation rate) from the WAFS 0.25\u00b0 grids, "
+                "cut along a great-circle track.",
+    }
+
+
 def cmd_list(args):
     now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
     now -= timedelta(hours=now.hour % 6)
@@ -529,15 +790,21 @@ def main(argv=None):
     ap.add_argument("--corridor-km", type=float, default=40,
                     help="take the highest value within this distance of the track (0 = nearest point)")
     ap.add_argument("--thresholds", default="", help="light,moderate,severe EDR (default 0.10,0.20,0.45)")
+    ap.add_argument("--source", choices=("gfs", "wafs"), default="gfs",
+                    help="gfs: estimate from GFS winds (default). wafs: NOAA's GTG grids, "
+                         "which left NOMADS in 2024 and now need a WIFS account")
     ap.add_argument("--edr-var", default=r"EDPARM|EDR|TURB", help="regex for turbulence variable names")
     ap.add_argument("--cb-var", default=r"^CB", help="regex for storm-cloud variable names ('' to skip)")
     ap.add_argument("--base-url", default=None, help="NOMADS directory template with {ymd} and {hh}")
+    ap.add_argument("--calibrate", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--out", default="_site/data/latest.json")
     ap.add_argument("--list", action="store_true", help="show what the newest WAFS file contains")
     args = ap.parse_args(argv)
 
     if args.list:
         return cmd_list(args)
+    if args.calibrate:
+        return calibrate_ti()
     if not args.dep:
         ap.error("--dep is required")
 
@@ -549,45 +816,13 @@ def main(argv=None):
     track = build_track((a["lat"], a["lon"]), (b["lat"], b["lon"]), dur, args.step_min,
                         args.cruise_fl, args.climb_min, args.descent_min)
     win = route_window(track)
-    edr_re = re.compile(args.edr_var, re.I)
-    cb_re = re.compile(args.cb_var, re.I) if args.cb_var else None
 
     log(f"{args.flight or 'Flight'} {a['code']}->{b['code']}  {dep:%Y-%m-%d %H:%MZ} to {arr:%H:%MZ}  "
         f"({gc_km((a['lat'], a['lon']), (b['lat'], b['lon'])):.0f} km)")
-    log("Looking for NOAA WAFS runs on NOMADS:")
-    cycle, base, files, cov = choose_cycle(dep, arr, args.base_url)
-    log(f"Using run {cycle:%Y-%m-%d %HZ}, forecast hours {', '.join(str(h) for h in files)}")
+    src = collect_gfs(dep, arr, win) if args.source == "gfs" else collect_wafs(dep, arr, win, args)
+    cycle, cov = src["cycle"], src["coverage"]
 
-    edr_fields, cb_fields, edr_vars, cb_vars, used = {}, {}, set(), set(), []
-    with tempfile.TemporaryDirectory() as tmp:
-        for fhr, name in sorted(files.items()):
-            url = base + name
-            valid = cycle + timedelta(hours=fhr)
-            log(f"  f{fhr:03d} ({valid:%d %b %H:%MZ}) {name}")
-            pairs, er, cr = fetch_hour(url, edr_re, cb_re, win, tmp)
-            used.append(name)
-            for rec, crop in pairs:
-                m = LEVEL_RE.match(rec.level)
-                if m and edr_re.search(rec.var):
-                    hpa = float(m.group(1))
-                    edr_vars.add(rec.var)
-                    slot = edr_fields.setdefault(valid, {})
-                    if hpa in slot:  # e.g. mean and max EDR: keep the higher (conservative)
-                        import numpy as np
-                        slot[hpa] = Crop(crop.lats, crop.lons, np.fmax(slot[hpa].data, crop.data))
-                    else:
-                        slot[hpa] = crop
-                elif cb_re and cb_re.search(rec.var):
-                    cb_vars.add(f"{rec.var} @ {rec.level}")
-                    prev = cb_fields.get(valid)
-                    if prev is None:
-                        cb_fields[valid] = crop
-                    else:
-                        import numpy as np
-                        if prev.data.shape == crop.data.shape:
-                            cb_fields[valid] = Crop(crop.lats, crop.lons, np.fmax(prev.data, crop.data))
-
-    levels_hpa, points = sample_track(track, dep, edr_fields, cb_fields, args.corridor_km)
+    levels_hpa, points = sample_track(track, dep, src["edr_fields"], src["cb_fields"], args.corridor_km)
     levels_fl = [round(hpa_to_fl(p)) for p in levels_hpa]
     out = {
         "version": 1,
@@ -602,12 +837,14 @@ def main(argv=None):
         "levels_hpa": levels_hpa,
         "points": points,
         "source": {
-            "provider": "NOAA/NCEP WAFS 0.25-degree hazard grids (GTG turbulence, EDR) via NOMADS",
+            "kind": src["kind"],
+            "provider": src["provider"],
+            "note": src["note"],
             "run_utc": cycle.strftime("%Y-%m-%dT%HZ"),
             "coverage": round(cov, 3),
-            "files": used,
-            "edr_vars": sorted(edr_vars),
-            "cb_vars": sorted(cb_vars),
+            "files": src["files"],
+            "edr_vars": src["edr_vars"],
+            "cb_vars": src["cb_vars"],
         },
         "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }

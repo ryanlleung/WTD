@@ -1,28 +1,18 @@
 # WTD: notes for Claude
 
-A Turbulence companion for flights. `gtg_route.py` cuts NOAA's GTG turbulence forecast (WAFS 0.25° grids from NOMADS) along a flight route. `site/` is a phone page that shows every altitude at once, with GPS position in flight. See README.md for usage.
+A turbulence companion for flights. `gtg_route.py` estimates turbulence along a flight route from NOAA's GFS winds (Ellrod index scaled to EDR). `site/` is a phone page that shows every altitude at once, with GPS position in flight. See README.md for usage.
 
 ## Where things stand (9 Dec 2026)
 
-- PR #1 is merged to `main`: the script, page, workflow and offline tests.
-- **It hasn't run against live NOAA data yet**, because it was written in a session with no network access. What has been verified:
-  - The offline tests pass: `python tests/test_gtg_route.py`.
-  - The page renders in headless Chrome at phone size, in light and dark mode, with a simulated GPS fix, using synthetic data.
-- The user still needs to set **Settings → Pages → Source → GitHub Actions**. The repo is private, so Pages may need a paid plan. If it does, the options are making the repo public or hosting `site/` elsewhere.
+- **NOAA's GTG grids are not public any more.** The WAFS 0.25° hazard files left NOMADS in Jan 2024 (NWS SCN 23-111) and aren't in the AWS GFS bucket. They are only on WIFS (aviationweather.gov/wifs), which approves aviation operators, not passengers. Don't spend time looking for them again.
+- The default source is now `--source gfs`: winds from `pgrb2.0p25` and `pgrb2b.0p25` (AWS first, NOMADS second), Ellrod TI1 on 150–475 hPa, scaled to EDR with `TI_LN_MEAN` and `TI_LN_SD`. `python gtg_route.py --calibrate` prints those two numbers from near-global fields. The storm strip is GFS convective cloud with tops above 400 hPa.
+- `--source wafs` is the original GTG code. It has never run against real files.
+- The GFS path ran against live data on 9 Dec for CX138 (run 8 Dec 18Z), from a Claude Code cloud session.
+- The user has turned on Pages (Source: GitHub Actions).
 
-## Next job
+## Flights
 
-The first real workflow run is from about midday Fri 11 Dec, Sydney time. Flight: **CX138, SYD→HKG, Sat 12 Dec 2026, 22:20 AEDT (+11:00), about 9h**. These are already the workflow defaults.
-
-If the run fails:
-
-1. Read the "Show what NOAA's newest WAFS file contains" step (`python gtg_route.py --list`).
-2. Check the WAFS file locations. `NOMADS_DIRS` tries the `gfs.YYYYMMDD/HH/atmos/` and `wafs.YYYYMMDD/...` directories. An Oct 2026 note elsewhere said some WAFS 0.25° products had left NOMADS, so the files may have moved.
-3. Check the variable names. `--edr-var` defaults to `EDPARM|EDR|TURB` and `--cb-var` to `^CB`.
-4. Check that byte-range downloads and the `.idx` → decoded-field matching line up. See `decode_fields`, which falls back to matching by level type.
-
-Later flights the user may want forecasts for:
-
+- **CX138, SYD→HKG, Sat 12 Dec 2026, 22:20 AEDT (+11:00), about 9h.** These are the workflow defaults. Re-run on the day for a fresher forecast.
 - HK Express **UO814**, HKG→KMQ, Tue 15 Dec, 09:30 +08:00, about 3h35.
 - Komatsu→HKG, Sat 19 Dec, 14:50 +09:00, about 4h15. The flight number isn't confirmed.
 
@@ -39,4 +29,5 @@ Later flights the user may want forecasts for:
 - Follow the filed route instead of the great circle.
 - Adjust for aircraft weight or wing loading, as Turbli does.
 - Overlay current SIGMETs and pilot reports from the public aviationweather.gov data API.
-- Add a fallback for when NOAA's file isn't available: an Ellrod-index estimate from GFS winds.
+- Add more GTG-style indices to the estimate (Richardson number, Ellrod-Knox divergence term) and average them.
+- Check the estimate's scale against pilot reports.

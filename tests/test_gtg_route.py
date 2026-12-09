@@ -100,6 +100,68 @@ def test_sample_track_blends_in_time():
     assert pts[3]["cb"] is None
 
 
+def test_deformation_of_known_flows():
+    lats = np.linspace(10, -10, 81)
+    lons = np.linspace(100, 120, 81)
+    y = np.radians(lats)[:, None] * 6.371e6 + 0 * lons[None, :]
+    a = 2e-5
+    shear = g.deformation(a * y, 0 * y, lats, lons)           # u = a*y: pure shearing deformation
+    assert np.allclose(shear, a, rtol=1e-3)
+    x = np.radians(lons)[None, :] * 6.371e6 + 0 * lats[:, None]
+    solid = g.deformation((-a * y)[38:43], (a * x)[38:43], lats[38:43], lons)   # rotation near the equator: none
+    assert np.all(np.abs(solid[:, 1:-1]) < a * 2e-3)
+
+
+def test_ellrod_index_and_edr_scale():
+    lats, lons = np.linspace(5, -5, 41), np.linspace(100, 110, 41)
+    y = np.radians(lats)[:, None] * 6.371e6 + 0 * lons[None, :]
+    a = 2e-5
+    winds = {200.0: (a * y + 20, 0 * y), 225.0: (a * y + 10, 0 * y), 250.0: (a * y, 0 * y)}
+    assert g.ellrod_ti(winds, 200.0, lats, lons) is None      # no level above
+    ti = g.ellrod_ti(winds, 225.0, lats, lons)
+    dz = g.hpa_to_m(200) - g.hpa_to_m(250)
+    assert np.allclose(ti, a * 20 / dz, rtol=1e-3)
+    assert math.isclose(float(g.ti_to_edr(math.exp(g.TI_LN_MEAN))), math.exp(g.EDR_LN_MEAN), rel_tol=1e-6)
+    e = g.ti_to_edr(np.array([1e-8, 1e-7, 1e-6, 1e-5, 1.0]))
+    assert np.all(np.diff(e) >= 0) and e[-1] == 1.0
+
+
+def test_gfs_hours_and_records():
+    assert g.gfs_hours(89.3, 98.3) == [87, 90, 93, 96, 99]
+    assert g.gfs_hours(-2.0, 7.0) == [0, 3, 6, 9]
+    idx = """1:0:d=2026120818:UGRD:250 mb:90 hour fcst:
+2:100:d=2026120818:VGRD:250 mb:90 hour fcst:
+3:200:d=2026120818:ABSV:250 mb:90 hour fcst:
+4:300:d=2026120818:UGRD:850 mb:90 hour fcst:
+5:400:d=2026120818:PRES:convective cloud top level:90 hour fcst:
+6:500:d=2026120818:TCDC:convective cloud layer:90 hour fcst:
+7:600:d=2026120818:TCDC:convective cloud layer:84-90 hour ave fcst:
+"""
+    recs = g.pick_gfs_records(g.parse_idx(idx))
+    assert [(r.var, r.level) for r in recs] == [
+        ("UGRD", "250 mb"), ("VGRD", "250 mb"),
+        ("PRES", "convective cloud top level"), ("TCDC", "convective cloud layer")]
+    assert g.merged_ranges(recs) == [(0, 199), (400, 599)]
+
+
+def test_gfs_hour_fields_makes_edr_and_storm_strip():
+    win = g.Window(-5, 5, 100, 110)
+    shape = (181, 360)
+    crop = lambda val: g.crop_grid(np.full(shape, float(val)), 90, -90, 0, 1.0, win)
+    rec = lambda var, lev: g.Rec("1", 0, None, var, lev, "")
+    top = np.full(shape, np.nan); top[90, 105] = 20000.0; top[91, 105] = 60000.0   # Pa
+    pairs = [(rec("UGRD", f"{p} mb"), crop(u)) for p, u in ((200, 30), (225, 20), (250, 10))]
+    pairs += [(rec("VGRD", f"{p} mb"), crop(0)) for p in (200, 225, 250)]
+    pairs += [(rec("PRES", "convective cloud top level"), g.crop_grid(top, 90, -90, 0, 1.0, win)),
+              (rec("TCDC", "convective cloud layer"), crop(80))]
+    edr, cb = g.gfs_hour_fields(pairs)
+    assert sorted(edr) == [225.0]                 # only the level with neighbours above and below
+    assert edr[225.0].data.shape == (11, 11)
+    assert math.isclose(g.corridor_max(cb, 0, 105, 0), 0.8, abs_tol=1e-6)   # deep cloud
+    assert g.corridor_max(cb, -1, 105, 0) == 0    # shallow cloud doesn't count
+    assert g.corridor_max(cb, 3, 102, 0) == 0     # no convective cloud
+
+
 def test_parsers():
     assert g.parse_duration("9h") == 540
     assert g.parse_duration("9h05") == 545

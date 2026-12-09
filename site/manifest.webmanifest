@@ -1,7 +1,7 @@
 {
   "name": "WTD flight turbulence",
   "short_name": "WTD",
-  "description": "NOAA GTG turbulence along your flight, every altitude at once, with your GPS position.",
+  "description": "Turbulence forecast along your flight, every altitude at once, with your GPS position.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

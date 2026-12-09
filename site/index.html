@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>WTD turbulence</title>
-<meta name="description" content="Flight turbulence companion: NOAA GTG turbulence forecast along your route, every altitude at once, with your GPS position in flight.">
+<meta name="description" content="Flight turbulence companion: a turbulence forecast from NOAA data along your route, every altitude at once, with your GPS position in flight.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <meta name="theme-color" content="#141517">
@@ -138,7 +138,7 @@ label{font-size:14px;color:var(--sub)}
 </section>
 
 <footer class="sub" style="padding:0 4px">
-  <p id="source">Turbulence: NOAA GTG forecast (eddy dissipation rate) from the WAFS 0.25° grids, cut along a great-circle track.</p>
+  <p id="source"></p>
   <p id="thr"></p>
   <p>A guide only. The crew and the seatbelt sign know better. Big jets like the 777 and A350 usually feel less than the category suggests.</p>
 </footer>
@@ -255,6 +255,8 @@ function render() {
   $("fresh").className = "badge" + (ageH > 24 ? " warn" : "");
   $("thr").textContent = `Categories by EDR: light from ${T.light}, moderate from ${T.moderate}, severe from ${T.severe}. ` +
     `Values are the highest within ${D.corridor_km} km of the track. Model run ${D.source.run_utc}, made ${D.generated_utc.replace("T", " ").replace("Z", " UTC")}.`;
+
+  $("source").textContent = D.source.note || "Turbulence: " + (D.source.provider || "forecast") + ".";
 
   const v = edrAt(st.tc, st.fl), c = cat(v);
   const dial = $("dial");

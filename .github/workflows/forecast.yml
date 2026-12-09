@@ -53,11 +53,7 @@ jobs:
       - name: Offline tests
         run: python tests/test_gtg_route.py
 
-      - name: Show what NOAA's newest WAFS file contains
-        continue-on-error: true
-        run: python gtg_route.py --list
-
-      - name: Cut the NOAA turbulence forecast along the route
+      - name: Estimate turbulence along the route from NOAA GFS winds
         env:
           FLIGHT: ${{ inputs.flight }}
           FROM: ${{ inputs.from }}
