@@ -1546,7 +1546,21 @@ startWorld().then(ok => { if (!ok) fetchSite(false); }); loadLand();
 if (S.gps) gpsStart();
 setInterval(render, 15000);
 let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(render, 150); });
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+if ("serviceWorker" in navigator) {
+  // Whatever the page fetched before the offline helper took charge is fetched once more, so it is saved too.
+  // Without this, the first visit (and the first after an update) left the lists of forecast images unsaved.
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    const since = performance.now();       // a little later, so that fetches still under way at this moment are listed
+    setTimeout(() => {
+      const seen = new Set();
+      for (const r of performance.getEntriesByType("resource")) {
+        if (r.startTime > since || !r.name.startsWith(location.origin) || seen.has(r.name) || /sw\.js/.test(r.name)) continue;
+        seen.add(r.name); fetch(r.name).catch(() => {});
+      }
+    }, 4000);
+  });
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}
 }
 </script>
 </body>

@@ -5,6 +5,7 @@ name: Turbulence forecast
 on:
   schedule:
     - cron: "23 */3 * * *"
+    - cron: "53 1-23/3 * * *"      # a second slot: GitHub skipped every scheduled run on this repository's first day
   workflow_dispatch:
   push:
     branches: [main]

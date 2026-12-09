@@ -1,16 +1,42 @@
 // Keeps the page, the last forecast and the coastline file available offline.
-const CACHE = "wtd-v18";
+// The page itself and the data are kept apart, so a new version of the page doesn't throw the saved forecast away.
+const APP = "wtd-app-v19", DATA = "wtd-data";
 const CORE = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg"];
 
 self.addEventListener("install", e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(APP).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));
 });
 
-self.addEventListener("activate", e => {
-  e.waitUntil(caches.keys()
-    .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
-    .then(() => self.clients.claim()));
-});
+// Caches from older versions of the page: their saved data is moved across before they go.
+async function tidy() {
+  const data = await caches.open(DATA);
+  for (const k of await caches.keys()) {
+    if (k === APP || k === DATA) continue;
+    const old = await caches.open(k);
+    for (const req of await old.keys()) {
+      if (!/\/data\/|cdn\.jsdelivr\.net/.test(req.url) || await data.match(req)) continue;
+      const res = await old.match(req); if (res) await data.put(req, res);
+    }
+    await caches.delete(k);
+  }
+}
+self.addEventListener("activate", e => { e.waitUntil(tidy().catch(() => {}).then(() => self.clients.claim())); });
+
+// When a new list of forecast images arrives, images it no longer names are dropped.
+async function prune(url, res) {
+  const j = await res.json(); if (!j || !Array.isArray(j.times) || !j.times.length) return;
+  const dir = url.href.slice(0, url.href.lastIndexOf("/") + 1), keep = new Set(j.times.map(t => dir + t.file));
+  const data = await caches.open(DATA);
+  for (const req of await data.keys()) {
+    const u = req.url.split("?")[0];
+    if (u.startsWith(dir) && u.endsWith(".png") && !keep.has(u)) await data.delete(req);
+  }
+}
+const keepCopy = (req, res, url) => {
+  const copy = res.clone(), isData = url.origin !== self.location.origin || url.pathname.includes("/data/");
+  const done = caches.open(isData ? DATA : APP).then(c => c.put(req, copy));
+  if (isData && /\/data\/(wafs|wind)\/index\.json$/.test(url.pathname)) { const again = res.clone(); done.then(() => prune(url, again)).catch(() => {}); }
+};
 
 self.addEventListener("fetch", e => {
   const req = e.request;
@@ -19,13 +45,13 @@ self.addEventListener("fetch", e => {
   if (url.origin === self.location.origin) {
     // Network first so new forecasts arrive; fall back to the cache in the air.
     e.respondWith(fetch(req).then(res => {
-      if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
+      if (res.ok) keepCopy(req, res, url);
       return res;
     }).catch(() => caches.match(req, { ignoreSearch: true })
       .then(hit => hit || (req.mode === "navigate" ? caches.match("./index.html") : Response.error()))));
   } else if (url.hostname === "cdn.jsdelivr.net") {
     e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(res => {
-      if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
+      if (res.ok) keepCopy(req, res, url);
       return res;
     })));
   }
