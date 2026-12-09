@@ -322,9 +322,11 @@ def test_track_list_and_paths():
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
     import tracks as tr
     assert tr.parse_list("# note\ncx138 syd hkg\nUO814 HKG KMQ hke814  # callsign given\nbad line\n") == \
-        [("CX138", "SYD", "HKG", None, []), ("UO814", "HKG", "KMQ", "HKE814", [])]
+        [("CX138", "SYD", "HKG", None, [], []), ("UO814", "HKG", "KMQ", "HKE814", [], [])]
     assert tr.parse_list("cx138 syd hkg via -23.5,140.25 -12.4,130.9 junk 99,999") == \
-        [("CX138", "SYD", "HKG", None, [[-23.5, 140.25], [-12.4, 130.9]])]
+        [("CX138", "SYD", "HKG", None, [[-23.5, 140.25], [-12.4, 130.9]], [])]
+    assert tr.parse_list("cx138 syd hkg cpa138 levels 340@0.37 320@0 junk via -23.5,140.2") == \
+        [("CX138", "SYD", "HKG", "CPA138", [[-23.5, 140.2]], [[0.0, 320], [0.37, 340]])]
     rows = [{"icao24": "a", "callsign": "CPA138  ", "firstSeen": 100, "estArrivalAirport": "VHHH"},
             {"icao24": "b", "callsign": "CPA138", "firstSeen": 200, "estArrivalAirport": None},
             {"icao24": "c", "callsign": "CPA138", "firstSeen": 300, "estArrivalAirport": "YMML"},
@@ -336,6 +338,55 @@ def test_track_list_and_paths():
             [3, None, None, 0, 0, False], [4, -33.0, 151.0, 9000, 0, False]]
     assert tr.thin_path(path) == [[-33.8, 151.2], [-33.0, 151.0]]      # on the ground, too close and empty rows dropped
     assert abs(tr.km([-33.95, 151.18], [22.31, 113.92]) - 7394) < 15
+
+
+def test_archive_tracks():
+    """The adsb.lol archive reader, on a small made-up archive built here in memory."""
+    import gzip, io, json as js, tarfile
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+    import tracks as tr
+    first = 1796729400                     # a made-up flight: 6 h, north along 150E, FL320 then FL340
+    rows = [[-3600.0, -34.0, 150.0, "ground", 0]] + \
+           [[k * 60.0, -34.0 + k * 0.12, 150.0, min(32000 + (2000 if k > 180 else 0), k * 2000, (360 - k) * 2000), 450] for k in range(1, 360)] + \
+           [[9 * 3600.0, 9.0, 150.0, 30000, 450]]          # the aircraft's next flight, hours later
+    trace = {"icao": "780abc", "timestamp": float(first), "trace": rows}
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        for name, body in (("./traces/bc/trace_full_780abc.json", gzip.compress(js.dumps(trace).encode())),
+                           ("./traces/ff/trace_full_ffffff.json", js.dumps({"timestamp": 0, "trace": []}).encode())):
+            info = tarfile.TarInfo(name); info.size = len(body); tar.addfile(info, io.BytesIO(body))
+    whole = buf.getvalue()
+
+    class Parts(tr.Chain):                 # the same reader, fed from memory in two parts
+        def __init__(self, urls, deadline):
+            super().__init__(urls, deadline)
+            self.urls = [io.BytesIO(whole[:700]), io.BytesIO(whole[700:])]
+
+        def readinto(self, b):
+            while self.urls:
+                n = self.urls[0].readinto(b)
+                if n:
+                    return n
+                self.urls.pop(0)
+            return 0
+    real = (tr.Chain, tr.archive_parts)
+    tr.Chain, tr.archive_parts = Parts, lambda day: ["x"]
+    try:
+        got = tr.read_archive("2026.12.08", {"780ABC"}, 1e12)
+    finally:
+        tr.Chain, tr.archive_parts = real
+    assert list(got) == ["780abc"] and len(got["780abc"]) == len(rows)
+    pts, prof = tr.cut_trace(got["780abc"], first, first + 6 * 3600)
+    assert pts[0][0] < -33 and 8.5 < pts[-1][0] < 9.3 and len(pts) > 100       # this flight only, in the air
+    assert prof[0][0] == 0 and max(f for _, f in prof) == 340 and any(f == 320 for _, f in prof)
+    pts2, _ = tr.cut_trace(got["780abc"], first, None)                          # no landing time: stops at the long gap
+    assert pts2 == pts
+    files = {"XX1": {"tracks": [{"day": None, "hand": True, "pts": [[0, 0]]}, {"day": first * 1000, "pts": [[1, 1]]}],
+                     "seen": [{"icao24": "780abc", "first": first, "last": first + 6 * 3600}]}}
+    tr.add_archive(files, now=first + 2 * 86400, reader=lambda day, wanted, deadline: got)
+    kinds = [(t.get("hand"), t.get("src")) for t in files["XX1"]["tracks"]]
+    assert kinds == [(True, None), (None, "adsb.lol")]                          # replaces OpenSky's path of that day
+    tr.add_archive(files, now=first + 2 * 86400, reader=lambda *a: 1 / 0)       # nothing left to fetch
 
 
 def test_site_files_are_whole():
