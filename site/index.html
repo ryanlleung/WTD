@@ -296,7 +296,12 @@ function buildFlight() {
   };
   $("manualT").max = String(Math.ceil(dur));
   const arr = F.depMs + dur * 60000, t0 = T[0], t1 = T[T.length - 1];
-  $("fMsg").textContent = `The forecast covers ${day(t0)} to ${day(t1)} (your phone's time zone). ` +
+  const offTo = R.source && R.source.official_to_utc ? Date.parse(R.source.official_to_utc) : null;
+  const official = offTo == null ? "None of it is the official forecast: NOAA's maps couldn't be read, so it is all WTD's estimate. "
+    : arr <= offTo ? "This flight is inside the official forecast. "
+    : F.depMs >= offTo ? `The official forecast ends ${day(offTo)}, before this flight, so this is WTD's estimate. Run the workflow again within two days of departure. `
+    : `The official forecast ends ${day(offTo)}, part-way through this flight. The rest is WTD's estimate. `;
+  $("fMsg").textContent = `The forecast covers ${day(t0)} to ${day(t1)} (your phone's time zone). ` + official +
     (F.depMs >= t1 || arr <= t0 ? "This flight is outside it, so there is nothing to show. Run the workflow closer to the flight."
       : F.depMs < t0 || arr > t1 ? "Part of this flight is outside it." : "");
 }
@@ -326,7 +331,7 @@ function trackAt(t) {
 }
 function cat(v) {
   if (v == null) return -1;
-  const T = D.thresholds || { light: .1, moderate: .2, severe: .45 };
+  const T = D.thresholds || { light: .14, moderate: .2, severe: .45 };
   return v >= T.severe ? 3 : v >= T.moderate ? 2 : v >= T.light ? 1 : 0;
 }
 

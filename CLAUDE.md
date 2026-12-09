@@ -1,14 +1,15 @@
 # WTD: notes for Claude
 
-A turbulence companion for flights. `gtg_route.py` builds a GTG-style turbulence estimate along a flight route from NOAA's GFS forecast. `site/` is a phone page that shows every altitude at once, with GPS position in flight. See README.md for usage.
+A turbulence companion for flights. `gtg_route.py` reads the official WAFS turbulence forecast from NOAA's public map images along a flight route, and fills the gaps with a GTG-style estimate from NOAA's GFS forecast. `site/` is a phone page that shows every altitude at once, with GPS position in flight. See README.md for usage.
 
 ## Where things stand (9 Dec 2026)
 
-- **NOAA's GTG grids are not public any more.** The WAFS 0.25° hazard files left NOMADS in Jan 2024 (NWS SCN 23-111) and aren't in the AWS GFS bucket. They are only on WIFS (aviationweather.gov/wifs), which approves aviation operators, not passengers. Don't spend time looking for them again.
+- **The official WAFS grids are not public, but NOAA's pictures of them are.** The WAFS 0.25° hazard files left NOMADS in Jan 2024 (NWS SCN 23-111) and need a WIFS account, which is for aviation operators. The map images on aviationweather.gov/wafs are public: `/data/products/wafs/YYYYMMDD/HH/YYYYMMDD_HH_FNN_wafs_<product>_m.png`, 900×600 Web Mercator, F06–F48 every 3 h, products in `WAFS_LEVELS` plus `whole_cbhe`. `decode_wafs_png` turns the colours back into EDR (steps of 0.02 from 0.14) and fails on any colour off the scale. A new run's images appear over a few hours, the storm image last. This approach is borrowed from github.com/JuicyPasta/jetcalm-data.
+- **The user wants Turbli's standard, and said an estimate alone is "less than useful".** So the official maps are the main source and the estimate only fills the gaps: EDR below 0.14 and times the maps don't cover (`blend_official`). Each run rescales the estimate to the official values (`fit_to_official`; `EST_TO_WAFS` is the fallback). `--estimate-only` skips the maps.
 - The default source is `--source gfs`: U, V and TMP on 125–500 hPa from `pgrb2.0p25` and `pgrb2b.0p25` (AWS first, NOMADS second), plus 700 hPa wind and terrain height. `cat_indices` works out three GTG indices (ellrod1, brown2, frontRi) for 150–475 hPa. They are averaged as scores (`INDEX_STATS`) and scaled to EDR (`CAT_FIT`). `mwt_edr` adds a mountain-wave term (`MWT_FIT`, `MWT_MIN`). The larger of the two is used. The storm strip is GFS convective cloud with tops above 400 hPa.
-- **The user wants it to match Turbli's standard.** Turbli uses the official GTG. The stand-in for that is NOAA's public GTG for the US (`dafs.YYYYMMDD/dafs.tHHz.gtg.3km.conus.fFFF.grib2` on NOMADS, two days kept, with CATEDR, MWTURB and EDPARM). `tools/fit_to_gtg.py` fits the scale to it and prints scores. `python gtg_route.py --calibrate` prints `INDEX_STATS` from near-global fields. Results of 9 Dec are in the README. When changing the method, rerun the tool and compare the scores.
+- The estimate's own scale was first fitted to NOAA's public GTG for the US (`dafs.YYYYMMDD/dafs.tHHz.gtg.3km.conus.fFFF.grib2` on NOMADS, two days kept, with CATEDR, MWTURB and EDPARM). `tools/fit_to_gtg.py` fits the scale to it and prints scores. `python gtg_route.py --calibrate` prints `INDEX_STATS` from near-global fields. Results of 9 Dec are in the README. When changing the method, rerun the tool and compare the scores.
 - `tools/score_pireps.py` scores WTD and real GTG against US pilot reports from the aviationweather.gov data API (`/api/data/pirep`, needs a bbox). That API also has international SIGMETs (`/api/data/isigmet`), which are worldwide and open.
-- Turbli can't be pulled: turbli.com answers scripts with a Cloudflare block and has no public API. Don't try to get round it. SkyBriefing shows real WAFS data but only through its own private backend. Compare with these by hand on a phone.
+- Turbli can't be pulled: turbli.com answers scripts with a Cloudflare block and has no public API. github.com/anqixu/turbli_gps documents an internal endpoint of Turbli's map that returns its global 1° grid, but it only answers requests that pose as a browser. Don't use it or try to get round the block without the user asking Turbli first. SkyBriefing shows real WAFS data but only through its own private backend. Compare with these by hand on a phone.
 - Indices tried and not used, because they added little against GTG: 1/Ri, DEF²/Ri, w²/Ri, |div|/Ri, |∇T|, Ellrod 2, NCSU1, horizontal shear, speed × deformation.
 - The workflow runs `--window-hours 96`, which writes a version 2 file: the whole route at every 3-hourly forecast time. The page's **Your flight** card cuts any flight out of it (either direction, any departure, duration and cruise level) in `buildFlight`. Without `--window-hours` the script writes the old version 1 file for one flight, which the page still loads.
 - Airports and their time zones are in `AIRPORTS` in the script. The page gets the time zone from the file.
@@ -24,7 +25,7 @@ A turbulence companion for flights. `gtg_route.py` builds a GTG-style turbulence
 
 ## Conventions
 
-- Run `python tests/test_gtg_route.py` after changing the script. The tests need no network and no eccodes.
+- Run `python tests/test_gtg_route.py` after changing the script. The tests need no network, no eccodes and no pillow.
 - Preview the page by serving `site/` with `python -m http.server`. It needs a `data/latest.json`.
 - Label any synthetic data as synthetic, and never commit it. `_site/` and `latest.json` are gitignored.
 - The page is plain HTML and JS with no build step and no external libraries. The coastlines are fetched once from jsdelivr and cached. GPS needs https, which GitHub Pages provides.

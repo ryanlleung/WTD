@@ -1,5 +1,5 @@
 // Keeps the page, the last forecast and the coastline file available offline.
-const CACHE = "wtd-v3";
+const CACHE = "wtd-v4";
 const CORE = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg"];
 
 self.addEventListener("install", e => {

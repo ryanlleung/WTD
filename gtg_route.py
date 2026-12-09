@@ -92,13 +92,38 @@ MWT_FIT = (-8.762, 0.7910)
 MWT_MIN = 1465          # terrain roughness (m) * wind (m/s) below which there is no mountain-wave term
 EDR_MAX = 1.0
 
+# The official WAFS forecast, as the map images on aviationweather.gov/wafs. The grids
+# themselves need a WIFS account; these pictures of them are public. Web Mercator,
+# 900x600, one image per flight level and forecast hour (F06 to F48, every 3 hours).
+WAFS_IMG = "https://aviationweather.gov/data/products/wafs/{ymd}/{hh}/{ymd}_{hh}_F{fhr:02d}_wafs_{prod}_m.png"
+WAFS_LEVELS = {140: "595_edr", 180: "506_edr", 240: "393_edr", 270: "344_edr",
+               300: "301_edr", 340: "250_edr", 390: "197_edr", 450: "148_edr"}
+WAFS_CB = "whole_cbhe"
+WAFS_SIZE, WAFS_LAT, WAFS_LON = (900, 600), 75.940536, 179.983902
+WAFS_HOURS = range(6, 49, 3)
+# EDR x 100 along the colour scale, from the legend on that page. The images use steps
+# of 2 between these anchors, and draw nothing below 14.
+WAFS_EDR_RAMP = [((204, 255, 255), 10), ((204, 255, 0), 20), ((255, 204, 0), 30), ((255, 153, 0), 40),
+                 ((255, 102, 0), 50), ((255, 0, 0), 60), ((204, 0, 0), 70), ((153, 0, 0), 80),
+                 ((102, 0, 0), 90), ((77, 0, 0), 100)]
+WAFS_MIN = 0.14         # the lowest EDR the images show
+# The estimate is rescaled to the official forecast: ln(official) = a + b * ln(estimate),
+# fitted by matching their distributions wherever a run has both (fit_to_official).
+# These are the values used when a run has no official images to fit to.
+EST_TO_WAFS = (0.215, 0.946)   # worldwide, 9 Dec 2026, six forecast times
+# Storm-cloud (cumulonimbus) extent is a grey scale with no legend. Light to dark is
+# taken as a little to complete cover.
+WAFS_CB_RAMP = [((204, 204, 204), 20), ((102, 102, 102), 100)]
+
 FILE_RE = re.compile(r'href="(?:[^"]*/)?([^"/]*?wafs[^"/]*?0p25[^"/]*?\.grib2)"', re.I)
 FHR_RE = re.compile(r"f(\d{2,3})\D*\.grib2$", re.I)
 LEVEL_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*mb\s*$", re.I)
 UA = "wtd-gtg-route/1.0 (+https://github.com/ryanlleung/wtd)"
 
 # EDR categories (m^(2/3) s^-1). ICAO-style: moderate from 0.20, severe from 0.45.
-DEFAULT_THRESHOLDS = {"light": 0.10, "moderate": 0.20, "severe": 0.45}
+# Light starts at 0.14 because that is the lowest value the official maps show, so
+# every category boundary is official data when the flight is inside the official forecast.
+DEFAULT_THRESHOLDS = {"light": 0.14, "moderate": 0.20, "severe": 0.45}
 
 
 def log(*a):
@@ -487,7 +512,212 @@ def fetch_hour(url, edr_re, cb_re, win, workdir):
     return decode_fields(path, wanted, win), edr, cb
 
 
-# ------------------------------------------- estimate from GFS winds (Ellrod index)
+# ------------------------------------ the official WAFS forecast, from NOAA's map images
+
+class WafsMapError(Exception):
+    pass
+
+
+def ramp_value(rgb, ramp, tol=30.0):
+    """Where a colour sits on a piecewise-linear colour scale. White is 0.
+    None if it is further than tol from the scale."""
+    if tuple(rgb) == (255, 255, 255):
+        return 0.0
+    best = None
+    for (c0, v0), (c1, v1) in zip(ramp, ramp[1:]):
+        d = [b - a for a, b in zip(c0, c1)]
+        t = sum((x - a) * k for x, a, k in zip(rgb, c0, d)) / sum(k * k for k in d)
+        t = min(1.0, max(0.0, t))
+        err = sum((a + t * k - x) ** 2 for x, a, k in zip(rgb, c0, d))
+        if best is None or err < best[0]:
+            best = (err, v0 + t * (v1 - v0))
+    return best[1] if best[0] < tol * tol else None
+
+
+def decode_wafs_png(data, ramp, name="image"):
+    """PNG bytes -> 600x900 array of scale values (0 where nothing is drawn)."""
+    import io
+    import numpy as np
+    from PIL import Image
+    try:
+        im = Image.open(io.BytesIO(data))
+        im.load()
+    except Exception as e:
+        raise WafsMapError(f"{name}: not a readable image ({e})") from None
+    if im.size != WAFS_SIZE:
+        raise WafsMapError(f"{name}: size {im.size}, expected {WAFS_SIZE}")
+    a = np.asarray(im.convert("RGBA")).astype(np.uint32)
+    packed = (a[..., 0] << 16) | (a[..., 1] << 8) | a[..., 2]
+    packed[a[..., 3] < 128] = 0xFFFFFF
+    uniq, inv = np.unique(packed, return_inverse=True)
+    vals = []
+    for c in uniq:
+        v = ramp_value((int(c) >> 16, (int(c) >> 8) & 255, int(c) & 255), ramp)
+        if v is None:
+            raise WafsMapError(f"{name}: colour #{int(c):06x} is not on the expected scale")
+        vals.append(v)
+    return np.array(vals, "float32")[inv.reshape(packed.shape)]
+
+
+def wafs_pixels(lats, lons):
+    """Row and column of the map image for each point of a lat/lon grid; -1 outside it."""
+    import numpy as np
+    w, h = WAFS_SIZE
+    merc = lambda la: np.log(np.tan(np.pi / 4 + np.radians(la) / 2))
+    lats, lons = np.asarray(lats, float), np.asarray(lons, float)
+    lo = (lons + 180) % 360 - 180
+    col = np.clip(np.floor((lo + WAFS_LON) / (2 * WAFS_LON) * w), 0, w - 1).astype(int)
+    top = merc(WAFS_LAT)
+    row = np.floor((top - merc(np.clip(lats, -89, 89))) / (2 * top) * h).astype(int)
+    row[(np.abs(lats) > WAFS_LAT) | (row < 0) | (row >= h)] = -1
+    return row, col
+
+
+def wafs_on_grid(img, lats, lons):
+    import numpy as np
+    row, col = wafs_pixels(lats, lons)
+    out = img[np.ix_(np.maximum(row, 0), col)].astype("float32")
+    out[row < 0, :] = np.nan
+    return out
+
+
+def wafs_runs(valid, now):
+    """(run, forecast hour) pairs that could hold a valid time, newest run first."""
+    c = now.replace(minute=0, second=0, microsecond=0)
+    c -= timedelta(hours=c.hour % 6)
+    out = []
+    for k in range(5):
+        run = c - timedelta(hours=6 * k)
+        fhr = (valid - run).total_seconds() / 3600
+        if fhr in WAFS_HOURS:
+            out.append((run, int(fhr)))
+    return out
+
+
+def fetch_wafs_hour(valid, lats, lons, now=None):
+    """The official forecast for one valid time on a lat/lon grid:
+    ({flight level: EDR, 0 where the image shows nothing}, storm cover or None, run). None if no run has it."""
+    from concurrent.futures import ThreadPoolExecutor
+    now = now or datetime.now(timezone.utc)
+    for run, fhr in wafs_runs(valid, now):
+        url = lambda prod: WAFS_IMG.format(ymd=run.strftime("%Y%m%d"), hh=run.strftime("%H"), fhr=fhr, prod=prod)
+        try:
+            with ThreadPoolExecutor(4) as ex:
+                raw = list(ex.map(lambda prod: http_get(url(prod), timeout=40, tries=2), WAFS_LEVELS.values()))
+        except Exception:
+            continue                      # this run doesn't have the hour (yet); try an older one
+        edr = {}
+        for (fl, prod), data in zip(WAFS_LEVELS.items(), raw):
+            v = wafs_on_grid(decode_wafs_png(data, WAFS_EDR_RAMP, prod), lats, lons)
+            edr[fl] = (v + 1) / 100 * (v >= WAFS_MIN * 100 - 0.5)        # the middle of each step of 2
+        cb = None
+        try:
+            c = wafs_on_grid(decode_wafs_png(http_get(url(WAFS_CB), timeout=40, tries=2), WAFS_CB_RAMP, WAFS_CB), lats, lons)
+            cb = c / 100
+        except Exception:
+            pass                          # the storm image comes later than the others; keep the GFS one
+        return edr, cb, run
+    return None
+
+
+def fit_to_official(est_vals, off_vals, default=None):
+    """Match the upper distribution of the estimate to the official forecast's.
+    Returns (a, b) for ln(official) = a + b * ln(estimate). The official values are
+    blank below WAFS_MIN, so only the quantiles above that are used."""
+    import numpy as np
+    default = default or EST_TO_WAFS
+    e, o = np.asarray(est_vals, float), np.asarray(off_vals, float)
+    ok = ~(np.isnan(e) | np.isnan(o))
+    e, o = e[ok], o[ok]
+    shown = float(np.mean(o >= WAFS_MIN)) if o.size else 0.0
+    if o.size < 5000 or shown < 0.005:
+        return default
+    qs = [q for q in (99.95, 99.9, 99.7, 99.5, 99, 98, 97, 95, 92, 90, 85, 80, 70) if q / 100 > 1 - shown * 0.95]
+    if len(qs) < 3:
+        return default
+    b, a = np.polyfit(np.log(np.maximum(np.percentile(e, qs), 1e-4)), np.log(np.percentile(o, qs)), 1)
+    return (float(a), float(b)) if 0.3 < b < 3 else default
+
+
+def rescale(edr, fit):
+    """Apply an (a, b) fit to {hpa: Crop} of estimated EDR."""
+    import numpy as np
+    a, b = fit
+    return {p: Crop(c.lats, c.lons, np.minimum(EDR_MAX, np.exp(a + b * np.log(np.maximum(c.data, 1e-4)))).astype("float32"))
+            for p, c in edr.items()}
+
+
+def paired(est, wafs, step=3):
+    """Estimate and official values at the same places, for fit_to_official."""
+    import numpy as np
+    efl = {p: hpa_to_fl(p) for p in est}
+    e, o = [], []
+    for fl, w in wafs.items():
+        p = min(efl, key=lambda q: abs(efl[q] - fl))
+        if abs(efl[p] - fl) <= 15:
+            e.append(est[p].data[::step, ::step].ravel())
+            o.append(w[::step, ::step].ravel())
+    return np.concatenate(e), np.concatenate(o)
+
+
+def blend_official(est, wafs):
+    """Official values where the images show any; the estimate, held below what the
+    images would have shown, elsewhere. est: {hpa: Crop}; wafs: {flight level: array}.
+    Returns {hpa: Crop} on the estimate's levels."""
+    import numpy as np
+    efl = {p: hpa_to_fl(p) for p in est}
+    at = {}
+    for fl, w in wafs.items():            # fill each official level from the nearest estimate level
+        e = est[min(efl, key=lambda p: abs(efl[p] - fl))].data
+        seen = np.nan_to_num(w) >= WAFS_MIN
+        at[fl] = np.where(seen, w, np.where(np.isnan(w), e, np.minimum(e, WAFS_MIN - 0.01)))
+    fls = sorted(at)
+    out = {}
+    for p, crop in est.items():
+        f = efl[p]
+        lo = max([x for x in fls if x <= f], default=fls[0])
+        hi = min([x for x in fls if x >= f], default=fls[-1])
+        k = 0.0 if hi == lo else (f - lo) / (hi - lo)
+        out[p] = Crop(crop.lats, crop.lons, ((1 - k) * at[lo] + k * at[hi]).astype("float32"))
+    return out
+
+
+def with_official(valid, edr, cb, use, state):
+    """Blend one valid time with the official forecast if there is one, and rescale the
+    estimate to it either way. state carries the fit and what was used."""
+    state.setdefault("fit", EST_TO_WAFS)
+    if not use:
+        return edr, cb
+    ref = next(iter(edr.values()))
+    got = None
+    if not state.get("broken"):
+        try:
+            got = fetch_wafs_hour(valid, ref.lats, ref.lons)
+        except WafsMapError as e:
+            log(f"WARNING: can't read NOAA's WAFS maps ({e}). Using the estimate only.")
+            state["broken"] = str(e)
+    if got is None:
+        return rescale(edr, state["fit"]), cb
+    w_edr, w_cb, run = got
+    e, o = paired(edr, w_edr)
+    state.setdefault("e", []).append(e)
+    state.setdefault("o", []).append(o)
+    import numpy as np
+    state["fit"] = fit_to_official(np.concatenate(state["e"]), np.concatenate(state["o"]), state["fit"])
+    state.setdefault("times", []).append(valid)
+    state.setdefault("runs", set()).add(run)
+    if w_cb is not None:
+        cb = Crop(ref.lats, ref.lons, np_nan_to_zero(w_cb))
+        state["cb"] = True
+    return blend_official(rescale(edr, state["fit"]), w_edr), cb
+
+
+def np_nan_to_zero(a):
+    import numpy as np
+    return np.nan_to_num(a).astype("float32")
+
+
+# ------------------------------------------- GTG-style estimate from the GFS forecast
 
 def gradients(a, lats, lons):
     """d/dx and d/dy (per metre) of a field on a lat/lon grid."""
@@ -665,8 +895,10 @@ def gfs_hour_fields(pairs):
     return edr, cb
 
 
-def gfs_hours_fields(cycle, base, hours, win):
-    """Yield (valid time, {hpa: EDR Crop}, storm Crop or None, file names) for each forecast hour."""
+def gfs_hours_fields(cycle, base, hours, win, official=True, state=None):
+    """Yield (valid time, {hpa: EDR Crop}, storm Crop or None, file names) for each forecast hour.
+    With official, each hour is blended with NOAA's WAFS map images where they cover it."""
+    state = {} if state is None else state
     hh = cycle.strftime("%H")
     with tempfile.TemporaryDirectory() as tmp:
         for fhr in hours:
@@ -680,36 +912,63 @@ def gfs_hours_fields(cycle, base, hours, win):
             edr, cb = gfs_hour_fields(pairs)
             if not edr:
                 raise SystemExit(f"No wind records found for f{fhr:03d} at {base}")
+            edr, cb = with_official(valid, edr, cb, official, state)
             yield valid, edr, cb, names
 
 
-def gfs_source(cycle, files, has_cb):
-    return {
+EST_NOTE = ("a GTG-style estimate from the NOAA GFS forecast (three clear-air turbulence indices and a "
+            "mountain-wave term, scaled to match NOAA's GTG over the US)")
+
+
+def gfs_source(cycle, files, has_cb, state=None):
+    state = state or {}
+    times = sorted(state.get("times", []))
+    src = {
         "cycle": cycle, "coverage": 1.0, "files": files,
         "edr_vars": ["CAT: " + ", ".join(INDEX_STATS) + " from UGRD, VGRD, TMP",
                      "MWT: terrain roughness * %d mb wind" % LOW_HPA],
         "cb_vars": ["TCDC @ convective cloud layer, top above %d mb" % CB_TOP_HPA] if has_cb else [],
-        "kind": "gfs-ellrod",
+        "kind": "gfs-estimate",
         "provider": "GTG-style estimate from the NOAA GFS 0.25-degree forecast, scaled to NOAA's GTG",
-        "note": "Turbulence: a GTG-style estimate (eddy dissipation rate) from the NOAA GFS forecast, "
-                "cut along a great-circle track. It combines three clear-air turbulence indices and a "
-                "mountain-wave term, scaled to match NOAA's GTG where GTG is public (the US). It is "
-                "not the official GTG forecast, which is no longer public for the rest of the world. "
-                "Storm strip: deep convective cloud in the GFS forecast.",
+        "note": f"Turbulence: {EST_NOTE}, cut along a great-circle track. It is not the official "
+                "forecast. Storm strip: deep convective cloud in the GFS forecast.",
     }
+    if times:
+        fmt = lambda t: t.strftime("%Y-%m-%dT%H:%M:%SZ")
+        src.update({
+            "kind": "wafs-maps+gfs-estimate",
+            "provider": "Official WAFS turbulence forecast (NOAA and UK Met Office) read from NOAA's public map "
+                        "images, with a GFS-based estimate where the images show nothing",
+            "official_from_utc": fmt(times[0]), "official_to_utc": fmt(times[-1]),
+            "wafs_runs": sorted(r.strftime("%Y-%m-%dT%HZ") for r in state["runs"]),
+            "estimate_fit": [round(x, 3) for x in state.get("fit", EST_TO_WAFS)],
+            "edr_vars": ["WAFS EDR map images at FL" + ", FL".join(str(f) for f in WAFS_LEVELS)] + src["edr_vars"],
+            "note": "Turbulence: the official WAFS forecast from NOAA and the UK Met Office, the same source "
+                    f"Turbli uses, read from NOAA's public maps. Those maps show EDR from {WAFS_MIN:.2f} up in "
+                    f"steps of 0.02, at 8 flight levels, for about two days ahead. Anything lighter, and "
+                    f"any time the maps don't cover, is {EST_NOTE}. Cut along a great-circle track. "
+                    + ("Storm strip: storm-cloud cover from the same official maps, or deep convective cloud "
+                       "in the GFS forecast where they have none." if state.get("cb") else
+                       "Storm strip: deep convective cloud in the GFS forecast."),
+        })
+        if state.get("cb"):
+            src["cb_vars"] = ["WAFS cumulonimbus extent map images"] + src["cb_vars"]
+    if state.get("broken"):
+        src["problem"] = "NOAA's WAFS maps could not be read: " + state["broken"]
+    return src
 
 
-def collect_gfs(dep, arr, win):
+def collect_gfs(dep, arr, win, official=True):
     log("Looking for NOAA GFS runs:")
     cycle, base, hours = choose_gfs_cycle(dep, arr)
     log(f"Using run {cycle:%Y-%m-%d %HZ}, forecast hours {', '.join(str(h) for h in hours)}")
-    edr_fields, cb_fields, used = {}, {}, []
-    for valid, edr, cb, names in gfs_hours_fields(cycle, base, hours, win):
+    edr_fields, cb_fields, used, state = {}, {}, [], {}
+    for valid, edr, cb, names in gfs_hours_fields(cycle, base, hours, win, official, state):
         edr_fields[valid] = edr
         if cb is not None:
             cb_fields[valid] = cb
         used += names
-    src = gfs_source(cycle, used, bool(cb_fields))
+    src = gfs_source(cycle, used, bool(cb_fields), state)
     src.update(edr_fields=edr_fields, cb_fields=cb_fields)
     return src
 
@@ -751,8 +1010,8 @@ def route_file(args, a, b, thr):
     log("Looking for NOAA GFS runs:")
     cycle, base, hours = choose_gfs_cycle(now, end)
     log(f"Using run {cycle:%Y-%m-%d %HZ}, forecast hours {hours[0]} to {hours[-1]}")
-    times, edr_t, cb_t, used, levels, has_cb = [], [], [], [], None, False
-    for valid, edr, cb, names in gfs_hours_fields(cycle, base, hours, win):
+    times, edr_t, cb_t, used, levels, has_cb, state = [], [], [], [], None, False, {}
+    for valid, edr, cb, names in gfs_hours_fields(cycle, base, hours, win, not args.estimate_only, state):
         levels = levels or sorted(edr, reverse=True)
         rows, cbs = sample_route(route, edr, cb, levels, args.corridor_km)
         times.append(valid.strftime("%Y-%m-%dT%H:%M:%SZ"))
@@ -760,7 +1019,10 @@ def route_file(args, a, b, thr):
         cb_t.append(cbs)
         used += names
         has_cb = has_cb or cb is not None
-    src = gfs_source(cycle, [used[0], "...", used[-1]], has_cb)
+    src = gfs_source(cycle, [used[0], "...", used[-1]], has_cb, state)
+    if state.get("times"):
+        log(f"Official WAFS maps used for {len(state['times'])} of {len(times)} forecast times, "
+            f"to {max(state['times']):%d %b %H:%MZ}. Estimate rescaled to them with ln fit {state['fit'][0]:.2f}, {state['fit'][1]:.2f}")
     out = {
         "version": 2,
         "from": a, "to": b,
@@ -774,8 +1036,7 @@ def route_file(args, a, b, thr):
         "route": [{"lat": round(p["lat"], 3), "lon": round(p["lon"], 3)} for p in route],
         "edr": edr_t,   # [time][route point][level]
         "cb": cb_t,     # [time][route point]
-        "source": {k: src[k] for k in ("kind", "provider", "note", "coverage", "files", "edr_vars", "cb_vars")}
-                  | {"run_utc": cycle.strftime("%Y-%m-%dT%HZ")},
+        "source": {k: v for k, v in src.items() if k != "cycle"} | {"run_utc": cycle.strftime("%Y-%m-%dT%HZ")},
         "generated_utc": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
@@ -943,11 +1204,13 @@ def main(argv=None):
     ap.add_argument("--step-min", type=float, default=5)
     ap.add_argument("--corridor-km", type=float, default=40,
                     help="take the highest value within this distance of the track (0 = nearest point)")
-    ap.add_argument("--thresholds", default="", help="light,moderate,severe EDR (default 0.10,0.20,0.45)")
+    ap.add_argument("--thresholds", default="", help="light,moderate,severe EDR (default 0.14,0.20,0.45)")
     ap.add_argument("--window-hours", type=float, default=0,
                     help="write the whole route for the next N hours instead of one flight, so the page "
                          "can show any flight between the two airports (GFS source only); "
                          "--dep, --duration and --flight then just set the page's starting flight")
+    ap.add_argument("--estimate-only", action="store_true",
+                    help="don't read the official WAFS map images; use the GFS-based estimate throughout")
     ap.add_argument("--source", choices=("gfs", "wafs"), default="gfs",
                     help="gfs: estimate from GFS winds (default). wafs: NOAA's GTG grids, "
                          "which left NOMADS in 2024 and now need a WIFS account")
@@ -980,7 +1243,7 @@ def main(argv=None):
 
     log(f"{args.flight or 'Flight'} {a['code']}->{b['code']}  {dep:%Y-%m-%d %H:%MZ} to {arr:%H:%MZ}  "
         f"({gc_km((a['lat'], a['lon']), (b['lat'], b['lon'])):.0f} km)")
-    src = collect_gfs(dep, arr, win) if args.source == "gfs" else collect_wafs(dep, arr, win, args)
+    src = collect_gfs(dep, arr, win, not args.estimate_only) if args.source == "gfs" else collect_wafs(dep, arr, win, args)
     cycle, cov = src["cycle"], src["coverage"]
 
     levels_hpa, points = sample_track(track, dep, src["edr_fields"], src["cb_fields"], args.corridor_km)
@@ -998,14 +1261,9 @@ def main(argv=None):
         "levels_hpa": levels_hpa,
         "points": points,
         "source": {
-            "kind": src["kind"],
-            "provider": src["provider"],
-            "note": src["note"],
+            **{k: v for k, v in src.items() if k not in ("cycle", "coverage", "edr_fields", "cb_fields")},
             "run_utc": cycle.strftime("%Y-%m-%dT%HZ"),
             "coverage": round(cov, 3),
-            "files": src["files"],
-            "edr_vars": src["edr_vars"],
-            "cb_vars": src["cb_vars"],
         },
         "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }

@@ -47,16 +47,16 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install eccodes and numpy
+      - name: Install eccodes, numpy and pillow
         run: |
           sudo apt-get update -y
           sudo apt-get install -y libeccodes-dev
-          pip install numpy eccodes
+          pip install numpy eccodes pillow
 
       - name: Offline tests
         run: python tests/test_gtg_route.py
 
-      - name: Estimate turbulence along the route from NOAA GFS winds, for any flight in the window
+      - name: Read the official forecast and the GFS estimate along the route, for any flight in the window
         env:
           FLIGHT: ${{ inputs.flight }}
           FROM: ${{ inputs.from }}

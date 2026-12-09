@@ -212,6 +212,42 @@ def test_route_points_and_sampling():
     assert cbs[0] == 0.15
 
 
+def test_official_map_colours_and_geometry():
+    assert g.ramp_value((255, 255, 255), g.WAFS_EDR_RAMP) == 0
+    for rgb, v in (((204, 255, 153), 14), ((204, 255, 0), 20), ((224, 234, 0), 24), ((255, 204, 0), 30), ((255, 0, 0), 60), ((77, 0, 0), 100)):
+        assert abs(g.ramp_value(rgb, g.WAFS_EDR_RAMP) - v) < 0.3, rgb
+    assert g.ramp_value((0, 0, 255), g.WAFS_EDR_RAMP) is None            # not on the scale: refuse to guess
+    row, col = g.wafs_pixels([75.9, 0.0, -75.9, 80.0], [-179.9, 0.0, 179.9, 190.0])
+    assert list(row) == [0, 300, 599, -1]                                # equator in the middle, nothing past 76 N
+    assert list(col) == [0, 450, 899, 24]                                # 190 E is 170 W
+    img = np.zeros((600, 900), "float32"); img[300, 450] = 30
+    grid = g.wafs_on_grid(img, [-0.1, 80.0], [0.1, 10.0])
+    assert grid[0, 0] == 30 and grid[0, 1] == 0 and np.isnan(grid[1, 0])
+
+
+def test_blend_official_with_estimate():
+    lats, lons = np.array([0.0, 1.0]), np.array([100.0, 101.0])
+    est = {p: g.Crop(lats, lons, np.full((2, 2), e, "float32")) for p, e in ((300.0, 0.30), (250.0, 0.08))}
+    w300 = np.array([[0.25, 0.0], [0.0, np.nan]]); w340 = np.array([[0.0, 0.0], [0.17, np.nan]])
+    out = g.blend_official(est, {300: w300, 340: w340})
+    a, b = out[300.0].data, out[250.0].data                              # FL301 and FL340
+    assert math.isclose(a[0, 0], 0.25, abs_tol=0.005)                    # official value wins
+    assert math.isclose(a[0, 1], 0.13, abs_tol=0.005)                    # estimate held below what the map would show
+    assert math.isclose(b[0, 0], 0.08, abs_tol=0.005) and math.isclose(b[1, 0], 0.17, abs_tol=0.005)
+    assert math.isclose(b[1, 1], 0.08, abs_tol=0.005)                    # outside the map: the estimate as it is
+
+
+def test_fit_to_official_matches_distributions():
+    rng = np.random.default_rng(1)
+    est = np.exp(rng.normal(-2.7, 0.4, 40000))
+    off = np.exp(0.3 + 0.9 * np.log(est)); off[off < g.WAFS_MIN] = 0     # the maps are blank below 0.14
+    a, b = g.fit_to_official(est, off)
+    assert abs(a - 0.3) < 0.08 and abs(b - 0.9) < 0.05
+    assert g.fit_to_official(est[:100], off[:100]) == g.EST_TO_WAFS      # too little to fit: keep the default
+    c = g.rescale({250.0: g.Crop([0.0], [0.0], np.array([[0.1]], "float32"))}, (a, b))[250.0].data[0, 0]
+    assert math.isclose(c, math.exp(a + b * math.log(0.1)), rel_tol=1e-4)
+
+
 def test_parsers():
     assert g.parse_place("hkg")["tz"] == "Asia/Hong_Kong"
     assert g.parse_duration("9h") == 540
