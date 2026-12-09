@@ -24,7 +24,7 @@ The official turbulence forecast along your flight, with every altitude on one c
 
 The official forecast reaches about two days ahead. Run the workflow within two days of departure, and again on the day.
 
-1. Go to **Actions → Turbulence forecast → Run workflow**. The defaults cover every flight between Sydney and Hong Kong, in either direction, for the next 96 hours. Change the two airports for another route. It takes about 3 minutes.
+1. Go to **Actions → Turbulence forecast → Run workflow**. The defaults cover every flight between Sydney and Hong Kong, in either direction, for about the next two days, which is as far as the official forecast goes. Change the two airports for another route. It takes about 2 minutes.
 2. Open `https://ryanlleung.github.io/wtd/` in Chrome on your phone. Under **Your flight**, pick the direction and enter the scheduled departure (in the departure airport's time), the flight time and the cruise level. The page remembers them. You can switch to another flight on the same route at any time, with no new run.
 3. Tap **Start GPS** and allow location access.
 4. Keep that tab open, or use Chrome's menu → **Add to home screen**. Run the workflow again closer to departure for a fresher forecast, then tap **Check for new forecast**.
@@ -39,7 +39,7 @@ In the air:
 ```bash
 conda create -n wtd -c conda-forge python=3.12 numpy eccodes pillow scikit-learn
 conda activate wtd
-python gtg_route.py --from SYD --to HKG --window-hours 96 --out latest.json
+python gtg_route.py --from SYD --to HKG --window-hours 48 --out latest.json
 ```
 
 Leave out `--window-hours` and give `--dep`, `--duration` and `--flight` to write a smaller file for one flight only.
