@@ -389,6 +389,17 @@ def test_archive_tracks():
     tr.add_archive(files, now=first + 2 * 86400, reader=lambda *a: 1 / 0)       # nothing left to fetch
 
 
+def test_airport_weather_list():
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+    import airport_wx as aw
+    page = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "site", "index.html"), encoding="utf-8").read()
+    codes = aw.wanted("# note\ncx138 syd hkg levels 320@0 via 1,2\nUO814 HKG KMQ\n", page)
+    assert codes[:3] == ["SYD", "HKG", "KMQ"] and "LHR" in codes and len(codes) == len(set(codes))
+    t = aw.slim_taf({"issueTime": "x", "validTimeFrom": 1, "validTimeTo": 2, "rawTAF": "TAF", "fcsts": [
+        {"timeFrom": 1, "timeTo": 2, "wdir": 160, "wspd": 8, "wgst": None, "clouds": [{"cover": "SCT", "base": 1800, "type": None}]}]})
+    assert t["fcsts"] == [{"timeFrom": 1, "timeTo": 2, "wdir": 160, "wspd": 8, "clouds": [["SCT", 1800]]}]
+
+
 def test_site_files_are_whole():
     site = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "site")
     sw = open(os.path.join(site, "sw.js"), encoding="utf-8").read()

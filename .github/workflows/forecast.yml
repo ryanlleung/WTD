@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["site/**", "gtg_route.py", "tools/tracks.py", "flights.txt", ".github/workflows/forecast.yml"]
+    paths: ["site/**", "gtg_route.py", "tools/**", "flights.txt", ".github/workflows/forecast.yml"]
 
 permissions:
   contents: read
@@ -54,6 +54,11 @@ jobs:
           OPENSKY_CLIENT_SECRET: ${{ secrets.OPENSKY_CLIENT_SECRET }}
           WTD_SITE: https://ryanlleung.github.io/WTD
         run: python tools/tracks.py flights.txt _site/data/tracks
+
+      - name: Mirror airport weather (METAR and TAF)
+        continue-on-error: true
+        timeout-minutes: 5
+        run: python tools/airport_wx.py flights.txt _site/data/wx
 
       - uses: actions/configure-pages@v5
 

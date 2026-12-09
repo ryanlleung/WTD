@@ -96,12 +96,18 @@ label{font-size:14px;color:var(--sub)}
 
 <section class="card">
   <h2>Route</h2>
-  <div class="fig" style="height:320px"><canvas id="map" role="img" aria-label="Map of the route coloured by turbulence at the planned altitude"></canvas></div>
+  <div class="fig" style="height:320px"><canvas id="map" role="img" aria-label="Map of the route coloured by turbulence at the planned altitude"></canvas>
+    <div id="zoomBox" style="position:absolute;right:6px;top:6px;display:flex;flex-direction:column;gap:6px">
+      <button type="button" id="zIn" aria-label="Zoom in" style="min-width:44px;padding:0">+</button>
+      <button type="button" id="zOut" aria-label="Zoom out" style="min-width:44px;padding:0">−</button>
+      <button type="button" id="zFit" aria-label="Show the whole route" style="min-width:44px;padding:0;font-size:12px" hidden>Fit</button>
+    </div></div>
   <div id="layerBox" hidden style="margin-top:8px">
     <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="layerOn"> <span id="layerOut">Turbulence areas</span></label>
     <input type="range" id="layerFl" min="0" max="7" step="1" aria-label="Altitude of the turbulence areas on the map">
   </div>
   <div class="sub" id="mapNote" style="margin-top:6px"></div>
+  <div id="apWx" style="margin-top:8px;font-size:14px" hidden></div>
 </section>
 
 <section class="card">
@@ -591,13 +597,101 @@ function drawSection(st) {
   }
 }
 
+// ---------- airport weather: NOAA's latest observation (METAR) and forecast (TAF), mirrored by the site
+let AWX = load("wtd:awx");
+async function loadAirportWx() {
+  try { const r = await fetch("data/wx/airports.json", { cache: "no-store" }); if (!r.ok) return; const j = await r.json(); if (j && j.airports) { AWX = j; save("wtd:awx", j); render(); } } catch (e) {}
+}
+const WXWORDS = { RA: "rain", DZ: "drizzle", SN: "snow", SG: "snow grains", GR: "hail", GS: "small hail", PL: "ice pellets", FG: "fog", BR: "mist", HZ: "haze", FU: "smoke", DU: "dust", SA: "sand", VA: "volcanic ash", SQ: "squalls", TS: "thunderstorm", FC: "funnel cloud" };
+function wxWords(str) {
+  if (!str || str === "NSW") return "";
+  return str.split(/\s+/).map(tok => {
+    let t = tok, pre = "", near = false;
+    if (t[0] === "+") { pre = "heavy "; t = t.slice(1); } else if (t[0] === "-") { pre = "light "; t = t.slice(1); }
+    if (t.startsWith("VC")) { near = true; t = t.slice(2); }
+    let q = ""; for (const [k, v] of [["TS", "thunderstorm with "], ["SH", "showers of "], ["FZ", "freezing "], ["BL", "blowing "], ["DR", "drifting "], ["MI", "shallow "], ["BC", "patches of "], ["PR", "partial "]]) if (t.startsWith(k) && t.length > 2) { q += v; t = t.slice(2); }
+    const parts = (t.match(/../g) || []).map(c => WXWORDS[c] || c);
+    return pre + q + parts.join(" and ") + (near ? " nearby" : "");
+  }).join(", ");
+}
+function wxLine(f) {                       // one observation or forecast period in plain words
+  const out = [], calm = !f.wspd, vrb = f.wdir === "VRB" || f.wdir == null;
+  if (f.wspd != null) out.push(calm ? "calm" : `wind ${vrb ? "variable" : "from " + String(f.wdir).padStart(3, "0") + "°"} at ${f.wspd} kt` + (f.wgst ? `, gusting ${f.wgst}` : ""));
+  const w = wxWords(f.wxString); if (w) out.push(w);
+  if (f.visib != null && f.visib !== "6+" && Number(f.visib) < 6) out.push(`visibility ${(Number(f.visib) * 1.609).toFixed(Number(f.visib) < 2 ? 1 : 0)} km`);
+  const low = (f.clouds || []).filter(c => (c[0] === "BKN" || c[0] === "OVC") && c[1] != null).sort((a, b) => a[1] - b[1])[0];
+  if (low) out.push(`cloud base ${Number(low[1]).toLocaleString()} ft`);
+  else if ((f.clouds || []).length || f.visib === "6+") out.push((f.clouds || []).some(c => c[0] === "FEW" || c[0] === "SCT") ? "some cloud" : "clear");
+  if (f.temp != null) out.push(`${Math.round(f.temp)}°C`);
+  return out.join(", ");
+}
+const windShort = f => f.wspd == null ? "" : !f.wspd ? "calm" : `${f.wdir === "VRB" || f.wdir == null ? "VRB" : String(f.wdir).padStart(3, "0") + "°"}/${f.wspd}${f.wgst ? "G" + f.wgst : ""} kt`;
+// What the forecast says for one time: the standing conditions, and anything expected at times.
+function tafAt(taf, sec) {
+  if (!taf || !Array.isArray(taf.fcsts) || !(sec >= taf.from && sec <= taf.to)) return null;
+  const base = {}, temp = [];
+  for (const f of taf.fcsts) {
+    if (f.timeFrom > sec) continue;
+    const ch = f.fcstChange || "";
+    if (ch === "TEMPO" || ch === "PROB" || f.probability) { if (sec < f.timeTo) temp.push(f); continue; }
+    if (ch === "BECMG") { for (const k of ["wdir", "wspd", "wgst", "visib", "wxString"]) if (f[k] != null) base[k] = f[k]; if (f.clouds && f.clouds.length) base.clouds = f.clouds; if (f.wspd != null && f.wgst == null) delete base.wgst; }
+    else { for (const k of Object.keys(base)) delete base[k]; Object.assign(base, f); }
+  }
+  return { base, temp };
+}
+// [departure airport, arrival airport]: { head, text, short } or null where the site has no weather for it.
+function airportWx(st) {
+  if (!AWX || !AWX.airports || !D) return [null, null];
+  const off = st.tk, land = st.tk + D.duration_min * 60000, now = Date.now();
+  return [[D.from, off, "takeoff"], [D.to, land, "landing"]].map(([a, when, what]) => {
+    const w = AWX.airports[a.code]; if (!w) return null;
+    const fc = tafAt(w.taf, when / 1000), obs = w.obs, bits = []; let short = "";
+    if (fc) {
+      bits.push(`forecast for ${what} (${clock(when)}): ${wxLine(fc.base)}` + (fc.temp.length ? `; at times ${fc.temp.map(t => (t.probability ? t.probability + "% chance of " : "") + wxLine(t)).join("; ")}` : "") + ".");
+      short = windShort(fc.base);
+    } else if (w.taf && when / 1000 > w.taf.to) bits.push(`no airport forecast yet for ${what}; they run about a day ahead.`);
+    if (obs && obs.obsTime) { bits.push(`${fc || bits.length ? "Observed" : "observed"} ${clock(obs.obsTime * 1000)}: ${wxLine(obs)}.`); if (!short && Math.abs(when - now) < 3 * 3600e3) short = windShort(obs); }
+    if (!bits.length) return null;
+    const text = bits.join(" ");
+    return { head: `${a.code}`, text: text[0].toUpperCase() + text.slice(1), short };
+  });
+}
+// ---------- map zoom: the buttons, a two-finger pinch, and dragging once zoomed in
+const MV = { key: "", z: 1, lon: null, lat: null, s: 1, k0: 1, cLon: 0, cLat: 0 };
+function zoomBy(f) {
+  const z = Math.max(1, Math.min(12, MV.z * f)); if (z === MV.z) return;
+  MV.z = z; if (z === 1) { MV.lon = null; MV.lat = null; } else if (MV.lon == null) { MV.lon = MV.cLon; MV.lat = MV.cLat; }
+  render();
+}
+function panBy(dx, dy) { MV.lon = MV.cLon - dx / (MV.k0 * MV.s); MV.lat = Math.max(-85, Math.min(85, MV.cLat + dy / MV.s)); MV.cLon = MV.lon; MV.cLat = MV.lat; render(); }
+{
+  const cv = $("map"), pts = new Map(); let gap = 0;
+  const span = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  cv.addEventListener("pointerdown", e => { pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (pts.size === 2) gap = span(); });
+  cv.addEventListener("pointermove", e => {
+    const p = pts.get(e.pointerId); if (!p) return;
+    const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+    if (pts.size === 2) { const g2 = span(); if (gap > 0 && Math.abs(g2 - gap) > 2) { zoomBy(g2 / gap); gap = g2; } }
+    else if (pts.size === 1 && MV.z > 1) panBy(dx, dy);
+  });
+  for (const ev of ["pointerup", "pointercancel", "pointerleave"]) cv.addEventListener(ev, e => { pts.delete(e.pointerId); gap = 0; });
+  cv.addEventListener("wheel", e => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.25 : 0.8); }, { passive: false });
+  cv.addEventListener("dblclick", () => zoomBy(2));
+  $("zIn").addEventListener("click", () => zoomBy(1.6)); $("zOut").addEventListener("click", () => zoomBy(1 / 1.6));
+  $("zFit").addEventListener("click", () => { MV.z = 1; MV.lon = null; MV.lat = null; render(); });
+}
+
 function drawMap(st) {
   const [g, W, H] = sizeCanvas($("map")), P = D.points;
   const lonsU = [P[0].lon]; for (let i = 1; i < P.length; i++) { const d = ((P[i].lon - lonsU[i - 1] + 540) % 360) - 180; lonsU.push(lonsU[i - 1] + d); }
   const lats = P.map(p => p.lat), m = 3;
   const la0 = Math.min(...lats) - m, la1 = Math.max(...lats) + m, lo0 = Math.min(...lonsU) - m, lo1 = Math.max(...lonsU) + m;
-  const k0 = Math.cos(((la0 + la1) / 2) * Math.PI / 180), sx = (W - 16) / ((lo1 - lo0) * k0), sy = (H - 16) / (la1 - la0), s = Math.min(sx, sy);
-  const ox = (W - (lo1 - lo0) * k0 * s) / 2, oy = (H - (la1 - la0) * s) / 2, mid = (lo0 + lo1) / 2;
+  const k0 = Math.cos(((la0 + la1) / 2) * Math.PI / 180), sx = (W - 16) / ((lo1 - lo0) * k0), sy = (H - 16) / (la1 - la0), s1 = Math.min(sx, sy);
+  const key = D.from.code + D.to.code; if (MV.key !== key) { MV.key = key; MV.z = 1; MV.lon = null; MV.lat = null; }
+  const s = s1 * MV.z, cLon = MV.lon == null ? (lo0 + lo1) / 2 : MV.lon, cLat = MV.lat == null ? (la0 + la1) / 2 : MV.lat;
+  MV.s = s; MV.k0 = k0; MV.cLon = cLon; MV.cLat = cLat;
+  const ox = W / 2 - (cLon - lo0) * k0 * s, oy = H / 2 - (la1 - cLat) * s, mid = cLon;
+  $("zFit").hidden = MV.z === 1 && MV.lon == null; $("map").style.touchAction = MV.z > 1 ? "none" : "pan-y";
   const X = lo => ox + (lo + 360 * Math.round((mid - lo) / 360) - lo0) * k0 * s, Y = la => oy + (la1 - la) * s;
   const Xraw = lo => ox + (lo - lo0) * k0 * s;
   g.clearRect(0, 0, W, H);
@@ -641,7 +735,7 @@ function drawMap(st) {
   flown.forEach(t => thin(t.pts, []));
   if (R && R.world && R.base) thin(R.base.map(p => [p.lat, p.lon]), [2, 4]);
   for (const a of D.alts || []) {          // the other flown routes, coloured where they would be rough
-    g.lineWidth = 2.5; g.lineCap = "round";
+    g.lineWidth = 2; g.lineCap = "round";
     for (let i = 0; i < a.points.length - 1; i++) {
       const p = a.points[i], q = a.points[i + 1], c = cat(edrAt2(a.points, i, S.alt === "fixed" ? S.fl : (p.fl + q.fl) / 2));
       if (c < 1) continue;
@@ -650,7 +744,7 @@ function drawMap(st) {
     }
   }
   if (flown.length) thin(Array.from({ length: 41 }, (_, i) => { const p = gcPoint(D.from, D.to, i / 40); return [p.lat, p.lon]; }), [4, 5]);
-  g.lineWidth = 5; g.lineCap = "round";
+  g.lineWidth = 3; g.lineCap = "round";
   for (let i = 0; i < P.length - 1; i++) {
     const tm = (P[i].t + P[i + 1].t) / 2;
     g.strokeStyle = catColor(Math.max(0, cat(edrAt(tm, S.alt === "fixed" ? S.fl : planFl(tm)))));
@@ -658,12 +752,17 @@ function drawMap(st) {
   }
   g.fillStyle = css("--ink"); g.font = "600 13px system-ui,sans-serif";
   for (const [p, lu, name] of [[P[0], lonsU[0], D.from.code], [P[P.length - 1], lonsU[lonsU.length - 1], D.to.code]]) {
-    g.beginPath(); g.arc(Xraw(lu), Y(p.lat), 5, 0, 7); g.fill(); g.fillText(name, Xraw(lu) + 8, Y(p.lat) + 4);
+    g.beginPath(); g.arc(Xraw(lu), Y(p.lat), 4, 0, 7); g.fill(); g.fillText(name, Xraw(lu) + 8, Y(p.lat) + 4);
   }
+  const wx = airportWx(st);                // wind at each airport, under its code
+  g.font = "11px system-ui,sans-serif";
+  wx.forEach((x, i) => { if (!x || !x.short) return; const p = i ? P[P.length - 1] : P[0], lu = i ? lonsU[lonsU.length - 1] : lonsU[0]; g.fillText(x.short, Xraw(lu) + 8, Y(p.lat) + 17); });
+  const box = $("apWx"); box.textContent = ""; box.hidden = !wx.some(x => x);
+  wx.forEach(x => { if (!x) return; const d = document.createElement("div"); d.style.marginTop = "4px"; const b = document.createElement("b"); b.textContent = x.head; d.append(b, " " + x.text); box.appendChild(d); });
   const fresh = pos && Date.now() - pos.ts < 10 * 60000;
   const me = fresh ? { lat: pos.lat, lon: pos.lon } : trackAt(st.tc);
   g.fillStyle = css("--you"); g.strokeStyle = css("--card"); g.lineWidth = 3;
-  g.beginPath(); g.arc(X(me.lon), Y(me.lat), 7, 0, 7);
+  g.beginPath(); g.arc(X(me.lon), Y(me.lat), 6, 0, 7);
   fresh ? g.fill() : (g.lineWidth = 3, g.strokeStyle = css("--you"));
   g.stroke();
   $("mapNote").textContent = (fresh ? "Blue dot: your GPS position." : "Ring: estimated position from the clock.") +
@@ -1032,7 +1131,7 @@ async function startWorld() {
     const j = await r.json(); if (!j || !Array.isArray(j.times) || !j.times.length) return false;
     WX = j;
   } catch (e) { return false; }
-  $("findCard").hidden = false; fillFind(); showSaved(); airports().catch(() => {});
+  $("findCard").hidden = false; fillFind(); showSaved(); airports().catch(() => {}); loadAirportWx();
   $("dataMsg").textContent = `Official forecast read ${day(Date.parse(WX.generated_utc))}; it runs to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}.`;
   if (WF && WF.from && WF.to) buildWorld();
   else { $("qMsg").textContent = "Type a flight number and press Look up, or type two airports and press Show."; if (!D) $("nowDetail").textContent = "Pick a flight below to start."; }
