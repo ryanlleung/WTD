@@ -5,7 +5,9 @@
 # for flights the free networks can't see: CX138 SYD HKG VIA -23.5,140.2 -12.4,130.9
 # The cruise levels flown can be given too, before VIA, as flight level @ share of the
 # flight: LEVELS 320@0 340@0.37 means FL320 from the start and FL340 from 37% on.
+# FLOWN 2026-12-08T11:36/20:13 gives that flight's takeoff and landing (UTC), so the
+# site can check it against the forecast of that day.
 # CX138: read from a flight-tracking map and altitude graph of the flight of 8 Dec 2026
 # (path good to about 50 km).
-CX138 SYD HKG LEVELS 320@0 340@0.37 300@0.85 VIA -32.0,149.6 -25.7,144.3 -24.2,143.6 -22.0,142.1 -19.0,139.5 -4.9,129.4 6.4,122.7 21.2,115.0
+CX138 SYD HKG FLOWN 2026-12-08T11:36/20:13 LEVELS 320@0 340@0.37 300@0.85 VIA -32.0,149.6 -25.7,144.3 -24.2,143.6 -22.0,142.1 -19.0,139.5 -4.9,129.4 6.4,122.7 21.2,115.0
 UO814 HKG KMQ

@@ -322,11 +322,11 @@ def test_track_list_and_paths():
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
     import tracks as tr
     assert tr.parse_list("# note\ncx138 syd hkg\nUO814 HKG KMQ hke814  # callsign given\nbad line\n") == \
-        [("CX138", "SYD", "HKG", None, [], []), ("UO814", "HKG", "KMQ", "HKE814", [], [])]
+        [("CX138", "SYD", "HKG", None, [], [], None), ("UO814", "HKG", "KMQ", "HKE814", [], [], None)]
     assert tr.parse_list("cx138 syd hkg via -23.5,140.25 -12.4,130.9 junk 99,999") == \
-        [("CX138", "SYD", "HKG", None, [[-23.5, 140.25], [-12.4, 130.9]], [])]
-    assert tr.parse_list("cx138 syd hkg cpa138 levels 340@0.37 320@0 junk via -23.5,140.2") == \
-        [("CX138", "SYD", "HKG", "CPA138", [[-23.5, 140.2]], [[0.0, 320], [0.37, 340]])]
+        [("CX138", "SYD", "HKG", None, [[-23.5, 140.25], [-12.4, 130.9]], [], None)]
+    assert tr.parse_list("cx138 syd hkg cpa138 flown 2026-12-08T23:36/08:13 levels 340@0.37 320@0 junk via -23.5,140.2") == \
+        [("CX138", "SYD", "HKG", "CPA138", [[-23.5, 140.2]], [[0.0, 320], [0.37, 340]], [1796772960, 1796803980])]
     rows = [{"icao24": "a", "callsign": "CPA138  ", "firstSeen": 100, "estArrivalAirport": "VHHH"},
             {"icao24": "b", "callsign": "CPA138", "firstSeen": 200, "estArrivalAirport": None},
             {"icao24": "c", "callsign": "CPA138", "firstSeen": 300, "estArrivalAirport": "YMML"},
@@ -387,6 +387,23 @@ def test_archive_tracks():
     kinds = [(t.get("hand"), t.get("src")) for t in files["XX1"]["tracks"]]
     assert kinds == [(True, None), (None, "adsb.lol")]                          # replaces OpenSky's path of that day
     tr.add_archive(files, now=first + 2 * 86400, reader=lambda *a: 1 / 0)       # nothing left to fetch
+
+
+def test_avoidance_score():
+    """A path that swings round a made-up rough patch scores better than the straight line."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+    import avoid as av
+    rough = lambda lat, lon, fl, t: 0.25 if abs(lat) < 2 and 9 < lon < 21 and fl >= 330 else 0.0
+    files = {"XX1": {"from": "AAA", "to": "BBB", "levels": [[0, 350]], "seen": [],
+                     "tracks": [{"day": 1000 * 1796700000, "hand": True, "end": 1796700000 + 4 * 3600, "pts": [[5, 10], [5, 20]]},
+                                {"day": 1000 * 1796600000, "pts": [[0, 15]]},                 # too little seen: not scored
+                                {"day": 1000 * 1790000000, "hand": True, "pts": [[5, 15]]}]}}  # too old
+    av.add_avoid(files, {"AAA": (0, 0), "BBB": (0, 30)}, 1796700000 + 86400, log=lambda *a: None, forecast=lambda t0, t1: (rough, "2026-12-08T06Z"))
+    a = files["XX1"]["tracks"][0]["avoid"]
+    assert a["flown"]["moderate"] == 0 and a["direct"]["moderate"] > 60 and a["extra_km"] > 50 and a["off_km"] > 500 and a["run"] == "2026-12-08T06Z"
+    assert "avoid" not in files["XX1"]["tracks"][1] and "avoid" not in files["XX1"]["tracks"][2]
+    low = av.compare(*[av.resample([[0, 0], [0, 30]])[0]] * 2, [[0, 300]], 0, 14400, rough)   # below the patch
+    assert low["flown"]["light"] == 0
 
 
 def test_airport_weather_list():
