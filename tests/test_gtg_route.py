@@ -162,7 +162,23 @@ def test_gfs_hour_fields_makes_edr_and_storm_strip():
     assert g.corridor_max(cb, 3, 102, 0) == 0     # no convective cloud
 
 
+def test_route_points_and_sampling():
+    a, b = (-33.95, 151.18), (22.31, 113.92)
+    route = g.build_route(a, b)
+    assert abs(g.gc_km(a, b) / (len(route) - 1) - 60) < 1
+    assert math.isclose(route[0]["lat"], a[0]) and math.isclose(route[-1]["lon"], b[1])
+    win = g.route_window(route)
+    grid = np.tile(np.arange(360.0) / 1000, (181, 1))                    # value = longitude / 1000
+    crop = g.crop_grid(grid, 90, -90, 0, 1.0, win)
+    rows, cbs = g.sample_route(route, {250.0: crop}, None, [300.0, 250.0], 0)
+    assert len(rows) == len(route) and cbs == [None] * len(route)
+    assert rows[0] == [None, 0.15] and rows[-1] == [None, 0.11]           # level without data, then 151E and 114E
+    rows, cbs = g.sample_route(route[:2], {250.0: crop}, crop, [250.0], 0)
+    assert cbs[0] == 0.15
+
+
 def test_parsers():
+    assert g.parse_place("hkg")["tz"] == "Asia/Hong_Kong"
     assert g.parse_duration("9h") == 540
     assert g.parse_duration("9h05") == 545
     assert g.parse_duration("9:05") == 545

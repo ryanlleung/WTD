@@ -39,15 +39,15 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 AIRPORTS = {
-    "SYD": (-33.9461, 151.1772, "Sydney"),
-    "HKG": (22.3080, 113.9185, "Hong Kong"),
-    "KMQ": (36.3946, 136.4067, "Komatsu"),
-    "LHR": (51.4700, -0.4543, "London Heathrow"),
-    "NRT": (35.7720, 140.3929, "Tokyo Narita"),
-    "HND": (35.5494, 139.7798, "Tokyo Haneda"),
-    "MEL": (-37.6690, 144.8410, "Melbourne"),
-    "BNE": (-27.3842, 153.1175, "Brisbane"),
-    "SIN": (1.3644, 103.9915, "Singapore"),
+    "SYD": (-33.9461, 151.1772, "Sydney", "Australia/Sydney"),
+    "HKG": (22.3080, 113.9185, "Hong Kong", "Asia/Hong_Kong"),
+    "KMQ": (36.3946, 136.4067, "Komatsu", "Asia/Tokyo"),
+    "LHR": (51.4700, -0.4543, "London Heathrow", "Europe/London"),
+    "NRT": (35.7720, 140.3929, "Tokyo Narita", "Asia/Tokyo"),
+    "HND": (35.5494, 139.7798, "Tokyo Haneda", "Asia/Tokyo"),
+    "MEL": (-37.6690, 144.8410, "Melbourne", "Australia/Melbourne"),
+    "BNE": (-27.3842, 153.1175, "Brisbane", "Australia/Brisbane"),
+    "SIN": (1.3644, 103.9915, "Singapore", "Asia/Singapore"),
 }
 
 # Where NOMADS has kept the WAFS 0.25-degree files. Tried in order.
@@ -595,31 +595,29 @@ def gfs_hour_fields(pairs):
     return edr, cb
 
 
-def collect_gfs(dep, arr, win):
-    log("Looking for NOAA GFS runs:")
-    cycle, base, hours = choose_gfs_cycle(dep, arr)
-    log(f"Using run {cycle:%Y-%m-%d %HZ}, forecast hours {', '.join(str(h) for h in hours)}")
-    edr_fields, cb_fields, used = {}, {}, []
+def gfs_hours_fields(cycle, base, hours, win):
+    """Yield (valid time, {hpa: EDR Crop}, storm Crop or None, file names) for each forecast hour."""
     hh = cycle.strftime("%H")
     with tempfile.TemporaryDirectory() as tmp:
         for fhr in hours:
             valid = cycle + timedelta(hours=fhr)
-            pairs = []
+            pairs, names = [], []
             for tmpl in GFS_FILES:
                 name = tmpl.format(hh=hh, fhr=fhr)
                 log(f"  f{fhr:03d} ({valid:%d %b %H:%MZ}) {name}")
                 pairs += fetch_gfs_file(base + name, win, tmp)
-                used.append(name)
+                names.append(name)
             edr, cb = gfs_hour_fields(pairs)
             if not edr:
                 raise SystemExit(f"No wind records found for f{fhr:03d} at {base}")
-            edr_fields[valid] = edr
-            if cb is not None:
-                cb_fields[valid] = cb
+            yield valid, edr, cb, names
+
+
+def gfs_source(cycle, files, has_cb):
     return {
-        "cycle": cycle, "coverage": 1.0, "files": used, "edr_fields": edr_fields, "cb_fields": cb_fields,
+        "cycle": cycle, "coverage": 1.0, "files": files,
         "edr_vars": ["Ellrod TI1 from UGRD, VGRD"],
-        "cb_vars": ["TCDC @ convective cloud layer, top above %d mb" % CB_TOP_HPA] if cb_fields else [],
+        "cb_vars": ["TCDC @ convective cloud layer, top above %d mb" % CB_TOP_HPA] if has_cb else [],
         "kind": "gfs-ellrod",
         "provider": "Estimate from NOAA GFS 0.25-degree winds (Ellrod index scaled to EDR)",
         "note": "Turbulence: an estimate from NOAA GFS winds (the Ellrod index: wind shear times "
@@ -627,6 +625,93 @@ def collect_gfs(dep, arr, win):
                 "It is not NOAA's GTG forecast, which is no longer public. Storm strip: deep "
                 "convective cloud in the GFS forecast.",
     }
+
+
+def collect_gfs(dep, arr, win):
+    log("Looking for NOAA GFS runs:")
+    cycle, base, hours = choose_gfs_cycle(dep, arr)
+    log(f"Using run {cycle:%Y-%m-%d %HZ}, forecast hours {', '.join(str(h) for h in hours)}")
+    edr_fields, cb_fields, used = {}, {}, []
+    for valid, edr, cb, names in gfs_hours_fields(cycle, base, hours, win):
+        edr_fields[valid] = edr
+        if cb is not None:
+            cb_fields[valid] = cb
+        used += names
+    src = gfs_source(cycle, used, bool(cb_fields))
+    src.update(edr_fields=edr_fields, cb_fields=cb_fields)
+    return src
+
+
+def build_route(a, b, step_km=60.0):
+    """Evenly spaced points along the great circle from a to b."""
+    n = max(2, int(round(gc_km(a, b) / step_km)) + 1)
+    pts = []
+    for i in range(n):
+        lat, lon = gc_interp(a, b, i / (n - 1))
+        pts.append({"lat": lat, "lon": lon})
+    return pts
+
+
+def sample_route(route, edr, cb, levels, r_km):
+    """One valid time: ([point][level] EDR, [point] storm cover), None where there is no data."""
+    num = lambda v, nd: None if math.isnan(v) else round(max(0.0, v), nd)
+    rows = [[num(corridor_max(edr[lev], p["lat"], p["lon"], r_km), 2) if lev in edr else None for lev in levels]
+            for p in route]
+    cbs = [num(corridor_max(cb, p["lat"], p["lon"], r_km), 2) if cb is not None else None for p in route]
+    return rows, cbs
+
+
+def route_file(args, a, b, thr):
+    """Version 2 output: the whole route for every forecast time in a window, so the
+    page can show any flight between the two airports, in either direction."""
+    now = datetime.now(timezone.utc)
+    end = now + timedelta(hours=args.window_hours)
+    default = None
+    if args.dep:
+        dep, dur = parse_time(args.dep), parse_duration(args.duration)
+        end = max(end, dep + timedelta(minutes=dur))
+        default = {"flight": args.flight, "from": a["code"], "dep_utc": dep.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                   "duration_min": round(dur, 1), "cruise_fl": args.cruise_fl}
+    route = build_route((a["lat"], a["lon"]), (b["lat"], b["lon"]))
+    win = route_window(route)
+    log(f"{a['code']}<->{b['code']}  any flight from {now:%Y-%m-%d %H:%MZ} to {end:%Y-%m-%d %H:%MZ}  "
+        f"({gc_km((a['lat'], a['lon']), (b['lat'], b['lon'])):.0f} km, {len(route)} points)")
+    log("Looking for NOAA GFS runs:")
+    cycle, base, hours = choose_gfs_cycle(now, end)
+    log(f"Using run {cycle:%Y-%m-%d %HZ}, forecast hours {hours[0]} to {hours[-1]}")
+    times, edr_t, cb_t, used, levels, has_cb = [], [], [], [], None, False
+    for valid, edr, cb, names in gfs_hours_fields(cycle, base, hours, win):
+        levels = levels or sorted(edr, reverse=True)
+        rows, cbs = sample_route(route, edr, cb, levels, args.corridor_km)
+        times.append(valid.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        edr_t.append(rows)
+        cb_t.append(cbs)
+        used += names
+        has_cb = has_cb or cb is not None
+    src = gfs_source(cycle, [used[0], "...", used[-1]], has_cb)
+    out = {
+        "version": 2,
+        "from": a, "to": b,
+        "default_flight": default,
+        "climb_min": args.climb_min, "descent_min": args.descent_min,
+        "corridor_km": args.corridor_km,
+        "thresholds": thr,
+        "levels_fl": [round(hpa_to_fl(p)) for p in levels],
+        "levels_hpa": levels,
+        "times_utc": times,
+        "route": [{"lat": round(p["lat"], 3), "lon": round(p["lon"], 3)} for p in route],
+        "edr": edr_t,   # [time][route point][level]
+        "cb": cb_t,     # [time][route point]
+        "source": {k: src[k] for k in ("kind", "provider", "note", "coverage", "files", "edr_vars", "cb_vars")}
+                  | {"run_utc": cycle.strftime("%Y-%m-%dT%HZ")},
+        "generated_utc": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    with open(args.out, "w") as f:
+        json.dump(out, f, separators=(",", ":"))
+    worst = max((v for t in edr_t for row in t for v in row if v is not None), default=None)
+    log(f"Wrote {args.out} ({os.path.getsize(args.out) / 1024:.0f} KB): {len(times)} forecast times, "
+        f"{len(route)} points, {len(levels)} levels" + (f", highest EDR {worst:.2f}" if worst is not None else ""))
 
 
 def calibrate_ti(hours=(24, 48, 72, 96)):
@@ -668,8 +753,8 @@ def calibrate_ti(hours=(24, 48, 72, 96)):
 def parse_place(s):
     s = s.strip()
     if s.upper() in AIRPORTS:
-        lat, lon, name = AIRPORTS[s.upper()]
-        return {"code": s.upper(), "name": name, "lat": lat, "lon": lon}
+        lat, lon, name, tz = AIRPORTS[s.upper()]
+        return {"code": s.upper(), "name": name, "lat": lat, "lon": lon, "tz": tz}
     m = re.match(r"^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$", s)
     if m:
         return {"code": s, "name": s, "lat": float(m.group(1)), "lon": float(m.group(2))}
@@ -790,6 +875,10 @@ def main(argv=None):
     ap.add_argument("--corridor-km", type=float, default=40,
                     help="take the highest value within this distance of the track (0 = nearest point)")
     ap.add_argument("--thresholds", default="", help="light,moderate,severe EDR (default 0.10,0.20,0.45)")
+    ap.add_argument("--window-hours", type=float, default=0,
+                    help="write the whole route for the next N hours instead of one flight, so the page "
+                         "can show any flight between the two airports (GFS source only); "
+                         "--dep, --duration and --flight then just set the page's starting flight")
     ap.add_argument("--source", choices=("gfs", "wafs"), default="gfs",
                     help="gfs: estimate from GFS winds (default). wafs: NOAA's GTG grids, "
                          "which left NOMADS in 2024 and now need a WIFS account")
@@ -805,10 +894,13 @@ def main(argv=None):
         return cmd_list(args)
     if args.calibrate:
         return calibrate_ti()
-    if not args.dep:
-        ap.error("--dep is required")
-
     a, b = parse_place(args.origin), parse_place(args.dest)
+    if args.window_hours > 0:
+        if args.source != "gfs":
+            ap.error("--window-hours needs --source gfs")
+        return route_file(args, a, b, parse_thresholds(args.thresholds))
+    if not args.dep:
+        ap.error("--dep is required (or use --window-hours)")
     dep = parse_time(args.dep)
     dur = parse_duration(args.duration)
     arr = dep + timedelta(minutes=dur)

@@ -2,7 +2,7 @@
 
 A turbulence estimate along your flight, with every altitude on one chart and your GPS position in flight, without clicking through altitudes or screenshotting before you board.
 
-- **`gtg_route.py`** downloads the wind and convective-cloud records from NOAA's newest GFS 0.25° forecast. It works out the Ellrod index (wind shear times deformation, a standard clear-air turbulence measure) on each pressure level and scales it to eddy dissipation rate (EDR). It then samples that along the great-circle route for every flight level and forecast hour, and writes a small JSON file.
+- **`gtg_route.py`** downloads the wind and convective-cloud records from NOAA's newest GFS 0.25° forecast. It works out the Ellrod index (wind shear times deformation, a standard clear-air turbulence measure) on each pressure level and scales it to eddy dissipation rate (EDR). It then samples that along the great-circle route for every flight level and every forecast time in the next four days, and writes a small JSON file.
 - **`site/`** is the phone page. It shows:
   - turbulence by flight time and altitude for the whole flight
   - the route map
@@ -24,9 +24,10 @@ A turbulence estimate along your flight, with every altitude on one chart and yo
 
 The GFS forecast reaches 16 days ahead, but it's only worth trusting within about two days of departure. Run it again on the day.
 
-1. Go to **Actions → Turbulence forecast → Run workflow**. Fill in the flight, the from and to airports, the departure time with its time zone and the flight time. It takes about 2 minutes.
-2. Open `https://ryanlleung.github.io/wtd/` in Chrome on your phone, tap **Start GPS** and allow location access.
-3. Keep that tab open, or use Chrome's menu → **Add to home screen**. Run the workflow again closer to departure for a fresher forecast, then tap **Check for new forecast**.
+1. Go to **Actions → Turbulence forecast → Run workflow**. The defaults cover every flight between Sydney and Hong Kong, in either direction, for the next 96 hours. Change the two airports for another route. It takes about 3 minutes.
+2. Open `https://ryanlleung.github.io/wtd/` in Chrome on your phone. Under **Your flight**, pick the direction and enter the scheduled departure (in the departure airport's time), the flight time and the cruise level. The page remembers them. You can switch to another flight on the same route at any time, with no new run.
+3. Tap **Start GPS** and allow location access.
+4. Keep that tab open, or use Chrome's menu → **Add to home screen**. Run the workflow again closer to departure for a fresher forecast, then tap **Check for new forecast**.
 
 In the air:
 
@@ -38,9 +39,10 @@ In the air:
 ```bash
 conda create -n wtd -c conda-forge python=3.12 numpy eccodes
 conda activate wtd
-python gtg_route.py --from SYD --to HKG --dep 2026-12-12T22:20+11:00 \
-    --duration 9h --flight CX138 --out latest.json
+python gtg_route.py --from SYD --to HKG --window-hours 96 --out latest.json
 ```
+
+Leave out `--window-hours` and give `--dep`, `--duration` and `--flight` to write a smaller file for one flight only.
 
 Copy `latest.json` to your phone and load it with **Choose file** on the page. The page also accepts the `forecast` zip that each workflow run attaches.
 
