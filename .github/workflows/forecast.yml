@@ -1,0 +1,87 @@
+name: Turbulence forecast
+
+on:
+  workflow_dispatch:
+    inputs:
+      flight:
+        description: Flight label shown on the page
+        default: CX138
+      from:
+        description: From (airport code or lat,lon)
+        default: SYD
+      to:
+        description: To (airport code or lat,lon)
+        default: HKG
+      dep:
+        description: Scheduled departure, with time zone
+        default: "2026-12-12T22:20+11:00"
+      duration:
+        description: Flight time (9h, 9h05 or 545m)
+        default: 9h
+      cruise_fl:
+        description: Planned cruise flight level
+        default: "370"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  forecast:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install eccodes and numpy
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y libeccodes-dev
+          pip install numpy eccodes
+
+      - name: Offline tests
+        run: python tests/test_gtg_route.py
+
+      - name: Show what NOAA's newest WAFS file contains
+        continue-on-error: true
+        run: python gtg_route.py --list
+
+      - name: Cut the NOAA turbulence forecast along the route
+        env:
+          FLIGHT: ${{ inputs.flight }}
+          FROM: ${{ inputs.from }}
+          TO: ${{ inputs.to }}
+          DEP: ${{ inputs.dep }}
+          DURATION: ${{ inputs.duration }}
+          CRUISE_FL: ${{ inputs.cruise_fl }}
+        run: |
+          mkdir -p _site/data
+          cp site/* _site/
+          python gtg_route.py --flight "$FLIGHT" --from "$FROM" --to "$TO" \
+            --dep "$DEP" --duration "$DURATION" --cruise-fl "$CRUISE_FL" \
+            --out _site/data/latest.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forecast
+          path: _site/data/latest.json
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4

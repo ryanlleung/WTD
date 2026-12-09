@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WTD turbulence</title>
+<meta name="description" content="Flight turbulence companion: NOAA GTG turbulence forecast along your route, every altitude at once, with your GPS position in flight.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#141517">
+<style>
+/* VOICE calm instrument readout · IDEA cockpit weather radar strip · PICTURE time-by-altitude turbulence section
+   COLOUR aluminium/graphite, category ramp green-amber-orange-red, blue "you" pointer · TYPE system sans, tabular figures
+   LAYOUT one column: readout, section chart, map, patches, settings */
+:root{color-scheme:light dark;--bg:light-dark(#eceef1,#141517);--card:light-dark(#ffffff,#1d1f22);--ink:light-dark(#121315,#e9eaec);
+--sub:light-dark(#5b6068,#9aa0a8);--line:light-dark(#d6d9de,#2c2f34);--you:#2f7df6;--land:light-dark(#dfe3e8,#2a2d31);
+--c0:#3a9d5d;--c1:#e9b824;--c2:#ef7d22;--c3:#d93b3b;--na:light-dark(#c9cdd3,#3a3d42)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-variant-numeric:tabular-nums;overflow-x:clip}
+main{max-width:760px;margin:0 auto;padding:12px 12px 40px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 12px}
+h1{font-size:20px;line-height:1.2;margin:0;font-weight:600}
+h2{font-size:15px;margin:0 0 8px;font-weight:600}
+.sub{color:var(--sub);font-size:14px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button,select,input[type=file]::file-selector-button{font:inherit;font-size:15px;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+button.primary{background:var(--you);border-color:var(--you);color:#fff}
+select{padding:0 10px}
+input[type=range]{width:100%;min-height:36px;accent-color:var(--you)}
+label{font-size:14px;color:var(--sub)}
+.fig{position:relative}
+.fig canvas{display:block;width:100%}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<style>
+.top{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;margin:4px 2px 12px}
+.top>div{flex:1 1 auto}
+.badge{flex:none;font-size:13px;padding:4px 10px;border-radius:999px;background:var(--card);border:1px solid var(--line);color:var(--sub);white-space:nowrap}
+.badge.warn{color:var(--c3);border-color:var(--c3)}
+</style>
+<div class="top">
+  <div><h1 id="title">WTD turbulence</h1><div class="sub" id="route">No forecast loaded yet</div></div>
+  <span class="badge" id="fresh">—</span>
+</div>
+
+<style>
+.read{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;align-items:center}
+.dial{width:84px;height:84px;border-radius:50%;display:grid;place-items:center;border:6px solid var(--na);font-weight:700;font-size:15px;text-align:center;line-height:1.1}
+.big{font-size:28px;font-weight:700;line-height:1.1}
+.next{margin-top:10px;padding-top:10px;border-top:1px solid var(--line);font-size:15px}
+</style>
+<section class="card" aria-live="polite">
+  <div class="read">
+    <div class="dial" id="dial">—</div>
+    <div>
+      <div class="big" id="nowCat">Waiting</div>
+      <div class="sub" id="nowDetail">Load a forecast to start.</div>
+      <div class="sub" id="nowWhere"></div>
+    </div>
+  </div>
+  <div class="next" id="nextHour"></div>
+  <div class="row" style="margin-top:12px">
+    <button class="primary" id="gpsBtn" type="button">Start GPS</button>
+    <span class="sub" id="gpsMsg">GPS off</span>
+  </div>
+</section>
+
+<style>
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--sub);margin:8px 0 0}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-2px}
+</style>
+<section class="card">
+  <h2>Every altitude, whole flight</h2>
+  <div class="fig" style="height:300px"><canvas id="xs" role="img" aria-label="Turbulence by flight time and altitude"></canvas></div>
+  <div class="legend">
+    <span><i style="background:var(--c0);opacity:.35"></i>Smooth</span>
+    <span><i style="background:var(--c1)"></i>Light</span>
+    <span><i style="background:var(--c2)"></i>Moderate</span>
+    <span><i style="background:var(--c3)"></i>Severe</span>
+    <span><i style="background:#8b5cf6"></i>Storm cloud</span>
+    <span><i style="background:var(--you)"></i>You</span>
+  </div>
+  <div class="sub" style="margin-top:6px">Dashed line: planned climb, cruise and descent.</div>
+</section>
+
+<section class="card">
+  <h2>Route</h2>
+  <div class="fig" style="height:320px"><canvas id="map" role="img" aria-label="Map of the route coloured by turbulence at the planned altitude"></canvas></div>
+  <div class="sub" id="mapNote" style="margin-top:6px"></div>
+</section>
+
+<section class="card">
+  <h2>Rough patches at your altitude</h2>
+  <div id="patches" class="sub">—</div>
+</section>
+
+<style>
+.set{display:grid;gap:14px}
+.set .row>select{flex:1}
+</style>
+<section class="card set">
+  <h2 style="margin:0">Settings</h2>
+  <div>
+    <label for="mode">Where am I on the route?</label>
+    <div class="row"><select id="mode">
+      <option value="auto">GPS, else time since takeoff</option>
+      <option value="clock">Time since takeoff only</option>
+      <option value="manual">Set by hand</option>
+    </select></div>
+    <input type="range" id="manualT" min="0" max="600" step="5" value="0" aria-label="Minutes into flight">
+    <div class="sub" id="manualOut"></div>
+  </div>
+  <div>
+    <label>Takeoff time</label>
+    <div class="row"><button id="tookOff" type="button">Took off now</button><button id="resetTk" type="button">Use schedule</button></div>
+    <div class="sub" id="tkOut"></div>
+  </div>
+  <div>
+    <label for="alt">Which altitude?</label>
+    <div class="row"><select id="alt">
+      <option value="auto">GPS altitude, else planned</option>
+      <option value="plan">Planned profile</option>
+      <option value="fixed">Fixed flight level</option>
+    </select></div>
+    <input type="range" id="fl" min="100" max="450" step="10" value="370" aria-label="Flight level">
+    <div class="sub" id="flOut"></div>
+  </div>
+  <div>
+    <label>Forecast data</label>
+    <div class="row"><button id="refresh" type="button">Check for new forecast</button>
+      <input type="file" id="file" accept=".json,.zip,application/json,application/zip"></div>
+    <div class="sub" id="dataMsg"></div>
+  </div>
+</section>
+
+<footer class="sub" style="padding:0 4px">
+  <p id="source">Turbulence: NOAA GTG forecast (eddy dissipation rate) from the WAFS 0.25° grids, cut along a great-circle track.</p>
+  <p id="thr"></p>
+  <p>A guide only. The crew and the seatbelt sign know better. Big jets like the 777 and A350 usually feel less than the category suggests.</p>
+</footer>
+</main>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const CATS = ["Smooth", "Light", "Moderate", "Severe"];
+const LAND_URL = "https://cdn.jsdelivr.net/npm/world-atlas@2/land-110m.json";
+const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+const S = Object.assign({ mode: "auto", alt: "auto", fl: 370, takeoff: null, manualT: 0, gps: false }, load("wtd:state") || {});
+let D = null, pos = null, watchId = null, land = load("wtd:land");
+
+// Canvas can't read light-dark() variables, so resolve them through a hidden element.
+const probe = document.createElement("span");
+probe.style.cssText = "position:absolute;visibility:hidden;pointer-events:none";
+document.body.appendChild(probe);
+const css = n => { probe.style.color = `var(${n})`; return getComputedStyle(probe).color; };
+const catColor = c => [css("--c0"), css("--c1"), css("--c2"), css("--c3")][c] || css("--na");
+const pad = n => String(n).padStart(2, "0");
+const fmtT = m => { const s = m < 0 ? "−" : "+"; m = Math.abs(Math.round(m)); return `${s}${Math.floor(m / 60)}h${pad(m % 60)}`; };
+const clock = ms => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const day = ms => new Date(ms).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+function valid(d) {
+  return d && d.version === 1 && Array.isArray(d.points) && d.points.length > 1 &&
+    Array.isArray(d.levels_fl) && d.levels_fl.length > 0 && typeof d.dep_utc === "string";
+}
+function setData(d, from) {
+  if (!valid(d)) throw new Error("That isn't a WTD forecast file.");
+  D = d; save("wtd:data", d);
+  $("dataMsg").textContent = `Loaded from ${from}.`;
+  $("manualT").max = String(Math.ceil(d.duration_min));
+  render();
+}
+
+// ---------- interpolation over (time, flight level)
+function bracket(arr, v, key) {
+  const n = arr.length, g = i => key ? arr[i][key] : arr[i];
+  if (v <= g(0)) return [0, 0, 0];
+  if (v >= g(n - 1)) return [n - 1, n - 1, 0];
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (g(m) <= v) lo = m; else hi = m; }
+  return [lo, hi, (v - g(lo)) / ((g(hi) - g(lo)) || 1)];
+}
+function edrAt(t, fl) {
+  const P = D.points, [i0, i1, wi] = bracket(P, t, "t"), [j0, j1, wj] = bracket(D.levels_fl, fl);
+  let s = 0, w = 0;
+  for (const [i, a] of [[i0, 1 - wi], [i1, wi]]) for (const [j, b] of [[j0, 1 - wj], [j1, wj]]) {
+    const v = P[i].edr[j]; if (v == null || a * b === 0) continue; s += v * a * b; w += a * b;
+  }
+  return w ? s / w : null;
+}
+function planFl(t) { const P = D.points, [i0, i1, w] = bracket(P, t, "t"); return P[i0].fl * (1 - w) + P[i1].fl * w; }
+function trackAt(t) {
+  const P = D.points, [i0, i1, w] = bracket(P, t, "t");
+  let dl = P[i1].lon - P[i0].lon; dl = ((dl + 540) % 360) - 180;
+  return { lat: P[i0].lat + (P[i1].lat - P[i0].lat) * w, lon: P[i0].lon + dl * w };
+}
+function cat(v) {
+  if (v == null) return -1;
+  const T = D.thresholds || { light: .1, moderate: .2, severe: .45 };
+  return v >= T.severe ? 3 : v >= T.moderate ? 2 : v >= T.light ? 1 : 0;
+}
+
+// ---------- where on the route is a GPS fix?
+function locate(lat, lon) {
+  const P = D.points, R = 111.2;
+  let best = { d: Infinity, t: 0 };
+  for (let i = 0; i < P.length - 1; i++) {
+    const a = P[i], b = P[i + 1], k = Math.cos(a.lat * Math.PI / 180);
+    const dx = l => ((((l - a.lon) + 540) % 360) - 180) * k * R;
+    const bx = dx(b.lon), by = (b.lat - a.lat) * R, px = dx(lon), py = (lat - a.lat) * R;
+    const L2 = bx * bx + by * by, f = L2 ? Math.max(0, Math.min(1, (px * bx + py * by) / L2)) : 0;
+    const d = Math.hypot(px - f * bx, py - f * by);
+    if (d < best.d) best = { d, t: a.t + f * (b.t - a.t) };
+  }
+  return best;
+}
+
+// ---------- current state
+function current() {
+  const dur = D.duration_min, depMs = Date.parse(D.dep_utc), tk = S.takeoff || depMs;
+  const fresh = pos && Date.now() - pos.ts < 10 * 60000;
+  let t, how, off = null;
+  if (S.mode === "manual") { t = S.manualT; how = "set by hand"; }
+  else if (S.mode === "auto" && fresh) { const L = locate(pos.lat, pos.lon); t = L.t; off = L.d; how = `GPS, ${Math.round(L.d)} km from the planned track`; }
+  else { t = (Date.now() - tk) / 60000; how = S.takeoff ? "time since you took off" : "time since scheduled departure"; }
+  const tc = Math.max(0, Math.min(dur, t));
+  let fl, flHow, gpsFl = null;
+  if (fresh && pos.alt != null && pos.alt > 1500) gpsFl = pos.alt * 3.28084 / 100;
+  if (S.alt === "fixed") { fl = S.fl; flHow = "fixed"; }
+  else if (S.alt === "auto" && gpsFl != null) { fl = gpsFl; flHow = "GPS altitude"; }
+  else { fl = planFl(tc); flHow = "planned"; }
+  return { t, tc, dur, how, off, fl, flHow, gpsFl, depMs, tk };
+}
+function futureFl(st, tt) {
+  if (S.alt === "fixed") return S.fl;
+  const p = planFl(tt);
+  if (st.flHow === "GPS altitude" && p >= st.fl - 20) return st.fl;
+  return p;
+}
+
+// ---------- rendering
+function render() {
+  if (!D) return;
+  const st = current(), T = D.thresholds;
+  $("title").textContent = (D.flight ? D.flight + " " : "") + `${D.from.code} → ${D.to.code}`;
+  $("route").textContent = `${D.from.name} to ${D.to.name} · departs ${day(st.depMs)} · ${fmtT(D.duration_min).slice(1)}`;
+  const runMs = Date.parse(D.source.run_utc.replace(/Z$/, ":00Z")), ageH = (Date.now() - runMs) / 3.6e6;
+  $("fresh").textContent = isFinite(ageH) && ageH >= 0 ? `Forecast ${Math.round(ageH)} h old` : "Forecast";
+  $("fresh").className = "badge" + (ageH > 24 ? " warn" : "");
+  $("thr").textContent = `Categories by EDR: light from ${T.light}, moderate from ${T.moderate}, severe from ${T.severe}. ` +
+    `Values are the highest within ${D.corridor_km} km of the track. Model run ${D.source.run_utc}, made ${D.generated_utc.replace("T", " ").replace("Z", " UTC")}.`;
+
+  const v = edrAt(st.tc, st.fl), c = cat(v);
+  const dial = $("dial");
+  dial.style.borderColor = c >= 0 ? catColor(c) : css("--na");
+  dial.textContent = st.t < 0 ? "Pre" : st.t > st.dur ? "Done" : (v == null ? "n/a" : v.toFixed(2));
+  $("nowCat").textContent = st.t < 0 ? "Before takeoff" : st.t > st.dur ? "Flight over" : (c >= 0 ? CATS[c] : "No data here");
+  $("nowDetail").textContent = st.t < 0
+    ? `Departs in ${fmtT(-st.t).slice(1)} (${st.how.replace("time since", "going by")}). Showing the first hour.`
+    : `${fmtT(st.t)} into the flight (${st.how}) · FL${Math.round(st.fl)} (${st.flHow})`;
+  const here = st.off != null && pos ? `${pos.lat.toFixed(2)}°, ${pos.lon.toFixed(2)}°` : (() => { const p = trackAt(st.tc); return `est. ${p.lat.toFixed(1)}°, ${p.lon.toFixed(1)}°`; })();
+  $("nowWhere").textContent = `Position ${here}` + (st.off != null && st.off > 150 ? " · well off the planned track, so the forecast here is rougher" : "");
+
+  // next hour
+  let peak = -1, peakV = 0, first = null;
+  for (let k = 0; k <= 12; k++) {
+    const tt = Math.min(st.dur, Math.max(0, st.t) + 5 * k), e = edrAt(tt, futureFl(st, tt)), cc = cat(e);
+    if (cc > peak) { peak = cc; peakV = e; }
+    if (first == null && cc >= 1) first = { tt, cc };
+  }
+  $("nextHour").textContent = st.t > st.dur ? "" :
+    first == null ? "Next hour: smooth all the way." :
+    `Next hour: ${CATS[first.cc].toLowerCase()} from ${fmtT(first.tt)} (${clock(st.tk + first.tt * 60000)}), peaking ${CATS[peak].toLowerCase()} (EDR ${peakV.toFixed(2)}).`;
+
+  $("manualOut").textContent = `${fmtT(S.manualT)} into the flight`;
+  $("flOut").textContent = `FL${S.fl}`;
+  $("tkOut").textContent = S.takeoff ? `Took off ${clock(S.takeoff)}` : `Scheduled ${clock(st.depMs)} (your phone's time zone)`;
+  $("manualT").hidden = S.mode !== "manual"; $("manualOut").hidden = S.mode !== "manual";
+  $("fl").hidden = S.alt !== "fixed"; $("flOut").hidden = S.alt !== "fixed";
+
+  drawSection(st); drawMap(st); listPatches(st);
+}
+
+function sizeCanvas(cv) {
+  const r = cv.parentElement.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+  cv.style.height = r.height + "px";
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return [g, r.width, r.height];
+}
+
+function drawSection(st) {
+  const [g, W, H] = sizeCanvas($("xs")), P = D.points, L = D.levels_fl, dur = D.duration_min;
+  const l = 46, r = 8, t = 20, b = 24, ink = css("--ink"), sub = css("--sub"), line = css("--line");
+  const step = L.length > 1 ? (L[L.length - 1] - L[0]) / (L.length - 1) : 50;
+  const f0 = L[0] - step / 2, f1 = L[L.length - 1] + step / 2;
+  const X = m => l + (m / dur) * (W - l - r), Y = f => t + (1 - (f - f0) / (f1 - f0)) * (H - t - b);
+  g.clearRect(0, 0, W, H);
+  g.globalAlpha = .28; g.fillStyle = catColor(0); g.fillRect(l, t, W - l - r, H - t - b);
+  for (let i = 0; i < P.length; i++) {
+    const x0 = X(i ? (P[i - 1].t + P[i].t) / 2 : 0), x1 = X(i < P.length - 1 ? (P[i].t + P[i + 1].t) / 2 : dur);
+    for (let j = 0; j < L.length; j++) {
+      const y0 = Y(j < L.length - 1 ? (L[j] + L[j + 1]) / 2 : f1), y1 = Y(j ? (L[j - 1] + L[j]) / 2 : f0);
+      const c = cat(P[i].edr[j]);
+      if (c === 0) continue;
+      g.globalAlpha = c < 0 ? .5 : 1;
+      g.fillStyle = catColor(c);
+      g.fillRect(x0, y0, x1 - x0 + .6, y1 - y0 + .6);
+    }
+  }
+  g.globalAlpha = 1;
+  // storm-cloud strip
+  const cbMax = Math.max(0, ...P.map(p => p.cb || 0)), cbScale = cbMax > 1.5 ? 100 : 1;
+  for (let i = 0; i < P.length; i++) {
+    const v = (P[i].cb || 0) / cbScale; if (v <= 0) continue;
+    const x0 = X(i ? (P[i - 1].t + P[i].t) / 2 : 0), x1 = X(i < P.length - 1 ? (P[i].t + P[i + 1].t) / 2 : dur);
+    g.globalAlpha = Math.min(1, .25 + v); g.fillStyle = "#8b5cf6"; g.fillRect(x0, 4, x1 - x0 + .6, 10);
+  }
+  g.globalAlpha = 1;
+  // axes
+  g.font = "12px system-ui,sans-serif"; g.fillStyle = sub; g.strokeStyle = line; g.lineWidth = 1;
+  g.textAlign = "right"; g.textBaseline = "middle";
+  for (let f = Math.ceil(f0 / 50) * 50; f <= f1; f += 50) { g.fillText("FL" + f, l - 6, Y(f)); g.beginPath(); g.moveTo(l, Y(f)); g.lineTo(W - r, Y(f)); g.globalAlpha = .5; g.stroke(); g.globalAlpha = 1; }
+  g.textAlign = "center"; g.textBaseline = "top";
+  const hStep = W < 420 ? 2 : 1;
+  for (let h = 0; h * 60 <= dur; h += hStep) g.fillText(h ? `+${h}h` : "0", X(h * 60), H - b + 6);
+  g.textAlign = "right"; g.textBaseline = "middle"; g.fillText("storm", l - 6, 9);
+  // planned profile
+  g.setLineDash([5, 4]); g.strokeStyle = ink; g.lineWidth = 1.5; g.beginPath();
+  P.forEach((p, i) => { const y = Y(Math.max(f0, p.fl)); i ? g.lineTo(X(p.t), y) : g.moveTo(X(p.t), y); });
+  g.stroke(); g.setLineDash([]);
+  // you
+  if (st.t >= 0 && st.t <= dur) {
+    const x = X(st.t), y = Y(Math.max(f0, Math.min(f1, st.fl)));
+    g.strokeStyle = css("--you"); g.lineWidth = 2; g.beginPath(); g.moveTo(x, t); g.lineTo(x, H - b); g.stroke();
+    g.fillStyle = css("--you"); g.beginPath(); g.arc(x, y, 6, 0, 7); g.fill();
+    g.strokeStyle = css("--card"); g.lineWidth = 2; g.stroke();
+  }
+}
+
+function drawMap(st) {
+  const [g, W, H] = sizeCanvas($("map")), P = D.points;
+  const lonsU = [P[0].lon]; for (let i = 1; i < P.length; i++) { const d = ((P[i].lon - lonsU[i - 1] + 540) % 360) - 180; lonsU.push(lonsU[i - 1] + d); }
+  const lats = P.map(p => p.lat), m = 3;
+  const la0 = Math.min(...lats) - m, la1 = Math.max(...lats) + m, lo0 = Math.min(...lonsU) - m, lo1 = Math.max(...lonsU) + m;
+  const k0 = Math.cos(((la0 + la1) / 2) * Math.PI / 180), sx = (W - 16) / ((lo1 - lo0) * k0), sy = (H - 16) / (la1 - la0), s = Math.min(sx, sy);
+  const ox = (W - (lo1 - lo0) * k0 * s) / 2, oy = (H - (la1 - la0) * s) / 2, mid = (lo0 + lo1) / 2;
+  const X = lo => ox + (lo + 360 * Math.round((mid - lo) / 360) - lo0) * k0 * s, Y = la => oy + (la1 - la) * s;
+  const Xraw = lo => ox + (lo - lo0) * k0 * s;
+  g.clearRect(0, 0, W, H);
+  if (land) {
+    g.fillStyle = css("--land");
+    for (const shift of [-360, 0, 360]) for (const poly of land) {
+      g.beginPath();
+      for (const ring of poly) ring.forEach(([lo, la], i) => i ? g.lineTo(Xraw(lo + shift), Y(la)) : g.moveTo(Xraw(lo + shift), Y(la)));
+      g.fill("evenodd");
+    }
+  }
+  g.strokeStyle = css("--line"); g.lineWidth = 1; g.font = "11px system-ui,sans-serif"; g.fillStyle = css("--sub");
+  for (let la = Math.ceil(la0 / 10) * 10; la <= la1; la += 10) { g.beginPath(); g.moveTo(0, Y(la)); g.lineTo(W, Y(la)); g.stroke(); g.fillText(`${Math.abs(la)}°${la < 0 ? "S" : la > 0 ? "N" : ""}`, 4, Y(la) - 3); }
+  for (let lo = Math.ceil(lo0 / 10) * 10; lo <= lo1; lo += 10) { g.beginPath(); g.moveTo(Xraw(lo), 0); g.lineTo(Xraw(lo), H); g.stroke(); }
+  const fl = i => S.alt === "fixed" ? S.fl : P[i].fl;
+  g.lineWidth = 5; g.lineCap = "round";
+  for (let i = 0; i < P.length - 1; i++) {
+    const tm = (P[i].t + P[i + 1].t) / 2;
+    g.strokeStyle = catColor(Math.max(0, cat(edrAt(tm, S.alt === "fixed" ? S.fl : planFl(tm)))));
+    g.beginPath(); g.moveTo(Xraw(lonsU[i]), Y(P[i].lat)); g.lineTo(Xraw(lonsU[i + 1]), Y(P[i + 1].lat)); g.stroke();
+  }
+  g.fillStyle = css("--ink"); g.font = "600 13px system-ui,sans-serif";
+  for (const [p, lu, name] of [[P[0], lonsU[0], D.from.code], [P[P.length - 1], lonsU[lonsU.length - 1], D.to.code]]) {
+    g.beginPath(); g.arc(Xraw(lu), Y(p.lat), 5, 0, 7); g.fill(); g.fillText(name, Xraw(lu) + 8, Y(p.lat) + 4);
+  }
+  const fresh = pos && Date.now() - pos.ts < 10 * 60000;
+  const me = fresh ? { lat: pos.lat, lon: pos.lon } : trackAt(st.tc);
+  g.fillStyle = css("--you"); g.strokeStyle = css("--card"); g.lineWidth = 3;
+  g.beginPath(); g.arc(X(me.lon), Y(me.lat), 7, 0, 7);
+  fresh ? g.fill() : (g.lineWidth = 3, g.strokeStyle = css("--you"));
+  g.stroke();
+  $("mapNote").textContent = (fresh ? "Blue dot: your GPS position." : "Ring: estimated position from the clock.") +
+    " Line colour: turbulence at " + (S.alt === "fixed" ? `FL${S.fl}.` : "the planned altitude.") + (land ? "" : " Coastlines load once you're online.");
+}
+
+function listPatches(st) {
+  const P = D.points, out = [];
+  let cur = null;
+  for (const p of P) {
+    const c = cat(edrAt(p.t, S.alt === "fixed" ? S.fl : p.fl));
+    if (c >= 1 && p.fl > 0) {
+      if (cur && cur.c === c && p.t - cur.t1 <= 10) cur.t1 = p.t;
+      else { if (cur) out.push(cur); cur = { c, t0: p.t, t1: p.t }; }
+    } else if (cur) { out.push(cur); cur = null; }
+  }
+  if (cur) out.push(cur);
+  const el = $("patches"); el.textContent = "";
+  if (!out.length) { el.textContent = "Smooth at this altitude for the whole flight."; return; }
+  const ul = document.createElement("ul"); ul.style.margin = "0"; ul.style.paddingLeft = "18px";
+  out.slice(0, 12).forEach(s => {
+    const li = document.createElement("li");
+    li.style.color = s.c >= 2 ? css("--ink") : "";
+    li.textContent = s.t1 > s.t0
+      ? `${CATS[s.c]}: ${fmtT(s.t0)}–${fmtT(s.t1)} (${clock(st.tk + s.t0 * 60000)}–${clock(st.tk + s.t1 * 60000)})`
+      : `${CATS[s.c]}: around ${fmtT(s.t0)} (${clock(st.tk + s.t0 * 60000)})`;
+    ul.appendChild(li);
+  });
+  el.appendChild(ul);
+  if (out.length > 12) { const m = document.createElement("div"); m.textContent = `…and ${out.length - 12} more.`; el.appendChild(m); }
+}
+
+// ---------- GPS
+function gpsStart() {
+  if (!("geolocation" in navigator)) { $("gpsMsg").textContent = "This browser has no GPS access."; return; }
+  if (!isSecureContext) { $("gpsMsg").textContent = "GPS needs the https:// version of this page."; return; }
+  $("gpsMsg").textContent = "Waiting for a fix… (works in airplane mode; a window seat helps)";
+  watchId = navigator.geolocation.watchPosition(p => {
+    pos = { lat: p.coords.latitude, lon: p.coords.longitude, alt: p.coords.altitude, acc: p.coords.accuracy, ts: p.timestamp || Date.now() };
+    $("gpsMsg").textContent = `Fix ±${Math.round(pos.acc)} m at ${clock(pos.ts)}` + (pos.alt != null ? ` · ${Math.round(pos.alt * 3.28084).toLocaleString()} ft` : "");
+    render();
+  }, e => {
+    $("gpsMsg").textContent = e.code === 1 ? "Location permission is off for this site. Allow it in Chrome's site settings." :
+      e.code === 3 ? "Still no fix. Keep the phone near a window." : "No GPS fix yet.";
+  }, { enableHighAccuracy: true, maximumAge: 30000, timeout: 120000 });
+  S.gps = true; save("wtd:state", S); $("gpsBtn").textContent = "Stop GPS";
+}
+function gpsStop() {
+  if (watchId != null) navigator.geolocation.clearWatch(watchId);
+  watchId = null; S.gps = false; save("wtd:state", S);
+  $("gpsBtn").textContent = "Start GPS"; $("gpsMsg").textContent = "GPS off";
+}
+$("gpsBtn").addEventListener("click", () => watchId == null ? gpsStart() : gpsStop());
+
+// ---------- data loading
+async function fetchSite(manual) {
+  try {
+    const r = await fetch("data/latest.json", { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status === 404 ? "No forecast on the site yet. Run the workflow." : "HTTP " + r.status);
+    const d = await r.json();
+    if (!D || !D.generated_utc || d.generated_utc > D.generated_utc || manual) setData(d, "the site");
+    else $("dataMsg").textContent = "You already have the newest forecast.";
+  } catch (e) {
+    $("dataMsg").textContent = (D ? "Using the saved forecast. " : "") + (navigator.onLine ? e.message : "Offline.");
+  }
+}
+async function readZipJson(buf) {
+  const dv = new DataView(buf); let e = -1;
+  for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; }
+  if (e < 0) throw new Error("That file isn't a zip.");
+  let p = dv.getUint32(e + 16, true);
+  for (let k = 0, n = dv.getUint16(e + 10, true); k < n; k++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const method = dv.getUint16(p + 10, true), size = dv.getUint32(p + 20, true), nl = dv.getUint16(p + 28, true);
+    const xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), lho = dv.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(new Uint8Array(buf, p + 46, nl));
+    p += 46 + nl + xl + cl;
+    if (!/\.json$/i.test(name)) continue;
+    const start = lho + 30 + dv.getUint16(lho + 26, true) + dv.getUint16(lho + 28, true), raw = new Uint8Array(buf, start, size);
+    if (method === 0) return JSON.parse(new TextDecoder().decode(raw));
+    if (method === 8) return JSON.parse(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text());
+    throw new Error("Unsupported zip compression.");
+  }
+  throw new Error("No .json file inside the zip.");
+}
+$("file").addEventListener("change", async ev => {
+  const f = ev.target.files[0]; if (!f) return;
+  try {
+    const buf = await f.arrayBuffer();
+    const d = /\.zip$/i.test(f.name) || new Uint8Array(buf, 0, 2).join() === "80,75" ? await readZipJson(buf) : JSON.parse(new TextDecoder().decode(buf));
+    setData(d, f.name);
+  } catch (e) { $("dataMsg").textContent = e.message; }
+  ev.target.value = "";
+});
+$("refresh").addEventListener("click", () => fetchSite(true));
+
+// ---------- settings
+const bind = (id, key, num) => { const el = $(id); el.value = S[key]; el.addEventListener("input", () => { S[key] = num ? Number(el.value) : el.value; save("wtd:state", S); render(); }); };
+bind("mode", "mode"); bind("alt", "alt"); bind("fl", "fl", true); bind("manualT", "manualT", true);
+$("tookOff").addEventListener("click", () => { S.takeoff = Date.now(); save("wtd:state", S); render(); });
+$("resetTk").addEventListener("click", () => { S.takeoff = null; save("wtd:state", S); render(); });
+
+// ---------- coastlines (cached for offline)
+function topoLand(topo) {
+  const tr = topo.transform, kx = tr ? tr.scale[0] : 1, ky = tr ? tr.scale[1] : 1, dx = tr ? tr.translate[0] : 0, dy = tr ? tr.translate[1] : 0;
+  const arcs = topo.arcs.map(a => { let x = 0, y = 0; return a.map(q => tr ? (x += q[0], y += q[1], [x * kx + dx, y * ky + dy]) : q); });
+  const ring = ids => { const pts = []; ids.forEach(i => { const a = i < 0 ? arcs[~i].slice().reverse() : arcs[i]; a.forEach((q, k) => { if (k || !pts.length) pts.push([+q[0].toFixed(2), +q[1].toFixed(2)]); }); }); return pts; };
+  const polys = [], walk = gm => {
+    if (gm.type === "GeometryCollection") gm.geometries.forEach(walk);
+    else if (gm.type === "Polygon") polys.push(gm.arcs.map(ring));
+    else if (gm.type === "MultiPolygon") gm.arcs.forEach(pa => polys.push(pa.map(ring)));
+  };
+  walk(topo.objects.land); return polys;
+}
+async function loadLand() {
+  if (land) return;
+  try { const r = await fetch(LAND_URL); if (!r.ok) return; land = topoLand(await r.json()); save("wtd:land", land); render(); } catch (e) {}
+}
+
+// ---------- start
+const saved = load("wtd:data");
+if (valid(saved)) { D = saved; $("dataMsg").textContent = "Loaded the saved forecast."; render(); }
+fetchSite(false); loadLand();
+if (S.gps) gpsStart();
+setInterval(render, 15000);
+let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(render, 150); });
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+</script>
+</body>
+</html>
