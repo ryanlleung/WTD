@@ -65,14 +65,26 @@ def get_token(client_id, secret):
 
 
 def parse_list(text):
-    """[(flight, from, to, callsign or None, via, levels)] from the lines of flights.txt.
+    """[(flight, from, to, callsign or None, via, levels, when)] from the lines of flights.txt.
+    when is [takeoff, landing] in unix seconds for a hand-entered path, from a word such
+    as FLOWN 2026-12-08T11:36/20:13 (UTC), or None.
     via is the hand-entered path, [[lat, lon]], from the words after VIA. levels is the
     hand-entered altitude profile, [[share of the flight, flight level]], from words such
     as 320@0 340@0.37 after LEVELS. Each is [] if it isn't given."""
     out = []
     for line in text.splitlines():
         w = line.split("#")[0].upper().split()
-        via, levels = [], []
+        via, levels, when = [], [], None
+        if "FLOWN" in w:
+            k = w.index("FLOWN")
+            try:
+                start, end = w[k + 1].split("/")
+                t0 = calendar.timegm(time.strptime(start, "%Y-%m-%dT%H:%M"))
+                t1 = calendar.timegm(time.strptime(start[:11] + end, "%Y-%m-%dT%H:%M"))
+                when = [t0, t1 if t1 > t0 else t1 + 86400]
+            except (ValueError, IndexError):
+                when = None
+            w = w[:k] + w[k + 2:]
         if "LEVELS" in w:
             k = w.index("LEVELS")
             j = w.index("VIA") if "VIA" in w[k:] else len(w)
@@ -96,7 +108,7 @@ def parse_list(text):
                     via.append([round(la, 2), round(lo, 2)])
             w = w[:k]
         if len(w) >= 3:
-            out.append((w[0], w[1], w[2], w[3] if len(w) > 3 else None, via, levels))
+            out.append((w[0], w[1], w[2], w[3] if len(w) > 3 else None, via, levels, when))
     return out
 
 
@@ -330,7 +342,7 @@ def main(argv):
     cid, secret = os.environ.get("OPENSKY_CLIENT_ID"), os.environ.get("OPENSKY_CLIENT_SECRET")
     site = os.environ.get("WTD_SITE", "").rstrip("/")
     token, files = None, {}
-    for flight, a, b, callsign, via, levels in flights:
+    for flight, a, b, callsign, via, levels, when in flights:
         if a not in airports or b not in airports:
             log(f"  {flight}: unknown airport in {a} {b}; skipped")
             continue
@@ -344,9 +356,15 @@ def main(argv):
                     d = None
         if not (d and d.get("from") == a and d.get("to") == b and isinstance(d.get("tracks"), list)):
             d = {"flight": flight, "from": a, "to": b, "fetched": 0, "tracks": []}
+        old_hand = [t for t in d["tracks"] if t.get("hand")]
         d["tracks"] = [t for t in d["tracks"] if not t.get("hand")]
         if via:                            # a path entered by hand goes first and is followed as it stands
-            d["tracks"].insert(0, {"day": None, "hand": True, "pts": via})
+            hand = {"day": when[0] * 1000 if when else None, "hand": True, "pts": via}
+            if when:
+                hand["end"] = when[1]
+            if old_hand and "avoid" in old_hand[0] and all(old_hand[0].get(k) == hand.get(k) for k in ("day", "pts", "end")) and d.get("levels") == levels:
+                hand["avoid"] = old_hand[0]["avoid"]
+            d["tracks"].insert(0, hand)
         d["levels"] = levels
         d["source"] = "OpenSky Network; adsb.lol archive"
         files[flight] = d
@@ -383,6 +401,12 @@ def main(argv):
         add_archive(files)
     except Exception as e:
         log(f"  archive: {e!r}")
+    try:                                   # did each path go round the rough air? (needs numpy and pillow)
+        import avoid
+        coords = {a[0]: (a[3], a[4]) for a in ap["airports"]}
+        avoid.add_avoid(files, coords, time.time(), log)
+    except Exception as e:
+        log(f"  avoid: {e!r}")
     for flight, d in files.items():
         d.setdefault("flown", [])
         json.dump(d, open(os.path.join(out_dir, flight + ".json"), "w"), separators=(",", ":"))

@@ -108,6 +108,7 @@ label{font-size:14px;color:var(--sub)}
   </div>
   <div class="sub" id="mapNote" style="margin-top:6px"></div>
   <div id="apWx" style="margin-top:8px;font-size:14px" hidden></div>
+  <div id="avoidBox" class="sub" style="margin-top:10px" hidden></div>
 </section>
 
 <section class="card">
@@ -639,6 +640,24 @@ function tafAt(taf, sec) {
   }
   return { base, temp };
 }
+// Runways and the wind across them. RW is {code: [[low end, high end, true heading of the low end, length ft]]}.
+let RW = null;
+async function loadRunways() { try { const r = await fetch("runways.json"); if (r.ok) { RW = (await r.json()).runways; render(); } } catch (e) {} }
+function runwayLine(code, f) {
+  const list = RW && RW[code]; if (!list || !list.length) return "";
+  const names = list.map(r => r[0] + "/" + r[1]).join(", ");
+  if (!f || f.wspd == null) return ` Runways: ${names}.`;
+  if (!f.wspd || f.wdir === "VRB" || f.wdir == null) return ` Runways: ${names}; the wind is too light or variable to favour one.`;
+  const groups = new Map();                // the end of each runway that faces the wind; parallel runways together
+  for (const [lo, hi, h] of list) {
+    const d0 = ((f.wdir - h + 540) % 360) - 180, into = Math.abs(d0) <= 90, hdg = into ? h : (h + 180) % 360, d = (((f.wdir - hdg) + 540) % 360 - 180) * rad;
+    const key = [...groups.keys()].find(k => Math.abs(((k - hdg + 540) % 360) - 180) <= 8) ?? hdg, g = groups.get(key) || { ends: [], head: f.wspd * Math.cos(d), cross: f.wspd * Math.sin(d), gust: f.wgst ? Math.abs(f.wgst * Math.sin(d)) : 0 };
+    g.ends.push(into ? lo : hi); groups.set(key, g);
+  }
+  const G = [...groups.values()].sort((a, b) => b.head - a.head);
+  const say = g => `headwind ${Math.round(g.head)} kt, crosswind ${Math.round(Math.abs(g.cross))} kt` + (Math.abs(g.cross) >= 1 ? ` from the ${g.cross > 0 ? "right" : "left"}` : "") + (g.gust > Math.abs(g.cross) + 2 ? `, up to ${Math.round(g.gust)} in gusts` : "");
+  return ` Runway ${G[0].ends.join("/")} faces the wind best (${say(G[0])})` + (G[1] ? `; ${G[1].ends.join("/")} would have ${say(G[1])}` : "") + ". Which runway is used is the airport's choice.";
+}
 // [departure airport, arrival airport]: { head, text, short } or null where the site has no weather for it.
 function airportWx(st) {
   if (!AWX || !AWX.airports || !D) return [null, null];
@@ -652,7 +671,7 @@ function airportWx(st) {
     } else if (w.taf && when / 1000 > w.taf.to) bits.push(`no airport forecast yet for ${what}; they run about a day ahead.`);
     if (obs && obs.obsTime) { bits.push(`${fc || bits.length ? "Observed" : "observed"} ${clock(obs.obsTime * 1000)}: ${wxLine(obs)}.`); if (!short && Math.abs(when - now) < 3 * 3600e3) short = windShort(obs); }
     if (!bits.length) return null;
-    const text = bits.join(" ");
+    const text = bits.join(" ") + runwayLine(a.code, fc ? fc.base : obs);
     return { head: `${a.code}`, text: text[0].toUpperCase() + text.slice(1), short };
   });
 }
@@ -759,6 +778,23 @@ function drawMap(st) {
   wx.forEach((x, i) => { if (!x || !x.short) return; const p = i ? P[P.length - 1] : P[0], lu = i ? lonsU[lonsU.length - 1] : lonsU[0]; g.fillText(x.short, Xraw(lu) + 8, Y(p.lat) + 17); });
   const box = $("apWx"); box.textContent = ""; box.hidden = !wx.some(x => x);
   wx.forEach(x => { if (!x) return; const d = document.createElement("div"); d.style.marginTop = "4px"; const b = document.createElement("b"); b.textContent = x.head; d.append(b, " " + x.text); box.appendChild(d); });
+  // did earlier flights go round the rough air? (scored by the site against the forecast issued before each)
+  const av = (R && R.world && R.tracks ? R.tracks : []).filter(t => t.avoid && t.day), ab = $("avoidBox"); ab.textContent = ""; ab.hidden = !av.length;
+  if (av.length) {
+    const h = document.createElement("b"); h.textContent = "Did earlier flights go round the rough air?"; ab.appendChild(h);
+    let better = 0, worse = 0;
+    av.slice(0, 7).forEach(t => {
+      const a = t.avoid, score = x => x.light + 2 * x.moderate, diff = score(a.direct) - score(a.flown); if (diff >= 15) better++; else if (diff <= -15) worse++;
+      const d = document.createElement("div"); d.style.marginTop = "4px";
+      d.textContent = `${new Date(t.day).toLocaleDateString([], { day: "numeric", month: "short", timeZone: "UTC" })}: flew ${a.extra_km} km further than the straight line, up to ${a.off_km} km from it. Forecast before departure, light or worse: ${a.flown.light} min on the path flown against ${a.direct.light} on the straight line` +
+        (a.flown.moderate || a.direct.moderate ? `; moderate or worse: ${a.flown.moderate} against ${a.direct.moderate}` : "") + `. ${diff >= 15 ? "Smoother than the straight line." : diff <= -15 ? "Rougher than the straight line." : "About the same."}`;
+      ab.appendChild(d);
+    });
+    const v = document.createElement("div"); v.style.marginTop = "4px";
+    v.textContent = (better > worse && better >= 2 ? "On these days the flown paths were mostly smoother than the straight line in the forecast." : worse > better && worse >= 2 ? "On these days the flown paths were mostly rougher than the straight line, so the route doesn't look chosen for turbulence." : "No clear sign either way yet.") +
+      " Airlines mostly fly fixed airways and change altitude for turbulence, and a few flights can't prove much.";
+    ab.appendChild(v);
+  }
   const fresh = pos && Date.now() - pos.ts < 10 * 60000;
   const me = fresh ? { lat: pos.lat, lon: pos.lon } : trackAt(st.tc);
   g.fillStyle = css("--you"); g.strokeStyle = css("--card"); g.lineWidth = 3;
@@ -1131,7 +1167,7 @@ async function startWorld() {
     const j = await r.json(); if (!j || !Array.isArray(j.times) || !j.times.length) return false;
     WX = j;
   } catch (e) { return false; }
-  $("findCard").hidden = false; fillFind(); showSaved(); airports().catch(() => {}); loadAirportWx();
+  $("findCard").hidden = false; fillFind(); showSaved(); airports().catch(() => {}); loadAirportWx(); loadRunways();
   $("dataMsg").textContent = `Official forecast read ${day(Date.parse(WX.generated_utc))}; it runs to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}.`;
   if (WF && WF.from && WF.to) buildWorld();
   else { $("qMsg").textContent = "Type a flight number and press Look up, or type two airports and press Show."; if (!D) $("nowDetail").textContent = "Pick a flight below to start."; }
