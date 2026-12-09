@@ -1,0 +1,643 @@
+#!/usr/bin/env python3
+"""Cut NOAA's GTG turbulence forecast out along a flight route.
+
+NOAA publishes a 0.25-degree WAFS aviation hazard file with each GFS run on
+NOMADS. It holds the GTG turbulence forecast as eddy dissipation rate (EDR) on
+pressure levels, plus cumulonimbus (storm cloud) fields. This script:
+
+  1. finds the newest GFS run whose WAFS files cover the whole flight,
+  2. downloads only the turbulence and storm-cloud records (via .idx byte ranges),
+  3. samples them along a great-circle track for every flight level, blending
+     between forecast hours, and
+  4. writes a small JSON file for the WTD phone page (index.html).
+
+Examples
+  python gtg_route.py --from SYD --to HKG --dep 2026-12-12T22:20+11:00 \\
+      --duration 9h --flight CX138 --out _site/data/latest.json
+  python gtg_route.py --list      # show what the newest WAFS file contains
+
+Needs Python 3.10+, numpy and eccodes:  pip install numpy eccodes
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import re
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+
+AIRPORTS = {
+    "SYD": (-33.9461, 151.1772, "Sydney"),
+    "HKG": (22.3080, 113.9185, "Hong Kong"),
+    "KMQ": (36.3946, 136.4067, "Komatsu"),
+    "LHR": (51.4700, -0.4543, "London Heathrow"),
+    "NRT": (35.7720, 140.3929, "Tokyo Narita"),
+    "HND": (35.5494, 139.7798, "Tokyo Haneda"),
+    "MEL": (-37.6690, 144.8410, "Melbourne"),
+    "BNE": (-27.3842, 153.1175, "Brisbane"),
+    "SIN": (1.3644, 103.9915, "Singapore"),
+}
+
+# Where NOMADS has kept the WAFS 0.25-degree files. Tried in order.
+NOMADS_DIRS = [
+    "https://nomads.ncep.noaa.gov/pub/data/nccf/com/gfs/prod/gfs.{ymd}/{hh}/atmos/",
+    "https://nomads.ncep.noaa.gov/pub/data/nccf/com/wafs/prod/wafs.{ymd}/{hh}/grib2/0p25/",
+    "https://nomads.ncep.noaa.gov/pub/data/nccf/com/wafs/prod/wafs.{ymd}/{hh}/",
+]
+FILE_RE = re.compile(r'href="(?:[^"]*/)?([^"/]*?wafs[^"/]*?0p25[^"/]*?\.grib2)"', re.I)
+FHR_RE = re.compile(r"f(\d{2,3})\D*\.grib2$", re.I)
+LEVEL_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*mb\s*$", re.I)
+UA = "wtd-gtg-route/1.0 (+https://github.com/ryanlleung/wtd)"
+
+# EDR categories (m^(2/3) s^-1). ICAO-style: moderate from 0.20, severe from 0.45.
+DEFAULT_THRESHOLDS = {"light": 0.10, "moderate": 0.20, "severe": 0.45}
+
+
+def log(*a):
+    print(*a, file=sys.stderr, flush=True)
+
+
+# --------------------------------------------------------------------------- HTTP
+
+def http_get(url, rng=None, timeout=90, tries=4):
+    """GET a URL (optionally a byte range). Retries transient failures."""
+    err = None
+    for k in range(tries):
+        headers = {"User-Agent": UA}
+        if rng:
+            headers["Range"] = f"bytes={rng[0]}-" + ("" if rng[1] is None else str(rng[1]))
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                body = r.read()
+                if rng and getattr(r, "status", 206) == 200:  # server ignored Range
+                    body = body[rng[0]: None if rng[1] is None else rng[1] + 1]
+                return body
+        except urllib.error.HTTPError as e:
+            if e.code in (403, 404):
+                raise
+            err = e
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
+            err = e
+        time.sleep(2 * (k + 1))
+    raise RuntimeError(f"GET {url} failed: {err}")
+
+
+# ------------------------------------------------------------------ file discovery
+
+def parse_listing(html):
+    """Map forecast hour -> best WAFS 0.25-degree file name in a directory listing."""
+    best = {}
+    for m in FILE_RE.finditer(html):
+        name = m.group(1)
+        fm = FHR_RE.search(name)
+        if not fm:
+            continue
+        fhr = int(fm.group(1))
+        low = name.lower()
+        score = 0 if "unblended" in low else (2 if "blended" in low else 1)
+        if fhr not in best or score > best[fhr][0]:
+            best[fhr] = (score, name)
+    return {f: n for f, (s, n) in best.items()}
+
+
+def list_cycle(cycle, base_override=None):
+    ymd, hh = cycle.strftime("%Y%m%d"), cycle.strftime("%H")
+    for d in ([base_override] if base_override else NOMADS_DIRS):
+        url = d.format(ymd=ymd, hh=hh)
+        if not url.endswith("/"):
+            url += "/"
+        try:
+            html = http_get(url, timeout=30, tries=2).decode("utf-8", "replace")
+        except Exception:
+            continue
+        files = parse_listing(html)
+        if files:
+            return url, files
+    return None, {}
+
+
+def select_hours(hours, need0, need1):
+    """Forecast hours needed to bracket the interval [need0, need1] (hours after cycle)."""
+    hours = sorted(hours)
+    below = [h for h in hours if h <= need0]
+    above = [h for h in hours if h >= need1]
+    start = below[-1] if below else hours[0]
+    end = above[0] if above else hours[-1]
+    return [h for h in hours if start <= h <= end]
+
+
+def coverage(hours, need0, need1):
+    if not hours or need1 <= need0:
+        return 0.0
+    lo, hi = max(need0, min(hours)), min(need1, max(hours))
+    return max(0.0, min(1.0, (hi - lo) / (need1 - need0)))
+
+
+def choose_cycle(dep, arr, base_override=None, now=None, back_hours=72):
+    now = now or datetime.now(timezone.utc)
+    c = now.replace(minute=0, second=0, microsecond=0)
+    c -= timedelta(hours=c.hour % 6)
+    best = None
+    for k in range(back_hours // 6 + 1):
+        cyc = c - timedelta(hours=6 * k)
+        url, files = list_cycle(cyc, base_override)
+        if not files:
+            log(f"  {cyc:%Y-%m-%d %HZ}: no WAFS files found")
+            continue
+        n0 = (dep - cyc).total_seconds() / 3600
+        n1 = (arr - cyc).total_seconds() / 3600
+        hrs = sorted(files)
+        cov = coverage(hrs, n0, n1)
+        log(f"  {cyc:%Y-%m-%d %HZ}: f{hrs[0]:03d}-f{hrs[-1]:03d} available, covers {cov:.0%} of the flight")
+        pick = (cyc, url, {h: files[h] for h in select_hours(hrs, n0, n1)}, cov)
+        if cov >= 0.999:
+            return pick
+        if best is None or cov > best[3]:
+            best = pick
+    if best and best[3] > 0:
+        log(f"WARNING: no run covers the whole flight; using {best[0]:%Y-%m-%d %HZ} ({best[3]:.0%}).")
+        return best
+    raise SystemExit(
+        "No WAFS run covers this flight yet. NOAA's turbulence forecast only reaches "
+        "about 36-48 hours ahead, so try again closer to departure, or check the "
+        "file locations with --list.")
+
+
+# ------------------------------------------------------------------- .idx handling
+
+@dataclass
+class Rec:
+    num: str
+    start: int
+    end: int | None
+    var: str
+    level: str
+    desc: str
+
+
+def parse_idx(text):
+    rows = []
+    for line in text.splitlines():
+        p = line.strip().split(":")
+        if len(p) < 6 or not p[1].isdigit():
+            continue
+        rows.append((p[0], int(p[1]), p[3], p[4], ":".join(p[5:])))
+    offsets = sorted({r[1] for r in rows})
+    nxt = {o: (offsets[i + 1] - 1 if i + 1 < len(offsets) else None) for i, o in enumerate(offsets)}
+    return [Rec(n, off, nxt[off], var, lev, desc) for n, off, var, lev, desc in rows]
+
+
+def pick_records(recs, edr_re, cb_re):
+    edr = [r for r in recs if edr_re.search(r.var) and LEVEL_RE.match(r.level)]
+    cb = [r for r in recs if cb_re.search(r.var)] if cb_re else []
+    return edr, cb
+
+
+def merged_ranges(recs):
+    spans = sorted({(r.start, r.end) for r in recs}, key=lambda s: s[0])
+    out = []
+    for s, e in spans:
+        if out and out[-1][1] is not None and s == out[-1][1] + 1:
+            out[-1] = (out[-1][0], e)
+        else:
+            out.append((s, e))
+    return out
+
+
+# --------------------------------------------------------------------- geometry
+
+def to_xyz(lat, lon):
+    la, lo = math.radians(lat), math.radians(lon)
+    return (math.cos(la) * math.cos(lo), math.cos(la) * math.sin(lo), math.sin(la))
+
+
+def gc_interp(a, b, f):
+    """Point at fraction f along the great circle from a=(lat,lon) to b."""
+    p, q = to_xyz(*a), to_xyz(*b)
+    dot = max(-1.0, min(1.0, sum(x * y for x, y in zip(p, q))))
+    om = math.acos(dot)
+    if om < 1e-9:
+        return a
+    s0, s1 = math.sin((1 - f) * om) / math.sin(om), math.sin(f * om) / math.sin(om)
+    x, y, z = (s0 * u + s1 * v for u, v in zip(p, q))
+    return (math.degrees(math.atan2(z, math.hypot(x, y))), math.degrees(math.atan2(y, x)))
+
+
+def gc_km(a, b):
+    p, q = to_xyz(*a), to_xyz(*b)
+    dot = max(-1.0, min(1.0, sum(x * y for x, y in zip(p, q))))
+    return 6371.0 * math.acos(dot)
+
+
+def hpa_to_fl(p):
+    """ISA pressure altitude in hundreds of feet."""
+    if p >= 226.32:
+        h = 44330.8 * (1 - (p / 1013.25) ** 0.190263)
+    else:
+        h = 11000 + 6341.62 * math.log(226.32 / p)
+    return h * 3.28084 / 100
+
+
+def planned_fl(t, dur, cruise, climb=25.0, descent=30.0):
+    if t <= 0 or t >= dur:
+        return 0.0
+    return cruise * min(1.0, t / climb, (dur - t) / descent)
+
+
+def build_track(a, b, dur_min, step_min, cruise, climb, descent):
+    n = max(2, int(math.ceil(dur_min / step_min)) + 1)
+    pts = []
+    for i in range(n):
+        t = min(dur_min, i * step_min)
+        lat, lon = gc_interp(a, b, t / dur_min)
+        pts.append({"t": t, "lat": lat, "lon": lon, "fl": planned_fl(t, dur_min, cruise, climb, descent)})
+    if pts[-1]["t"] < dur_min:
+        lat, lon = b
+        pts.append({"t": dur_min, "lat": lat, "lon": lon, "fl": 0.0})
+    return pts
+
+
+def unwrap_lons(lons):
+    out = [lons[0]]
+    for lo in lons[1:]:
+        d = (lo - out[-1] + 540) % 360 - 180
+        out.append(out[-1] + d)
+    return out
+
+
+# ------------------------------------------------------------- gridded fields
+
+@dataclass
+class Crop:
+    """A field cut to the route's box. lats/lons are axes; lons are unwrapped."""
+    lats: object
+    lons: object
+    data: object
+
+
+@dataclass
+class Window:
+    lat_min: float
+    lat_max: float
+    lon_min: float  # unwrapped, continuous with the track
+    lon_max: float
+
+
+def route_window(track, margin_deg=2.5):
+    lats = [p["lat"] for p in track]
+    lons = unwrap_lons([p["lon"] for p in track])
+    return Window(min(lats) - margin_deg, max(lats) + margin_deg,
+                  min(lons) - margin_deg, max(lons) + margin_deg)
+
+
+def crop_grid(grid, la1, la2, lo1, dlon, win):
+    import numpy as np
+    nj, ni = grid.shape
+    lats = np.linspace(la1, la2, nj)
+    jj = np.where((lats >= win.lat_min) & (lats <= win.lat_max))[0]
+    k0 = math.floor((win.lon_min - lo1) / dlon)
+    k1 = math.ceil((win.lon_max - lo1) / dlon)
+    ks = np.arange(k0, k1 + 1)
+    global_lon = abs(ni * dlon - 360) < 1e-6
+    if global_lon:
+        ii = ks % ni
+    else:
+        ks = ks[(ks >= 0) & (ks < ni)]
+        ii = ks
+    data = grid[np.ix_(jj, ii)].astype("float32")
+    return Crop(lats[jj], lo1 + ks * dlon, data)
+
+
+def corridor_max(crop, lat, lon, r_km):
+    """Highest value within r_km of (lat, lon); nearest cell if r_km is 0."""
+    import numpy as np
+    lons = crop.lons
+    mid = 0.5 * (float(lons[0]) + float(lons[-1]))
+    lon = lon + 360 * round((mid - lon) / 360)
+    dlat = r_km / 111.2
+    dlon = r_km / (111.2 * max(math.cos(math.radians(lat)), 0.05))
+    jj = np.where(np.abs(crop.lats - lat) <= dlat)[0]
+    ii = np.where(np.abs(lons - lon) <= dlon)[0]
+    if r_km <= 0 or jj.size == 0 or ii.size == 0:
+        jj = np.array([int(np.argmin(np.abs(crop.lats - lat)))])
+        ii = np.array([int(np.argmin(np.abs(lons - lon)))])
+    sub = crop.data[np.ix_(jj, ii)]
+    if sub.size == 0 or np.all(np.isnan(sub)):
+        return float("nan")
+    return float(np.nanmax(sub))
+
+
+def blend(v0, v1, w):
+    if math.isnan(v0):
+        return v1
+    if math.isnan(v1):
+        return v0
+    return (1 - w) * v0 + w * v1
+
+
+def sample_track(track, dep, edr_fields, cb_fields, r_km):
+    """edr_fields: {valid_time: {hpa: Crop}}; cb_fields: {valid_time: Crop}."""
+    times = sorted(edr_fields)
+    levels = sorted({lev for t in times for lev in edr_fields[t]}, reverse=True)  # high pressure first
+    cb_times = sorted(cb_fields)
+
+    def bracket(ts, when):
+        if not ts:
+            return None
+        if when <= ts[0]:
+            return ts[0], ts[0], 0.0
+        if when >= ts[-1]:
+            return ts[-1], ts[-1], 0.0
+        for a, b in zip(ts, ts[1:]):
+            if a <= when <= b:
+                return a, b, (when - a).total_seconds() / max(1.0, (b - a).total_seconds())
+        return None
+
+    out = []
+    for p in track:
+        when = dep + timedelta(minutes=p["t"])
+        edr = []
+        br = bracket(times, when)
+        for lev in levels:
+            if br is None:
+                edr.append(None)
+                continue
+            a, b, w = br
+            fa, fb = edr_fields[a].get(lev), edr_fields[b].get(lev)
+            v0 = corridor_max(fa, p["lat"], p["lon"], r_km) if fa is not None else float("nan")
+            v1 = corridor_max(fb, p["lat"], p["lon"], r_km) if fb is not None else float("nan")
+            v = blend(v0, v1, w)
+            edr.append(None if math.isnan(v) else round(max(0.0, v), 3))
+        cb = None
+        brc = bracket(cb_times, when)
+        if brc:
+            a, b, w = brc
+            v = blend(corridor_max(cb_fields[a], p["lat"], p["lon"], r_km),
+                      corridor_max(cb_fields[b], p["lat"], p["lon"], r_km), w)
+            cb = None if math.isnan(v) else round(max(0.0, v), 2)
+        out.append({"t": round(p["t"], 1), "lat": round(p["lat"], 3), "lon": round(p["lon"], 3),
+                    "fl": round(p["fl"]), "edr": edr, "cb": cb})
+    return levels, out
+
+
+# --------------------------------------------------------------- GRIB decoding
+
+def decode_fields(path, recs, win):
+    """Decode a file holding exactly `recs` (in order). Returns list of (Rec, Crop)."""
+    import eccodes
+    import numpy as np
+    eccodes.codes_grib_multi_support_on()
+    got = []
+    with open(path, "rb") as f:
+        while True:
+            gid = eccodes.codes_grib_new_from_file(f)
+            if gid is None:
+                break
+            try:
+                g = lambda k: eccodes.codes_get(gid, k)
+                ni, nj = int(g("Ni")), int(g("Nj"))
+                la1 = float(g("latitudeOfFirstGridPointInDegrees"))
+                la2 = float(g("latitudeOfLastGridPointInDegrees"))
+                lo1 = float(g("longitudeOfFirstGridPointInDegrees"))
+                lo2 = float(g("longitudeOfLastGridPointInDegrees"))
+                vals = np.asarray(eccodes.codes_get_values(gid), dtype="float64")
+                if int(g("bitmapPresent")):
+                    vals[vals == float(g("missingValue"))] = np.nan
+                grid = vals.reshape(ni, nj).T if int(g("jPointsAreConsecutive")) else vals.reshape(nj, ni)
+                dlon = ((lo2 - lo1) % 360) / (ni - 1) if ni > 1 else 0.25
+                got.append((str(g("typeOfLevel")), crop_grid(grid, la1, la2, lo1, dlon, win)))
+            finally:
+                eccodes.codes_release(gid)
+    if len(got) != len(recs):
+        log(f"WARNING: expected {len(recs)} fields, decoded {len(got)}; matching by level type.")
+        edr_recs = [r for r in recs if LEVEL_RE.match(r.level)]
+        cb_recs = [r for r in recs if not LEVEL_RE.match(r.level)]
+        pairs = []
+        for tol, crop in got:
+            pool = edr_recs if tol.startswith("isobaric") else cb_recs
+            if pool:
+                pairs.append((pool.pop(0), crop))
+        return pairs
+    return [(r, c) for r, (_, c) in zip(recs, got)]
+
+
+def fetch_hour(url, edr_re, cb_re, win, workdir):
+    idx_text = http_get(url + ".idx", timeout=60).decode("utf-8", "replace")
+    recs = parse_idx(idx_text)
+    edr, cb = pick_records(recs, edr_re, cb_re)
+    if not edr:
+        names = sorted({f"{r.var} @ {r.level}" for r in recs})
+        raise SystemExit("No turbulence records matched --edr-var in " + url +
+                         "\nRecords in this file:\n  " + "\n  ".join(names[:80]))
+    wanted = sorted({r.num: r for r in edr + cb}.values(), key=lambda r: r.start)
+    path = os.path.join(workdir, os.path.basename(url) + ".sub")
+    with open(path, "wb") as f:
+        for s, e in merged_ranges(wanted):
+            f.write(http_get(url, rng=(s, e), timeout=180))
+    # A merged range holds every record that shares its offsets, in file order.
+    return decode_fields(path, wanted, win), edr, cb
+
+
+# ------------------------------------------------------------------------ CLI
+
+def parse_place(s):
+    s = s.strip()
+    if s.upper() in AIRPORTS:
+        lat, lon, name = AIRPORTS[s.upper()]
+        return {"code": s.upper(), "name": name, "lat": lat, "lon": lon}
+    m = re.match(r"^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$", s)
+    if m:
+        return {"code": s, "name": s, "lat": float(m.group(1)), "lon": float(m.group(2))}
+    raise SystemExit(f"Unknown place {s!r}: use one of {', '.join(sorted(AIRPORTS))} or 'lat,lon'.")
+
+
+def parse_time(s):
+    t = datetime.fromisoformat(s.strip().replace("Z", "+00:00"))
+    if t.tzinfo is None:
+        raise SystemExit("Give --dep with a time zone, e.g. 2026-12-12T22:20+11:00 or 2026-12-12T11:20Z.")
+    return t.astimezone(timezone.utc)
+
+
+def parse_duration(s):
+    s = s.strip().lower().replace(" ", "")
+    m = re.match(r"^(\d+(?:\.\d+)?)h(?:(\d+)m?)?$", s)
+    if m:
+        return float(m.group(1)) * 60 + float(m.group(2) or 0)
+    m = re.match(r"^(\d+)m(?:in)?$", s)
+    if m:
+        return float(m.group(1))
+    m = re.match(r"^(\d+):(\d{2})$", s)
+    if m:
+        return int(m.group(1)) * 60 + int(m.group(2))
+    try:
+        return float(s) * 60
+    except ValueError:
+        raise SystemExit(f"Can't read duration {s!r}: use 9h, 9h05, 545m or 9:05.")
+
+
+def parse_thresholds(s):
+    if not s:
+        return dict(DEFAULT_THRESHOLDS)
+    vals = [float(x) for x in s.split(",")]
+    if len(vals) != 3 or not vals[0] < vals[1] < vals[2]:
+        raise SystemExit("--thresholds needs three rising numbers: light,moderate,severe")
+    return dict(zip(("light", "moderate", "severe"), vals))
+
+
+def cmd_list(args):
+    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    now -= timedelta(hours=now.hour % 6)
+    for k in range(8):
+        cyc = now - timedelta(hours=6 * k)
+        url, files = list_cycle(cyc, args.base_url)
+        if not files:
+            continue
+        fhr = min(files)
+        full = url + files[fhr]
+        print(f"Run {cyc:%Y-%m-%d %HZ} at {url}")
+        print(f"Forecast hours: {', '.join(str(h) for h in sorted(files))}")
+        recs = parse_idx(http_get(full + ".idx").decode("utf-8", "replace"))
+        by_var = {}
+        for r in recs:
+            by_var.setdefault((r.var, r.desc.split(":")[0]), []).append(r.level)
+        print(f"Records in {files[fhr]}:")
+        for (var, desc), levs in sorted(by_var.items()):
+            print(f"  {var:10s} {desc:24s} {len(levs):3d} levels: {', '.join(levs[:6])}{' ...' if len(levs) > 6 else ''}")
+        return
+    raise SystemExit("Couldn't find any WAFS 0.25-degree files on NOMADS. Try --base-url.")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--from", dest="origin", default="SYD")
+    ap.add_argument("--to", dest="dest", default="HKG")
+    ap.add_argument("--dep", help="scheduled departure with time zone, e.g. 2026-12-12T22:20+11:00")
+    ap.add_argument("--duration", default="9h", help="flight time, e.g. 9h, 9h05, 545m")
+    ap.add_argument("--flight", default="", help="label shown on the page, e.g. CX138")
+    ap.add_argument("--cruise-fl", type=float, default=370)
+    ap.add_argument("--climb-min", type=float, default=25)
+    ap.add_argument("--descent-min", type=float, default=30)
+    ap.add_argument("--step-min", type=float, default=5)
+    ap.add_argument("--corridor-km", type=float, default=40,
+                    help="take the highest value within this distance of the track (0 = nearest point)")
+    ap.add_argument("--thresholds", default="", help="light,moderate,severe EDR (default 0.10,0.20,0.45)")
+    ap.add_argument("--edr-var", default=r"EDPARM|EDR|TURB", help="regex for turbulence variable names")
+    ap.add_argument("--cb-var", default=r"^CB", help="regex for storm-cloud variable names ('' to skip)")
+    ap.add_argument("--base-url", default=None, help="NOMADS directory template with {ymd} and {hh}")
+    ap.add_argument("--out", default="_site/data/latest.json")
+    ap.add_argument("--list", action="store_true", help="show what the newest WAFS file contains")
+    args = ap.parse_args(argv)
+
+    if args.list:
+        return cmd_list(args)
+    if not args.dep:
+        ap.error("--dep is required")
+
+    a, b = parse_place(args.origin), parse_place(args.dest)
+    dep = parse_time(args.dep)
+    dur = parse_duration(args.duration)
+    arr = dep + timedelta(minutes=dur)
+    thr = parse_thresholds(args.thresholds)
+    track = build_track((a["lat"], a["lon"]), (b["lat"], b["lon"]), dur, args.step_min,
+                        args.cruise_fl, args.climb_min, args.descent_min)
+    win = route_window(track)
+    edr_re = re.compile(args.edr_var, re.I)
+    cb_re = re.compile(args.cb_var, re.I) if args.cb_var else None
+
+    log(f"{args.flight or 'Flight'} {a['code']}->{b['code']}  {dep:%Y-%m-%d %H:%MZ} to {arr:%H:%MZ}  "
+        f"({gc_km((a['lat'], a['lon']), (b['lat'], b['lon'])):.0f} km)")
+    log("Looking for NOAA WAFS runs on NOMADS:")
+    cycle, base, files, cov = choose_cycle(dep, arr, args.base_url)
+    log(f"Using run {cycle:%Y-%m-%d %HZ}, forecast hours {', '.join(str(h) for h in files)}")
+
+    edr_fields, cb_fields, edr_vars, cb_vars, used = {}, {}, set(), set(), []
+    with tempfile.TemporaryDirectory() as tmp:
+        for fhr, name in sorted(files.items()):
+            url = base + name
+            valid = cycle + timedelta(hours=fhr)
+            log(f"  f{fhr:03d} ({valid:%d %b %H:%MZ}) {name}")
+            pairs, er, cr = fetch_hour(url, edr_re, cb_re, win, tmp)
+            used.append(name)
+            for rec, crop in pairs:
+                m = LEVEL_RE.match(rec.level)
+                if m and edr_re.search(rec.var):
+                    hpa = float(m.group(1))
+                    edr_vars.add(rec.var)
+                    slot = edr_fields.setdefault(valid, {})
+                    if hpa in slot:  # e.g. mean and max EDR: keep the higher (conservative)
+                        import numpy as np
+                        slot[hpa] = Crop(crop.lats, crop.lons, np.fmax(slot[hpa].data, crop.data))
+                    else:
+                        slot[hpa] = crop
+                elif cb_re and cb_re.search(rec.var):
+                    cb_vars.add(f"{rec.var} @ {rec.level}")
+                    prev = cb_fields.get(valid)
+                    if prev is None:
+                        cb_fields[valid] = crop
+                    else:
+                        import numpy as np
+                        if prev.data.shape == crop.data.shape:
+                            cb_fields[valid] = Crop(crop.lats, crop.lons, np.fmax(prev.data, crop.data))
+
+    levels_hpa, points = sample_track(track, dep, edr_fields, cb_fields, args.corridor_km)
+    levels_fl = [round(hpa_to_fl(p)) for p in levels_hpa]
+    out = {
+        "version": 1,
+        "flight": args.flight,
+        "from": a, "to": b,
+        "dep_utc": dep.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "duration_min": round(dur, 1),
+        "cruise_fl": args.cruise_fl,
+        "corridor_km": args.corridor_km,
+        "thresholds": thr,
+        "levels_fl": levels_fl,
+        "levels_hpa": levels_hpa,
+        "points": points,
+        "source": {
+            "provider": "NOAA/NCEP WAFS 0.25-degree hazard grids (GTG turbulence, EDR) via NOMADS",
+            "run_utc": cycle.strftime("%Y-%m-%dT%HZ"),
+            "coverage": round(cov, 3),
+            "files": used,
+            "edr_vars": sorted(edr_vars),
+            "cb_vars": sorted(cb_vars),
+        },
+        "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    with open(args.out, "w") as f:
+        json.dump(out, f, separators=(",", ":"))
+    summarise(out)
+    log(f"Wrote {args.out} ({os.path.getsize(args.out) / 1024:.0f} KB)")
+
+
+def summarise(out):
+    """Print the rough patches at the planned altitude."""
+    thr, lv = out["thresholds"], out["levels_fl"]
+
+    def at(p):
+        if not p["fl"] or not lv:
+            return None
+        j = min(range(len(lv)), key=lambda k: abs(lv[k] - p["fl"]))
+        return p["edr"][j]
+
+    worst = [(p["t"], at(p)) for p in out["points"]]
+    rough = [(t, v) for t, v in worst if v is not None and v >= thr["moderate"]]
+    if rough:
+        log(f"Moderate or worse at planned altitude: {len(rough)} of {len(worst)} samples, "
+            f"first at +{int(rough[0][0] // 60)}h{int(rough[0][0] % 60):02d}")
+    else:
+        top = max((v for _, v in worst if v is not None), default=None)
+        log("No moderate or worse turbulence at the planned altitude"
+            + (f" (peak EDR {top:.2f})." if top is not None else "."))
+
+
+if __name__ == "__main__":
+    main()
