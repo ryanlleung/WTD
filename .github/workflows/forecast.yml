@@ -1,29 +1,14 @@
 name: Turbulence forecast
 
+# Copies NOAA's official WAFS turbulence maps for the next two days to the site, where
+# the page reads them for any flight. Runs by itself every three hours; no inputs.
 on:
+  schedule:
+    - cron: "23 */3 * * *"
   workflow_dispatch:
-    inputs:
-      from:
-        description: One end of the route (airport code or lat,lon)
-        default: SYD
-      to:
-        description: The other end. The page shows flights in either direction
-        default: HKG
-      hours:
-        description: Hours ahead to cover. The official forecast ends about 48 hours ahead and the page stops there
-        default: "48"
-      flight:
-        description: Flight the page starts on (optional)
-        default: CX138
-      dep:
-        description: Its scheduled departure, with time zone (optional)
-        default: "2026-12-12T22:20+11:00"
-      duration:
-        description: Its flight time (9h, 9h05 or 545m)
-        default: 9h
-      cruise_fl:
-        description: Planned cruise flight level
-        default: "370"
+  push:
+    branches: [main]
+    paths: ["site/**", "gtg_route.py", ".github/workflows/forecast.yml"]
 
 permissions:
   contents: read
@@ -47,35 +32,17 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install eccodes, numpy, pillow and scikit-learn
-        run: |
-          sudo apt-get update -y
-          sudo apt-get install -y libeccodes-dev
-          pip install numpy eccodes pillow scikit-learn
+      - name: Install numpy and pillow
+        run: pip install numpy pillow
 
       - name: Offline tests
         run: python tests/test_gtg_route.py
 
-      - name: Read the official forecast and the GFS estimate along the route, for any flight in the window
-        env:
-          FLIGHT: ${{ inputs.flight }}
-          FROM: ${{ inputs.from }}
-          TO: ${{ inputs.to }}
-          DEP: ${{ inputs.dep }}
-          DURATION: ${{ inputs.duration }}
-          CRUISE_FL: ${{ inputs.cruise_fl }}
-          HOURS: ${{ inputs.hours }}
+      - name: Copy the official forecast maps for the next two days
         run: |
-          mkdir -p _site/data
-          cp site/* _site/
-          set -- --from "$FROM" --to "$TO" --window-hours "$HOURS" --cruise-fl "$CRUISE_FL"
-          if [ -n "$DEP" ]; then set -- "$@" --flight "$FLIGHT" --dep "$DEP" --duration "$DURATION"; fi
-          python gtg_route.py "$@" --out _site/data/latest.json
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: forecast
-          path: _site/data/latest.json
+          mkdir -p _site
+          cp -r site/* _site/
+          python gtg_route.py --mirror _site/data/wafs
 
       - uses: actions/configure-pages@v5
 

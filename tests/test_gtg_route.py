@@ -306,6 +306,18 @@ def test_learned_estimate():
     assert out.shape == (60, 80) and 0 < out.min() and out.max() <= g.EDR_MAX
 
 
+def test_mirror_tile_layout():
+    edr = {fl: np.zeros((600, 900), "float32") for fl in g.WAFS_LEVELS}
+    edr[340][10, 20] = 0.23
+    t = g.mirror_tile(edr, None)
+    k = list(g.WAFS_LEVELS).index(340)
+    assert t.shape == (600 * 9, 900) and t.dtype == np.uint8
+    assert t[k * 600 + 10, 20] == 23 and t[:8 * 600].sum() == 23       # one level, one pixel
+    assert (t[8 * 600:] == g.MIRROR_NO_DATA).all()                     # no storm image
+    cb = np.zeros((600, 900), "float32"); cb[5, 5] = 0.6
+    assert g.mirror_tile(edr, cb)[8 * 600 + 5, 5] == 60
+
+
 def test_parsers():
     assert g.parse_place("hkg")["tz"] == "Asia/Hong_Kong"
     assert g.parse_duration("9h") == 540

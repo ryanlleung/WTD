@@ -11,23 +11,22 @@ The official turbulence forecast along your flight, with every altitude on one c
   - the rough patches at your altitude
 
   It keeps working offline once it has been opened online.
-- **`.github/workflows/forecast.yml`** runs the script on GitHub's servers and publishes the page with the forecast to GitHub Pages. You can start it from your phone.
+- **`.github/workflows/forecast.yml`** runs by itself every three hours on GitHub's servers. It copies NOAA's official maps for the next two days to the site (`python gtg_route.py --mirror`), so the page can read them for any flight. You don't need to start it or give it anything.
 
 ## One-time setup
 
 1. Go to **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**.
-2. GitHub Pages on a private repository needs a paid plan. On the free plan you have two choices:
-   - Make the repository public. Anyone with the link could then see the flight number and date.
-   - Host the page somewhere else and load the forecast file by hand (see below).
+2. Go to **Actions → Turbulence forecast → Run workflow** once, to publish the page straight away. After that it refreshes itself. GitHub pauses scheduled workflows after 60 days with no commits; press **Run workflow** again if that happens.
 
 ## Before a flight
 
-The official forecast reaches about two days ahead. Run the workflow within two days of departure, and again on the day.
+The official forecast reaches about two days ahead, so open the page within two days of departure.
 
-1. Go to **Actions → Turbulence forecast → Run workflow**. The defaults cover every flight between Sydney and Hong Kong, in either direction, for about the next two days, which is as far as the official forecast goes. Change the two airports for another route. It takes about 2 minutes.
-2. Open `https://ryanlleung.github.io/wtd/` in Chrome on your phone. Under **Your flight**, pick the direction and enter the scheduled departure (in the departure airport's time), the flight time and the cruise level. The page remembers them. You can switch to another flight on the same route at any time, with no new run.
-3. Tap **Start GPS** and allow location access.
-4. Keep that tab open, or use Chrome's menu → **Add to home screen**. Run the workflow again closer to departure for a fresher forecast, then tap **Check for new forecast**.
+1. Open `https://ryanlleung.github.io/WTD/` in Chrome on your phone.
+2. Under **Find a flight**, type the flight number and tap **Look up**, or type the two airport codes and tap **Show**. The look-up (from [adsbdb](https://www.adsbdb.com/)) is sometimes out of date; correct the airports if so.
+3. Under **Your flight**, enter the scheduled departure (in the departure airport's time), the flight time and the cruise level. The page remembers your flights as buttons.
+4. Optional: tick **Follow the path this flight flew on recent days**. The page asks the [OpenSky Network](https://opensky-network.org/) for the flight's recent tracks, draws them on the map and reads the forecast along the latest one instead of the shortest path. OpenSky is built from volunteers' receivers, so tracks have gaps over oceans and remote land, and today's flight may route differently.
+5. Tap **Start GPS** and allow location access. Use Chrome's menu → **Add to home screen** to keep it as an app. Open it once more shortly before boarding so the newest forecast is saved for the flight.
 
 In the air:
 
@@ -44,7 +43,9 @@ python gtg_route.py --from SYD --to HKG --window-hours 48 --out latest.json
 
 Leave out `--window-hours` and give `--dep`, `--duration` and `--flight` to write a smaller file for one flight only.
 
-Copy `latest.json` to your phone and load it with **Choose file** on the page. The page also accepts the `forecast` zip that each workflow run attaches.
+Copy `latest.json` to your phone and load it with **Choose file** on the page. This route also gives the GFS-based fill below EDR 0.14 and, with `--beyond-official`, the estimate past two days; the page's own flight finder shows the official maps only.
+
+The airport list in `site/airports.json` comes from [mwgg/Airports](https://github.com/mwgg/Airports) (MIT licence).
 
 Run `python tests/test_gtg_route.py` for the offline tests. `python gtg_route.py --calibrate` and `python tools/fit_to_gtg.py` redo the scaling against current data.
 
