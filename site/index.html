@@ -848,6 +848,23 @@ function drawMap(st) {
     g.strokeStyle = catColor(Math.max(0, cat(edrAt(tm, S.alt === "fixed" ? S.fl : planFl(tm)))));
     g.beginPath(); g.moveTo(Xraw(lonsU[i]), Y(P[i].lat)); g.lineTo(Xraw(lonsU[i + 1]), Y(P[i + 1].lat)); g.stroke();
   }
+  { // hour marks: a tick across the line each hour after takeoff, with the hours gone and, where there is room, the clock time
+    const at = m => { const [i0, i1, w] = bracket(P, m, "t"); return [Xraw(lonsU[i0] + (lonsU[i1] - lonsU[i0]) * w), Y(P[i0].lat + (P[i1].lat - P[i0].lat) * w)]; };
+    const ends = [at(0), at(st.dur)]; let last = null;
+    g.save(); g.strokeStyle = css("--ink"); g.fillStyle = css("--ink"); g.lineWidth = 1.5; g.lineCap = "butt"; g.font = "10px system-ui,sans-serif"; g.textBaseline = "middle";
+    for (let h = 1; h * 60 < st.dur; h++) {
+      const [x, y] = at(h * 60), [xa, ya] = at(h * 60 - 5), [xb, yb] = at(Math.min(st.dur, h * 60 + 5));
+      if (ends.some(e => Math.hypot(e[0] - x, e[1] - y) < 22)) continue;
+      let nx = -(yb - ya), ny = xb - xa; const n = Math.hypot(nx, ny) || 1; nx /= n; ny /= n; if (nx < 0) { nx = -nx; ny = -ny; }   // across the line, pointing east
+      g.beginPath(); g.moveTo(x - nx * 5, y - ny * 5); g.lineTo(x + nx * 5, y + ny * 5); g.stroke();
+      const gap = last ? Math.hypot(last[0] - x, last[1] - y) : Infinity, hour = Math.hypot(xb - xa, yb - ya) * 6;   // pixels to the last label; pixels per hour here
+      const lx = x + nx * 9, ly = y + ny * 9;
+      if (gap < 24 || ends.some(e => lx > e[0] - 30 && lx < e[0] + 90 && ly > e[1] - 12 && ly < e[1] + 26)) continue;   // too crowded, or on top of an airport's name and wind
+      g.fillText(`+${h}h` + (hour > 60 ? " " + clock(st.tk + h * 3600000) : ""), lx, ly);
+      last = [x, y];
+    }
+    g.restore();
+  }
   g.fillStyle = css("--ink"); g.font = "600 13px system-ui,sans-serif";
   for (const [p, lu, name] of [[P[0], lonsU[0], D.from.code], [P[P.length - 1], lonsU[lonsU.length - 1], D.to.code]]) {
     g.beginPath(); g.arc(Xraw(lu), Y(p.lat), 4, 0, 7); g.fill(); g.fillText(name, Xraw(lu) + 8, Y(p.lat) + 4);
@@ -931,7 +948,7 @@ function drawMap(st) {
   fresh ? g.fill() : (g.lineWidth = 3, g.strokeStyle = css("--you"));
   g.stroke();
   $("mapNote").textContent = (fresh ? "Blue dot: your GPS position." : "Ring: estimated position from the clock.") +
-    " Line colour: turbulence at " + (S.alt === "fixed" ? `FL${S.fl}.` : "the planned altitude.") + (flown.length ? " Thin lines: where this flight flew on recent days, coloured where the forecast is rough along them. Dashed: the shortest path." : "") + (R && R.world && R.base ? " Dotted: the planned route, before it was moved to your position." : "") + (lay ? " Shaded areas: the forecast at the slider's altitude for the time shown, blended between the three-hourly maps, so it moves on as the flight does. The line's colour is still for the time you reach each part." : "") + (land ? "" : " Coastlines load once you're online.");
+    " Ticks on the line: each hour after takeoff. Line colour: turbulence at " + (S.alt === "fixed" ? `FL${S.fl}.` : "the planned altitude.") + (flown.length ? " Thin lines: where this flight flew on recent days, coloured where the forecast is rough along them. Dashed: the shortest path." : "") + (R && R.world && R.base ? " Dotted: the planned route, before it was moved to your position." : "") + (lay ? " Shaded areas: the forecast at the slider's altitude for the time shown, blended between the three-hourly maps, so it moves on as the flight does. The line's colour is still for the time you reach each part." : "") + (land ? "" : " Coastlines load once you're online.");
 }
 
 function listPatches(st) {
