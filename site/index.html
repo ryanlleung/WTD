@@ -108,7 +108,7 @@ label{font-size:14px;color:var(--sub)}
     <input type="range" id="layerFl" min="140" max="450" step="10" aria-label="Altitude of the turbulence areas on the map">
   </div>
   <div style="margin-top:8px">
-    <div style="display:flex;gap:8px;align-items:center;min-height:36px"><span id="mapTOut" style="flex:1">Time</span><button type="button" id="mapNow" hidden style="min-height:32px;padding:0 12px">Now</button></div>
+    <div style="display:flex;gap:8px;align-items:center;min-height:36px"><span id="mapTOut" style="flex:1">Time</span><button type="button" id="mapNow" style="min-height:32px;padding:0 12px">Where I am now</button></div>
     <input type="range" id="mapT" min="0" max="540" step="5" aria-label="Time of the flight shown on the map">
   </div>
   <details class="sub" style="margin-top:6px"><summary>Key</summary><span id="mapNote"></span></details>
@@ -747,7 +747,12 @@ function panBy(dx, dy) { MV.follow = false; MV.lon = MV.cLon - dx / (MV.k0 * MV.
   $("zFit").addEventListener("click", () => { MV.z = 1; MV.lon = null; MV.lat = null; MV.follow = true; render(); });
   $("zMe").addEventListener("click", () => { MV.follow = true; render(); });
   $("mapT").addEventListener("input", () => { MAPT = Number($("mapT").value); render(); });
-  $("mapNow").addEventListener("click", () => { MAPT = null; render(); });
+  // back to the present: the slider returns to now and the map goes to where the clock (or GPS) puts you
+  $("mapNow").addEventListener("click", () => {
+    MAPT = null; MV.follow = true; if (MV.z < 3) MV.z = 3;
+    if (S.mode === "manual") { S.mode = "auto"; $("mode").value = "auto"; save("wtd:state", S); }
+    render();
+  });
 }
 
 function drawMap(st) {
@@ -760,8 +765,10 @@ function drawMap(st) {
   const fresh = pos && Date.now() - pos.ts < 10 * 60000, me = fresh ? { lat: pos.lat, lon: pos.lon } : trackAt(st.tc);
   if (MAPT != null && MAPT > st.dur) MAPT = null;
   const tv = MAPT != null ? MAPT : st.tc, then = MAPT != null ? trackAt(MAPT) : me, when = st.tk + tv * 60000;   // the moment the map shows
-  $("mapT").max = String(Math.ceil(st.dur)); $("mapT").value = String(Math.round(tv)); $("mapNow").hidden = MAPT == null;
-  $("mapTOut").textContent = `${clock(when)} · ${fmtT(tv)}` + (MAPT == null ? " (now)" : "");
+  $("mapT").max = String(Math.ceil(st.dur)); $("mapT").value = String(Math.round(tv));
+  { const h = Math.floor(Math.round(tv) / 60), m = Math.round(tv) % 60, out = $("mapTOut"), c = document.createElement("span"); c.className = "sub"; c.style.display = "block";
+    c.textContent = clock(when) + (MAPT == null ? " · now" : "");
+    out.textContent = st.t < 0 && MAPT == null ? "Before takeoff" : `${h} h ${pad(m)} min after takeoff`; out.appendChild(c); }
   if (MV.z > 1 && MV.follow) { MV.lon = then.lon + 360 * Math.round(((lo0 + lo1) / 2 - then.lon) / 360); MV.lat = then.lat; }
   const s = s1 * MV.z, cLon = MV.lon == null ? (lo0 + lo1) / 2 : MV.lon, cLat = MV.lat == null ? (la0 + la1) / 2 : MV.lat;
   MV.s = s; MV.k0 = k0; MV.cLon = cLon; MV.cLat = cLat;
