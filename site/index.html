@@ -94,6 +94,7 @@ label{font-size:14px;color:var(--sub)}
   <div class="next" id="nextHour"></div>
   <div class="row" style="margin-top:12px">
     <button id="gpsBtn" type="button">Start GPS</button>
+    <button id="ifeOpen" type="button">Set position</button>
     <button id="tookOff2" type="button" hidden>Took off now</button>
     <button id="keep" type="button" class="primary">Download for offline</button>
     <button id="install" type="button" hidden>Add to home screen</button>
@@ -198,14 +199,21 @@ label{font-size:14px;color:var(--sub)}
   <details class="sub"><summary>How this was worked out</summary><span id="fMore"></span></details>
 </div></details>
 
-<details class="card needs-flight" id="ifeCard"><summary><h2>No GPS? Use the seat-back map</h2></summary><div class="set">
-  <div class="sub">Enter the distance to one to three cities shown on the seat-back map.</div>
-  <div class="row"><input type="text" id="ifeP1" aria-label="First city or airport" placeholder="City or airport code" autocomplete="off" style="flex:2;min-width:0"><input type="number" id="ifeD1" aria-label="Distance to the first city" placeholder="Distance" min="0" inputmode="decimal" style="flex:1;min-width:0"></div>
-  <div class="row"><input type="text" id="ifeP2" aria-label="Second city or airport" placeholder="Second city (optional)" autocomplete="off" style="flex:2;min-width:0"><input type="number" id="ifeD2" aria-label="Distance to the second city" placeholder="Distance" min="0" inputmode="decimal" style="flex:1;min-width:0"></div>
-  <div class="row"><input type="text" id="ifeP3" aria-label="Third city or airport" placeholder="Third city (optional)" autocomplete="off" style="flex:2;min-width:0"><input type="number" id="ifeD3" aria-label="Distance to the third city" placeholder="Distance" min="0" inputmode="decimal" style="flex:1;min-width:0"></div>
-  <div class="row"><select id="ifeUnit" aria-label="Distance unit" style="flex:1"><option value="1">km</option><option value="1.609344">miles</option><option value="1.852">nautical miles</option></select>
-    <button id="ifeGo" type="button" class="primary">Set position</button><button id="ifeClear" type="button">Clear</button></div>
-  <div class="sub" id="ifeMsg"></div>
+<details class="card needs-flight" id="ifeCard"><summary><h2>Set my position and altitude</h2></summary><div class="set">
+  <div class="sub">From the seat-back screen. Fill in any of these; the cities are already your two airports.</div>
+  <div>
+    <label for="ifeD1">Distance to <select id="ifeUnit" aria-label="Distance unit" style="min-height:32px;font-size:14px;padding:0 6px"><option value="1">km</option><option value="1.609344">miles</option><option value="1.852">nautical miles</option></select></label>
+    <div class="row" style="margin-top:4px"><input type="text" id="ifeP1" aria-label="First city or airport" placeholder="City or airport" autocomplete="off" style="flex:3;min-width:0"><input type="number" id="ifeD1" aria-label="Distance to the first city" placeholder="Distance" min="0" inputmode="decimal" enterkeyhint="next" style="flex:2;min-width:0"></div>
+    <div class="row" style="margin-top:8px"><input type="text" id="ifeP2" aria-label="Second city or airport" placeholder="City or airport" autocomplete="off" style="flex:3;min-width:0"><input type="number" id="ifeD2" aria-label="Distance to the second city" placeholder="Distance" min="0" inputmode="decimal" enterkeyhint="next" style="flex:2;min-width:0"></div>
+    <div class="row" style="margin-top:8px"><input type="text" id="ifeP3" aria-label="Third city or airport" placeholder="Another city (optional)" autocomplete="off" style="flex:3;min-width:0"><input type="number" id="ifeD3" aria-label="Distance to the third city" placeholder="Distance" min="0" inputmode="decimal" enterkeyhint="next" style="flex:2;min-width:0"></div>
+  </div>
+  <div class="row" style="align-items:flex-end">
+    <div style="flex:1"><label for="ifeLeft">Time left</label><input type="text" id="ifeLeft" placeholder="5:40" inputmode="text" autocomplete="off" enterkeyhint="next" style="width:100%"></div>
+    <div style="flex:1"><label for="ifeAlt">Altitude</label><input type="number" id="ifeAlt" placeholder="36000" min="0" inputmode="decimal" enterkeyhint="done" style="width:100%"></div>
+    <select id="ifeAltUnit" aria-label="Altitude unit"><option value="ft">ft</option><option value="m">m</option></select>
+  </div>
+  <div class="row"><button id="ifeGo" type="button" class="primary" style="flex:1">Set</button><button id="ifeClear" type="button">Clear</button></div>
+  <div class="sub" id="ifeMsg" role="status"></div>
 </div></details>
 
 <details class="card needs-flight" id="setCard"><summary><h2>Settings</h2></summary><div class="set">
@@ -623,6 +631,7 @@ function render() {
   $("manualT").hidden = S.mode !== "manual"; $("manualOut").hidden = S.mode !== "manual";
   $("fl").hidden = S.alt !== "fixed"; $("flOut").hidden = S.alt !== "fixed";
 
+  ifeDefaults();
   drawSection(st); drawMap(st); listPatches(st);
 }
 
@@ -1567,33 +1576,62 @@ async function ifeFix() {
   const msg = t => { $("ifeMsg").textContent = t; };
   if (!D) { msg("Pick a flight first."); return; }
   try {
-    const unit = Number($("ifeUnit").value) || 1, obs = [];
-    for (const k of [1, 2, 3]) {
-      const txt = $("ifeP" + k).value, d = Number($("ifeD" + k).value);
-      if (!txt.trim() && !$("ifeD" + k).value) continue;
-      if (!txt.trim() || !(d >= 0) || $("ifeD" + k).value === "") throw new Error(`Row ${k} needs both a city and a distance.`);
+    const unit = Number($("ifeUnit").value) || 1, obs = [], said = [];
+    for (const k of [1, 2, 3]) {              // a row counts when it has a distance; a city left without one is skipped
+      const txt = $("ifeP" + k).value, raw = $("ifeD" + k).value, d = Number(raw);
+      if (raw === "") continue;
+      if (!txt.trim()) throw new Error(`Row ${k} has a distance but no city.`);
+      if (!(d >= 0)) throw new Error(`Row ${k}: that distance isn't a number.`);
       obs.push({ p: await ifePlace(txt), km: d * unit });
     }
-    if (!obs.length) throw new Error("Type at least one city and its distance.");
-    const st = current(), fix = ifeSolve(obs, st.tc), L = locate(fix.lat, fix.lon);
-    if (fix.rms > 300) throw new Error(`Those distances don't fit together (off by about ${Math.round(fix.rms)} km). Check the cities, the numbers and the unit.`);
-    pos = { lat: fix.lat, lon: fix.lon, alt: null, ts: Date.now(), ife: true };
-    S.takeoff = Date.now() - L.t * 60000; S.takeoffHow = "seat-back map distances"; S.ife = { p: [1, 2, 3].map(k => $("ifeP" + k).value), unit: $("ifeUnit").value };
-    save("wtd:state", S); follow(); render();
-    const left = D.duration_min - L.t;
-    msg(`Using ${obs.map(o => `${o.p.name} (${o.p.code})`).join(", ")}. You're about ${span(L.t)} into the flight with ${span(Math.max(0, left))} to go` +
-      (obs.length > 1 ? `, ${Math.round(L.d)} km from the planned route. The distances agree to within ${Math.round(fix.rms)} km.` : `. With one distance I've assumed you're on the planned route.`) +
-      ` The clock now runs from this fix. City centres and airports differ by up to about 40 km.`);
+    const leftTxt = $("ifeLeft").value.trim(), altTxt = $("ifeAlt").value.trim();
+    if (!obs.length && !leftTxt && !altTxt) throw new Error("Type a distance, the time to destination, or an altitude.");
+    S.ife = { p: [1, 2, 3].map(k => $("ifeP" + k).value), unit: $("ifeUnit").value, altUnit: $("ifeAltUnit").value, auto: (S.ife || {}).auto };
+    if (obs.length) {
+      const st = current(), fix = ifeSolve(obs, st.tc), L = locate(fix.lat, fix.lon);
+      if (fix.rms > 300) throw new Error(`Those distances don't fit together (off by about ${Math.round(fix.rms)} km). Check the cities, the numbers and the unit.`);
+      pos = { lat: fix.lat, lon: fix.lon, alt: null, ts: Date.now(), ife: true };
+      S.takeoff = Date.now() - L.t * 60000; S.takeoffHow = "seat-back map distances";
+      said.push(`${span(L.t)} into the flight, ${span(Math.max(0, D.duration_min - L.t))} to go` + (obs.length > 1 ? `, ${Math.round(L.d)} km off the planned route (distances agree within ${Math.round(fix.rms)} km)` : ""));
+    } else if (leftTxt) {
+      const left = parseDur(/^\d+$/.test(leftTxt) ? leftTxt + "m" : leftTxt);   // a bare number is minutes here
+      if (!(left >= 0) || left > D.duration_min + 120) throw new Error("Time to destination should look like 5:40 or 45.");
+      const t = Math.max(0, D.duration_min - left);
+      if (pos && pos.ife) pos = null;
+      S.takeoff = Date.now() - t * 60000; S.takeoffHow = "seat-back time to destination";
+      said.push(`${span(t)} into the flight, ${span(left)} to go`);
+    }
+    if (altTxt) {
+      const ft = Number(altTxt) * ($("ifeAltUnit").value === "m" ? 3.28084 : 1);
+      if (!(ft >= 1000 && ft <= 50000)) throw new Error("That altitude doesn't look right. Check the number and ft or m.");
+      S.alt = "fixed"; S.fl = Math.max(100, Math.min(450, Math.round(ft / 1000) * 10)); $("alt").value = "fixed"; $("fl").value = String(S.fl);
+      said.push(`altitude ${feet(S.fl)} until you change or clear it`);
+    }
+    save("wtd:state", S); if (obs.length) follow(); render();
+    msg("Set: " + said.join("; ") + ".");
+    if (document.activeElement) document.activeElement.blur(); $("ifeCard").open = false; scrollTo(0, 0); requestAnimationFrame(() => scrollTo(0, 0)); $("gpsMsg").textContent = "Set by hand: " + said.join("; ") + ".";
   } catch (e) { msg(e.message || "Couldn't work that out."); }
 }
 $("ifeGo").addEventListener("click", ifeFix);
 $("ifeClear").addEventListener("click", () => {
-  [1, 2, 3].forEach(k => { $("ifeD" + k).value = ""; });
+  [1, 2, 3].forEach(k => { $("ifeD" + k).value = ""; }); $("ifeLeft").value = ""; $("ifeAlt").value = "";
   if (pos && pos.ife) pos = null;
-  if (S.takeoffHow) { S.takeoff = null; S.takeoffHow = null; save("wtd:state", S); }
-  $("ifeMsg").textContent = "Cleared. Back to the expected takeoff time."; render();
+  if (S.takeoffHow) { S.takeoff = null; S.takeoffHow = null; }
+  if (S.alt === "fixed") { S.alt = "auto"; $("alt").value = "auto"; }
+  save("wtd:state", S);
+  $("ifeMsg").textContent = "Cleared. Back to the schedule and the planned altitude."; $("gpsMsg").textContent = "GPS off"; render();
 });
-if (S.ife) { [1, 2, 3].forEach(k => { $("ifeP" + k).value = (S.ife.p || [])[k - 1] || ""; }); $("ifeUnit").value = S.ife.unit || "1"; }
+if (S.ife) { [1, 2, 3].forEach(k => { $("ifeP" + k).value = (S.ife.p || [])[k - 1] || ""; }); $("ifeUnit").value = S.ife.unit || "1"; $("ifeAltUnit").value = S.ife.altUnit || "ft"; }
+// The first two cities start as the flight's own airports (destination first: seat-back screens show the distance to go).
+// They change with the flight unless you have typed your own.
+function ifeDefaults() {
+  if (!D) return;
+  const want = [`${D.to.name} (${D.to.code})`, `${D.from.name} (${D.from.code})`], was = (S.ife && S.ife.auto) || [];
+  [1, 2].forEach((k, i) => { const el = $("ifeP" + k); if (!el.value.trim() || el.value === was[i]) el.value = want[i]; });
+  if (was[0] !== want[0] || was[1] !== want[1]) { S.ife = { ...(S.ife || {}), auto: want }; save("wtd:state", S); }
+}
+$("ifeOpen").addEventListener("click", () => { const c = $("ifeCard"); c.open = true; c.scrollIntoView({ block: "start" }); $("ifeD1").focus({ preventScroll: true }); });
+["ifeD1", "ifeD2", "ifeD3", "ifeLeft", "ifeAlt"].forEach(id => $(id).addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); ifeFix(); } }));
 
 // ---------- data loading
 async function fetchSite(manual) {
