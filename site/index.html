@@ -202,6 +202,12 @@ label{font-size:14px;color:var(--sub)}
       <input type="file" id="file" accept=".json,.zip,application/json,application/zip"></div>
     <div class="sub" id="dataMsg"></div>
   </div>
+  <div>
+    <label>Use without a connection</label>
+    <div class="row"><button id="keep" type="button" class="primary">Download for offline</button>
+      <button id="install" type="button" hidden>Add to home screen</button></div>
+    <div class="sub" id="keepMsg">Saves the page, your flight and every forecast map on this phone, then checks they are all there.</div>
+  </div>
 </section>
 
 <footer class="sub" style="padding:0 4px">
@@ -1551,6 +1557,40 @@ startWorld().then(ok => { if (!ok) fetchSite(false); }); loadLand();
 if (S.gps) gpsStart();
 setInterval(render, 15000);
 let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(render, 150); });
+// ---------- download for offline: fetch everything the page can use, then check it is really in the phone's store
+async function keepOffline() {
+  const say = t => { $("keepMsg").textContent = t; };
+  if (!("serviceWorker" in navigator) || !window.caches) return say("This browser can't keep pages for offline use.");
+  if (!navigator.onLine) return say("You're offline now. Do this while you have a connection.");
+  try { await navigator.serviceWorker.ready; } catch (e) {}
+  if (!navigator.serviceWorker.controller) return say("The offline helper isn't running yet. Reload the page once and press this again.");
+  $("keep").disabled = true;
+  try {
+    const want = new Set(["./", "index.html", "manifest.webmanifest", "icon.svg", "airports.json", "runways.json", "data/wx/airports.json", "data/sigmet/latest.json", LAND_URL]);
+    for (const [dir, list] of [["data/wafs/", WX], ["data/wind/", WN]]) if (list) { want.add(dir + "index.json"); list.times.forEach(t => want.add(dir + t.file)); }
+    for (const r of performance.getEntriesByType("resource")) if (r.name.startsWith(location.origin) && /\/data\/tracks\//.test(r.name)) want.add(r.name.split("?")[0]);
+    const urls = [...want]; let done = 0, bytes = 0; const missing = [];
+    const one = async u => {
+      try { const r = await fetch(u); if (r.ok) bytes += (await r.blob()).size; } catch (e) {}
+      say(`Downloading… ${++done} of ${urls.length}`);
+    };
+    for (let i = 0; i < urls.length; i += 6) await Promise.all(urls.slice(i, i + 6).map(one));
+    await new Promise(r => setTimeout(r, 800));          // the store is written just after each answer arrives
+    for (const u of urls) if (!await caches.match(new URL(u, location.href).href, { ignoreSearch: true })) missing.push(u);
+    let kept = false; try { kept = !!(navigator.storage && navigator.storage.persist && await navigator.storage.persist()); } catch (e) {}
+    const flight = D ? `${D.flight || D.from.code + "–" + D.to.code}` : "";
+    if (missing.length) say(`${urls.length - missing.length} of ${urls.length} files saved; ${missing.length} didn't save (${missing.slice(0, 3).join(", ")}${missing.length > 3 ? "…" : ""}). Press again on a better connection.`);
+    else say(`Saved and checked: ${urls.length} files, ${(bytes / 1e6).toFixed(1)} MB, at ${clock(Date.now())}.` + (flight ? ` ${flight} and the forecast maps` : " The forecast maps") + (WX ? ` to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}` : "") + " will open with no connection." +
+      (kept ? "" : " The phone may clear saved pages if it runs short of space, so open the page once in airplane mode before you board.") + " Press again later for a newer forecast.");
+  } finally { $("keep").disabled = false; }
+}
+$("keep").addEventListener("click", keepOffline);
+{ // Chrome on Android offers to add the page to the home screen; the button shows only when it does
+  let ask = null;
+  window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); ask = e; $("install").hidden = false; });
+  $("install").addEventListener("click", async () => { if (!ask) return; ask.prompt(); try { await ask.userChoice; } catch (e) {} ask = null; $("install").hidden = true; });
+  window.addEventListener("appinstalled", () => { $("install").hidden = true; });
+}
 if ("serviceWorker" in navigator) {
   // Whatever the page fetched before the offline helper took charge is fetched once more, so it is saved too.
   // Without this, the first visit (and the first after an update) left the lists of forecast images unsaved.
