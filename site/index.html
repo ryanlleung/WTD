@@ -101,6 +101,7 @@ label{font-size:14px;color:var(--sub)}
       <button type="button" id="zIn" aria-label="Zoom in" style="min-width:36px;min-height:36px;padding:0;opacity:.85">+</button>
       <button type="button" id="zOut" aria-label="Zoom out" style="min-width:36px;min-height:36px;padding:0;opacity:.85">−</button>
       <button type="button" id="zFit" aria-label="Show the whole route" style="min-width:36px;min-height:36px;padding:0;font-size:12px;opacity:.85" hidden>Fit</button>
+      <button type="button" id="zMe" aria-label="Centre the map on your position and keep it there" style="min-width:36px;min-height:36px;padding:0;font-size:12px;opacity:.85" hidden>Me</button>
     </div></div>
   <div id="layerBox" hidden style="margin-top:8px">
     <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="layerOn"> <span id="layerOut">Turbulence areas</span></label>
@@ -712,13 +713,13 @@ function airportWx(st) {
   });
 }
 // ---------- map zoom: the buttons, a two-finger pinch, and dragging once zoomed in
-const MV = { key: "", z: 1, lon: null, lat: null, s: 1, k0: 1, cLon: 0, cLat: 0 };
+const MV = { key: "", z: 1, lon: null, lat: null, s: 1, k0: 1, cLon: 0, cLat: 0, follow: true };   // follow: a zoomed map stays centred on you until you drag it
 function zoomBy(f) {
   const z = Math.max(1, Math.min(12, MV.z * f)); if (z === MV.z) return;
   MV.z = z; if (z === 1) { MV.lon = null; MV.lat = null; } else if (MV.lon == null) { MV.lon = MV.cLon; MV.lat = MV.cLat; }
   render();
 }
-function panBy(dx, dy) { MV.lon = MV.cLon - dx / (MV.k0 * MV.s); MV.lat = Math.max(-85, Math.min(85, MV.cLat + dy / MV.s)); MV.cLon = MV.lon; MV.cLat = MV.lat; render(); }
+function panBy(dx, dy) { MV.follow = false; MV.lon = MV.cLon - dx / (MV.k0 * MV.s); MV.lat = Math.max(-85, Math.min(85, MV.cLat + dy / MV.s)); MV.cLon = MV.lon; MV.cLat = MV.lat; render(); }
 {
   const cv = $("map"), pts = new Map(); let gap = 0;
   const span = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
@@ -733,7 +734,8 @@ function panBy(dx, dy) { MV.lon = MV.cLon - dx / (MV.k0 * MV.s); MV.lat = Math.m
   cv.addEventListener("wheel", e => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.25 : 0.8); }, { passive: false });
   cv.addEventListener("dblclick", () => zoomBy(2));
   $("zIn").addEventListener("click", () => zoomBy(1.6)); $("zOut").addEventListener("click", () => zoomBy(1 / 1.6));
-  $("zFit").addEventListener("click", () => { MV.z = 1; MV.lon = null; MV.lat = null; render(); });
+  $("zFit").addEventListener("click", () => { MV.z = 1; MV.lon = null; MV.lat = null; MV.follow = true; render(); });
+  $("zMe").addEventListener("click", () => { MV.follow = true; render(); });
 }
 
 function drawMap(st) {
@@ -742,11 +744,13 @@ function drawMap(st) {
   const lats = P.map(p => p.lat), m = 3;
   const la0 = Math.min(...lats) - m, la1 = Math.max(...lats) + m, lo0 = Math.min(...lonsU) - m, lo1 = Math.max(...lonsU) + m;
   const k0 = Math.cos(((la0 + la1) / 2) * Math.PI / 180), sx = (W - 16) / ((lo1 - lo0) * k0), sy = (H - 16) / (la1 - la0), s1 = Math.min(sx, sy);
-  const key = D.from.code + D.to.code; if (MV.key !== key) { MV.key = key; MV.z = 1; MV.lon = null; MV.lat = null; }
+  const key = D.from.code + D.to.code; if (MV.key !== key) { MV.key = key; MV.z = 1; MV.lon = null; MV.lat = null; MV.follow = true; }
+  const fresh = pos && Date.now() - pos.ts < 10 * 60000, me = fresh ? { lat: pos.lat, lon: pos.lon } : trackAt(st.tc);
+  if (MV.z > 1 && MV.follow) { MV.lon = me.lon + 360 * Math.round(((lo0 + lo1) / 2 - me.lon) / 360); MV.lat = me.lat; }
   const s = s1 * MV.z, cLon = MV.lon == null ? (lo0 + lo1) / 2 : MV.lon, cLat = MV.lat == null ? (la0 + la1) / 2 : MV.lat;
   MV.s = s; MV.k0 = k0; MV.cLon = cLon; MV.cLat = cLat;
   const ox = W / 2 - (cLon - lo0) * k0 * s, oy = H / 2 - (la1 - cLat) * s, mid = cLon;
-  $("zFit").hidden = MV.z === 1 && MV.lon == null; $("map").style.touchAction = MV.z > 1 ? "none" : "pan-y";
+  $("zFit").hidden = MV.z === 1 && MV.lon == null; $("zMe").hidden = MV.z === 1 || MV.follow; $("map").style.touchAction = MV.z > 1 ? "none" : "pan-y";
   const X = lo => ox + (lo + 360 * Math.round((mid - lo) / 360) - lo0) * k0 * s, Y = la => oy + (la1 - la) * s;
   const Xraw = lo => ox + (lo - lo0) * k0 * s;
   g.clearRect(0, 0, W, H);
@@ -762,14 +766,19 @@ function drawMap(st) {
   $("layerBox").hidden = !(R && R.world && LAYER);
   if (R && R.world && LAYER) {
     const k = layerLevel(st), LL = D.levels_fl; $("layerFl").min = String(LL[0]); $("layerFl").max = String(LL[LL.length - 1]); $("layerFl").value = String(k); $("layerOn").checked = S.layerOn !== false;
-    $("layerOut").textContent = `Turbulence areas at FL${k}` + (S.layerFl == null ? " (your altitude; slide to change)" : "");
+    const when = st.tk + st.tc * 60000;
+    $("layerOut").textContent = `Turbulence areas at FL${k}` + (S.layerFl == null ? " (your altitude)" : "") + `, forecast for ${clock(when)}`;
     if (lay) {
-      const [j0, j1, wj] = bracket(LL, k), va = lay.lev[j0], vb = lay.lev[j1], calm = CALM * 100, cw = lay.step * k0 * s + 0.6, ch = lay.step * s + 0.6, T = D.thresholds;
+      // the forecast for the moment shown: blended between the map before and the map after, and between two levels
+      const [j0, j1, wj] = bracket(LL, k), [t0, t1, wt] = bracket(lay.T, when), A = lay.g[t0], B = lay.g[t1], calm = CALM * 100;
+      const flat = j0 === j1 || wj === 0, still = t0 === t1 || wt === 0;
+      const at = (G, q) => flat ? G[j0][q] : (G[j0][q] || calm) * (1 - wj) + (G[j1][q] || calm) * wj;
+      const cw = lay.step * k0 * s + 0.6, ch = lay.step * s + 0.6, T = D.thresholds;
       g.globalAlpha = 0.5;
       for (let y = 0; y < lay.ny; y++) {
         const yy = Y(lay.la0 + (y + 1) * lay.step); if (yy > H || yy + ch < 0) continue;
         for (let x = 0; x < lay.nx; x++) {
-          const q = y * lay.nx + x, e = (j0 === j1 || wj === 0 ? va[q] : (va[q] || calm) * (1 - wj) + (vb[q] || calm) * wj) / 100; if (e < T.light) continue;
+          const q = y * lay.nx + x, e = (still ? at(A, q) : (at(A, q) || calm) * (1 - wt) + (at(B, q) || calm) * wt) / 100; if (e < T.light) continue;
           const xx = Xraw(lay.lo0 + x * lay.step); if (xx > W || xx + cw < 0) continue;
           g.fillStyle = catColor(e >= T.severe ? 3 : e >= T.moderate ? 2 : 1); g.fillRect(xx, yy, cw, ch);
         }
@@ -911,14 +920,12 @@ function drawMap(st) {
       " Airlines mostly fly fixed airways and change altitude for turbulence, and a few flights can't prove much.";
     ab.appendChild(v);
   }
-  const fresh = pos && Date.now() - pos.ts < 10 * 60000;
-  const me = fresh ? { lat: pos.lat, lon: pos.lon } : trackAt(st.tc);
   g.fillStyle = css("--you"); g.strokeStyle = css("--card"); g.lineWidth = 3;
   g.beginPath(); g.arc(X(me.lon), Y(me.lat), 6, 0, 7);
   fresh ? g.fill() : (g.lineWidth = 3, g.strokeStyle = css("--you"));
   g.stroke();
   $("mapNote").textContent = (fresh ? "Blue dot: your GPS position." : "Ring: estimated position from the clock.") +
-    " Line colour: turbulence at " + (S.alt === "fixed" ? `FL${S.fl}.` : "the planned altitude.") + (flown.length ? " Thin lines: where this flight flew on recent days, coloured where the forecast is rough along them. Dashed: the shortest path." : "") + (R && R.world && R.base ? " Dotted: the planned route, before it was moved to your position." : "") + (lay ? " Shaded areas: the forecast at the slider's altitude, for the time the flight passes each place." : "") + (land ? "" : " Coastlines load once you're online.");
+    " Line colour: turbulence at " + (S.alt === "fixed" ? `FL${S.fl}.` : "the planned altitude.") + (flown.length ? " Thin lines: where this flight flew on recent days, coloured where the forecast is rough along them. Dashed: the shortest path." : "") + (R && R.world && R.base ? " Dotted: the planned route, before it was moved to your position." : "") + (lay ? " Shaded areas: the forecast at the slider's altitude for the time shown, blended between the three-hourly maps, so it moves on as the flight does. The line's colour is still for the time you reach each part." : "") + (land ? "" : " Coastlines load once you're online.");
 }
 
 function listPatches(st) {
@@ -1174,23 +1181,21 @@ async function makeLayer(run) {
   const lonsU = [P[0].lon]; for (let i = 1; i < P.length; i++) lonsU.push(lonsU[i - 1] + ((P[i].lon - lonsU[i - 1] + 540) % 360) - 180);
   const lats = P.map(p => p.lat), la0 = Math.max(-WX.lat, Math.min(...lats) - 14), la1 = Math.min(WX.lat, Math.max(...lats) + 14);
   const lo0 = Math.min(...lonsU) - 22, lo1 = Math.min(lo0 + 359, Math.max(...lonsU) + 22);
-  const nx = Math.ceil((lo1 - lo0) / step), ny = Math.ceil((la1 - la0) / step), lev = Array.from({ length: L }, () => new Uint8Array(nx * ny));
-  const [w, h] = WX.size, merc = la => Math.log(Math.tan(Math.PI / 4 + la * rad / 2)), top = merc(WX.lat), used = new Map();
-  for (let y = 0; y < ny; y++) {
-    const la = la0 + (y + 0.5) * step, k = Math.cos(la * rad), r = Math.min(h - 1, Math.max(0, Math.floor((top - merc(la)) / (2 * top) * h)));
-    for (let x = 0; x < nx; x++) {
-      const lo = lo0 + (x + 0.5) * step;
-      let best = Infinity, bt = 0;                         // the flight time of the nearest point on the route
-      for (let i = 0; i < P.length; i += 2) { const dx = (lo - lonsU[i]) * k, dy = la - P[i].lat, d = dx * dx + dy * dy; if (d < best) { best = d; bt = P[i].t; } }
-      const when = off + bt * 60000, [k0, k1, wk] = bracket(T, when);
-      const c = Math.min(w - 1, Math.max(0, Math.floor(((((lo + 180) % 360) + 360) % 360 - 180 + WX.lon) / (2 * WX.lon) * w)));
-      for (const kk of k0 === k1 ? [k0] : [k0, k1]) if (!used.has(kk)) { try { used.set(kk, await loadTile(WX.times[kk].file)); } catch (e) { used.set(kk, null); } if (run !== worldRun) return; }
-      const a = used.get(k0), b = used.get(k1);
-      for (let j = 0; j < L; j++) {
-        const va = a ? a[(j * h + r) * w + c] : 0, vb = b ? b[(j * h + r) * w + c] : 0;
-        lev[j][y * nx + x] = Math.round((va === WX.no_data ? 0 : va) * (1 - wk) + (vb === WX.no_data ? 0 : vb) * wk);
-      }
+  const nx = Math.ceil((lo1 - lo0) / step), ny = Math.ceil((la1 - la0) / step);
+  const [w, h] = WX.size, merc = la => Math.log(Math.tan(Math.PI / 4 + la * rad / 2)), top = merc(WX.lat);
+  const rows = Array.from({ length: ny }, (_, y) => Math.min(h - 1, Math.max(0, Math.floor((top - merc(la0 + (y + 0.5) * step)) / (2 * top) * h))));
+  const cols = Array.from({ length: nx }, (_, x) => Math.min(w - 1, Math.max(0, Math.floor(((((lo0 + (x + 0.5) * step + 180) % 360) + 360) % 360 - 180 + WX.lon) / (2 * WX.lon) * w))));
+  // one grid per forecast time from the map before takeoff to the map after landing; the map blends between them
+  const kA = bracket(T, off)[0], kB = bracket(T, off + D.duration_min * 60000)[1], grids = [];
+  for (let k = kA; k <= kB; k++) {
+    let tile = null; try { tile = await loadTile(WX.times[k].file); } catch (e) {}
+    if (run !== worldRun) return;
+    const lev = Array.from({ length: L }, () => new Uint8Array(nx * ny));
+    if (tile) for (let j = 0; j < L; j++) for (let y = 0; y < ny; y++) {
+      const base = (j * h + rows[y]) * w, out = lev[j], o = y * nx;
+      for (let x = 0; x < nx; x++) { const v = tile[base + cols[x]]; out[o + x] = v === WX.no_data ? 0 : v; }
     }
+    grids.push(lev);
   }
   let wind = null;                         // winds on a 2 degree grid, for the map's arrows
   if (WN) try {
@@ -1206,7 +1211,7 @@ async function makeLayer(run) {
     }
     wind = { ws, wx, wy, u, v };
   } catch (e) { wind = null; }
-  LAYER = { la0, lo0, step, nx, ny, lev, wind };
+  LAYER = { la0, lo0, step, nx, ny, T: T.slice(kA, kB + 1), g: grids, wind };
 }
 const layerLevel = st => {                 // which flight level the layer shows: the slider's, else the one nearest your altitude
   const L = D.levels_fl, clip = v => Math.max(L[0], Math.min(L[L.length - 1], Math.round(v / 10) * 10)); if (S.layerFl != null) return clip(S.layerFl);
