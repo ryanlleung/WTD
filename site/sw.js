@@ -1,6 +1,6 @@
 // Keeps the page, the last forecast and the coastline file available offline.
 // The page itself and the data are kept apart, so a new version of the page doesn't throw the saved forecast away.
-const APP = "wtd-app-v30", DATA = "wtd-data";
+const APP = "wtd-app-v31", DATA = "wtd-data";
 const CORE = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg"];
 
 self.addEventListener("install", e => {
