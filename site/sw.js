@@ -1,6 +1,6 @@
 // Keeps the page, the last forecast and the coastline file available offline.
 // The page itself and the data are kept apart, so a new version of the page doesn't throw the saved forecast away.
-const APP = "wtd-app-v31", DATA = "wtd-data";
+const APP = "wtd-app-v32", DATA = "wtd-data";
 const CORE = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg"];
 
 self.addEventListener("install", e => {
@@ -29,7 +29,7 @@ async function prune(url, res) {
   const data = await caches.open(DATA);
   for (const req of await data.keys()) {
     const u = req.url.split("?")[0];
-    if (u.startsWith(dir) && u.endsWith(".png") && !keep.has(u)) await data.delete(req);
+    if (u.startsWith(dir) && /\.(png|gz)$/.test(u) && !keep.has(u)) await data.delete(req);
   }
 }
 const keepCopy = (req, res, url) => {
@@ -42,7 +42,13 @@ self.addEventListener("fetch", e => {
   const req = e.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
-  if (url.origin === self.location.origin) {
+  if (url.origin === self.location.origin && /\/data\/wafs\/[^/]+\.gz$/.test(url.pathname)) {
+    // Forecast files are named by run and never change: from the phone when it has them.
+    e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(res => {
+      if (res.ok) keepCopy(req, res, url);
+      return res;
+    })));
+  } else if (url.origin === self.location.origin) {
     // Network first so new forecasts arrive; fall back to the cache in the air.
     e.respondWith(fetch(req).then(res => {
       if (res.ok) keepCopy(req, res, url);

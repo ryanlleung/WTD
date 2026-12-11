@@ -318,6 +318,22 @@ def test_mirror_tile_layout():
     assert g.mirror_tile(edr, cb)[8 * 600 + 5, 5] == 60
 
 
+def test_mirror_file_round_trip():
+    """The page reads the file as: gunzip, then fill in the runs (decode_runs does the same)."""
+    import gzip, tempfile
+    from datetime import datetime, timezone
+    edr = {fl: np.zeros((600, 900), "float32") for fl in g.WAFS_LEVELS}
+    edr[340][10, 20:30] = 0.23; edr[390][300, 0] = 0.45; edr[140][599, 899] = 0.15
+    want = g.mirror_tile(edr, None)
+    with tempfile.TemporaryDirectory() as d:
+        name = g.save_mirror_tile(d, datetime(2026, 12, 11, 3, tzinfo=timezone.utc), datetime(2026, 12, 10, 18, tzinfo=timezone.utc), edr, None)
+        assert name == "2026121103_2026121018.gz"
+        body = gzip.decompress(open(os.path.join(d, name), "rb").read())
+    assert (g.decode_runs(body, want.size).reshape(want.shape) == want).all()
+    x = np.array([0, 0, 5, 5, 5, 0, 200, 0, 0, 0, 255, 255] + [0] * 300 + [7], np.uint8)   # gaps over 127 take two bytes
+    assert (g.decode_runs(g.encode_runs(x), x.size) == x).all()
+
+
 def test_track_list_and_paths():
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
     import tracks as tr
