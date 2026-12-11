@@ -585,6 +585,8 @@ function futureFl(st, tt) {
 }
 
 // ---------- rendering
+let rq = 0;                                // redraws asked for by things arriving in the background: one per frame
+const renderSoon = () => { if (!rq) rq = requestAnimationFrame(() => { rq = 0; render(); }); };
 function render() {
   document.querySelector("main").classList.toggle("empty", !D);
   if (!D) return;
@@ -722,7 +724,7 @@ function drawSection(st) {
 // ---------- airport weather: NOAA's latest observation (METAR) and forecast (TAF), mirrored by the site
 let AWX = load("wtd:awx");
 async function loadAirportWx() {
-  try { const r = await fetch("data/wx/airports.json", { cache: "no-store" }); if (!r.ok) return; const j = await r.json(); if (j && j.airports) { AWX = j; save("wtd:awx", j); render(); } } catch (e) {}
+  try { const r = await fetch("data/wx/airports.json", { cache: "no-store" }); if (!r.ok) return; const j = await r.json(); if (j && j.airports) { AWX = j; save("wtd:awx", j); renderSoon(); } } catch (e) {}
 }
 const WXWORDS = { RA: "rain", DZ: "drizzle", SN: "snow", SG: "snow grains", GR: "hail", GS: "small hail", PL: "ice pellets", FG: "fog", BR: "mist", HZ: "haze", FU: "smoke", DU: "dust", SA: "sand", VA: "volcanic ash", SQ: "squalls", TS: "thunderstorm", FC: "funnel cloud" };
 function wxWords(str) {
@@ -763,7 +765,7 @@ function tafAt(taf, sec) {
 }
 // Runways and the wind across them. RW is {code: [[low end, high end, true heading of the low end, length ft]]}.
 let RW = null;
-async function loadRunways() { try { const r = await fetch("runways.json"); if (r.ok) { RW = (await r.json()).runways; render(); } } catch (e) {} }
+async function loadRunways() { try { const r = await fetch("runways.json"); if (r.ok) { RW = (await r.json()).runways; renderSoon(); } } catch (e) {} }
 function runwayLine(code, f) {
   const list = RW && RW[code]; if (!list || !list.length) return "";
   const names = list.map(r => r[0] + "/" + r[1]).join(", ");
@@ -839,7 +841,7 @@ function panBy(dx, dy) {
   $("zWorld").addEventListener("click", () => { MV.z = MV.zMin || 1; MV.lon = null; MV.lat = null; MV.follow = true; render(); });
   $("zMe").addEventListener("click", () => { MV.follow = true; if (S.globe && MV.lastMe) { MV.glon = MV.lastMe.lon; MV.glat = MV.lastMe.lat; } render(); });
   $("layerMine").addEventListener("click", () => { S.layerFl = null; save("wtd:state", S); render(); });
-  $("windOn").addEventListener("change", () => { S.windOn = $("windOn").checked; save("wtd:state", S); render(); });
+  $("windOn").addEventListener("change", () => { S.windOn = $("windOn").checked; save("wtd:state", S); if (S.windOn && LAYER) layerWind(LAYER, worldRun); render(); });
   $("mapT").addEventListener("input", () => { MAPT = Number($("mapT").value); render(); });
   // back to the present: the slider returns to now and the map goes to where the clock (or GPS) puts you
   $("mapNow").addEventListener("click", () => {
@@ -1143,9 +1145,10 @@ function gpsStop() {
 $("gpsBtn").addEventListener("click", () => watchId == null ? gpsStart() : gpsStop());
 
 // ---------- any flight, cut from the official maps that the site mirrors
-// data/wafs/ holds one grey image per forecast time (8 flight levels and the storm cover,
-// stacked) plus index.json. The page reads the pixels along the route itself, so
-// choosing a flight needs no workflow run.
+// data/wafs/ holds one file per forecast time (8 flight levels and the storm cover,
+// stacked) plus index.json. The page reads the values along the route itself, so
+// choosing a flight needs no workflow run. The files are named by forecast run too, so
+// one never changes once written and the phone can keep it.
 let WX = null, AP = null, WF = load("wtd:wf"), worldRun = 0;
 const tiles = new Map(), rad = Math.PI / 180;
 const xyz = p => { const a = p.lat * rad, b = p.lon * rad; return [Math.cos(a) * Math.cos(b), Math.cos(a) * Math.sin(b), Math.sin(a)]; };
@@ -1167,12 +1170,15 @@ function densify(pts, stepKm = 60) {
   }
   return out;
 }
-async function airports() {
-  if (AP) return AP;
-  const r = await fetch("airports.json"); if (!r.ok) throw new Error("The airport list didn't load.");
-  const j = await r.json(), m = new Map();
-  for (const [code, icao, name, lat, lon, z] of j.airports) { const a = { code, icao, name, lat, lon, tz: j.tz[z] }; m.set(code, a); m.set(icao, a); }
-  return AP = m;
+let APP_ = null;                           // the airport list, asked for once
+function airports() {
+  if (AP) return Promise.resolve(AP);
+  return APP_ = APP_ || (async () => {
+    const r = await fetch("airports.json"); if (!r.ok) throw new Error("The airport list didn't load.");
+    const j = await r.json(), m = new Map();
+    for (const [code, icao, name, lat, lon, z] of j.airports) { const a = { code, icao, name, lat, lon, tz: j.tz[z] }; m.set(code, a); m.set(icao, a); }
+    return AP = m;
+  })().catch(e => { APP_ = null; throw e; });
 }
 // Airports matching what has been typed so far: the code first, then names that are or
 // start with it, then names with a later word that starts with it.
@@ -1231,16 +1237,48 @@ async function place(code) {
   if (!a) throw new Error(`I don't know the airport "${code}". Type its city or three-letter code.`);
   return a;
 }
-async function loadTile(file) {
-  if (tiles.has(file)) return tiles.get(file);
-  const r = await fetch("data/wafs/" + file); if (!r.ok) throw new Error("A forecast image didn't load (HTTP " + r.status + ").");
-  const bmp = await createImageBitmap(await r.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
-  const cv = document.createElement("canvas"); cv.width = bmp.width; cv.height = bmp.height;
-  const g = cv.getContext("2d", { willReadFrequently: true }); g.drawImage(bmp, 0, 0);
-  const px = g.getImageData(0, 0, cv.width, cv.height).data, out = new Uint8Array(cv.width * cv.height);
-  for (let i = 0; i < out.length; i++) out[i] = px[i * 4];
+// One forecast time as bytes, one per map pixel. Asked for once: callers share the promise,
+// so a file the route and the map layer both need is fetched and unpacked once.
+function loadTile(file) {
+  if (tiles.has(file)) { const p = tiles.get(file); tiles.delete(file); tiles.set(file, p); return p; }   // the newest stay
+  const p = readTile(file); p.catch(() => { if (tiles.get(file) === p) tiles.delete(file); });
   if (tiles.size >= 10) tiles.delete(tiles.keys().next().value);
-  tiles.set(file, out); return out;
+  tiles.set(file, p); return p;
+}
+let tileSlots = 2; const tileQueue = [];   // two downloads at a time, in the order asked: each file is unpacked while the next comes in
+const tileSlot = () => tileSlots > 0 ? (tileSlots--, Promise.resolve()) : new Promise(r => tileQueue.push(r));
+const tileFree = () => { const r = tileQueue.shift(); if (r) r(); else tileSlots++; };
+async function readTile(file) {
+  await tileSlot(); let r, b;
+  try {
+    r = await fetch("data/wafs/" + file); if (!r.ok) throw new Error("A forecast file didn't load (HTTP " + r.status + ").");
+    b = /\.png$/.test(file) ? await r.blob() : new Uint8Array(await r.arrayBuffer());
+  } finally { tileFree(); }
+  if (/\.png$/.test(file)) {                // older mirrors: a grey image, read back through a canvas (slow)
+    const bmp = await createImageBitmap(b, { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+    const cv = document.createElement("canvas"); cv.width = bmp.width; cv.height = bmp.height;
+    const g = cv.getContext("2d", { willReadFrequently: true }); g.drawImage(bmp, 0, 0);
+    const px = g.getImageData(0, 0, cv.width, cv.height).data, out = new Uint8Array(cv.width * cv.height);
+    for (let i = 0; i < out.length; i++) out[i] = px[i * 4];
+    return out;
+  }
+  // runs of equal values, gzipped (gtg_route.encode_runs): the browser unzips them itself and
+  // fills each run in one go, about ten times faster than reading an image back
+  if (b[0] === 0x1f && b[1] === 0x8b) {
+    if (typeof DecompressionStream === "undefined") throw new Error("This browser is too old to read the forecast. Update Chrome.");
+    b = new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+  }
+  const [w, h] = WX.size, size = w * h * (WX.levels_fl.length + 1), dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const n = dv.getUint32(0, true), out = new Uint8Array(size);
+  let pg = 12, pn = 12 + dv.getUint32(4, true), pv = pn + dv.getUint32(8, true), pos = 0;
+  for (let k = 0; k < n; k++) {
+    let gap = 0, len = 0, sh = 0, c;
+    do { c = b[pg++]; gap |= (c & 127) << sh; sh += 7; } while (c & 128);
+    sh = 0; do { c = b[pn++]; len |= (c & 127) << sh; sh += 7; } while (c & 128);
+    pos += gap; out.fill(b[pv++], pos, pos + len); pos += len;
+  }
+  if (pos > size) throw new Error("A forecast file is damaged.");
+  return out;
 }
 // The highest value in the 3x3 map pixels round a place (about 60 km either side), in
 // layer k of a tile. null outside the maps or where there is no storm image.
@@ -1261,17 +1299,35 @@ function tileValue(t, k, lat, lon) {
 // red and green hold the eastward and northward wind.
 let WN = null; const windTiles = new Map();
 async function loadWinds() {
-  try { const r = await fetch("data/wind/index.json", { cache: "no-store" }); if (!r.ok) return; const j = await r.json(); if (j && Array.isArray(j.times) && j.times.length) { WN = j; if (WF) buildWorld(); } } catch (e) {}
+  try { const r = await fetch("data/wind/index.json", { cache: "no-store" }); if (!r.ok) return; const j = await r.json(); if (j && Array.isArray(j.times) && j.times.length) { WN = j; if (R && R.world && !R.wind) addWinds(R, worldRun); } } catch (e) {}
 }
-async function loadWind(file) {
+// Winds along the route, added to a built flight once their images are in: the flight is
+// shown without them, so the turbulence never waits for the winds.
+async function addWinds(d, run) {
+  if (!WN || !d || !d.world || d.wind || !d.win) return;
+  try {
+    const [dep, arr] = d.win, T = d.times_utc.map(x => Date.parse(x));
+    const px = await Promise.all(T.map(t => { const f = t < dep - 3 * 3600e3 || t > arr + 3 * 3600e3 ? null : windTileFor(t); return f ? loadWind(f).catch(() => null) : null; }));
+    if (run !== worldRun || R !== d) return;
+    let sky = px.map(p => p && WN.sky_fl_per_step ? d.route.map(q => skyPx(p, q.lat, q.lon)) : null);
+    if (sky.some(x => x && x.some(y => !y))) sky = sky.map(() => null);
+    d.wind = px.map(p => p ? d.route.map(q => WN.levels_fl.map((_, k) => windPx(p, k, q.lat, q.lon))) : null);
+    d.sky = sky; d.wind_levels_fl = WN.levels_fl; d.wind_run = WN.run;
+    setData(d);
+  } catch (e) {}
+}
+function loadWind(file) {
   if (windTiles.has(file)) return windTiles.get(file);
+  const p = readWind(file); p.catch(() => { if (windTiles.get(file) === p) windTiles.delete(file); });
+  if (windTiles.size >= 10) windTiles.delete(windTiles.keys().next().value);
+  windTiles.set(file, p); return p;
+}
+async function readWind(file) {
   const r = await fetch("data/wind/" + file); if (!r.ok) throw new Error("no wind image");
   const bmp = await createImageBitmap(await r.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
   const cv = document.createElement("canvas"); cv.width = bmp.width; cv.height = bmp.height;
   const g = cv.getContext("2d", { willReadFrequently: true }); g.drawImage(bmp, 0, 0);
-  const px = g.getImageData(0, 0, cv.width, cv.height).data;
-  if (windTiles.size >= 10) windTiles.delete(windTiles.keys().next().value);
-  windTiles.set(file, px); return px;
+  return g.getImageData(0, 0, cv.width, cv.height).data;
 }
 // [eastward, northward] wind in knots at one of the stored levels.
 function windPx(px, k, lat, lon) {
@@ -1300,7 +1356,7 @@ const windTileFor = ms => { const x = WN && WN.times.find(t => Date.parse(t.utc)
 // ---------- SIGMETs: official warnings to aircraft in force now (mirrored by the site)
 let SG = load("wtd:sigmets");
 async function loadSigmets() {
-  try { const r = await fetch("data/sigmet/latest.json", { cache: "no-store" }); if (!r.ok) return; const j = await r.json(); if (j && Array.isArray(j.sigmets)) { SG = j; save("wtd:sigmets", j); render(); } } catch (e) {}
+  try { const r = await fetch("data/sigmet/latest.json", { cache: "no-store" }); if (!r.ok) return; const j = await r.json(); if (j && Array.isArray(j.sigmets)) { SG = j; save("wtd:sigmets", j); renderSoon(); } } catch (e) {}
 }
 const HAZ = { TS: ["Thunderstorms", "#8b5cf6", "storms"], TURB: ["Severe turbulence", "#dc2626", "turbulence"], MTW: ["Mountain waves", "#b45309", "mountain waves"], ICE: ["Severe icing", "#0891b2", "icing"], VA: ["Volcanic ash", "#737373", "ash"], TC: ["Tropical cyclone", "#be123c", "cyclone"] };
 function inRing(pts, lat, lon) {           // is a place inside a warning's outline? [[lat, lon]]
@@ -1338,36 +1394,42 @@ async function makeLayer(run) {
   const [w, h] = WX.size, merc = la => Math.log(Math.tan(Math.PI / 4 + la * rad / 2)), top = merc(WX.lat);
   const rows = Array.from({ length: ny }, (_, y) => Math.min(h - 1, Math.max(0, Math.floor((top - merc(la0 + (y + 0.5) * step)) / (2 * top) * h))));
   const cols = Array.from({ length: nx }, (_, x) => Math.min(w - 1, Math.max(0, Math.floor(((((lo0 + (x + 0.5) * step + 180) % 360) + 360) % 360 - 180 + WX.lon) / (2 * WX.lon) * w))));
-  // one grid per forecast time from the map before takeoff to the map after landing; the map blends between them
-  const kA = bracket(T, off)[0], kB = bracket(T, off + D.duration_min * 60000)[1], grids = [];
-  for (let k = kA; k <= kB; k++) {
-    let tile = null; try { tile = await loadTile(WX.times[k].file); } catch (e) {}
-    if (run !== worldRun) return;
-    const nb = tile && tile.length >= (L + 1) * w * h ? L + 1 : L;   // the levels, then the storm cover if the image has it
-    const lev = Array.from({ length: nb }, () => new Uint8Array(nx * ny));
-    if (tile) for (let j = 0; j < nb; j++) for (let y = 0; y < ny; y++) {
-      const base = (j * h + rows[y]) * w, out = lev[j], o = y * nx;
-      for (let x = 0; x < nx; x++) { const v = tile[base + cols[x]]; out[o + x] = v === WX.no_data ? 0 : v; }
-    }
-    grids.push(lev);
-  }
-  let wind = null;                         // winds on a 2 degree grid round the route, for the map's arrows
-  if (WN) try {
+  // the forecast files from the map before takeoff to the map after landing, read in place
+  // (cell to file pixel through rowOff and cols); the map blends between them
+  const kA = bracket(T, off)[0], kB = bracket(T, off + D.duration_min * 60000)[1], Tl = T.slice(kA, kB + 1), files = WX.times.slice(kA, kB + 1).map(x => x.file);
+  const shown = () => { const st = current(); return bracket(Tl, st.tk + (MAPT != null ? MAPT : st.tc) * 60000).slice(0, 2); };   // the two maps the layer blends now
+  const tl = files.map(() => null), [n0, n1] = shown();
+  [tl[n0], tl[n1]] = await Promise.all([n0, n1].map(k => loadTile(files[k]).catch(() => null)));   // those first, the rest after
+  if (run !== worldRun) return;
+  const lay = LAYER = { id: Math.random(), la0, la1, lo0, step, nx, ny, T: Tl, tl, plane: w * h, L, nd: WX.no_data,
+            rowOff: Int32Array.from(rows, r => r * w), cols: Int32Array.from(cols), wind: null };
+  files.forEach((f, k) => { if (!tl[k]) loadTile(f).then(t => { if (LAYER !== lay) return; tl[k] = t; if (shown().includes(k)) renderSoon(); }).catch(() => {}); });
+  if (S.windOn) layerWind(LAYER, run);
+}
+// Winds on a 2 degree grid round the route, for the map's arrows: only built when the arrows are on.
+function layerWind(lay, run) {
+  if (!WN || !D || lay.windAsked) return; lay.windAsked = true;
+  const P = D.points, T = WX.times.map(x => Date.parse(x.utc)), off = Date.parse(D.dep_utc), kA = bracket(T, off)[0], kB = bracket(T, off + D.duration_min * 60000)[1];
+  const lonsU = [P[0].lon]; for (let i = 1; i < P.length; i++) lonsU.push(lonsU[i - 1] + ((P[i].lon - lonsU[i - 1] + 540) % 360) - 180);
+  const lats = P.map(p => p.lat);
+  (async () => {
+    const got = new Map();
+    for (const t of new Set(T.slice(kA, kB + 1))) { const f = windTileFor(t); if (f) got.set(f, loadWind(f).catch(() => null)); }   // all at once
     const wla0 = Math.max(-WX.lat, Math.min(...lats) - 14), wla1 = Math.min(WX.lat, Math.max(...lats) + 14);
     const wlo0 = Math.min(...lonsU) - 22, wlo1 = Math.min(wlo0 + 359, Math.max(...lonsU) + 22);
-    const ws = 2, wx = Math.ceil((wlo1 - wlo0) / ws), wy = Math.ceil((wla1 - wla0) / ws), got = new Map(), u = WN.levels_fl.map(() => new Int16Array(wx * wy)), v = WN.levels_fl.map(() => new Int16Array(wx * wy));
+    const ws = 2, wx = Math.ceil((wlo1 - wlo0) / ws), wy = Math.ceil((wla1 - wla0) / ws), u = WN.levels_fl.map(() => new Int16Array(wx * wy)), v = WN.levels_fl.map(() => new Int16Array(wx * wy));
     for (let y = 0; y < wy; y++) for (let x = 0; x < wx; x++) {
       const la = wla0 + (y + 0.5) * ws, lo = wlo0 + (x + 0.5) * ws, k = Math.cos(la * rad);
       let best = Infinity, bt = 0;
       for (let i = 0; i < P.length; i += 2) { const dx = (lo - lonsU[i]) * k, dy = la - P[i].lat, d = dx * dx + dy * dy; if (d < best) { best = d; bt = P[i].t; } }
       const [k0, k1, wk] = bracket(T, off + bt * 60000), kk = wk < 0.5 ? k0 : k1, file = windTileFor(T[kk]);
       if (!file) continue;
-      if (!got.has(file)) { got.set(file, await loadWind(file)); if (run !== worldRun) return; }
-      WN.levels_fl.forEach((_, j) => { const w = windPx(got.get(file), j, la, lo); u[j][y * wx + x] = w[0]; v[j][y * wx + x] = w[1]; });
+      if (!got.has(file)) got.set(file, loadWind(file).catch(() => null));
+      const px = await got.get(file); if (run !== worldRun) return; if (!px) continue;
+      WN.levels_fl.forEach((_, j) => { const w = windPx(px, j, la, lo); u[j][y * wx + x] = w[0]; v[j][y * wx + x] = w[1]; });
     }
-    wind = { ws, wx, wy, u, v, la0: wla0, lo0: wlo0 };
-  } catch (e) { wind = null; }
-  LAYER = { id: Math.random(), la0, la1, lo0, step, nx, ny, T: T.slice(kA, kB + 1), g: grids, wind };
+    lay.wind = { ws, wx, wy, u, v, la0: wla0, lo0: wlo0 }; renderSoon();
+  })().catch(() => {});
 }
 // The layer at one flight level and moment as a small image (a pixel per cell, north up),
 // blended between the maps before and after and between the levels either side.
@@ -1376,19 +1438,20 @@ let LIMG = { key: "", cv: null };
 const rgbOf = c => { const n = (String(c).match(/-?\d*\.?\d+/g) || [0, 0, 0]).slice(0, 3).map(Number); return /^color\(/.test(c) ? n.map(v => Math.round(v * 255)) : n; };
 function layerImage(lay, k, when) {
   const LL = D.levels_fl, T = D.thresholds, colors = [1, 2, 3].map(c => catColor(c)), minute = Math.round(when / 60000) * 60000;
-  const key = [lay.id, k, minute, colors.join()].join("|");
+  const key = [lay.id, k, minute, colors.join(), lay.tl.map(t => t ? 1 : 0).join("")].join("|");
   if (LIMG.key === key && LIMG.cv) return LIMG.cv;
-  const [j0, j1, wj] = bracket(LL, k), [t0, t1, wt] = bracket(lay.T, minute), A = lay.g[t0], B = lay.g[t1], calm = CALM * 100;
-  if (!A || !B) return null;
+  const [j0, j1, wj] = bracket(LL, k), [t0, t1, wt] = bracket(lay.T, minute), A = lay.tl[t0], B = lay.tl[t1], calm = CALM * 100;
+  if (!A && !B) return null;
   const flat = j0 === j1 || wj === 0, still = t0 === t1 || wt === 0, rgb = colors.map(rgbOf), lim = [T.light, T.moderate, T.severe].map(v => v * 100);
   const cv = LIMG.cv || document.createElement("canvas"); cv.width = lay.nx; cv.height = lay.ny;
-  const cx = cv.getContext("2d"), im = cx.createImageData(lay.nx, lay.ny), d = im.data, a0 = A[j0], a1 = A[j1], b0 = B[j0], b1 = B[j1], cq = [], cc = [];
+  const cx = cv.getContext("2d"), im = cx.createImageData(lay.nx, lay.ny), d = im.data, cq = [], cc = [], P = lay.plane, nd = lay.nd, ro = lay.rowOff, co = lay.cols;
+  const at = (T, j, i) => { if (!T) return 0; const v = T[j * P + i]; return v === nd ? 0 : v; };   // EDR x 100 in a file, 0 where none
   for (let y = 0; y < lay.ny; y++) {
-    const o = y * lay.nx, r = (lay.ny - 1 - y) * lay.nx;
+    const o = y * lay.nx, r = (lay.ny - 1 - y) * lay.nx, rb = ro[y];
     for (let x = 0; x < lay.nx; x++) {
-      const q = o + x, va = flat ? a0[q] : (a0[q] || calm) * (1 - wj) + (a1[q] || calm) * wj;
+      const q = o + x, i = rb + co[x], a0 = at(A, j0, i), va = flat ? a0 : (a0 || calm) * (1 - wj) + (at(A, j1, i) || calm) * wj;
       let e = va;
-      if (!still) { const vb = flat ? b0[q] : (b0[q] || calm) * (1 - wj) + (b1[q] || calm) * wj; e = (va || calm) * (1 - wt) + (vb || calm) * wt; }
+      if (!still) { const b0 = at(B, j0, i), vb = flat ? b0 : (b0 || calm) * (1 - wj) + (at(B, j1, i) || calm) * wj; e = (va || calm) * (1 - wt) + (vb || calm) * wt; }
       if (e < lim[0]) continue;
       const c = e >= lim[2] ? 2 : e >= lim[1] ? 1 : 0, p = (r + x) * 4;
       d[p] = rgb[c][0]; d[p + 1] = rgb[c][1]; d[p + 2] = rgb[c][2]; d[p + 3] = 128; cq.push(q); cc.push(c);
@@ -1417,14 +1480,15 @@ function showPick(st, when, H) {
   const { lat, lon } = PICK, lay = R && R.world && LAYER ? LAYER : null, k = layerLevel(st), minute = Math.round(when / 60000) * 60000, LL = D.levels_fl;
   let head = "No forecast here", hc = -1; const lines = [];
   if (lay) {
-    const y = Math.floor((lat - lay.la0) / lay.step), x = Math.min(lay.nx - 1, Math.floor((((lon - lay.lo0) % 360) + 360) % 360 / lay.step)), q = y * lay.nx + x;
-    const [t0, t1, wt] = bracket(lay.T, minute), A = lay.g[t0], B = lay.g[t1], calm = CALM * 100;
-    if (A && B && y >= 0 && y < lay.ny) {
-      const at = j => ((A[j][q] || calm) * (1 - wt) + (B[j][q] || calm) * wt) / 100, [j0, j1, wj] = bracket(LL, k);
+    const y = Math.floor((lat - lay.la0) / lay.step), x = Math.min(lay.nx - 1, Math.floor((((lon - lay.lo0) % 360) + 360) % 360 / lay.step));
+    const [t0, t1, wt] = bracket(lay.T, minute), A = lay.tl[t0], B = lay.tl[t1], calm = CALM * 100;
+    if ((A || B) && y >= 0 && y < lay.ny) {
+      const i = lay.rowOff[y] + lay.cols[x], px = (T, j) => { if (!T) return 0; const v = T[j * lay.plane + i]; return v === lay.nd ? 0 : v; };
+      const at = j => ((px(A, j) || calm) * (1 - wt) + (px(B, j) || calm) * wt) / 100, [j0, j1, wj] = bracket(LL, k);
       hc = cat(at(j0) * (1 - wj) + at(j1) * wj); head = hc > 0 ? CATS[hc] + " turbulence" : "Smooth";
       const rough = LL.map((fl, j) => [fl, cat(at(j))]).filter(z => z[1] > 0), worst = Math.max(0, ...rough.map(z => z[1]));
       lines.push(!rough.length ? "Smooth at every level." : (rough.length === 1 ? `Bumpy only at ${feet(rough[0][0])}` : `Bumpy ${feet(rough[0][0]).replace(" ft", "")}–${feet(rough[rough.length - 1][0])}`) + (worst > 1 ? `, worst ${CATS[worst].toLowerCase()}.` : "."));
-      if (A.length > LL.length && (wt < 0.5 ? A : B)[LL.length][q] > 0) lines.push("Storm cloud here.");
+      const S2 = wt < 0.5 ? A : B; if (S2 && S2.length >= (LL.length + 1) * lay.plane && px(S2, LL.length) > 0) lines.push("Storm cloud here.");
     }
   }
   for (const s of sigLive()) if (inRing(s.pts, lat, lon))
@@ -1624,6 +1688,8 @@ async function buildWorld(lead = "") {
     const T = WX.times.map(x => Date.parse(x.utc)), t1 = T[T.length - 1];
     const inside = WF.depMs + WF.dur * 60000 > Math.max(T[0], Date.now() - 864e5) && WF.depMs < t1;   // as pickFlight decides
     const dep = inside ? WF.depMs : soon(), arr = dep + WF.dur * 60000;
+    const want = i => !(T[i] < dep - 3 * 3600e3 || T[i] > arr + 3 * 3600e3);
+    WX.times.forEach((x, i) => { if (want(i)) loadTile(x.file).catch(() => {}); });   // all at once, while the paths are looked up
     let path = [WF.from, WF.to], tracks = [], flown = [], file = null, kind = "direct", how = "Route: the shortest path.";
     const whole = t => [WF.from, ...t.pts.map(([lat, lon]) => ({ lat, lon })), WF.to];
     if (WF.name) try { file = await recentTracks(WF.name, WF.from.code, WF.to.code); if (file && Array.isArray(file.flown)) flown = file.flown; } catch (e) { file = undefined; }
@@ -1658,42 +1724,31 @@ async function buildWorld(lead = "") {
       : ((tracks.find(t => Array.isArray(t.prof) && t.prof.length > 3 && trackCover(whole(t)) >= 0.6) || {}).prof || null);
     say("Loading the official forecast…");
     for (let i = 0; i < T.length; i++) {
-      const out = T[i] < dep - 3 * 3600e3 || T[i] > arr + 3 * 3600e3, t = out ? null : await loadTile(WX.times[i].file);
+      const out = !want(i), t = out ? null : await loadTile(WX.times[i].file);
       edr.push(route.map(p => L.map((_, k) => out ? null : tileValue(t, k, p.lat, p.lon))));
       cb.push(route.map(p => out ? null : tileValue(t, L.length, p.lat, p.lon)));
       for (const a of alts) a.edr.push(a.route.map(p => L.map((_, k) => out ? null : tileValue(t, k, p.lat, p.lon))));
     }
     if (run !== worldRun) return;
     const r3 = pts => pts.map(p => ({ lat: +p.lat.toFixed(3), lon: +p.lon.toFixed(3) }));
-    let sky = [];                          // [time][route point] = [tropopause FL, storm-top FL]
-    let wind = null;                       // [time][route point][level] = [east, north] kt, where the site has winds
-    if (WN) try {
-      wind = [];
-      for (let i = 0; i < T.length; i++) {
-        const file = T[i] < dep - 3 * 3600e3 || T[i] > arr + 3 * 3600e3 ? null : windTileFor(T[i]), px = file ? await loadWind(file) : null;
-        wind.push(px ? route.map(p => WN.levels_fl.map((_, k) => windPx(px, k, p.lat, p.lon))) : null);
-        sky.push(px && WN.sky_fl_per_step ? route.map(p => skyPx(px, p.lat, p.lon)) : null);
-      }
-      if (sky.some(x => x && x.some(y => !y))) sky = sky.map(() => null);
-      if (run !== worldRun) return;
-    } catch (e) { wind = null; }
     const d = {
       version: 2, world: true, from: WF.from, to: WF.to,
       default_flight: { flight: WF.name, from: WF.from.code, dep_utc: new Date(WF.depMs).toISOString(), duration_min: WF.dur, cruise_fl: WF.cruise, guess: !!WF.guess },
       corridor_km: 60, thresholds: WX.thresholds, levels_fl: L, times_utc: WX.times.map(x => x.utc),
-      route: r3(route), edr, cb, wind, sky, wind_levels_fl: WN ? WN.levels_fl : null, wind_run: WN ? WN.run : null, tracks, flown, route_kind: kind, base: base && r3(base), bend: bent,
+      route: r3(route), edr, cb, wind: null, sky: [], wind_levels_fl: null, wind_run: null, tracks, flown, route_kind: kind, base: base && r3(base), bend: bent,
       alts: alts.map(a => ({ day: a.day, hand: a.hand, route: r3(a.route), edr: a.edr })), profile: WF.own ? null : prof,
       source: { kind: "wafs-maps", note: WX.note + " " + how, official_from_utc: WX.times[0].utc, official_to_utc: WX.times[WX.times.length - 1].utc,
                 wafs_runs: [...new Set(WX.times.map(x => x.run))], run_utc: WX.times[WX.times.length - 1].run },
-      generated_utc: WX.generated_utc
+      generated_utc: WX.generated_utc, how, win: [dep, arr], sig: inside && !bent ? worldSig() : null
     };
     try { localStorage.removeItem("wtd:flight:" + [d.from.code, d.to.code].sort().join("-")); } catch (e) {}
     setData(d); say(how);
     if (jumpTop) { jumpTop = false; $("findCard").open = false; scrollTo(0, 0); }
-    makeLayer(run).then(() => { if (run === worldRun) render(); });
+    makeLayer(run).then(() => { if (run === worldRun) renderSoon(); afterLoad(); });
+    addWinds(d, run);                      // the winds follow when they arrive, without reading the turbulence again
     const sw = "serviceWorker" in navigator && navigator.serviceWorker.controller;
     $("dataMsg").textContent = `Forecast runs to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}. ` + (sw ? "Saved for offline." : "Press Download for offline below.");
-  } catch (e) { jumpTop = false; say(e.message || "Something went wrong.", true); }
+  } catch (e) { jumpTop = false; say(e.message || "Something went wrong.", true); afterLoad(); }
 }
 // A change in the "Your flight" card, when the flight came from the maps.
 function worldEdited(id) {
@@ -1705,17 +1760,39 @@ function worldEdited(id) {
   else if (id === "fName") WF.name = F.name;
   fillFind(); saveWF(); buildWorld();
 }
+// What a built flight depends on: the forecast files and the flight. The same again means
+// the saved flight is still right and only the map layer needs reading.
+const worldSig = () => JSON.stringify([WX && WX.generated_utc, WX && WX.times.map(x => x.file).join(), WF]);
+let layerFor = null, loaded = false;
+function layerNow() {                      // the map layer for the saved flight, without building it again
+  const run = ++worldRun; layerFor = WX.generated_utc;
+  makeLayer(run).then(() => { if (run === worldRun) renderSoon(); afterLoad(); });
+  if (WN && !R.wind) addWinds(R, run);
+}
+function afterLoad() {                     // lists not needed to show a flight: fetched once it is up
+  if (loaded) return; loaded = true; airports().catch(() => {}); loadRunways();
+}
+// Start from what the phone kept: when the saved flight was built from the saved list of
+// forecast files, the map layer is drawn straight away, before the network answers.
+function quickStart() {
+  const wx = load("wtd:wx"); if (!wx || !R || !R.world || !R.sig || !WF) return;
+  WX = wx; if (R.sig !== worldSig()) { WX = null; return; }
+  $("findCard").hidden = false; $("findCard").open = false; fillFind(); showSaved(); if (R.how) qSay(R.how);
+  layerNow();
+}
 async function startWorld() {
   try {
     const r = await fetch("data/wafs/index.json", { cache: "no-store" }); if (!r.ok) return false;
     const j = await r.json(); if (!j || !Array.isArray(j.times) || !j.times.length) return false;
-    WX = j;
-  } catch (e) { return false; }
-  $("findCard").hidden = false; fillFind(); showSaved(); airports().catch(() => {}); loadAirportWx(); loadRunways(); loadSigmets(); loadWinds();
+    WX = j; save("wtd:wx", j);
+  } catch (e) { return !!WX; }
+  $("findCard").hidden = false; fillFind(); showSaved(); loadAirportWx(); loadSigmets(); loadWinds();
   $("dataMsg").textContent = `Forecast runs to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}.`;
   $("findCard").open = !(WF && WF.from && WF.to);
-  if (WF && WF.from && WF.to) buildWorld();
-  else qSay("Type a flight number and press Look up, or two airports and press Show.");
+  if (WF && WF.from && WF.to) {
+    if (R && R.world && R.sig && R.sig === worldSig()) { if (R.how) qSay(R.how); if (layerFor !== WX.generated_utc) layerNow(); }   // nothing new: keep the flight
+    else buildWorld();
+  } else { airports().catch(() => {}); qSay("Type a flight number and press Look up, or two airports and press Show."); }   // for the suggestions; runways once a flight is up
   return true;
 }
 $("qLook").addEventListener("click", lookUp);
@@ -1727,6 +1804,18 @@ $("qNo").addEventListener("keydown", e => { if (e.key === "Enter") lookUp(); });
   return P && P.length ? a => Math.min(...P.map(p => gcKm(p, a))) : null;
 }));
 ["qFrom", "qTo"].forEach(id => $(id).addEventListener("keydown", e => { if (e.key === "Enter") showPair(); }));
+// Once both boxes name known airports, start fetching the forecast files that flight would
+// need, so Show has less to wait for. They are the same files Show asks for, fetched once.
+function prefetchPair() {
+  if (!WX || !AP) return;
+  const code = v => { const m = /\(([A-Za-z0-9]{3,4})\)\s*$/.exec(v); return (m ? m[1] : v).trim().toUpperCase(); };
+  const a = AP.get(code($("qFrom").value)), b = AP.get(code($("qTo").value)); if (!a || !b || a === b) return;
+  const T = WX.times.map(x => Date.parse(x.utc)), same = WF && WF.from.code === a.code && WF.to.code === b.code;
+  const dur = same ? WF.dur : guessDur(a, b), inside = same && WF.depMs + dur * 60000 > Math.max(T[0], Date.now() - 864e5) && WF.depMs < T[T.length - 1];
+  const dep = inside ? WF.depMs : soon(), arr = dep + dur * 60000;
+  WX.times.forEach((x, i) => { if (T[i] >= dep - 3 * 3600e3 && T[i] <= arr + 3 * 3600e3) loadTile(x.file).catch(() => {}); });
+}
+["qFrom", "qTo"].forEach(id => ["input", "change"].forEach(ev => $(id).addEventListener(ev, prefetchPair)));
 $("qTrack").addEventListener("change", () => { if (WF) { WF.follow = $("qTrack").checked; saveWF(); buildWorld(); } });
 
 // ---------- position from the seat-back map's distances to cities
@@ -1908,7 +1997,7 @@ async function updateNow() {
       await new Promise(r => setTimeout(r, i < 4 ? 5000 : 20000));
       const j = await gh(`/workflows/${WF_FILE}/runs?event=workflow_dispatch&per_page=5`);
       run = (j.workflow_runs || []).find(x => Date.parse(x.created_at) >= asked - 60000) || null;
-      updSay(!run ? "Waiting for GitHub to start…" : run.status === "completed" ? "" : `Updating · ${span((Date.now() - Date.parse(run.created_at)) / 60000)} so far (usually 5–10 min)`);
+      updSay(!run ? "Waiting for GitHub to start…" : run.status === "completed" ? "" : `Updating · ${span((Date.now() - Date.parse(run.created_at)) / 60000)} so far (usually 2–3 min)`);
     }
     if (!run || run.status !== "completed") throw new Error("Still running. Try Update again later.");
     if (run.conclusion !== "success") { updSay("The update didn't finish.", true); return; }
@@ -1950,13 +2039,13 @@ function topoLand(topo) {
 }
 async function loadLand() {
   if (land) return;
-  try { const r = await fetch(LAND_URL); if (!r.ok) return; land = topoLand(await r.json()); save("wtd:land", land); render(); } catch (e) {}
+  try { const r = await fetch(LAND_URL); if (!r.ok) return; land = topoLand(await r.json()); save("wtd:land", land); renderSoon(); } catch (e) {}
 }
 
 // ---------- start
 const saved = load("wtd:data");
 if (valid(saved)) { setData(saved); $("dataMsg").textContent = "Loaded the saved forecast."; }
-startWorld().then(ok => { if (!ok) fetchSite(false); }); loadLand();
+quickStart(); startWorld().then(ok => { if (!ok) fetchSite(false); }); loadLand();
 if (S.gps) gpsStart();
 setInterval(render, 15000);
 let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(render, 150); });

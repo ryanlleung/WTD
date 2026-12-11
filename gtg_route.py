@@ -641,10 +641,68 @@ def mirror_tile(edr, cb):
     return np.concatenate(tiles).astype("uint8")
 
 
+def encode_runs(a):
+    """A uint8 array as runs of equal, non-zero values (zeros are implied): u32 run count,
+    u32 and u32 byte lengths of the two varint lists, the gaps of zeros before each run,
+    the run lengths, then one byte per run for its value. Little-endian."""
+    import struct
+    import numpy as np
+    a = np.ascontiguousarray(a).ravel()
+    edge = np.flatnonzero(np.diff(a.astype(np.int16)) != 0) + 1
+    starts = np.concatenate([[0], edge]); ends = np.concatenate([edge, [a.size]])
+    keep = a[starts] != 0
+    starts, ends = starts[keep], ends[keep]
+    gaps = starts - np.concatenate([[0], ends[:-1]])
+
+    def varint(x):
+        out = bytearray()
+        for v in x.tolist():
+            while v >= 128:
+                out.append((v & 127) | 128)
+                v >>= 7
+            out.append(v)
+        return bytes(out)
+    g, n = varint(gaps), varint(ends - starts)
+    return struct.pack("<III", len(starts), len(g), len(n)) + g + n + a[starts].astype("uint8").tobytes()
+
+
+def decode_runs(body, size):
+    """encode_runs undone (the page does the same in readTile)."""
+    import struct
+    import numpy as np
+    count, lg, ln = struct.unpack_from("<III", body)
+    out, pos, pg, pn, pv = np.zeros(size, "uint8"), 0, 12, 12 + lg, 12 + lg + ln
+
+    def read(p):
+        v = s = 0
+        while True:
+            c = body[p]; p += 1; v |= (c & 127) << s; s += 7
+            if not c & 128:
+                return v, p
+    for _ in range(count):
+        gap, pg = read(pg)
+        n, pn = read(pn)
+        pos += gap
+        out[pos:pos + n] = body[pv]; pv += 1; pos += n
+    return out
+
+
+def save_mirror_tile(out_dir, valid, run, edr, cb):
+    """Write one valid time for the page: mirror_tile as runs (encode_runs), gzipped.
+    Named by valid time and run, so a file never changes once written and the page's
+    service worker can keep it. The browser unzips it natively and fills the runs in
+    place, about ten times faster than reading back a PNG through a canvas, and the file
+    is a little smaller than the PNG was. Returns the file name."""
+    import gzip
+    name = f"{valid:%Y%m%d%H}_{run:%Y%m%d%H}.gz"
+    with open(os.path.join(out_dir, name), "wb") as f:
+        f.write(gzip.compress(encode_runs(mirror_tile(edr, cb)), 9, mtime=0))
+    return name
+
+
 def mirror(out_dir, hours=51, now=None):
     """Copy the official forecast for the next two days into out_dir, in a form a web
-    page on the same site can read: one image per valid time plus index.json."""
-    from PIL import Image
+    page on the same site can read: one file per valid time plus index.json."""
     now = now or datetime.now(timezone.utc)
     t = now.replace(minute=0, second=0, microsecond=0)
     t -= timedelta(hours=t.hour % 3 + 3)
@@ -654,8 +712,7 @@ def mirror(out_dir, hours=51, now=None):
         got = fetch_wafs_images(t, now)
         if got is not None:
             edr, cb, run = got
-            name = t.strftime("%Y%m%d%H") + ".png"
-            Image.fromarray(mirror_tile(edr, cb), "L").save(os.path.join(out_dir, name), optimize=True)
+            name = save_mirror_tile(out_dir, t, run, edr, cb)
             times.append({"utc": t.strftime("%Y-%m-%dT%H:%M:%SZ"), "file": name, "run": run.strftime("%Y-%m-%dT%HZ"),
                           "storms": cb is not None})
             log(f"  {t:%d %b %H:%MZ} from the {run:%d %b %HZ} run")
@@ -663,7 +720,8 @@ def mirror(out_dir, hours=51, now=None):
     if not times:
         raise SystemExit("NOAA's WAFS maps had nothing for the next two days.")
     index = {
-        "version": 1, "generated_utc": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "times": times,
+        "version": 2, "generated_utc": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "times": times, "coding": "runs",
+        "format": "gzip of encode_runs: the 900x600 levels stacked top to bottom, then the storm cover, as runs of equal non-zero values",
         "levels_fl": list(WAFS_LEVELS), "size": list(WAFS_SIZE), "lat": WAFS_LAT, "lon": WAFS_LON,
         "min_edr": WAFS_MIN, "no_data": MIRROR_NO_DATA, "thresholds": DEFAULT_THRESHOLDS,
         "note": "Turbulence: the official WAFS forecast from NOAA and the UK Met Office, the same source Turbli "
