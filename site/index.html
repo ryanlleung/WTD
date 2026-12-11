@@ -70,8 +70,12 @@ label{font-size:14px;color:var(--sub)}
 </style>
 <div class="top">
   <div><h1 id="title">WTD turbulence</h1><div class="sub" id="route">Pick your flight</div></div>
-  <span class="badge" id="fresh" hidden>—</span>
+  <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:none">
+    <span class="badge" id="fresh" hidden>—</span>
+    <button type="button" id="updNow" class="chip">Update forecast</button>
+  </div>
 </div>
+<div class="sub" id="updMsg" hidden style="margin:-6px 2px 12px"></div>
 
 <style>
 .read{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;align-items:center}
@@ -115,17 +119,16 @@ label{font-size:14px;color:var(--sub)}
       <button type="button" id="zIn" aria-label="Zoom in" style="min-width:48px;min-height:48px;padding:0">+</button>
       <button type="button" id="zOut" aria-label="Zoom out" style="min-width:48px;min-height:48px;padding:0">−</button>
       <button type="button" id="zFit" aria-label="Show the whole route" style="min-width:48px;min-height:48px;padding:0;font-size:13px" hidden>All</button>
+      <button type="button" id="zWorld" aria-label="Show the whole world" style="min-width:48px;min-height:48px;padding:0;font-size:13px">World</button>
       <button type="button" id="zMe" aria-label="Centre the map on your position and keep it there" style="min-width:48px;min-height:48px;padding:0;font-size:13px" hidden>Me</button>
     </div></div>
   <div style="margin-top:8px">
     <div style="display:flex;gap:8px;align-items:center;min-height:44px"><span id="mapTOut" style="flex:1">Time</span><button type="button" id="mapNow">Where I am now</button></div>
     <input type="range" id="mapT" min="0" max="540" step="5" aria-label="Time of the flight shown on the map">
-    <div class="ends"><span>Takeoff</span><span>Landing</span></div>
   </div>
   <div id="layerBox" hidden style="margin-top:10px">
-    <div style="display:flex;gap:8px;align-items:center;min-height:44px"><label style="display:flex;gap:8px;align-items:center;flex:1;color:var(--ink);font-size:16px"><input type="checkbox" id="layerOn"> <span id="layerOut">Turbulence areas</span></label><button type="button" id="layerMine" class="chip" hidden>My altitude</button></div>
+    <div style="display:flex;gap:8px;align-items:center;min-height:44px"><span id="layerOut" style="flex:1;font-size:16px">Turbulence areas</span><button type="button" id="layerMine" class="chip" hidden>My altitude</button></div>
     <input type="range" id="layerFl" min="140" max="450" step="10" aria-label="Altitude of the turbulence areas on the map">
-    <div class="ends"><span>Lower</span><span>Higher</span></div>
     <label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" id="windOn"> Wind arrows</label>
   </div>
   <details class="sub"><summary>Key</summary><span id="mapNote"></span></details>
@@ -149,7 +152,7 @@ label{font-size:14px;color:var(--sub)}
     <span><i style="background:#8b5cf6"></i>Storm cloud</span>
     <span><i style="background:var(--you)"></i>You</span>
   </div>
-  <details class="sub"><summary>Key</summary>Light: drinks ripple. Moderate: hard to walk, drinks spill. Severe: stay strapped in. Dashed line: planned altitude. Blue: you now. Grey lines: the map sliders' time and altitude. Purple marks: storm-cloud tops. Dark strip at the bottom: night. Altitude in thousands of feet.</details>
+  <details class="sub"><summary>Key</summary>Light: drinks ripple. Moderate: hard to walk, drinks spill. Severe: stay strapped in. Dashed line: planned altitude. Blue: you now. Purple strip at the top: storm cloud. Purple marks: storm-cloud tops. Dark strip at the bottom: night. Altitude in thousands of feet.</details>
 </section>
 
 <style>
@@ -246,6 +249,11 @@ label{font-size:14px;color:var(--sub)}
     <label>Forecast data</label>
     <div class="row"><button id="refresh" type="button">Check for new forecast</button></div>
     <div class="sub" id="dataMsg"></div>
+    <details class="sub"><summary>One-tap Update button</summary>
+      <p style="margin:6px 0">Paste a GitHub fine-grained token for this repository only, with Actions: read and write. It stays on this phone.</p>
+      <div class="row"><input type="password" id="tok" autocomplete="off" placeholder="github_pat_…" aria-label="GitHub token" style="flex:1;min-height:44px"><button type="button" id="tokSave">Save</button><button type="button" id="tokForget">Forget</button></div>
+      <div id="tokMsg"></div>
+    </details>
     <details class="sub"><summary>Advanced: load a forecast file</summary><input type="file" id="file" aria-label="Forecast file" accept=".json,.zip,application/json,application/zip"></details>
   </div>
 </div></details>
@@ -680,7 +688,6 @@ function drawSection(st) {
   g.textAlign = "center"; g.textBaseline = "top";
   const hStep = W < 420 ? 2 : 1;
   for (let h = 0; h * 60 <= dur; h += hStep) g.fillText(h ? `+${h}h` : "0", X(h * 60), H - b + 6);
-  g.textAlign = "right"; g.textBaseline = "middle"; g.fillText("storm", l - 6, 9);
   // storm-cloud tops (purple marks), the tropopause (dotted) and night (dark strip under the chart)
   const depMs = Date.parse(D.dep_utc);
   for (let i = 0; i < P.length; i++) {
@@ -697,11 +704,6 @@ function drawSection(st) {
   g.setLineDash([5, 4]); g.strokeStyle = ink; g.lineWidth = 1.5; g.beginPath();
   P.forEach((p, i) => { const y = Y(Math.max(f0, p.fl)); i ? g.lineTo(X(p.t), y) : g.moveTo(X(p.t), y); });
   g.stroke(); g.setLineDash([]);
-  // the moment and altitude the map's sliders are set to
-  g.strokeStyle = sub; g.lineWidth = 1.5; g.setLineDash([2, 3]);
-  if (MAPT != null) { g.beginPath(); g.moveTo(X(MAPT), t); g.lineTo(X(MAPT), H - b); g.stroke(); }
-  if (S.layerFl != null && S.layerOn !== false) { const y = Y(Math.max(f0, Math.min(f1, S.layerFl))); g.beginPath(); g.moveTo(l, y); g.lineTo(W - r, y); g.stroke(); }
-  g.setLineDash([]);
   // you
   if (st.t >= 0 && st.t <= dur) {
     const x = X(st.t), y = Y(Math.max(f0, Math.min(f1, st.fl)));
@@ -790,8 +792,8 @@ function airportWx(st) {
 let MAPT = null;                           // the minute of the flight the map's time slider is set to; null = now
 const MV = { key: "", z: 1, lon: null, lat: null, s: 1, k0: 1, cLon: 0, cLat: 0, follow: true };   // follow: a zoomed map stays centred on you until you drag it
 function zoomBy(f) {
-  const z = Math.max(1, Math.min(12, MV.z * f)); if (z === MV.z) return;
-  MV.z = z; if (z === 1) { MV.lon = null; MV.lat = null; } else if (MV.lon == null) { MV.lon = MV.cLon; MV.lat = MV.cLat; }
+  const z = Math.max(MV.zMin || 1, Math.min(12, MV.z * f)); if (z === MV.z) return;   // out to the whole world, in to 12x the route
+  MV.z = z; if (z <= 1) { MV.lon = null; MV.lat = null; } else if (MV.lon == null) { MV.lon = MV.cLon; MV.lat = MV.cLat; }
   render();
 }
 function panBy(dx, dy) { MV.follow = false; MV.lon = MV.cLon - dx / (MV.k0 * MV.s); MV.lat = Math.max(-85, Math.min(85, MV.cLat + dy / MV.s)); MV.cLon = MV.lon; MV.cLat = MV.lat; render(); }
@@ -810,6 +812,7 @@ function panBy(dx, dy) { MV.follow = false; MV.lon = MV.cLon - dx / (MV.k0 * MV.
   cv.addEventListener("dblclick", () => zoomBy(2));
   $("zIn").addEventListener("click", () => zoomBy(1.6)); $("zOut").addEventListener("click", () => zoomBy(1 / 1.6));
   $("zFit").addEventListener("click", () => { MV.z = 1; MV.lon = null; MV.lat = null; MV.follow = true; render(); });
+  $("zWorld").addEventListener("click", () => { MV.z = MV.zMin || 1; MV.lon = null; MV.lat = null; MV.follow = true; render(); });
   $("zMe").addEventListener("click", () => { MV.follow = true; render(); });
   $("layerMine").addEventListener("click", () => { S.layerFl = null; save("wtd:state", S); render(); });
   $("windOn").addEventListener("change", () => { S.windOn = $("windOn").checked; save("wtd:state", S); render(); });
@@ -837,11 +840,15 @@ function drawMap(st) {
   { const h = Math.floor(Math.round(tv) / 60), m = Math.round(tv) % 60, out = $("mapTOut"), c = document.createElement("span"); c.className = "sub"; c.style.display = "block";
     c.textContent = clock(when) + (MAPT == null ? " · now" : "");
     out.textContent = st.t < 0 && MAPT == null ? "Before takeoff" : `${h} h ${pad(m)} min after takeoff`; out.appendChild(c); }
+  // zooming out below 1 goes as far as the whole world (the maps reach WX.lat north and south)
+  const wLat = WX ? WX.lat : 80, sW = Math.min((W - 16) / (360 * k0), (H - 16) / (2 * wLat));
+  MV.zMin = Math.min(1, sW / s1); if (MV.z < MV.zMin) MV.z = MV.zMin;
   if (MV.z > 1 && MV.follow) { MV.lon = then.lon + 360 * Math.round(((lo0 + lo1) / 2 - then.lon) / 360); MV.lat = then.lat; }
-  const s = s1 * MV.z, cLon = MV.lon == null ? (lo0 + lo1) / 2 : MV.lon, cLat = MV.lat == null ? (la0 + la1) / 2 : MV.lat;
+  const wf = MV.z < 1 && MV.zMin < 1 ? (MV.z - MV.zMin) / (1 - MV.zMin) : 1;   // 1 at the route's view, 0 at the world's
+  const s = s1 * MV.z, cLon = MV.lon == null ? (lo0 + lo1) / 2 : MV.lon, cLat = MV.lat == null ? ((la0 + la1) / 2) * wf : MV.lat;
   MV.s = s; MV.k0 = k0; MV.cLon = cLon; MV.cLat = cLat;
   const ox = W / 2 - (cLon - lo0) * k0 * s, oy = H / 2 - (la1 - cLat) * s, mid = cLon;
-  $("zFit").hidden = MV.z === 1 && MV.lon == null; $("zMe").hidden = MV.z === 1 || MV.follow; $("map").style.touchAction = MV.z > 1 ? "none" : "pan-y";
+  $("zFit").hidden = MV.z === 1 && MV.lon == null; $("zWorld").hidden = MV.z <= MV.zMin + 1e-6; $("zMe").hidden = MV.z <= 1 || MV.follow; $("map").style.touchAction = MV.z > 1 ? "none" : "pan-y";
   const X = lo => ox + (lo + 360 * Math.round((mid - lo) / 360) - lo0) * k0 * s, Y = la => oy + (la1 - la) * s;
   const Xraw = lo => ox + (lo - lo0) * k0 * s;
   g.clearRect(0, 0, W, H);
@@ -853,28 +860,18 @@ function drawMap(st) {
       g.fill("evenodd");
     }
   }
-  const lay = R && R.world && LAYER && S.layerOn !== false ? LAYER : null;
-  $("layerBox").hidden = !(R && R.world && LAYER);
-  if (R && R.world && LAYER) {
-    const k = layerLevel(st), LL = D.levels_fl; $("layerFl").min = String(LL[0]); $("layerFl").max = String(LL[LL.length - 1]); $("layerFl").value = String(k); $("layerOn").checked = S.layerOn !== false;
+  const lay = R && R.world && LAYER ? LAYER : null;   // always shown: the whole world at the slider's altitude and time
+  $("layerBox").hidden = !lay;
+  if (lay) {
+    const k = layerLevel(st), LL = D.levels_fl; $("layerFl").min = String(LL[0]); $("layerFl").max = String(LL[LL.length - 1]); $("layerFl").value = String(k);
     $("layerOut").textContent = `Turbulence at ${feet(k)}` + (S.layerFl == null ? (MAPT == null ? " (your altitude)" : " (your altitude then)") : "");
     $("layerMine").hidden = S.layerFl == null; $("windOn").checked = !!S.windOn;
-    if (lay) {
-      // the forecast for the moment shown: blended between the map before and the map after, and between two levels
-      const [j0, j1, wj] = bracket(LL, k), [t0, t1, wt] = bracket(lay.T, when), A = lay.g[t0], B = lay.g[t1], calm = CALM * 100;
-      const flat = j0 === j1 || wj === 0, still = t0 === t1 || wt === 0;
-      const at = (G, q) => flat ? G[j0][q] : (G[j0][q] || calm) * (1 - wj) + (G[j1][q] || calm) * wj;
-      const cw = lay.step * k0 * s + 0.6, ch = lay.step * s + 0.6, T = D.thresholds;
-      g.globalAlpha = 0.5;
-      for (let y = 0; y < lay.ny; y++) {
-        const yy = Y(lay.la0 + (y + 1) * lay.step); if (yy > H || yy + ch < 0) continue;
-        for (let x = 0; x < lay.nx; x++) {
-          const q = y * lay.nx + x, e = (still ? at(A, q) : (at(A, q) || calm) * (1 - wt) + (at(B, q) || calm) * wt) / 100; if (e < T.light) continue;
-          const xx = Xraw(lay.lo0 + x * lay.step); if (xx > W || xx + cw < 0) continue;
-          g.fillStyle = catColor(e >= T.severe ? 3 : e >= T.moderate ? 2 : 1); g.fillRect(xx, yy, cw, ch);
-        }
-      }
-      g.globalAlpha = 1;
+    const img = layerImage(lay, k, when);
+    if (img) {
+      const w = 360 * k0 * s, y0 = Y(lay.la1), hh = (lay.la1 - lay.la0) * s;
+      g.imageSmoothingEnabled = false;
+      for (const sh of [-360, 0, 360]) { const x0 = Xraw(lay.lo0 + sh); if (x0 < W && x0 + w > 0) g.drawImage(img, x0, y0, w, hh); }
+      g.imageSmoothingEnabled = true;
     }
   }
   const sigs = R && R.world ? sigLive() : [];   // warnings in force now, as outlines
@@ -901,7 +898,7 @@ function drawMap(st) {
     for (let y = 0; y < wd.wy; y += stride) for (let x = 0; x < wd.wx; x += stride) {
       const i = y * wd.wx + x, u = wd.u[j0][i] * (1 - wj) + wd.u[j1][i] * wj, v = wd.v[j0][i] * (1 - wj) + wd.v[j1][i] * wj, sp = Math.hypot(u, v);
       if (sp < 30) continue;
-      const px = Xraw(lay.lo0 + (x + 0.5) * wd.ws), py = Y(lay.la0 + (y + 0.5) * wd.ws); if (px < -20 || px > W + 20 || py < -20 || py > H + 20) continue;
+      const px = Xraw(wd.lo0 + (x + 0.5) * wd.ws), py = Y(wd.la0 + (y + 0.5) * wd.ws); if (px < -20 || px > W + 20 || py < -20 || py > H + 20) continue;
       const len = Math.min(cell * 0.95, cell * 0.95 * sp / 150 + 5), ux = u / sp, uy = -v / sp, ex = px + ux * len / 2, ey = py + uy * len / 2;
       g.beginPath(); g.moveTo(px - ux * len / 2, py - uy * len / 2); g.lineTo(ex, ey); g.stroke();
       g.beginPath(); g.moveTo(ex, ey); g.lineTo(ex - ux * 5 - uy * 2.5, ey - uy * 5 + ux * 2.5); g.lineTo(ex - ux * 5 + uy * 2.5, ey - uy * 5 - ux * 2.5); g.closePath(); g.fill();
@@ -909,8 +906,11 @@ function drawMap(st) {
     g.restore();
   }
   g.strokeStyle = css("--line"); g.lineWidth = 1; g.font = "11px system-ui,sans-serif"; g.fillStyle = css("--sub");
-  for (let la = Math.ceil(la0 / 10) * 10; la <= la1; la += 10) { g.beginPath(); g.moveTo(0, Y(la)); g.lineTo(W, Y(la)); g.stroke(); g.fillText(`${Math.abs(la)}°${la < 0 ? "S" : la > 0 ? "N" : ""}`, 4, Y(la) - 3); }
-  for (let lo = Math.ceil(lo0 / 10) * 10; lo <= lo1; lo += 10) { g.beginPath(); g.moveTo(Xraw(lo), 0); g.lineTo(Xraw(lo), H); g.stroke(); }
+  { // gridlines across whatever is on screen, sparser when zoomed out to the world
+    const vL = cLon - W / 2 / (k0 * s), vR = cLon + W / 2 / (k0 * s), vB = Math.max(-80, cLat - H / 2 / s), vT = Math.min(80, cLat + H / 2 / s), gs = MV.z < 0.6 ? 30 : 10;
+    for (let la = Math.ceil(vB / gs) * gs; la <= vT; la += gs) { g.beginPath(); g.moveTo(0, Y(la)); g.lineTo(W, Y(la)); g.stroke(); g.fillText(`${Math.abs(la)}°${la < 0 ? "S" : la > 0 ? "N" : ""}`, 4, Y(la) - 3); }
+    for (let lo = Math.ceil(vL / gs) * gs; lo <= vR; lo += gs) { g.beginPath(); g.moveTo(Xraw(lo), 0); g.lineTo(Xraw(lo), H); g.stroke(); }
+  }
   const thin = (pts, dash) => {            // a thin line through [lat, lon] points, lifted where it wraps
     g.save(); g.strokeStyle = css("--sub"); g.lineWidth = 1.5; g.globalAlpha = 0.7; g.setLineDash(dash); g.beginPath();
     let px = null;
@@ -1295,18 +1295,17 @@ function sigOnRoute() {
 }
 const flOf = ft => ft == null ? null : ft <= 0 ? "the surface" : "FL" + String(Math.round(ft / 100)).padStart(3, "0");
 
-// The official maps round the route as a grid, for the map's turbulence layer: one value
-// (EDR x 100) per 0.4 degree cell and flight level. Each cell shows the forecast for the
-// time the flight is abeam of it, so a patch is where it will be when you get there.
+// The official maps of the whole world as a grid, for the map's turbulence layer: one value
+// (EDR x 100) per 0.5 degree cell and flight level, one grid per forecast time across the
+// flight. Longitudes run 180 degrees either side of the route, so they join the map's.
 let LAYER = null;
 async function makeLayer(run) {
   LAYER = null;
   if (!WX || !D || !R || !R.world) return;
-  const P = D.points, T = WX.times.map(x => Date.parse(x.utc)), L = WX.levels_fl.length, step = 0.4, off = Date.parse(D.dep_utc);
+  const P = D.points, T = WX.times.map(x => Date.parse(x.utc)), L = WX.levels_fl.length, step = 0.5, off = Date.parse(D.dep_utc);
   const lonsU = [P[0].lon]; for (let i = 1; i < P.length; i++) lonsU.push(lonsU[i - 1] + ((P[i].lon - lonsU[i - 1] + 540) % 360) - 180);
-  const lats = P.map(p => p.lat), la0 = Math.max(-WX.lat, Math.min(...lats) - 14), la1 = Math.min(WX.lat, Math.max(...lats) + 14);
-  const lo0 = Math.min(...lonsU) - 22, lo1 = Math.min(lo0 + 359, Math.max(...lonsU) + 22);
-  const nx = Math.ceil((lo1 - lo0) / step), ny = Math.ceil((la1 - la0) / step);
+  const lats = P.map(p => p.lat), cl = Math.round((Math.min(...lonsU) + Math.max(...lonsU)) / 2);
+  const lo0 = cl - 180, nx = Math.round(360 / step), ny = Math.floor(2 * WX.lat / step), la0 = -ny * step / 2, la1 = ny * step / 2;
   const [w, h] = WX.size, merc = la => Math.log(Math.tan(Math.PI / 4 + la * rad / 2)), top = merc(WX.lat);
   const rows = Array.from({ length: ny }, (_, y) => Math.min(h - 1, Math.max(0, Math.floor((top - merc(la0 + (y + 0.5) * step)) / (2 * top) * h))));
   const cols = Array.from({ length: nx }, (_, x) => Math.min(w - 1, Math.max(0, Math.floor(((((lo0 + (x + 0.5) * step + 180) % 360) + 360) % 360 - 180 + WX.lon) / (2 * WX.lon) * w))));
@@ -1322,11 +1321,13 @@ async function makeLayer(run) {
     }
     grids.push(lev);
   }
-  let wind = null;                         // winds on a 2 degree grid, for the map's arrows
+  let wind = null;                         // winds on a 2 degree grid round the route, for the map's arrows
   if (WN) try {
-    const ws = 2, wx = Math.ceil((lo1 - lo0) / ws), wy = Math.ceil((la1 - la0) / ws), got = new Map(), u = WN.levels_fl.map(() => new Int16Array(wx * wy)), v = WN.levels_fl.map(() => new Int16Array(wx * wy));
+    const wla0 = Math.max(-WX.lat, Math.min(...lats) - 14), wla1 = Math.min(WX.lat, Math.max(...lats) + 14);
+    const wlo0 = Math.min(...lonsU) - 22, wlo1 = Math.min(wlo0 + 359, Math.max(...lonsU) + 22);
+    const ws = 2, wx = Math.ceil((wlo1 - wlo0) / ws), wy = Math.ceil((wla1 - wla0) / ws), got = new Map(), u = WN.levels_fl.map(() => new Int16Array(wx * wy)), v = WN.levels_fl.map(() => new Int16Array(wx * wy));
     for (let y = 0; y < wy; y++) for (let x = 0; x < wx; x++) {
-      const la = la0 + (y + 0.5) * ws, lo = lo0 + (x + 0.5) * ws, k = Math.cos(la * rad);
+      const la = wla0 + (y + 0.5) * ws, lo = wlo0 + (x + 0.5) * ws, k = Math.cos(la * rad);
       let best = Infinity, bt = 0;
       for (let i = 0; i < P.length; i += 2) { const dx = (lo - lonsU[i]) * k, dy = la - P[i].lat, d = dx * dx + dy * dy; if (d < best) { best = d; bt = P[i].t; } }
       const [k0, k1, wk] = bracket(T, off + bt * 60000), kk = wk < 0.5 ? k0 : k1, file = windTileFor(T[kk]);
@@ -1334,9 +1335,36 @@ async function makeLayer(run) {
       if (!got.has(file)) { got.set(file, await loadWind(file)); if (run !== worldRun) return; }
       WN.levels_fl.forEach((_, j) => { const w = windPx(got.get(file), j, la, lo); u[j][y * wx + x] = w[0]; v[j][y * wx + x] = w[1]; });
     }
-    wind = { ws, wx, wy, u, v };
+    wind = { ws, wx, wy, u, v, la0: wla0, lo0: wlo0 };
   } catch (e) { wind = null; }
-  LAYER = { la0, lo0, step, nx, ny, T: T.slice(kA, kB + 1), g: grids, wind };
+  LAYER = { id: Math.random(), la0, la1, lo0, step, nx, ny, T: T.slice(kA, kB + 1), g: grids, wind };
+}
+// The layer at one flight level and moment as a small image (a pixel per cell, north up),
+// blended between the maps before and after and between the levels either side.
+// Built again only when the level, the minute or the colours change.
+let LIMG = { key: "", cv: null };
+const rgbOf = c => { const n = (String(c).match(/-?\d*\.?\d+/g) || [0, 0, 0]).slice(0, 3).map(Number); return /^color\(/.test(c) ? n.map(v => Math.round(v * 255)) : n; };
+function layerImage(lay, k, when) {
+  const LL = D.levels_fl, T = D.thresholds, colors = [1, 2, 3].map(c => catColor(c)), minute = Math.round(when / 60000) * 60000;
+  const key = [lay.id, k, minute, colors.join()].join("|");
+  if (LIMG.key === key && LIMG.cv) return LIMG.cv;
+  const [j0, j1, wj] = bracket(LL, k), [t0, t1, wt] = bracket(lay.T, minute), A = lay.g[t0], B = lay.g[t1], calm = CALM * 100;
+  if (!A || !B) return null;
+  const flat = j0 === j1 || wj === 0, still = t0 === t1 || wt === 0, rgb = colors.map(rgbOf), lim = [T.light, T.moderate, T.severe].map(v => v * 100);
+  const cv = LIMG.cv || document.createElement("canvas"); cv.width = lay.nx; cv.height = lay.ny;
+  const cx = cv.getContext("2d"), im = cx.createImageData(lay.nx, lay.ny), d = im.data, a0 = A[j0], a1 = A[j1], b0 = B[j0], b1 = B[j1];
+  for (let y = 0; y < lay.ny; y++) {
+    const o = y * lay.nx, r = (lay.ny - 1 - y) * lay.nx;
+    for (let x = 0; x < lay.nx; x++) {
+      const q = o + x, va = flat ? a0[q] : (a0[q] || calm) * (1 - wj) + (a1[q] || calm) * wj;
+      let e = va;
+      if (!still) { const vb = flat ? b0[q] : (b0[q] || calm) * (1 - wj) + (b1[q] || calm) * wj; e = (va || calm) * (1 - wt) + (vb || calm) * wt; }
+      if (e < lim[0]) continue;
+      const c = e >= lim[2] ? 2 : e >= lim[1] ? 1 : 0, p = (r + x) * 4;
+      d[p] = rgb[c][0]; d[p + 1] = rgb[c][1]; d[p + 2] = rgb[c][2]; d[p + 3] = 128;
+    }
+  }
+  cx.putImageData(im, 0, 0); LIMG = { key, cv }; return cv;
 }
 const layerLevel = st => {                 // which flight level the layer shows: the slider's, else the one nearest your altitude
   const L = D.levels_fl, clip = v => Math.max(L[0], Math.min(L[L.length - 1], Math.round(v / 10) * 10)); if (S.layerFl != null) return clip(S.layerFl);
@@ -1679,7 +1707,56 @@ $("refresh").addEventListener("click", async () => { tiles.clear(); if (!await s
 // ---------- settings
 const bind = (id, key, num) => { const el = $(id); el.value = S[key]; el.addEventListener("input", () => { S[key] = num ? Number(el.value) : el.value; save("wtd:state", S); render(); }); };
 $("layerFl").addEventListener("input", () => { S.layerFl = Number($("layerFl").value); save("wtd:state", S); render(); });
-$("layerOn").addEventListener("change", () => { S.layerOn = $("layerOn").checked; if (!S.layerOn) S.layerFl = null; save("wtd:state", S); render(); });
+// ---------- Update forecast: asks GitHub to run the site's workflow now, waits for it, then reloads.
+// With a token saved on this phone it's one tap; without one it opens the workflow on GitHub.
+const REPO = (() => { const h = location.hostname, p = location.pathname.split("/").filter(Boolean)[0]; return h.endsWith(".github.io") && p ? `${h.split(".")[0]}/${p}` : "ryanlleung/WTD"; })();
+const WF_FILE = "forecast.yml", GH_API = `https://api.github.com/repos/${REPO}/actions`, GH_PAGE = `https://github.com/${REPO}/actions/workflows/${WF_FILE}`;
+const ghTok = () => { try { return localStorage.getItem("wtd:ghtoken") || ""; } catch (e) { return ""; } };
+function updSay(text, link) {
+  const m = $("updMsg"); m.textContent = text || ""; m.hidden = !text;
+  if (text && link) { const a = document.createElement("a"); a.href = GH_PAGE; a.target = "_blank"; a.rel = "noopener"; a.textContent = " Open on GitHub"; m.appendChild(a); }
+}
+async function gh(path, opt = {}) {
+  const r = await fetch(GH_API + path, { ...opt, cache: "no-store", headers: { Accept: "application/vnd.github+json", Authorization: "Bearer " + ghTok(), "X-GitHub-Api-Version": "2022-11-28", ...(opt.body ? { "Content-Type": "application/json" } : {}) } });
+  if (r.status === 401 || r.status === 403 || r.status === 404) throw new Error("GitHub didn't accept the token for this repository.");
+  if (!r.ok) throw new Error(`GitHub answered HTTP ${r.status}.`);
+  return r.status === 204 ? null : r.json();
+}
+let updating = false;
+async function updateNow() {
+  if (updating) return;
+  if (!ghTok()) { window.open(GH_PAGE, "_blank", "noopener"); updSay("Tap “Run workflow” on GitHub, then Update here in a few minutes. For one tap, add a token in Settings."); return; }
+  if (!navigator.onLine) { updSay("You're offline."); return; }
+  updating = true; $("updNow").disabled = true; const asked = Date.now();
+  try {
+    updSay("Asking GitHub for a new forecast…");
+    await gh(`/workflows/${WF_FILE}/dispatches`, { method: "POST", body: JSON.stringify({ ref: "main" }) });
+    let run = null;
+    for (let i = 0; i < 100 && !(run && run.status === "completed"); i++) {   // checks for about half an hour
+      await new Promise(r => setTimeout(r, i < 4 ? 5000 : 20000));
+      const j = await gh(`/workflows/${WF_FILE}/runs?event=workflow_dispatch&per_page=5`);
+      run = (j.workflow_runs || []).find(x => Date.parse(x.created_at) >= asked - 60000) || null;
+      updSay(!run ? "Waiting for GitHub to start…" : run.status === "completed" ? "" : `Updating · ${span((Date.now() - Date.parse(run.created_at)) / 60000)} so far (usually 5–10 min)`);
+    }
+    if (!run || run.status !== "completed") throw new Error("Still running. Try Update again later.");
+    if (run.conclusion !== "success") { updSay("The update didn't finish.", true); return; }
+    updSay("Done. Loading the new forecast…");
+    await new Promise(r => setTimeout(r, 20000));   // the site takes a moment to go live
+    tiles.clear(); if (!await startWorld()) await fetchSite(true);
+    updSay("Forecast updated.");
+  } catch (e) { updSay(e.message, true); }
+  finally { updating = false; $("updNow").disabled = false; }
+}
+$("updNow").addEventListener("click", updateNow);
+$("tokSave").addEventListener("click", async () => {
+  const v = $("tok").value.trim();
+  if (!/^(github_pat_|ghp_)\w{20,}$/.test(v)) { $("tokMsg").textContent = "That doesn't look like a GitHub token."; return; }
+  try { localStorage.setItem("wtd:ghtoken", v); } catch (e) { $("tokMsg").textContent = "This browser won't store it."; return; }
+  $("tok").value = ""; $("tokMsg").textContent = "Checking…";
+  try { await gh(`/workflows/${WF_FILE}`); $("tokMsg").textContent = "Saved. Update now runs in one tap."; }
+  catch (e) { $("tokMsg").textContent = e.message; }
+});
+$("tokForget").addEventListener("click", () => { try { localStorage.removeItem("wtd:ghtoken"); } catch (e) {} $("tokMsg").textContent = "Forgotten."; });
 bind("mode", "mode"); bind("alt", "alt"); bind("fl", "fl", true); bind("manualT", "manualT", true);
 $("tookOff").addEventListener("click", () => { S.takeoff = Date.now(); S.takeoffHow = null; save("wtd:state", S); render(); });
 $("tookOff2").addEventListener("click", () => $("tookOff").click());
