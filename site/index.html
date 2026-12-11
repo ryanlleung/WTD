@@ -149,6 +149,7 @@ label{font-size:14px;color:var(--sub)}
 <section class="card needs-flight">
   <h2>Route</h2>
   <div class="fig" style="height:320px"><canvas id="map" role="img" aria-label="Map of the route coloured by turbulence at the planned altitude"></canvas>
+    <button type="button" id="zGlobe" aria-label="Show the map as a globe" style="position:absolute;left:6px;top:6px;min-width:56px;min-height:44px;padding:0 10px;font-size:13px">Globe</button>
     <div id="zoomBox" style="position:absolute;right:6px;top:6px;display:flex;flex-direction:column;gap:8px">
       <button type="button" id="zIn" aria-label="Zoom in" style="min-width:48px;min-height:48px;padding:0">+</button>
       <button type="button" id="zOut" aria-label="Zoom out" style="min-width:48px;min-height:48px;padding:0">−</button>
@@ -794,11 +795,19 @@ function airportWx(st) {
 let MAPT = null;                           // the minute of the flight the map's time slider is set to; null = now
 const MV = { key: "", z: 1, lon: null, lat: null, s: 1, k0: 1, cLon: 0, cLat: 0, follow: true };   // follow: a zoomed map stays centred on you until you drag it
 function zoomBy(f) {
+  if (S.globe) { const z = Math.max(1, Math.min(16, (MV.gz || 1) * f)); if (z === (MV.gz || 1)) return; MV.gz = z; render(); return; }
   const z = Math.max(MV.zMin || 1, Math.min(12, MV.z * f)); if (z === MV.z) return;   // out to the whole world, in to 12x the route
-  MV.z = z; if (z <= 1) { MV.lon = null; MV.lat = null; } else if (MV.lon == null) { MV.lon = MV.cLon; MV.lat = MV.cLat; }
+  MV.z = z; if (MV.lon == null && z > 1) { MV.lon = MV.cLon; MV.lat = MV.cLat; }
   render();
 }
-function panBy(dx, dy) { MV.follow = false; MV.lon = MV.cLon - dx / (MV.k0 * MV.s); MV.lat = Math.max(-85, Math.min(85, MV.cLat + dy / MV.s)); MV.cLon = MV.lon; MV.cLat = MV.lat; render(); }
+function panBy(dx, dy) {
+  MV.follow = false;
+  if (S.globe) {                           // turn the globe: drag right and the world turns right
+    const r = MV.gR || 150; MV.glon = ((MV.glon - dx / r / rad) % 360 + 540) % 360 - 180; MV.glat = Math.max(-85, Math.min(85, MV.glat + dy / r / rad)); render(); return;
+  }
+  MV.lon = MV.cLon - dx / (MV.k0 * MV.s); if (MV.mLon != null) MV.lon = MV.mLon + ((MV.lon - MV.mLon + 540) % 360) - 180;   // stays within the drawn copies of the world
+  MV.lat = Math.max(-85, Math.min(85, MV.cLat + dy / MV.s)); MV.cLon = MV.lon; MV.cLat = MV.lat; render();
+}
 {
   const cv = $("map"), pts = new Map(); let gap = 0;
   const span = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
@@ -807,15 +816,19 @@ function panBy(dx, dy) { MV.follow = false; MV.lon = MV.cLon - dx / (MV.k0 * MV.
     const p = pts.get(e.pointerId); if (!p) return;
     const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
     if (pts.size === 2) { const g2 = span(); if (gap > 0 && Math.abs(g2 - gap) > 2) { zoomBy(g2 / gap); gap = g2; } }
-    else if (pts.size === 1 && MV.z > 1) panBy(dx, dy);
+    else if (pts.size === 1) panBy(dx, dy);
   });
   for (const ev of ["pointerup", "pointercancel", "pointerleave"]) cv.addEventListener(ev, e => { pts.delete(e.pointerId); gap = 0; });
   cv.addEventListener("wheel", e => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.25 : 0.8); }, { passive: false });
   cv.addEventListener("dblclick", () => zoomBy(2));
   $("zIn").addEventListener("click", () => zoomBy(1.6)); $("zOut").addEventListener("click", () => zoomBy(1 / 1.6));
-  $("zFit").addEventListener("click", () => { MV.z = 1; MV.lon = null; MV.lat = null; MV.follow = true; render(); });
+  $("zFit").addEventListener("click", () => {
+    if (S.globe) { const c = trackAt(D.duration_min / 2); MV.gz = 1; MV.glon = c.lon; MV.glat = c.lat; MV.follow = false; render(); return; }
+    MV.z = 1; MV.lon = null; MV.lat = null; MV.follow = true; render();
+  });
+  $("zGlobe").addEventListener("click", () => { S.globe = !S.globe; save("wtd:state", S); MV.glon = null; MV.gz = 1; render(); });
   $("zWorld").addEventListener("click", () => { MV.z = MV.zMin || 1; MV.lon = null; MV.lat = null; MV.follow = true; render(); });
-  $("zMe").addEventListener("click", () => { MV.follow = true; render(); });
+  $("zMe").addEventListener("click", () => { MV.follow = true; if (S.globe && MV.lastMe) { MV.glon = MV.lastMe.lon; MV.glat = MV.lastMe.lat; } render(); });
   $("layerMine").addEventListener("click", () => { S.layerFl = null; save("wtd:state", S); render(); });
   $("windOn").addEventListener("change", () => { S.windOn = $("windOn").checked; save("wtd:state", S); render(); });
   $("mapT").addEventListener("input", () => { MAPT = Number($("mapT").value); render(); });
@@ -828,7 +841,7 @@ function panBy(dx, dy) { MV.follow = false; MV.lon = MV.cLon - dx / (MV.k0 * MV.
 }
 
 function drawMap(st) {
-  const [g, W, H] = sizeCanvas($("map")), P = D.points;
+  const [gMap, W, H] = sizeCanvas($("map")), P = D.points, g = S.globe ? SCR : gMap;   // with the globe on, the flat map is drawn off-screen
   const lonsU = [P[0].lon]; for (let i = 1; i < P.length; i++) { const d = ((P[i].lon - lonsU[i - 1] + 540) % 360) - 180; lonsU.push(lonsU[i - 1] + d); }
   const lats = P.map(p => p.lat), m = 3;
   const la0 = Math.min(...lats) - m, la1 = Math.max(...lats) + m, lo0 = Math.min(...lonsU) - m, lo1 = Math.max(...lonsU) + m;
@@ -848,9 +861,10 @@ function drawMap(st) {
   if (MV.z > 1 && MV.follow) { MV.lon = then.lon + 360 * Math.round(((lo0 + lo1) / 2 - then.lon) / 360); MV.lat = then.lat; }
   const wf = MV.z < 1 && MV.zMin < 1 ? (MV.z - MV.zMin) / (1 - MV.zMin) : 1;   // 1 at the route's view, 0 at the world's
   const s = s1 * MV.z, cLon = MV.lon == null ? (lo0 + lo1) / 2 : MV.lon, cLat = MV.lat == null ? ((la0 + la1) / 2) * wf : MV.lat;
-  MV.s = s; MV.k0 = k0; MV.cLon = cLon; MV.cLat = cLat;
+  MV.s = s; MV.k0 = k0; MV.cLon = cLon; MV.cLat = cLat; MV.mLon = (lo0 + lo1) / 2;
   const ox = W / 2 - (cLon - lo0) * k0 * s, oy = H / 2 - (la1 - cLat) * s, mid = cLon;
-  $("zFit").hidden = MV.z === 1 && MV.lon == null; $("zWorld").hidden = MV.z <= MV.zMin + 1e-6; $("zMe").hidden = MV.z <= 1 || MV.follow; $("map").style.touchAction = MV.z > 1 ? "none" : "pan-y";
+  $("zFit").hidden = MV.z === 1 && MV.lon == null; $("zWorld").hidden = MV.z <= MV.zMin + 1e-6; $("zMe").hidden = MV.z <= 1 || MV.follow; $("map").style.touchAction = "none";   // one finger always moves the map
+  $("zGlobe").textContent = S.globe ? "Flat" : "Globe"; $("zGlobe").setAttribute("aria-label", S.globe ? "Show the flat map" : "Show the map as a globe");
   const X = lo => ox + (lo + 360 * Math.round((mid - lo) / 360) - lo0) * k0 * s, Y = la => oy + (la1 - la) * s;
   const Xraw = lo => ox + (lo - lo0) * k0 * s;
   g.clearRect(0, 0, W, H);
@@ -1047,6 +1061,7 @@ function drawMap(st) {
   }
   $("mapNote").textContent = (fresh ? "Blue dot: your GPS position." : "Blue dot: where the schedule puts you.") + " Dashed ring: where you are at the slider's time. Ticks: hours after takeoff. Line colour: turbulence at your planned altitude when you get there. Shading: turbulence at the slider's altitude and time." +
     (flown.length ? " Thin lines: recent days' paths. Dashed line: the shortest path." : "") + (R && R.world && R.base ? " Dotted: the plan before it was moved to your position." : "") + " Dashed outlines: official warnings in force now." + (land ? "" : " Coastlines load once you're online.");
+  if (S.globe) drawGlobe(gMap, W, H, st, { then, when, me, fresh });
 }
 
 function listPatches(st) {
@@ -1354,7 +1369,7 @@ function layerImage(lay, k, when) {
   if (!A || !B) return null;
   const flat = j0 === j1 || wj === 0, still = t0 === t1 || wt === 0, rgb = colors.map(rgbOf), lim = [T.light, T.moderate, T.severe].map(v => v * 100);
   const cv = LIMG.cv || document.createElement("canvas"); cv.width = lay.nx; cv.height = lay.ny;
-  const cx = cv.getContext("2d"), im = cx.createImageData(lay.nx, lay.ny), d = im.data, a0 = A[j0], a1 = A[j1], b0 = B[j0], b1 = B[j1];
+  const cx = cv.getContext("2d"), im = cx.createImageData(lay.nx, lay.ny), d = im.data, a0 = A[j0], a1 = A[j1], b0 = B[j0], b1 = B[j1], cq = [], cc = [];
   for (let y = 0; y < lay.ny; y++) {
     const o = y * lay.nx, r = (lay.ny - 1 - y) * lay.nx;
     for (let x = 0; x < lay.nx; x++) {
@@ -1363,10 +1378,83 @@ function layerImage(lay, k, when) {
       if (!still) { const vb = flat ? b0[q] : (b0[q] || calm) * (1 - wj) + (b1[q] || calm) * wj; e = (va || calm) * (1 - wt) + (vb || calm) * wt; }
       if (e < lim[0]) continue;
       const c = e >= lim[2] ? 2 : e >= lim[1] ? 1 : 0, p = (r + x) * 4;
-      d[p] = rgb[c][0]; d[p + 1] = rgb[c][1]; d[p + 2] = rgb[c][2]; d[p + 3] = 128;
+      d[p] = rgb[c][0]; d[p + 1] = rgb[c][1]; d[p + 2] = rgb[c][2]; d[p + 3] = 128; cq.push(q); cc.push(c);
     }
   }
-  cx.putImageData(im, 0, 0); LIMG = { key, cv }; return cv;
+  cx.putImageData(im, 0, 0); LIMG = { key, cv, cells: { q: Int32Array.from(cq), c: Uint8Array.from(cc) } }; return cv;
+}
+// ---------- globe view: the same map on a sphere (orthographic), turned by dragging
+const SCR = (() => { const c = document.createElement("canvas"); c.width = c.height = 1; return c.getContext("2d"); })();   // the flat map draws here while the globe is shown
+function drawGlobe(g, W, H, st, o) {
+  const P = D.points, live = (st.t >= 0 && st.t <= st.dur) || MAPT != null;
+  if (MV.glon == null) { const c = live ? o.then : trackAt(st.dur / 2); MV.glon = c.lon; MV.glat = c.lat; }
+  else if (MV.follow && live) { MV.glon = o.then.lon; MV.glat = o.then.lat; }
+  MV.lastMe = o.me;
+  const r = Math.min(W, H) / 2 * 0.94 * (MV.gz || 1), cx = W / 2, cy = H / 2, l0 = MV.glon * rad, sp0 = Math.sin(MV.glat * rad), cp0 = Math.cos(MV.glat * rad);
+  MV.gR = r;
+  const pj = (la, lo) => {                 // [x, y, z]; z > 0 on the near side
+    const p = la * rad, d = lo * rad - l0, cp = Math.cos(p), sp = Math.sin(p), cd = Math.cos(d);
+    return [cx + r * cp * Math.sin(d), cy - r * (cp0 * sp - sp0 * cp * cd), sp0 * sp + cp0 * cp * cd];
+  };
+  const line = pts => {                    // [lat, lon] points, lifted where they go round the back
+    g.beginPath(); let on = false;
+    for (const [la, lo] of pts) { const q = pj(la, lo); if (q[2] > 0) { on ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); on = true; } else on = false; }
+    g.stroke();
+  };
+  g.clearRect(0, 0, W, H);
+  g.save(); g.beginPath(); g.arc(cx, cy, r, 0, 2 * Math.PI); g.fillStyle = css("--card"); g.fill(); g.clip();
+  if (land) {                              // land, with the parts round the back pulled onto the edge
+    g.fillStyle = css("--land");
+    for (const poly of land) {
+      let seen = false; g.beginPath();
+      for (const ring of poly) {
+        ring.forEach(([lo, la], i) => {
+          let [x, y, z] = pj(la, lo);
+          if (z > 0) seen = true; else { const n = Math.hypot(x - cx, y - cy) || 1; x = cx + (x - cx) / n * r; y = cy + (y - cy) / n * r; }
+          i ? g.lineTo(x, y) : g.moveTo(x, y);
+        });
+        g.closePath();
+      }
+      if (seen) g.fill("evenodd");
+    }
+  }
+  g.strokeStyle = css("--line"); g.lineWidth = 1;
+  for (let lo = -180; lo < 180; lo += 30) line(Array.from({ length: 41 }, (_, i) => [-80 + i * 4, lo]));
+  for (let la = -60; la <= 60; la += 30) line(Array.from({ length: 91 }, (_, i) => [la, -180 + i * 4]));
+  const lay = R && R.world && LAYER ? LAYER : null;
+  if (lay && layerImage(lay, layerLevel(st), o.when) && LIMG.cells) {
+    const { q, c } = LIMG.cells, sz = Math.max(1.5, lay.step * rad * r * 1.1);
+    g.globalAlpha = 0.5;
+    for (let k = 0; k < 3; k++) {
+      g.fillStyle = catColor(k + 1);
+      for (let i = 0; i < q.length; i++) {
+        if (c[i] !== k) continue;
+        const y = Math.floor(q[i] / lay.nx), x = q[i] - y * lay.nx, p = pj(lay.la0 + (y + 0.5) * lay.step, lay.lo0 + (x + 0.5) * lay.step);
+        if (p[2] > 0.02) g.fillRect(p[0] - sz / 2, p[1] - sz / 2, sz, sz);
+      }
+    }
+    g.globalAlpha = 1;
+  }
+  for (const sg of R && R.world ? sigLive() : []) { g.save(); g.strokeStyle = HAZ[sg.hazard][1]; g.lineWidth = 1.5; g.setLineDash([5, 3]); line([...sg.pts, sg.pts[0]]); g.restore(); }
+  const plan = t => S.alt === "fixed" ? S.fl : planFl(t);
+  g.lineCap = "round"; g.lineJoin = "round"; g.lineWidth = 6; g.strokeStyle = css("--card"); line(P.map(p => [p.lat, p.lon]));
+  g.lineWidth = 3.5;
+  for (let i = 0; i < P.length - 1; i++) {
+    const a = pj(P[i].lat, P[i].lon), b = pj(P[i + 1].lat, P[i + 1].lon); if (a[2] <= 0 || b[2] <= 0) continue;
+    const tm = (P[i].t + P[i + 1].t) / 2; g.strokeStyle = catColor(Math.max(0, cat(edrAt(tm, plan(tm)))));
+    g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+  }
+  g.fillStyle = css("--ink");
+  for (let h = 1; h * 60 < st.dur; h++) { const t = trackAt(h * 60), q = pj(t.lat, t.lon); if (q[2] > 0) { g.beginPath(); g.arc(q[0], q[1], 2.5, 0, 7); g.fill(); } }   // a dot each hour
+  g.font = "600 13px system-ui,sans-serif";
+  for (const [p, name] of [[P[0], D.from.code], [P[P.length - 1], D.to.code]]) {
+    const q = pj(p.lat, p.lon); if (q[2] <= 0) continue; g.beginPath(); g.arc(q[0], q[1], 4, 0, 7); g.fill(); g.fillText(name, q[0] + 8, q[1] + 4);
+  }
+  if (MAPT != null) { const q = pj(o.then.lat, o.then.lon); if (q[2] > 0) { g.save(); g.strokeStyle = css("--ink"); g.lineWidth = 2; g.setLineDash([3, 3]); g.beginPath(); g.arc(q[0], q[1], 8, 0, 7); g.stroke(); g.restore(); } }
+  { const q = pj(o.me.lat, o.me.lon); if (q[2] > 0) { g.fillStyle = css("--you"); g.strokeStyle = "#fff"; g.lineWidth = 3; g.beginPath(); g.arc(q[0], q[1], 8, 0, 7); g.stroke(); g.fill(); } }
+  g.restore();
+  g.beginPath(); g.arc(cx, cy, r, 0, 2 * Math.PI); g.strokeStyle = css("--line"); g.lineWidth = 1; g.stroke();
+  $("zFit").hidden = false; $("zWorld").hidden = true; $("zMe").hidden = MV.follow;
 }
 const layerLevel = st => {                 // which flight level the layer shows: the slider's, else the one nearest your altitude
   const L = D.levels_fl, clip = v => Math.max(L[0], Math.min(L[L.length - 1], Math.round(v / 10) * 10)); if (S.layerFl != null) return clip(S.layerFl);
