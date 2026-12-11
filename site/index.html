@@ -8,6 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <meta name="theme-color" content="#141517">
+<script>try { const t = (JSON.parse(localStorage.getItem("wtd:state")) || {}).theme; if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}</script>
 <style>
 /* VOICE calm instrument readout · IDEA cockpit weather radar strip · PICTURE time-by-altitude turbulence section
    COLOUR aluminium/graphite, category ramp green-amber-orange-red, blue "you" pointer · TYPE system sans, tabular figures
@@ -71,7 +72,7 @@ label{font-size:14px;color:var(--sub)}
 <div class="top">
   <div><h1 id="title">WTD turbulence</h1><div class="sub" id="route">Pick your flight</div></div>
   <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:none">
-    <span class="badge" id="fresh" hidden>—</span>
+    <div style="display:flex;gap:6px;align-items:center"><span class="badge" id="fresh" hidden>—</span><button type="button" id="themeBtn" class="chip" aria-label="Switch to dark colours">Dark</button></div>
     <button type="button" id="updNow" class="chip">Update forecast</button>
   </div>
 </div>
@@ -250,6 +251,10 @@ label{font-size:14px;color:var(--sub)}
     </select></div>
     <input type="range" id="fl" min="100" max="450" step="10" value="370" aria-label="Flight level">
     <div class="sub" id="flOut"></div>
+  </div>
+  <div>
+    <label for="theme">Colours</label>
+    <div class="row"><select id="theme"><option value="auto">Match phone</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
   </div>
   <div>
     <label>Forecast data</label>
@@ -1996,6 +2001,20 @@ $("refresh").addEventListener("click", async () => { tiles.clear(); if (!await s
 
 // ---------- settings
 const bind = (id, key, num) => { const el = $(id); el.value = S[key]; el.addEventListener("input", () => { S[key] = num ? Number(el.value) : el.value; save("wtd:state", S); render(); }); };
+// Light or dark: the phone's choice unless one is picked here (S.theme; the head applies it before anything is drawn)
+const darkNow = () => S.theme === "dark" || (S.theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+function applyTheme() {
+  const t = S.theme === "light" || S.theme === "dark" ? S.theme : null, dark = darkNow(), b = $("themeBtn");
+  if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+  b.textContent = dark ? "Light" : "Dark"; b.setAttribute("aria-label", dark ? "Switch to light colours" : "Switch to dark colours");
+  $("theme").value = t || "auto";
+  const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = dark ? "#141517" : "#eceef1";
+}
+const setTheme = t => { S.theme = t; save("wtd:state", S); applyTheme(); render(); };   // render reads the colours again
+$("themeBtn").addEventListener("click", () => setTheme(darkNow() ? "light" : "dark"));
+$("theme").addEventListener("change", () => setTheme($("theme").value));
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { applyTheme(); render(); });
+applyTheme();
 $("layerFl").addEventListener("input", () => { S.layerFl = Number($("layerFl").value); save("wtd:state", S); mapSoon(); });
 // ---------- Update forecast: asks GitHub to run the site's workflow now, waits for it, then reloads.
 // With a token saved on this phone it's one tap; without one it opens the workflow on GitHub.
