@@ -156,7 +156,10 @@ label{font-size:14px;color:var(--sub)}
       <button type="button" id="zFit" aria-label="Show the whole route" style="min-width:48px;min-height:48px;padding:0;font-size:13px" hidden>All</button>
       <button type="button" id="zWorld" aria-label="Show the whole world" style="min-width:48px;min-height:48px;padding:0;font-size:13px">World</button>
       <button type="button" id="zMe" aria-label="Centre the map on your position and keep it there" style="min-width:48px;min-height:48px;padding:0;font-size:13px" hidden>Me</button>
-    </div></div>
+    </div>
+    <div id="pickBox" role="status" hidden style="position:absolute;left:6px;max-width:calc(100% - 66px);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px 36px 6px 9px;font-size:13px;line-height:1.35;box-shadow:0 2px 10px rgba(0,0,0,.18)">
+      <button type="button" id="pickX" aria-label="Close" style="position:absolute;right:0;top:0;min-width:40px;min-height:40px;padding:0;border:0;background:none;font-size:20px">×</button>
+      <div id="pickBody"></div></div></div>
   <div style="margin-top:8px">
     <div style="display:flex;gap:8px;align-items:center;min-height:44px"><span id="mapTOut" style="flex:1">Time</span><button type="button" id="mapNow">Where I am now</button></div>
     <input type="range" id="mapT" min="0" max="540" step="5" aria-label="Time of the flight shown on the map">
@@ -809,16 +812,22 @@ function panBy(dx, dy) {
   MV.lat = Math.max(-85, Math.min(85, MV.cLat + dy / MV.s)); MV.cLon = MV.lon; MV.cLat = MV.lat; render();
 }
 {
-  const cv = $("map"), pts = new Map(); let gap = 0;
+  const cv = $("map"), pts = new Map(); let gap = 0, multi = false;
   const span = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
-  cv.addEventListener("pointerdown", e => { pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (pts.size === 2) gap = span(); });
+  cv.addEventListener("pointerdown", e => {
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: Date.now(), moved: false });
+    if (pts.size === 1) multi = false; if (pts.size === 2) { gap = span(); multi = true; }
+  });
   cv.addEventListener("pointermove", e => {
     const p = pts.get(e.pointerId); if (!p) return;
-    const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+    if (!p.moved && pts.size === 1 && Math.hypot(e.clientX - p.x0, e.clientY - p.y0) < 6) return;   // still a tap
+    p.moved = true; const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
     if (pts.size === 2) { const g2 = span(); if (gap > 0 && Math.abs(g2 - gap) > 2) { zoomBy(g2 / gap); gap = g2; } }
     else if (pts.size === 1) panBy(dx, dy);
   });
+  cv.addEventListener("pointerup", e => { const p = pts.get(e.pointerId); if (p && !p.moved && !multi && pts.size === 1 && Date.now() - p.t0 < 600) pickAt(e.clientX, e.clientY); });
   for (const ev of ["pointerup", "pointercancel", "pointerleave"]) cv.addEventListener(ev, e => { pts.delete(e.pointerId); gap = 0; });
+  $("pickX").addEventListener("click", () => { PICK = null; render(); });
   cv.addEventListener("wheel", e => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.25 : 0.8); }, { passive: false });
   cv.addEventListener("dblclick", () => zoomBy(2));
   $("zIn").addEventListener("click", () => zoomBy(1.6)); $("zOut").addEventListener("click", () => zoomBy(1 / 1.6));
@@ -846,7 +855,7 @@ function drawMap(st) {
   const lats = P.map(p => p.lat), m = 3;
   const la0 = Math.min(...lats) - m, la1 = Math.max(...lats) + m, lo0 = Math.min(...lonsU) - m, lo1 = Math.max(...lonsU) + m;
   const k0 = Math.cos(((la0 + la1) / 2) * Math.PI / 180), sx = (W - 16) / ((lo1 - lo0) * k0), sy = (H - 16) / (la1 - la0), s1 = Math.min(sx, sy);
-  const key = D.from.code + D.to.code; if (MV.key !== key) { MV.key = key; MV.z = 1; MV.lon = null; MV.lat = null; MV.follow = true; MV.auto = false; }
+  const key = D.from.code + D.to.code; if (MV.key !== key) { MV.key = key; PICK = null; MV.z = 1; MV.lon = null; MV.lat = null; MV.follow = true; MV.auto = false; }
   if (!MV.auto && st.t >= 0 && st.t <= st.dur) { MV.auto = true; MV.z = Math.max(1, Math.min(6, st.dur / 150)); MV.follow = true; }   // in flight the map opens on you, about two and a half hours wide
   const fresh = pos && Date.now() - pos.ts < 10 * 60000, me = fresh ? { lat: pos.lat, lon: pos.lon } : trackAt(st.tc);
   if (MAPT != null && MAPT > st.dur) MAPT = null;
@@ -867,6 +876,7 @@ function drawMap(st) {
   $("zGlobe").textContent = S.globe ? "Flat" : "Globe"; $("zGlobe").setAttribute("aria-label", S.globe ? "Show the flat map" : "Show the map as a globe");
   const X = lo => ox + (lo + 360 * Math.round((mid - lo) / 360) - lo0) * k0 * s, Y = la => oy + (la1 - la) * s;
   const Xraw = lo => ox + (lo - lo0) * k0 * s;
+  MV.inv = { ox, oy, lo0, la1, k0, s }; MV.pxy = PICK && [X(PICK.lon), Y(PICK.lat)];   // for taps: screen back to a place
   g.clearRect(0, 0, W, H);
   if (land) {
     g.fillStyle = css("--land");
@@ -1049,6 +1059,7 @@ function drawMap(st) {
   if (MAPT != null) {                       // where the flight is at the slider's time
     g.save(); g.strokeStyle = css("--ink"); g.lineWidth = 2; g.setLineDash([3, 3]); g.beginPath(); g.arc(X(then.lon), Y(then.lat), 8, 0, 7); g.stroke(); g.restore();
   }
+  if (PICK) pickMark(g, ...MV.pxy);
   { // you: a blue dot with a white edge and a pointer the way the flight is heading
     const x = X(me.lon), y = Y(me.lat), a = trackAt(Math.max(0, st.tc - 3)), b = trackAt(Math.min(st.dur, st.tc + 3));
     const hx = X(b.lon) - X(a.lon), hy = Y(b.lat) - Y(a.lat), hn = Math.hypot(hx, hy);
@@ -1062,6 +1073,7 @@ function drawMap(st) {
   $("mapNote").textContent = (fresh ? "Blue dot: your GPS position." : "Blue dot: where the schedule puts you.") + " Dashed ring: where you are at the slider's time. Ticks: hours after takeoff. Line colour: turbulence at your planned altitude when you get there. Shading: turbulence at the slider's altitude and time." +
     (flown.length ? " Thin lines: recent days' paths. Dashed line: the shortest path." : "") + (R && R.world && R.base ? " Dotted: the plan before it was moved to your position." : "") + " Dashed outlines: official warnings in force now." + (land ? "" : " Coastlines load once you're online.");
   if (S.globe) drawGlobe(gMap, W, H, st, { then, when, me, fresh });
+  showPick(st, when, H);
 }
 
 function listPatches(st) {
@@ -1313,7 +1325,7 @@ function sigOnRoute() {
 const flOf = ft => ft == null ? null : ft <= 0 ? "the surface" : "FL" + String(Math.round(ft / 100)).padStart(3, "0");
 
 // The official maps of the whole world as a grid, for the map's turbulence layer: one value
-// (EDR x 100) per 0.5 degree cell and flight level, one grid per forecast time across the
+// (EDR x 100) per 0.5 degree cell and flight level (then the storm cover), one grid per forecast time across the
 // flight. Longitudes run 180 degrees either side of the route, so they join the map's.
 let LAYER = null;
 async function makeLayer(run) {
@@ -1331,8 +1343,9 @@ async function makeLayer(run) {
   for (let k = kA; k <= kB; k++) {
     let tile = null; try { tile = await loadTile(WX.times[k].file); } catch (e) {}
     if (run !== worldRun) return;
-    const lev = Array.from({ length: L }, () => new Uint8Array(nx * ny));
-    if (tile) for (let j = 0; j < L; j++) for (let y = 0; y < ny; y++) {
+    const nb = tile && tile.length >= (L + 1) * w * h ? L + 1 : L;   // the levels, then the storm cover if the image has it
+    const lev = Array.from({ length: nb }, () => new Uint8Array(nx * ny));
+    if (tile) for (let j = 0; j < nb; j++) for (let y = 0; y < ny; y++) {
       const base = (j * h + rows[y]) * w, out = lev[j], o = y * nx;
       for (let x = 0; x < nx; x++) { const v = tile[base + cols[x]]; out[o + x] = v === WX.no_data ? 0 : v; }
     }
@@ -1385,13 +1398,56 @@ function layerImage(lay, k, when) {
 }
 // ---------- globe view: the same map on a sphere (orthographic), turned by dragging
 const SCR = (() => { const c = document.createElement("canvas"); c.width = c.height = 1; return c.getContext("2d"); })();   // the flat map draws here while the globe is shown
+// ---------- tap the map: what is going on at that spot, at the slider's altitude and time
+let PICK = null;                           // { lat, lon } tapped, or null
+const pickMark = (g, x, y) => { g.save(); g.lineWidth = 4; g.strokeStyle = "#fff"; g.beginPath(); g.arc(x, y, 9, 0, 7); g.stroke(); g.lineWidth = 2; g.strokeStyle = css("--ink"); g.stroke(); g.beginPath(); g.arc(x, y, 2, 0, 7); g.fillStyle = css("--ink"); g.fill(); g.restore(); };
+function pickAt(cx0, cy0) {
+  const b = $("map").getBoundingClientRect(), x = cx0 - b.left, y = cy0 - b.top; let la, lo;
+  if (S.globe) {
+    const G = MV.ginv; if (!G) return;
+    const X = (x - G.cx) / G.r, Y = -(y - G.cy) / G.r, q = X * X + Y * Y;
+    if (q > 1) { PICK = null; render(); return; }   // off the globe: close the card
+    const Z = Math.sqrt(1 - q), sp = G.cp0 * Y + G.sp0 * Z, cc = G.cp0 * Z - G.sp0 * Y;
+    la = Math.asin(Math.max(-1, Math.min(1, sp))) / rad; lo = (G.l0 + Math.atan2(X, cc)) / rad;
+  } else { const M = MV.inv; if (!M) return; lo = M.lo0 + (x - M.ox) / (M.k0 * M.s); la = M.la1 - (y - M.oy) / M.s; }
+  PICK = { lat: Math.max(-89.9, Math.min(89.9, la)), lon: ((lo % 360) + 540) % 360 - 180 }; render();
+}
+function showPick(st, when, H) {
+  const box = $("pickBox"), body = $("pickBody"); if (!PICK || !D) { box.hidden = true; return; }
+  const { lat, lon } = PICK, lay = R && R.world && LAYER ? LAYER : null, k = layerLevel(st), minute = Math.round(when / 60000) * 60000, LL = D.levels_fl;
+  let head = "No forecast here", hc = -1; const lines = [];
+  if (lay) {
+    const y = Math.floor((lat - lay.la0) / lay.step), x = Math.min(lay.nx - 1, Math.floor((((lon - lay.lo0) % 360) + 360) % 360 / lay.step)), q = y * lay.nx + x;
+    const [t0, t1, wt] = bracket(lay.T, minute), A = lay.g[t0], B = lay.g[t1], calm = CALM * 100;
+    if (A && B && y >= 0 && y < lay.ny) {
+      const at = j => ((A[j][q] || calm) * (1 - wt) + (B[j][q] || calm) * wt) / 100, [j0, j1, wj] = bracket(LL, k);
+      hc = cat(at(j0) * (1 - wj) + at(j1) * wj); head = hc > 0 ? CATS[hc] + " turbulence" : "Smooth";
+      const rough = LL.map((fl, j) => [fl, cat(at(j))]).filter(z => z[1] > 0), worst = Math.max(0, ...rough.map(z => z[1]));
+      lines.push(!rough.length ? "Smooth at every level." : (rough.length === 1 ? `Bumpy only at ${feet(rough[0][0])}` : `Bumpy ${feet(rough[0][0]).replace(" ft", "")}–${feet(rough[rough.length - 1][0])}`) + (worst > 1 ? `, worst ${CATS[worst].toLowerCase()}.` : "."));
+      if (A.length > LL.length && (wt < 0.5 ? A : B)[LL.length][q] > 0) lines.push("Storm cloud here.");
+    }
+  }
+  for (const s of sigLive()) if (inRing(s.pts, lat, lon))
+    lines.push(`Warning: ${HAZ[s.hazard][0].toLowerCase()}${s.top != null ? (s.base ? ` ${feet(s.base / 100).replace(" ft", "")}–${feet(s.top / 100)}` : ` up to ${feet(s.top / 100)}`) : ""}, until ${clock(s.to * 1000)}.`);
+  const d = Math.min(...D.points.map(p => gcKm(p, PICK)));
+  body.textContent = "";
+  const h = document.createElement("b"), sw = document.createElement("i");
+  sw.style.cssText = `display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:6px;background:${hc >= 0 ? catColor(hc) : css("--na")}`;
+  h.append(sw, head); body.appendChild(h);
+  const sub = document.createElement("div"); sub.className = "sub";
+  sub.textContent = `${feet(k)} · ${clock(when)} · ${d < 80 ? "on your route" : (Math.round(d / 10) * 10).toLocaleString() + " km off your route"}`; body.appendChild(sub);
+  for (const t of lines) { const e = document.createElement("div"); e.textContent = t; if (t.startsWith("Warning")) e.style.fontWeight = "600"; body.appendChild(e); }
+  box.hidden = false;
+  const low = MV.pxy && MV.pxy[1] > H / 2;   // keep the card off the spot: at the top when the spot is low
+  box.style.top = low ? "58px" : ""; box.style.bottom = low ? "" : "6px";
+}
 function drawGlobe(g, W, H, st, o) {
   const P = D.points, live = (st.t >= 0 && st.t <= st.dur) || MAPT != null;
   if (MV.glon == null) { const c = live ? o.then : trackAt(st.dur / 2); MV.glon = c.lon; MV.glat = c.lat; }
   else if (MV.follow && live) { MV.glon = o.then.lon; MV.glat = o.then.lat; }
   MV.lastMe = o.me;
   const r = Math.min(W, H) / 2 * 0.94 * (MV.gz || 1), cx = W / 2, cy = H / 2, l0 = MV.glon * rad, sp0 = Math.sin(MV.glat * rad), cp0 = Math.cos(MV.glat * rad);
-  MV.gR = r;
+  MV.gR = r; MV.ginv = { cx, cy, r, l0, sp0, cp0 };
   const pj = (la, lo) => {                 // [x, y, z]; z > 0 on the near side
     const p = la * rad, d = lo * rad - l0, cp = Math.cos(p), sp = Math.sin(p), cd = Math.cos(d);
     return [cx + r * cp * Math.sin(d), cy - r * (cp0 * sp - sp0 * cp * cd), sp0 * sp + cp0 * cp * cd];
@@ -1403,19 +1459,44 @@ function drawGlobe(g, W, H, st, o) {
   };
   g.clearRect(0, 0, W, H);
   g.save(); g.beginPath(); g.arc(cx, cy, r, 0, 2 * Math.PI); g.fillStyle = css("--card"); g.fill(); g.clip();
-  if (land) {                              // land, with the parts round the back pulled onto the edge
+  if (land) {                              // land, cut where it goes round the back and closed along the rim
     g.fillStyle = css("--land");
+    const v3 = ([lo, la]) => { const p = la * rad, d = lo * rad - l0, cp = Math.cos(p), sp = Math.sin(p), cd = Math.cos(d);
+      return [cp * Math.sin(d), cp0 * sp - sp0 * cp * cd, sp0 * sp + cp0 * cp * cd]; };
+    const at = v => [cx + r * v[0], cy - r * v[1]], ang = v => Math.atan2(-v[1], v[0]), TAU = 2 * Math.PI;
+    const edge = (a, b) => { const t = a[2] / (a[2] - b[2]), x = a[0] + t * (b[0] - a[0]), y = a[1] + t * (b[1] - a[1]), n = Math.hypot(x, y) || 1; return [x / n, y / n, 0]; };
     for (const poly of land) {
-      let seen = false; g.beginPath();
+      const whole = [], frags = [];        // rings wholly in view; pieces that enter and leave over the rim
       for (const ring of poly) {
-        ring.forEach(([lo, la], i) => {
-          let [x, y, z] = pj(la, lo);
-          if (z > 0) seen = true; else { const n = Math.hypot(x - cx, y - cy) || 1; x = cx + (x - cx) / n * r; y = cy + (y - cy) / n * r; }
-          i ? g.lineTo(x, y) : g.moveTo(x, y);
-        });
+        const V = ring.map(v3), n = V.length, s = V.findIndex(v => v[2] <= 0);
+        if (s < 0) { whole.push(V); continue; }
+        let cur = null;
+        for (let k = 0; k < n; k++) {
+          const a = V[(s + k) % n], b = V[(s + k + 1) % n];
+          if (a[2] <= 0 && b[2] > 0) { const e = edge(a, b); cur = { pts: [e, b], ain: ang(e) }; }
+          else if (a[2] > 0 && b[2] > 0) cur.pts.push(b);
+          else if (a[2] > 0) { const x = edge(a, b); cur.pts.push(x); cur.aout = ang(x); frags.push(cur); cur = null; }
+        }
+      }
+      if (!whole.length && !frags.length) continue;
+      g.beginPath();
+      for (const V of whole) { V.forEach((v, i) => { const [x, y] = at(v); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath(); }
+      // Natural Earth rings run clockwise with the land on their right, so from where a
+      // coast leaves the view, the land runs clockwise round the rim to the next coast coming in.
+      const used = frags.map(() => false);
+      for (let i0 = 0; i0 < frags.length; i0++) {
+        if (used[i0]) continue;
+        let f = i0, first = true;
+        while (!used[f]) {
+          used[f] = true;
+          for (const v of frags[f].pts) { const [x, y] = at(v); first ? g.moveTo(x, y) : g.lineTo(x, y); first = false; }
+          const e = frags[f].aout; let next = i0, gap = TAU;
+          frags.forEach((h, j) => { if (used[j] && j !== i0) return; const d = ((h.ain - e) % TAU + TAU) % TAU; if (d < gap) { gap = d; next = j; } });
+          g.arc(cx, cy, r, e, e + gap); f = next;
+        }
         g.closePath();
       }
-      if (seen) g.fill("evenodd");
+      g.fill("evenodd");
     }
   }
   g.strokeStyle = css("--line"); g.lineWidth = 1;
@@ -1451,6 +1532,7 @@ function drawGlobe(g, W, H, st, o) {
     const q = pj(p.lat, p.lon); if (q[2] <= 0) continue; g.beginPath(); g.arc(q[0], q[1], 4, 0, 7); g.fill(); g.fillText(name, q[0] + 8, q[1] + 4);
   }
   if (MAPT != null) { const q = pj(o.then.lat, o.then.lon); if (q[2] > 0) { g.save(); g.strokeStyle = css("--ink"); g.lineWidth = 2; g.setLineDash([3, 3]); g.beginPath(); g.arc(q[0], q[1], 8, 0, 7); g.stroke(); g.restore(); } }
+  MV.pxy = null; if (PICK) { const q = pj(PICK.lat, PICK.lon); if (q[2] > 0) { MV.pxy = [q[0], q[1]]; pickMark(g, q[0], q[1]); } }
   { const q = pj(o.me.lat, o.me.lon); if (q[2] > 0) { g.fillStyle = css("--you"); g.strokeStyle = "#fff"; g.lineWidth = 3; g.beginPath(); g.arc(q[0], q[1], 8, 0, 7); g.stroke(); g.fill(); } }
   g.restore();
   g.beginPath(); g.arc(cx, cy, r, 0, 2 * Math.PI); g.strokeStyle = css("--line"); g.lineWidth = 1; g.stroke();
