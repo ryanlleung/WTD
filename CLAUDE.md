@@ -52,6 +52,7 @@ A turbulence companion for flights. `gtg_route.py` reads the official WAFS turbu
 
 ## Conventions
 
+- **Merge your own pull requests** once the tests pass and the page has been checked; the user said (11 Dec) "Just merge yourself every time". A merge to main also redeploys the site with a fresh forecast.
 - Run `python tests/test_gtg_route.py` after changing the script. The tests need no network, no eccodes, no pillow and no scikit-learn (the model test is skipped without it).
 - Preview the page by serving `site/` with `python -m http.server`. It needs a `data/latest.json`.
 - Label any synthetic data as synthetic, and never commit it. `_site/` and `latest.json` are gitignored.
