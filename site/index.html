@@ -84,6 +84,40 @@ label{font-size:14px;color:var(--sub)}
 .big{font-size:28px;font-weight:700;line-height:1.1}
 .next{margin-top:10px;padding-top:10px;border-top:1px solid var(--line);font-size:15px}
 </style>
+<!-- the flight first (the user asked on 11 Dec for the flight info at the top) -->
+<details class="card" id="findCard" hidden open><summary><h2>Find a flight</h2></summary><div class="set">
+  <div class="row" style="align-items:flex-end">
+    <div style="flex:1"><label for="qNo">Flight number</label><input type="text" id="qNo" placeholder="CX138" autocapitalize="characters" autocomplete="off" style="width:100%"></div>
+    <button id="qLook" type="button" class="primary">Look up</button>
+  </div>
+  <div class="row" style="align-items:flex-end">
+    <div style="flex:1"><label for="qFrom">From</label><input type="text" id="qFrom" placeholder="SYD or Sydney" autocomplete="off" style="width:100%"></div>
+    <div style="flex:1"><label for="qTo">To</label><input type="text" id="qTo" placeholder="HKG or Hong Kong" autocomplete="off" style="width:100%"></div>
+    <button id="qGo" type="button">Show</button>
+  </div>
+  <label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" id="qTrack" checked> Use past flights' paths</label>
+  <div class="sub" id="qMsg" role="status"></div>
+  <div class="row" id="qSaved" style="flex-wrap:wrap"></div>
+</div></details>
+
+<details class="card needs-flight" id="flightCard" hidden><summary><h2>Your flight: date and time</h2></summary><div class="set">
+  <div>
+    <label for="fDir">Direction</label>
+    <div class="row"><select id="fDir"></select></div>
+  </div>
+  <div>
+    <label for="fDep" id="fDepLabel">Scheduled departure</label>
+    <div class="row"><input type="datetime-local" id="fDep" style="flex:1"></div>
+  </div>
+  <div class="row" style="align-items:flex-end">
+    <div style="flex:1"><label for="fDur">Gate to gate</label><input type="text" id="fDur" inputmode="text" placeholder="9h00" style="width:100%"></div>
+    <div style="flex:1"><label for="fCruise">Cruise level (FL)</label><input type="number" id="fCruise" min="200" max="450" step="10" style="width:100%"></div>
+    <div style="flex:1"><label for="fName">Flight no.</label><input type="text" id="fName" placeholder="optional" style="width:100%"></div>
+  </div>
+  <div class="sub" id="fMsg"></div>
+  <details class="sub"><summary>How this was worked out</summary><span id="fMore"></span></details>
+</div></details>
+
 <section class="card needs-flight">
   <div class="banner" id="exBanner" hidden role="status"></div>
   <div class="read">
@@ -169,38 +203,6 @@ label{font-size:14px;color:var(--sub)}
 .set{display:grid;gap:14px}
 .set .row>select{flex:1}
 </style>
-<details class="card" id="findCard" hidden open><summary><h2>Find a flight</h2></summary><div class="set">
-  <div class="row" style="align-items:flex-end">
-    <div style="flex:1"><label for="qNo">Flight number</label><input type="text" id="qNo" placeholder="CX138" autocapitalize="characters" autocomplete="off" style="width:100%"></div>
-    <button id="qLook" type="button" class="primary">Look up</button>
-  </div>
-  <div class="row" style="align-items:flex-end">
-    <div style="flex:1"><label for="qFrom">From</label><input type="text" id="qFrom" placeholder="SYD or Sydney" autocomplete="off" style="width:100%"></div>
-    <div style="flex:1"><label for="qTo">To</label><input type="text" id="qTo" placeholder="HKG or Hong Kong" autocomplete="off" style="width:100%"></div>
-    <button id="qGo" type="button">Show</button>
-  </div>
-  <label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" id="qTrack" checked> Use past flights' paths</label>
-  <div class="sub" id="qMsg" role="status"></div>
-  <div class="row" id="qSaved" style="flex-wrap:wrap"></div>
-</div></details>
-
-<details class="card needs-flight" id="flightCard" hidden><summary><h2>Your flight: date and time</h2></summary><div class="set">
-  <div>
-    <label for="fDir">Direction</label>
-    <div class="row"><select id="fDir"></select></div>
-  </div>
-  <div>
-    <label for="fDep" id="fDepLabel">Scheduled departure</label>
-    <div class="row"><input type="datetime-local" id="fDep" style="flex:1"></div>
-  </div>
-  <div class="row" style="align-items:flex-end">
-    <div style="flex:1"><label for="fDur">Gate to gate</label><input type="text" id="fDur" inputmode="text" placeholder="9h00" style="width:100%"></div>
-    <div style="flex:1"><label for="fCruise">Cruise level (FL)</label><input type="number" id="fCruise" min="200" max="450" step="10" style="width:100%"></div>
-    <div style="flex:1"><label for="fName">Flight no.</label><input type="text" id="fName" placeholder="optional" style="width:100%"></div>
-  </div>
-  <div class="sub" id="fMsg"></div>
-  <details class="sub"><summary>How this was worked out</summary><span id="fMore"></span></details>
-</div></details>
 
 <details class="card needs-flight" id="ifeCard"><summary><h2>Set my position and altitude</h2></summary><div class="set">
   <div class="sub">From the seat-back screen. Fill in any of these; the cities are already your two airports.</div>
