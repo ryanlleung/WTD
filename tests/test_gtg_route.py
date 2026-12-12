@@ -448,7 +448,7 @@ def test_wind_tile_and_sigmets():
 def test_airport_weather_list():
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
     import airport_wx as aw
-    page = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "site", "index.html"), encoding="utf-8").read()
+    page = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "site", "app.js"), encoding="utf-8").read()
     codes = aw.wanted("# note\ncx138 syd hkg levels 320@0 via 1,2\nUO814 HKG KMQ\n", page)
     assert codes[:3] == ["SYD", "HKG", "KMQ"] and "LHR" in codes and len(codes) == len(set(codes))
     t = aw.slim_taf({"issueTime": "x", "validTimeFrom": 1, "validTimeTo": 2, "rawTAF": "TAF", "fcsts": [
@@ -462,7 +462,11 @@ def test_site_files_are_whole():
     for needle in ('addEventListener("install"', 'addEventListener("fetch"', "caches.match", "./index.html"):
         assert needle in sw, "sw.js has lost " + needle             # without it the page can't open offline
     page = open(os.path.join(site, "index.html"), encoding="utf-8").read()
-    assert 'serviceWorker.register("sw.js")' in page and page.rstrip().endswith("</html>")
+    app = open(os.path.join(site, "app.js"), encoding="utf-8").read()
+    assert page.rstrip().endswith("</html>") and 'serviceWorker.register("sw.js")' in app and app.rstrip().endswith("}")
+    import re
+    v = re.search(r"const V = (\d+)", sw).group(1)                  # the page and its code always come as a pair
+    assert f'src="app.js?v={v}"' in page, "index.html must load app.js?v=" + v + ", the version sw.js keeps"
 
 
 def test_parsers():
