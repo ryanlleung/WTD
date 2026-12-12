@@ -732,8 +732,10 @@ function drawMap(st, quick) {
     }
     g.restore();
   }
-  if (ov("cities")) drawCities(g, W, H, spanLon > 140 ? 1 : spanLon > 70 ? 2 : spanLon > 30 ? 3 : spanLon > 12 ? 4 : 5, (la, lo) => [X(lo), Y(la)],
-    [[P[0], lonsU[0]], [P[P.length - 1], lonsU[lonsU.length - 1]]].map(([p, lu]) => [Xraw(lu) - 6, Y(p.lat) - 10, Xraw(lu) + 44, Y(p.lat) + 10]));
+  if (ov("cities")) {                       // chosen at a zoom a quarter-step below this one, so a pinch only spreads them
+    const sb = Math.pow(2, Math.floor(Math.log2(s) * 4) / 4), sp = W / (k0 * sb), rk = sp > 140 ? 1 : sp > 70 ? 2 : sp > 30 ? 3 : sp > 12 ? 4 : 5;
+    drawCities(g, W, H, citySel(rk, (la, lo) => lo * k0 * sb, la => -la * sb, "f" + k0.toFixed(4) + ":" + sb, [[P[0].lat, P[0].lon], [P[P.length - 1].lat, P[P.length - 1].lon]]), (la, lo) => [X(lo), Y(la)]);
+  }
   if (lay && lay.wind && R.wind_levels_fl && S.windOn) {    // wind arrows at the slider's level
     const wd = lay.wind, WL = R.wind_levels_fl, fl = Math.max(WL[0], Math.min(WL[WL.length - 1], layerLevel(st))), [j0, j1, wj] = bracket(WL, fl);
     const stride = Math.max(1, Math.ceil(30 / (wd.ws * s))), cell = wd.ws * s * stride;
@@ -1478,21 +1480,40 @@ function geoVecs(name) {                  // for the globe: cos and sin of every
       a[k] = Math.cos(la); a[k + 1] = Math.sin(la); a[k + 2] = Math.cos(lo); a[k + 3] = Math.sin(lo); }
     return a; }));
 }
-// City labels, the largest first, none on top of another or of the airports' names: place(lat, lon) -> [x, y] or null.
-function drawCities(g, W, H, maxRank, place, avoid) {
-  const j = geoGet("cities"); if (!j) return;
-  const q = j.q || 100, boxes = avoid.slice(), ink = css("--ink"), halo = css("--card");
-  g.save(); g.font = "10px system-ui,sans-serif"; g.textBaseline = "middle"; g.lineWidth = 3; g.lineJoin = "round";
-  let n = 0;
+// City labels: which ones show is worked out for the whole world at the zoom level (largest first, none on top of
+// another or of the airports' names), not for what is on screen, so panning slides the same labels along instead of
+// swapping them (the user saw "the cities list keep changing when panning", 13 Dec). wx, wy: a place's position in
+// screen pixels before panning; the zoom is taken a step below the real one, so labels only move further apart.
+let CITYSEL = { key: "" }; const CITYW = new Map(); let CITYM = null;
+function citySel(maxRank, wx, wy, key, avoid) {
+  const j = geoGet("cities"); if (!j) return null;
+  key = [maxRank, key, avoid.map(a => a.map(v => v.toFixed(2)).join()).join(";")].join("|");
+  if (CITYSEL.key === key) return CITYSEL.list;
+  if (!CITYM) { CITYM = document.createElement("canvas").getContext("2d"); CITYM.font = "10px system-ui,sans-serif"; }
+  const q = j.q || 100, G = 64, grid = new Map(), list = [];
+  const cells = (b, f) => { for (let gx = Math.floor(b[0] / G); gx <= Math.floor(b[2] / G); gx++) for (let gy = Math.floor(b[1] / G); gy <= Math.floor(b[3] / G); gy++) if (f(gx + ":" + gy)) return true; return false; };
+  const hit = b => cells(b, k => (grid.get(k) || []).some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]));
+  const put = b => cells(b, k => { (grid.get(k) || grid.set(k, []).get(k)).push(b); return false; });
+  for (const [la, lo] of avoid) { const x = wx(la, lo), y = wy(la, lo); put([x - 6, y - 10, x + 44, y + 10]); }
   for (const [name, x, y, rk] of j.c) {
-    if (rk > maxRank) break;               // sorted by rank
-    const pt = place(y / q, x / q); if (!pt) continue;
-    const [px, py] = pt; if (px < 3 || px > W - 3 || py < 3 || py > H - 3) continue;
-    const tw = g.measureText(name).width, b = px + 6 + tw > W ? [px - 7 - tw, py - 7, px + 3, py + 7] : [px - 3, py - 7, px + 6 + tw, py + 7];
-    if (boxes.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1])) continue;
-    boxes.push(b); g.fillStyle = ink; g.beginPath(); g.arc(px, py, 2, 0, 7); g.fill();
-    const tx = b[0] === px - 3 ? px + 5 : px - 5 - tw; g.strokeStyle = halo; g.strokeText(name, tx, py); g.fillText(name, tx, py);
-    if (++n >= 60) break;
+    if (rk > maxRank) break;               // sorted by rank, then population
+    const la = y / q, lo = x / q, px = wx(la, lo), py = wy(la, lo);
+    let tw = CITYW.get(name); if (tw == null) { tw = CITYM.measureText(name).width; CITYW.set(name, tw); }
+    const b = [px - 4, py - 8, px + 7 + tw, py + 8];
+    if (hit(b)) continue;
+    put(b); list.push([name, la, lo]);
+  }
+  CITYSEL = { key, list }; return list;
+}
+function drawCities(g, W, H, list, place) {
+  if (!list) return;
+  const ink = css("--ink"), halo = css("--card");
+  g.save(); g.font = "10px system-ui,sans-serif"; g.textBaseline = "middle"; g.lineWidth = 3; g.lineJoin = "round";
+  for (const [name, la, lo] of list) {
+    const pt = place(la, lo); if (!pt) continue;
+    const [px, py] = pt; if (px < -120 || px > W + 4 || py < -8 || py > H + 8) continue;   // partly off the edge is fine: it slides off
+    g.fillStyle = ink; g.beginPath(); g.arc(px, py, 2, 0, 7); g.fill();
+    g.strokeStyle = halo; g.strokeText(name, px + 5, py); g.fillText(name, px + 5, py);
   }
   g.restore();
 }
@@ -2023,7 +2044,11 @@ function drawGlobe(g, W, H, st, o) {
         } }
       g.stroke(); g.restore();
     }
-    if (ov("cities")) drawCities(g, W, H, gz < 1.5 ? 1 : gz < 3 ? 2 : gz < 6 ? 3 : 4, (la, lo) => { const q = pj(la, lo); return q[2] > 0.05 ? [q[0], q[1]] : null; }, []);
+    if (ov("cities")) {                     // chosen on a flat stand-in for the sphere at this zoom, so turning it doesn't swap them
+      const rb = Math.pow(2, Math.floor(Math.log2(r) * 4) / 4), kr = rb * rad;
+      drawCities(g, W, H, citySel(gz < 1.5 ? 1 : gz < 3 ? 2 : gz < 6 ? 3 : 4, (la, lo) => lo * Math.cos(la * rad) * kr, la => -la * kr, "g" + rb, []),
+        (la, lo) => { const q = pj(la, lo); return q[2] > 0.05 ? [q[0], q[1]] : null; });
+    }
   }
   for (const sg of R && R.world && ov("warn") ? sigLive() : []) { g.save(); g.strokeStyle = HAZ[sg.hazard][1]; g.lineWidth = 1.5; g.setLineDash([5, 3]); line([...sg.pts, sg.pts[0]]); g.restore(); }
   const plan = t => S.alt === "fixed" ? S.fl : planFl(t);
