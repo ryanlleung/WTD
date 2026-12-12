@@ -812,11 +812,23 @@ function airportWx(st) {
 // ---------- map zoom: the buttons, a two-finger pinch, and dragging once zoomed in
 let MAPT = null;                           // the minute of the flight the map's time slider is set to; null = now
 const MV = { key: "", z: 1, lon: null, lat: null, s: 1, k0: 1, cLon: 0, cLat: 0, follow: true };   // follow: a zoomed map stays centred on you until you drag it
-function zoomBy(f) {
+// px, py: the point to zoom on (a pinch's middle, the mouse), in the map's own pixels; else its middle.
+// In flight a zoom keeps following you; otherwise it stays on what you are looking at.
+function zoomBy(f, px, py) {
   if (S.globe) { const z = Math.max(1, Math.min(16, (MV.gz || 1) * f)); if (z === (MV.gz || 1)) return; MV.gz = z; mapSoon(); return; }
   const z = Math.max(MV.zMin || 1, Math.min(12, MV.z * f)); if (z === MV.z) return;   // out to the whole world, in to 12x the route
-  MV.z = z; if (MV.lon == null && z > 1) { MV.lon = MV.cLon; MV.lat = MV.cLat; }
-  mapSoon();
+  const st = D ? current() : null, flying = st && st.t >= 0 && st.t <= st.dur, M = MV.inv, r = z / MV.z;
+  if (!flying) MV.follow = false;
+  if (!MV.follow && M && MV.W) {
+    if (z <= 1 && r < 1) { MV.lon = null; MV.lat = null; }   // back out to the whole route or the world: centred again
+    else {                                 // the place under the point stays under it
+      const x = px == null ? MV.W / 2 : px, y = py == null ? MV.H / 2 : py, s2 = M.s * r;
+      const lo = M.lo0 + (x - M.ox) / (M.k0 * M.s), la = M.la1 - (y - M.oy) / M.s;
+      MV.lon = lo - (x - MV.W / 2) / (M.k0 * s2); MV.lat = Math.max(-85, Math.min(85, la + (y - MV.H / 2) / s2));
+      if (MV.mLon != null) MV.lon = MV.mLon + ((MV.lon - MV.mLon + 540) % 360) - 180;
+    }
+  } else if (MV.lon == null && z > 1) { MV.lon = MV.cLon; MV.lat = MV.cLat; }
+  MV.z = z; mapSoon();
 }
 function panBy(dx, dy) {
   MV.follow = false;
@@ -837,14 +849,15 @@ function panBy(dx, dy) {
     const p = pts.get(e.pointerId); if (!p) return;
     if (!p.moved && pts.size === 1 && Math.hypot(e.clientX - p.x0, e.clientY - p.y0) < 6) return;   // still a tap
     p.moved = true; const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
-    if (pts.size === 2) { const g2 = span(); if (gap > 0 && Math.abs(g2 - gap) > 2) { zoomBy(g2 / gap); gap = g2; } }
+    if (pts.size === 2) { const g2 = span(); if (gap > 0 && Math.abs(g2 - gap) > 2) { const [a, b] = [...pts.values()], bx = cv.getBoundingClientRect(); zoomBy(g2 / gap, (a.x + b.x) / 2 - bx.left, (a.y + b.y) / 2 - bx.top); gap = g2; } }
     else if (pts.size === 1) panBy(dx, dy);
   });
   cv.addEventListener("pointerup", e => { const p = pts.get(e.pointerId); if (p && !p.moved && !multi && pts.size === 1 && Date.now() - p.t0 < 600) pickAt(e.clientX, e.clientY); });
   for (const ev of ["pointerup", "pointercancel", "pointerleave"]) cv.addEventListener(ev, e => { pts.delete(e.pointerId); gap = 0; });
   $("pickX").addEventListener("click", () => { PICK = null; mapSoon(); });
-  cv.addEventListener("wheel", e => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.25 : 0.8); }, { passive: false });
-  cv.addEventListener("dblclick", () => zoomBy(2));
+  const at = e => { const bx = cv.getBoundingClientRect(); return [e.clientX - bx.left, e.clientY - bx.top]; };
+  cv.addEventListener("wheel", e => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.25 : 0.8, ...at(e)); }, { passive: false });
+  cv.addEventListener("dblclick", e => zoomBy(2, ...at(e)));
   $("zIn").addEventListener("click", () => zoomBy(1.6)); $("zOut").addEventListener("click", () => zoomBy(1 / 1.6));
   $("zFit").addEventListener("click", () => {
     if (S.globe) { const c = trackAt(D.duration_min / 2); MV.gz = 1; MV.glon = c.lon; MV.glat = c.lat; MV.follow = false; mapSoon(); return; }
@@ -893,7 +906,7 @@ function drawMap(st, quick) {
   $("zGlobe").textContent = S.globe ? "Flat" : "Globe"; $("zGlobe").setAttribute("aria-label", S.globe ? "Show the flat map" : "Show the map as a globe");
   const X = lo => ox + (lo + 360 * Math.round((mid - lo) / 360) - lo0) * k0 * s, Y = la => oy + (la1 - la) * s;
   const Xraw = lo => ox + (lo - lo0) * k0 * s;
-  MV.inv = { ox, oy, lo0, la1, k0, s }; MV.pxy = PICK && [X(PICK.lon), Y(PICK.lat)];   // for taps: screen back to a place
+  MV.inv = { ox, oy, lo0, la1, k0, s }; MV.W = W; MV.H = H; MV.pxy = PICK && [X(PICK.lon), Y(PICK.lat)];   // for taps: screen back to a place
   const lay = R && R.world && LAYER ? LAYER : null;   // always shown: the whole world at the slider's altitude and time
   const flown = R && R.world && R.tracks ? R.tracks : [];
   $("layerBox").hidden = !lay;
@@ -913,9 +926,14 @@ function drawMap(st, quick) {
   if (lay) {
     const img = layerImage(lay, layerLevel(st), when);
     if (img) {
-      const w = 360 * k0 * s, y0 = Y(lay.la1), hh = (lay.la1 - lay.la0) * s;
+      // only the cells on screen, so a zoomed map never stretches the whole world to tens of thousands of pixels
+      // (a phone's graphics chip can refuse that, and it is slower anyway)
+      const cw = lay.step * k0 * s, ch = lay.step * s, yT = Y(lay.la1), r0 = Math.max(0, Math.floor(-yT / ch)), r1 = Math.min(lay.ny, Math.ceil((H - yT) / ch));
       g.imageSmoothingEnabled = false;
-      for (const sh of [-360, 0, 360]) { const x0 = Xraw(lay.lo0 + sh); if (x0 < W && x0 + w > 0) g.drawImage(img, x0, y0, w, hh); }
+      if (r1 > r0) for (const sh of [-360, 0, 360]) {
+        const xL = Xraw(lay.lo0 + sh), c0 = Math.max(0, Math.floor(-xL / cw)), c1 = Math.min(lay.nx, Math.ceil((W - xL) / cw));
+        if (c1 > c0) g.drawImage(img, c0, r0, c1 - c0, r1 - r0, xL + c0 * cw, yT + r0 * ch, (c1 - c0) * cw, (r1 - r0) * ch);
+      }
       g.imageSmoothingEnabled = true;
     }
   }
