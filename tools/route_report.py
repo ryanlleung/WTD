@@ -78,6 +78,42 @@ def value(tiles, when, lat, lon, fl):
     return v0 * (1 - f) + v1 * f, (c0 if f < 0.5 else c1)
 
 
+def area_report(index, tiles):
+    """How much of the map (60S-60N, by area) the page colours at FL340 and FL370, about 3 h after
+    the copy: rough air (and the less-sure part of it), and what the faint "could be bumpy" zone adds
+    (rough within 2 pixels, about 80 km, at either time or level, or in the run before)."""
+    import numpy as np
+    w, h = G.WAFS_SIZE
+    levels, pp = list(G.WAFS_LEVELS), index.get("prev_planes")
+    made = datetime.strptime(index["generated_utc"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    k = min(range(len(tiles) - 1), key=lambda n: abs((tiles[n][0] - made - timedelta(hours=3)).total_seconds()))
+    (ta, A), (tb, B) = tiles[k], tiles[k + 1]
+    lat = np.degrees(np.arctan(np.sinh(np.log(np.tan(np.pi / 4 + np.radians(G.WAFS_LAT) / 2)) * (1 - 2 * (np.arange(h) + 0.5) / h))))
+    wt = (np.cos(np.radians(lat)) ** 2 * (np.abs(lat) <= 60))[:, None] * np.ones((1, w))   # a Mercator pixel's area
+    lev = lambda T, j: T[j * h:(j + 1) * h].astype("float32")
+    out = []
+    for fl in (340, 370):
+        j0 = max(i for i, L in enumerate(levels) if L <= fl); j1 = min(j0 + 1, len(levels) - 1)
+        f = 0 if j1 == j0 else (fl - levels[j0]) / (levels[j1] - levels[j0])
+        a0, a1 = lev(A, j0), lev(A, j1)
+        v = np.where(a0 > 0, a0, CALM) * (1 - f) + np.where(a1 > 0, a1, CALM) * f
+        rough = v >= 14
+        c = np.digitize(v, [14, 20, 45])
+        q = lev(A, pp + (j0 if f < 0.5 else j1)) if pp and A.shape[0] >= (pp + len(levels)) * h else np.zeros((h, w))
+        less = rough & (q > 0) & (q - 1 < c)
+        src = np.zeros((h, w), "uint8")
+        for T in (A, B):
+            for j in (j0, j1):
+                src |= (lev(T, j) >= 14)
+        src |= (q > 1)
+        halo = (G.grow(src, 2) > 0) & ~rough
+        tot = wt.sum()
+        share = lambda m: 100 * (wt * m).sum() / tot
+        out.append(f"FL{fl}: rough {share(rough):.0f}% (less sure {share(less):.0f}%), moderate+ {share(c >= 2):.0f}%, "
+                   f"could-be zone adds {share(halo):.0f}%")
+    return f"{ta:%d %b %H:%MZ}, share of the map 60S-60N by area: " + "; ".join(out)
+
+
 def main():
     dir_, flight = sys.argv[1], sys.argv[2].upper()
     index = json.load(open(os.path.join(dir_, "index.json")))
@@ -132,6 +168,12 @@ def main():
         t += timedelta(minutes=30)
     print("\n".join(lines))
     print("::notice title=Along " + flight + "::" + "%0A".join(lines))
+    try:
+        a = area_report(index, tiles)
+        print(a)
+        print("::notice title=How much is coloured::" + a)
+    except Exception as e:                # a report only: never block the run
+        print("area report failed:", e)
 
 
 if __name__ == "__main__":
