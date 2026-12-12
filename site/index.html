@@ -183,11 +183,12 @@ label{font-size:14px;color:var(--sub)}
 
 <section class="card needs-flight" id="v3Card">
   <h2>3D</h2>
-  <div class="fig" style="height:340px"><canvas id="v3" role="img" aria-label="Turbulence round the route in 3D, every altitude"></canvas>
+  <div class="fig" style="height:360px"><canvas id="v3gl" aria-hidden="true" style="position:absolute;left:0;top:0;width:100%;height:100%"></canvas><canvas id="v3" role="img" aria-label="Turbulence round the route in 3D, every altitude" style="position:relative"></canvas>
     <div style="position:absolute;right:6px;top:6px;display:flex;flex-direction:column;gap:8px">
       <button type="button" id="v3In" aria-label="Zoom in" style="min-width:48px;min-height:48px;padding:0">+</button>
       <button type="button" id="v3Out" aria-label="Zoom out" style="min-width:48px;min-height:48px;padding:0">−</button>
       <button type="button" id="v3Reset" aria-label="Back to the first view" style="min-width:48px;min-height:48px;padding:0;font-size:13px">Reset</button>
+      <button type="button" id="v3H" aria-label="Make the heights taller or flatter" style="min-width:48px;min-height:48px;padding:0;font-size:13px">Height</button>
     </div></div>
   <div class="sub" id="v3Note" style="margin-top:6px">Drag to turn, two fingers to zoom and move. Same time as the map.</div>
 </section>
@@ -288,6 +289,6 @@ label{font-size:14px;color:var(--sub)}
 </main>
 
 <div id="sug"></div>
-<script id="appjs" src="app.js?v=41"></script>
+<script id="appjs" src="app.js?v=42"></script>
 </body>
 </html>
