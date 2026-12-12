@@ -1,6 +1,6 @@
 // Keeps the page, the last forecast and the coastline file available offline.
 // The page itself and the data are kept apart, so a new version of the page doesn't throw the saved forecast away.
-const APP = "wtd-app-v38", DATA = "wtd-data";
+const APP = "wtd-app-v40", DATA = "wtd-data";
 const CORE = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg"];
 
 self.addEventListener("install", e => {
@@ -48,6 +48,15 @@ self.addEventListener("fetch", e => {
       if (res.ok) keepCopy(req, res, url);
       return res;
     })));
+  } else if (url.origin === self.location.origin && (req.mode === "navigate" || /\/(index\.html)?$/.test(url.pathname))) {
+    // The page itself: from the phone at once, and fetched again behind it for next time. A new version of the
+    // page comes with a new sw.js, whose install takes over and makes the open page reload (see index.html).
+    e.respondWith(caches.open(APP).then(async c => {
+      const hit = await c.match(req, { ignoreSearch: true }) || await c.match("./index.html");
+      const net = fetch(req).then(res => { if (res.ok) c.put(req, res.clone()).catch(() => {}); return res; });
+      if (hit) { e.waitUntil(net.catch(() => {})); return hit; }
+      return net.catch(() => Response.error());
+    }));
   } else if (url.origin === self.location.origin) {
     // Network first so new forecasts arrive; fall back to the cache in the air.
     e.respondWith(fetch(req).then(res => {
