@@ -56,6 +56,10 @@ jobs:
           print("::notice title=Forecast copied::%d times, %s to %s; runs %s; storm cover on %d" % (len(T), T[0]["utc"][5:16], T[-1]["utc"][5:16],
                 ", ".join("%s x%d" % rn for rn in sorted(runs.items(), reverse=True)), sum(t["storms"] for t in T)))'
 
+      - name: Report the forecast along CX138 (a notice, to check the page against other sites)
+        continue-on-error: true
+        run: python tools/route_report.py _site/data/wafs CX138
+
       - name: Collect recent flown paths for the flights in flights.txt
         continue-on-error: true
         timeout-minutes: 25
