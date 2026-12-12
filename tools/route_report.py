@@ -34,7 +34,7 @@ def cat(v):
 
 def load(dir_, index):
     w, h = G.WAFS_SIZE
-    n = len(G.WAFS_LEVELS) + 1
+    n = index.get("planes", len(G.WAFS_LEVELS) + 1)
     tiles = []
     for t in index["times"]:
         with open(os.path.join(dir_, t["file"]), "rb") as f:
