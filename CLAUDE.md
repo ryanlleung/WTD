@@ -72,6 +72,8 @@ A turbulence companion for flights. `gtg_route.py` reads the official WAFS turbu
 
 ## Ideas not done yet
 
+- **Known gap (found 12 Dec):** a forecast file copied before its run's storm image is out is named `<valid>_<run>.gz`, the same name it keeps once the storm cover arrives, and the service worker serves those cache-first, so a phone that saved the early file never gets the storm cover. Put the storm flag in the name (for example `<valid>_<run>s.gz`). Not changed on 12 Dec because CX138 was 35 min from takeoff.
+
 - Follow the filed route instead of the great circle.
 - Adjust for aircraft weight or wing loading, as Turbli does.
 - Overlay current SIGMETs and pilot reports from the public aviationweather.gov data API.
