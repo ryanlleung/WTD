@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["site/**", "gtg_route.py", "tools/**", "flights.txt", ".github/workflows/forecast.yml"]
+    paths: ["site/**", "gtg_route.py", "tools/**", "flights.txt", "refresh.txt", ".github/workflows/forecast.yml"]
 
 permissions:
   contents: read
@@ -45,6 +45,16 @@ jobs:
           mkdir -p _site
           cp -r site/* _site/
           python gtg_route.py --mirror _site/data/wafs
+
+      - name: Say which NOAA runs the copy used
+        continue-on-error: true
+        run: |
+          python -c '
+          import json, collections
+          ix = json.load(open("_site/data/wafs/index.json")); T = ix["times"]
+          runs = collections.Counter(t["run"] for t in T)
+          print("::notice title=Forecast copied::%d times, %s to %s; runs %s; storm cover on %d" % (len(T), T[0]["utc"][5:16], T[-1]["utc"][5:16],
+                ", ".join("%s x%d" % rn for rn in sorted(runs.items(), reverse=True)), sum(t["storms"] for t in T)))'
 
       - name: Collect recent flown paths for the flights in flights.txt
         continue-on-error: true

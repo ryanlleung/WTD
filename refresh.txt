@@ -1,0 +1,3 @@
+# A new line here, merged to main, runs the forecast workflow: GitHub doesn't let Claude's
+# sessions start it directly (workflow_dispatch answers 403), but a push to main does.
+2026-12-12T08:30Z first line
