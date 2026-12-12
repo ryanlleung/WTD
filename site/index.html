@@ -307,6 +307,7 @@ const CSSC = new Map();
 const css = n => { let v = CSSC.get(n); if (v === undefined) { probe.style.color = `var(${n})`; v = getComputedStyle(probe).color; CSSC.set(n, v); } return v; };
 const catColor = c => css(["--c0", "--c1", "--c2", "--c3"][c] || "--na");
 const pad = n => String(n).padStart(2, "0");
+const setProp = (el, k, v) => { if (el[k] !== v) el[k] = v; };   // only when it changes: every change makes the browser lay the page out again
 const fmtT = m => { const s = m < 0 ? "−" : "+"; m = Math.abs(Math.round(m)); return `${s}${Math.floor(m / 60)}h${pad(m % 60)}`; };
 const clock = ms => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const day = ms => new Date(ms).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
@@ -908,10 +909,9 @@ function drawMap(st, quick) {
   const fresh = pos && Date.now() - pos.ts < 10 * 60000, me = fresh ? { lat: pos.lat, lon: pos.lon } : trackAt(st.tc);
   if (MAPT != null && MAPT > st.dur) MAPT = null;
   const tv = MAPT != null ? MAPT : st.tc, then = MAPT != null ? trackAt(MAPT) : me, when = st.tk + tv * 60000;   // the moment the map shows
-  $("mapT").max = String(Math.ceil(st.dur)); $("mapT").value = String(Math.round(tv));
-  { const h = Math.floor(Math.round(tv) / 60), m = Math.round(tv) % 60, out = $("mapTOut"), c = document.createElement("span"); c.className = "sub"; c.style.display = "block";
-    c.textContent = clock(when) + (MAPT == null ? " · now" : "");
-    out.textContent = st.t < 0 && MAPT == null ? "Before takeoff" : `${h} h ${pad(m)} min after takeoff`; out.appendChild(c); }
+  setProp($("mapT"), "max", String(Math.ceil(st.dur))); setProp($("mapT"), "value", String(Math.round(tv)));
+  { const h = Math.floor(Math.round(tv) / 60), m = Math.round(tv) % 60, out = $("mapTOut"), top = st.t < 0 && MAPT == null ? "Before takeoff" : `${h} h ${pad(m)} min after takeoff`, sub = clock(when) + (MAPT == null ? " · now" : "");
+    if (out.dataset.v !== top + sub) { out.dataset.v = top + sub; const c = document.createElement("span"); c.className = "sub"; c.style.display = "block"; c.textContent = sub; out.textContent = top; out.appendChild(c); } }
   // zooming out below 1 goes as far as the whole world (the maps reach WX.lat north and south)
   const wLat = WX ? WX.lat : 80, sW = Math.min((W - 16) / (360 * k0), (H - 16) / (2 * wLat));
   MV.zMin = Math.min(1, sW / s1); if (MV.z < MV.zMin) MV.z = MV.zMin;
@@ -920,18 +920,19 @@ function drawMap(st, quick) {
   const s = s1 * MV.z, cLon = MV.lon == null ? (lo0 + lo1) / 2 : MV.lon, cLat = MV.lat == null ? ((la0 + la1) / 2) * wf : MV.lat;
   MV.s = s; MV.k0 = k0; MV.cLon = cLon; MV.cLat = cLat; MV.mLon = (lo0 + lo1) / 2;
   const ox = W / 2 - (cLon - lo0) * k0 * s, oy = H / 2 - (la1 - cLat) * s, mid = cLon;
-  $("zFit").hidden = MV.z === 1 && MV.lon == null; $("zWorld").hidden = MV.z <= MV.zMin + 1e-6; $("zMe").hidden = MV.z <= 1 || MV.follow; $("map").style.touchAction = "none";   // one finger always moves the map
-  $("zGlobe").textContent = S.globe ? "Flat" : "Globe"; $("zGlobe").setAttribute("aria-label", S.globe ? "Show the flat map" : "Show the map as a globe");
+  setProp($("zFit"), "hidden", MV.z === 1 && MV.lon == null); setProp($("zWorld"), "hidden", MV.z <= MV.zMin + 1e-6); setProp($("zMe"), "hidden", MV.z <= 1 || MV.follow);
+  if ($("map").style.touchAction !== "none") $("map").style.touchAction = "none";   // one finger always moves the map
+  setProp($("zGlobe"), "textContent", S.globe ? "Flat" : "Globe"); if ($("zGlobe").getAttribute("aria-label") !== (S.globe ? "Show the flat map" : "Show the map as a globe")) $("zGlobe").setAttribute("aria-label", S.globe ? "Show the flat map" : "Show the map as a globe");
   const X = lo => ox + (lo + 360 * Math.round((mid - lo) / 360) - lo0) * k0 * s, Y = la => oy + (la1 - la) * s;
   const Xraw = lo => ox + (lo - lo0) * k0 * s;
   MV.inv = { ox, oy, lo0, la1, k0, s }; MV.W = W; MV.H = H; MV.pxy = PICK && [X(PICK.lon), Y(PICK.lat)];   // for taps: screen back to a place
   const lay = R && R.world && LAYER ? LAYER : null;   // always shown: the whole world at the slider's altitude and time
   const flown = R && R.world && R.tracks ? R.tracks : [];
-  $("layerBox").hidden = !lay;
+  setProp($("layerBox"), "hidden", !lay);
   if (lay) {
-    const k = layerLevel(st), LL = D.levels_fl; $("layerFl").min = String(LL[0]); $("layerFl").max = String(LL[LL.length - 1]); $("layerFl").value = String(k);
-    $("layerOut").textContent = `Turbulence at ${feet(k)}` + (S.layerFl == null ? (MAPT == null ? " (your altitude)" : " (your altitude then)") : "");
-    $("layerMine").hidden = S.layerFl == null; $("windOn").checked = !!S.windOn;
+    const k = layerLevel(st), LL = D.levels_fl, f = $("layerFl"); setProp(f, "min", String(LL[0])); setProp(f, "max", String(LL[LL.length - 1])); setProp(f, "value", String(k));
+    setProp($("layerOut"), "textContent", `Turbulence at ${feet(k)}` + (S.layerFl == null ? (MAPT == null ? " (your altitude)" : " (your altitude then)") : ""));
+    setProp($("layerMine"), "hidden", S.layerFl == null); setProp($("windOn"), "checked", !!S.windOn);
   }
   if (!S.globe) {
   if (land) {                              // one shape in degrees, built once, drawn scaled for each copy of the world on screen
@@ -941,16 +942,17 @@ function drawMap(st, quick) {
       g.save(); g.transform(k0 * s, 0, 0, -s, ox + (shift - lo0) * k0 * s, oy + la1 * s); g.fill(path, "evenodd"); g.restore();
     }
   }
-  if (lay) {
+  const snap = !lay && snapFits(st, when) ? SNAP : null, geo = lay || (snap && snap.meta.geo);
+  if (geo) {
     // only the cells on screen, so a zoomed map never stretches the whole world to tens of thousands of pixels
     // (a phone's graphics chip can refuse that), and only those are worked out
-    const cw = lay.step * k0 * s, ch = lay.step * s, yT = Y(lay.la1), r0 = Math.max(0, Math.floor(-yT / ch)), r1 = Math.min(lay.ny, Math.ceil((H - yT) / ch));
+    const cw = geo.step * k0 * s, ch = geo.step * s, yT = Y(geo.la1), r0 = Math.max(0, Math.floor(-yT / ch)), r1 = Math.min(geo.ny, Math.ceil((H - yT) / ch));
     const parts = [];
     if (r1 > r0) for (const sh of [-360, 0, 360]) {
-      const xL = Xraw(lay.lo0 + sh), c0 = Math.max(0, Math.floor(-xL / cw)), c1 = Math.min(lay.nx, Math.ceil((W - xL) / cw));
+      const xL = Xraw(geo.lo0 + sh), c0 = Math.max(0, Math.floor(-xL / cw)), c1 = Math.min(geo.nx, Math.ceil((W - xL) / cw));
       if (c1 > c0) parts.push([xL, c0, c1]);
     }
-    const img = parts.length && layerImage(lay, layerLevel(st), when, [Math.min(...parts.map(q => q[1])), Math.max(...parts.map(q => q[2])), r0, r1]);
+    const img = !parts.length ? null : lay ? layerImage(lay, layerLevel(st), when, [Math.min(...parts.map(q => q[1])), Math.max(...parts.map(q => q[2])), r0, r1]) : snap.cv;
     if (img) {
       g.imageSmoothingEnabled = false;
       for (const [xL, c0, c1] of parts) g.drawImage(img, c0, r0, c1 - c0, r1 - r0, xL + c0 * cw, yT + r0 * ch, (c1 - c0) * cw, (r1 - r0) * ch);
@@ -1138,7 +1140,7 @@ function drawMap(st, quick) {
     if (quick && !MV.fine) { clearTimeout(MV.ft); MV.ft = setTimeout(() => { MV.fine = true; if (D && S.globe) drawMap(current(), true); MV.fine = false; }, 180); }
   }
   showPick(st, when, H);
-  MV.when = when; MV.tv = tv; draw3D(st);
+  MV.when = when; MV.tv = tv; draw3D(st, false, quick);
 }
 
 function listPatches(st) {
@@ -1489,6 +1491,7 @@ async function makeLayer(run) {
   const tl = files.map(() => null), [n0, n1] = shown();
   [tl[n0], tl[n1]] = await Promise.all([n0, n1].map(k => loadTile(files[k]).catch(() => null)));   // those first, the rest after
   if (run !== worldRun) return;
+  SNAP = null;                             // the real shading from here on
   const lay = LAYER = { id: Math.random(), la0, la1, lo0, step, nx, ny, T: Tl, tl, plane: w * h, L, nd: WX.no_data,
             rowOff: Int32Array.from(rows, r => r * w), cols: Int32Array.from(cols), wind: null };
   files.forEach((f, k) => { if (!tl[k]) loadTile(f).then(t => { if (LAYER !== lay) return; tl[k] = t; if (shown().includes(k)) renderSoon(); }).catch(() => {}); });
@@ -1527,9 +1530,25 @@ const rgbOf = c => { const n = (String(c).match(/-?\d*\.?\d+/g) || [0, 0, 0]).sl
 // win: [c0, c1, r0, r1], the cells wanted (columns, and rows from the north), or none for the whole
 // world (the globe needs it all). Only those cells, plus a quarter as much again round them so small
 // drags don't rebuild it, are worked out; the rest of the picture is left empty.
+const layerKey = (lay, k, when) => [lay.id, k, Math.round(when / 60000) * 60000, [1, 2, 3].map(c => catColor(c)).join(), lay.tl.map(t => t ? 1 : 0).join("")].join("|");
+// The colour of one cell (grid row from the south, column) at a level and moment, worked out from the files; 0 for none.
+function layerPicker(lay, k, when) {
+  const LL = D.levels_fl, T = D.thresholds, minute = Math.round(when / 60000) * 60000;
+  let [j0, j1, wj] = bracket(LL, k), [t0, t1, wt] = bracket(lay.T, minute);
+  const A = lay.tl[t0] || lay.tl[t1], B = lay.tl[t1] || A; if (!A) return () => 0;
+  if (j0 === j1) wj = 0; if (A === B) wt = 0;
+  const calm = CALM * 100, l0 = T.light * 100, l1 = T.moderate * 100, l2 = T.severe * 100, uj = 1 - wj, ut = 1 - wt, P = lay.plane, o0 = j0 * P, o1 = j1 * P, ro = lay.rowOff, co = lay.cols;
+  const px = [1, 2, 3].map(c => catColor(c)).map(rgbOf).map(([r, g, b]) => ((128 << 24) | (b << 16) | (g << 8) | r) >>> 0);
+  return (yy, xx) => {
+    const i = ro[yy] + co[xx], a = A[o0 + i], b = A[o1 + i], c = B[o0 + i], e = B[o1 + i];
+    if ((a | b | c | e) === 0) return 0;
+    const v = ((a || calm) * uj + (b || calm) * wj) * ut + ((c || calm) * uj + (e || calm) * wj) * wt;
+    return v < l0 ? 0 : v >= l2 ? px[2] : v >= l1 ? px[1] : px[0];
+  };
+}
 function layerImage(lay, k, when, win) {
   const LL = D.levels_fl, T = D.thresholds, colors = [1, 2, 3].map(c => catColor(c)), minute = Math.round(when / 60000) * 60000, nx = lay.nx, ny = lay.ny;
-  const key = [lay.id, k, minute, colors.join(), lay.tl.map(t => t ? 1 : 0).join("")].join("|"), L = LIMG.win;
+  const key = layerKey(lay, k, when), L = LIMG.win;
   if (LIMG.key === key && LIMG.cv && (LIMG.full || (win && win[0] >= L[0] && win[1] <= L[1] && win[2] >= L[2] && win[3] <= L[3]))) return LIMG.cv;
   let [c0, c1, r0, r1] = win || [0, nx, 0, ny];
   if (win) { const ew = (c1 - c0) >> 2, eh = (r1 - r0) >> 2; c0 = Math.max(0, c0 - ew); c1 = Math.min(nx, c1 + ew); r0 = Math.max(0, r0 - eh); r1 = Math.min(ny, r1 + eh); }
@@ -1569,16 +1588,16 @@ function v3Region(lay) {                  // the cells round the route, columns 
   return { lonsU, x0: Math.max(0, Math.floor((Math.min(...lonsU) - m - lay.lo0) / st)), x1: Math.min(lay.nx, Math.ceil((Math.max(...lonsU) + m - lay.lo0) / st)),
            y0: Math.max(0, Math.floor((Math.min(...lats) - m - lay.la0) / st)), y1: Math.min(lay.ny, Math.ceil((Math.max(...lats) + m - lay.la0) / st)) };
 }
-function v3Sheet(lay, minute, G) {        // every layer of the region, stacked in one image (north up in each)
+function v3Sheet(lay, minute, G, every = 20) {   // every layer of the region, stacked in one image (north up in each); every: FL between layers
   const LL = D.levels_fl, colors = [1, 2, 3].map(c => catColor(c));
-  const key = [lay.id, minute, G.x0, G.x1, G.y0, G.y1, colors.join(), lay.tl.map(t => t ? 1 : 0).join("")].join("|");
+  const key = [lay.id, minute, G.x0, G.x1, G.y0, G.y1, colors.join(), lay.tl.map(t => t ? 1 : 0).join(""), every].join("|");
   if (V3IMG.key === key) return V3IMG;
   const [t0, t1, wt0] = bracket(lay.T, minute), A = lay.tl[t0] || lay.tl[t1], B = lay.tl[t1] || A; if (!A) return null;
-  const w = G.x1 - G.x0, h = G.y1 - G.y0, fls = []; for (let f = LL[0]; f <= LL[LL.length - 1]; f += 20) fls.push(f);   // every 2,000 ft: still finer than the 8 forecast levels
+  const w = G.x1 - G.x0, h = G.y1 - G.y0, fls = []; for (let f = LL[0]; f <= LL[LL.length - 1]; f += every) fls.push(f);   // every 2,000 ft: still finer than the 8 forecast levels
   const cv = V3IMG.cv || document.createElement("canvas"); cv.width = w; cv.height = h * fls.length;
   const g = cv.getContext("2d"), im = g.createImageData(w, h * fls.length), d = new Uint32Array(im.data.buffer);
   const T = D.thresholds, calm = CALM * 100, l0 = T.light * 100, l1 = T.moderate * 100, l2 = T.severe * 100, P = lay.plane, wt = A === B ? 0 : wt0;
-  const px = colors.map(rgbOf).map(([r, gg, b], k) => (([34, 62, 135][k] << 24) | (b << 16) | (gg << 8) | r) >>> 0);   // light faint, severe strong
+  const px = colors.map(rgbOf).map(([r, gg, b], k) => ((Math.min(255, Math.round([34, 62, 135][k] * every / 20)) << 24) | (b << 16) | (gg << 8) | r) >>> 0);   // light faint, severe strong
   // each forecast level blended between the two times once (0: nothing at either time), then each
   // layer drawn between the level below and above it: the same values, half the work
   const lev = LL.map((_, j) => {
@@ -1599,12 +1618,14 @@ function v3Sheet(lay, minute, G) {        // every layer of the region, stacked 
   });
   g.putImageData(im, 0, 0); V3IMG = { key, cv, w, h, fls }; return V3IMG;
 }
-function draw3D(st, own) {
+function draw3D(st, own, quick) {          // quick: the map's time is being dragged, so fewer layers until it stops
   const card = $("v3Card"), lay = R && R.world && LAYER ? LAYER : null;
   card.hidden = !lay; if (!lay || MV.when == null) return;
   const box = card.getBoundingClientRect(); if (box.bottom < -80 || box.top > innerHeight + 80) { V3.stale = true; return; }   // off screen: drawn when it comes into view
   V3.stale = false;
-  const [g, W, H] = sizeCanvas($("v3")), dpr = devicePixelRatio || 1, G = v3Region(lay), sh = v3Sheet(lay, Math.round(MV.when / 60000) * 60000, G);
+  const minute = Math.round(MV.when / 60000) * 60000, rough = quick && !V3.fine && V3IMG.key.split("|")[1] !== String(minute);
+  const [g, W, H] = sizeCanvas($("v3")), dpr = devicePixelRatio || 1, G = v3Region(lay), sh = v3Sheet(lay, minute, G, rough ? 40 : 20);
+  if (rough) { clearTimeout(V3.ft); V3.ft = setTimeout(() => { V3.fine = true; if (D) draw3D(current(), true); V3.fine = false; }, 200); }
   const stp = lay.step, latC = lay.la0 + (G.y0 + G.y1) / 2 * stp, lonC = lay.lo0 + (G.x0 + G.x1) / 2 * stp, k = Math.cos(latC * rad);
   const sU = (G.x1 - G.x0) * stp * k, sV = (G.y1 - G.y0) * stp, Hs = 0.38 * Math.max(sU, sV), LL = D.levels_fl, top = LL[LL.length - 1], zOf = fl => Math.max(0, fl) / top * Hs;
   if (V3.key !== D.from.code + D.to.code) { V3.key = D.from.code + D.to.code; V3.az = null; }
@@ -1695,6 +1716,38 @@ function draw3D(st, own) {
   $("v3Reset").addEventListener("click", () => { Object.assign(V3, { az: null, el: 0.62, z: 1, px: 0, py: 0 }); v3Soon(); });
   if ("IntersectionObserver" in window) new IntersectionObserver(es => { if (es.some(x => x.isIntersecting) && V3.stale) v3Soon(); }).observe($("v3Card"));
 }
+// ---------- the last map shading, kept on the phone so a reopened page shows it in its first frame, while
+// the forecast files are unpacked (about a quarter of a second more). Only for the same flight built from
+// the same forecast (R.sig), the same altitude and colours, and a time within 90 min of the one kept.
+let SNAP = null, snapKey = "";
+function snapFits(st, when) {
+  const m = SNAP && SNAP.meta; if (!m || !R || R.sig !== m.sig) return false;
+  return m.k === layerLevel(st) && m.colors === [1, 2, 3].map(c => catColor(c)).join() && Math.abs(m.minute - Math.round(when / 60000) * 60000) <= 90 * 60000;
+}
+async function snapLoad() {
+  const meta = load("wtd:snap"); if (!meta || !R || !R.world || !R.sig || meta.sig !== R.sig) return;
+  try {
+    const url = localStorage.getItem("wtd:snapimg"); if (!url || LAYER) return;   // in the page's own quick store: the phone's cache store took a fifth of a second to answer
+    const img = new Image(); img.src = url; await img.decode(); if (LAYER) return;
+    const cv = document.createElement("canvas"); cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+    const g = cv.getContext("2d"); g.drawImage(img, 0, 0); if (LAYER) return;   // the real one came first
+    SNAP = { cv, get px() { return this._px || (this._px = new Uint32Array(g.getImageData(0, 0, cv.width, cv.height).data.buffer)); }, meta }; snapKey = [meta.sig, meta.k, meta.minute, meta.colors].join("|");
+    if (D) drawMap(current(), true);
+  } catch (e) {}
+}
+function snapSave() {                     // the whole world's shading as it is now, as a small picture
+  if (!LAYER || !D || !R || !R.sig || MV.when == null) return;
+  const k = layerLevel(current()), minute = Math.round(MV.when / 60000) * 60000, colors = [1, 2, 3].map(c => catColor(c)).join(), key = [R.sig, k, minute, colors].join("|");
+  if (key === snapKey || !layerImage(LAYER, k, MV.when)) return;
+  snapKey = key; const L = LAYER, meta = { sig: R.sig, k, minute, colors, geo: { la0: L.la0, la1: L.la1, lo0: L.lo0, step: L.step, nx: L.nx, ny: L.ny } };
+  LIMG.cv.toBlob(b => {
+    if (!b) return; const fr = new FileReader();
+    fr.onload = () => { try { localStorage.setItem("wtd:snapimg", fr.result); save("wtd:snap", meta); } catch (e) { try { localStorage.removeItem("wtd:snapimg"); } catch (e2) {} } };   // too big for the store: none kept
+    fr.readAsDataURL(b);
+  }, "image/png");
+}
+const snapSoon = () => (window.requestIdleCallback || (f => setTimeout(f, 1200)))(() => snapSave(), { timeout: 3000 });
+addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") snapSave(); });
 // The coast points' sines and cosines for the globe, [cos lat, sin lat, cos lon, sin lon] per point, built once.
 let LANDV = null;
 function landVecs() {
@@ -1817,8 +1870,12 @@ function drawGlobe(g, W, H, st, o) {
   g.strokeStyle = css("--line"); g.lineWidth = 1;
   for (let lo = -180; lo < 180; lo += 30) line(Array.from({ length: 41 }, (_, i) => [-80 + i * 4, lo]));
   for (let la = -60; la <= 60; la += 30) line(Array.from({ length: 91 }, (_, i) => [la, -180 + i * 4]));
-  const lay = R && R.world && LAYER ? LAYER : null;
-  if (lay && layerImage(lay, layerLevel(st), o.when) && LIMG.px) {   // the layer as one picture: each screen pixel looked up through the projection
+  const lay = R && R.world && LAYER ? LAYER : null, kL = layerLevel(st), snap = !lay && snapFits(st, o.when) ? SNAP : null;
+  // the layer as one picture: each screen pixel looked up through the projection, in the world picture when it is
+  // already made (turning), else straight in the forecast files (while a slider moves, at half detail)
+  const direct = lay && o.coarse && !(LIMG.full && LIMG.key === layerKey(lay, kL, o.when)), geo = lay || (snap && snap.meta.geo);
+  const src = direct ? null : lay ? (layerImage(lay, kL, o.when) && LIMG.px) : snap ? snap.px : null;
+  if (geo && (src || direct)) {
     // whole pixels: the map is often a fraction of a pixel wide (a 1080-pixel phone is 411.43 wide), and a
     // fractional row length put every pixel at a fractional place in the buffer, where it was dropped
     const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(Math.ceil(W), Math.ceil(cx + r)), y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(Math.ceil(H), Math.ceil(cy + r));
@@ -1826,7 +1883,8 @@ function drawGlobe(g, W, H, st, o) {
     if (nw > 0 && nh > 0) {
       const f = o.coarse ? 2 : 1, bw = Math.ceil(nw / f), bh = Math.ceil(nh / f);   // f: screen pixels per sample
       if (!GBUF || GBUF.w !== bw || GBUF.h !== bh) { const c = document.createElement("canvas"); c.width = bw; c.height = bh; const x = c.getContext("2d"), im = x.createImageData(bw, bh); GBUF = { w: bw, h: bh, c, x, im, d: new Uint32Array(im.data.buffer) }; }
-      const d = GBUF.d, src = LIMG.px, nx = lay.nx, ny = lay.ny, stp = lay.step, la0 = lay.la0, lo0 = lay.lo0; d.fill(0);
+      const d = GBUF.d, nx = geo.nx, ny = geo.ny, stp = geo.step, la0 = geo.la0, lo0 = geo.lo0; d.fill(0);
+      const pick = direct ? layerPicker(lay, kL, o.when) : (yy, xx) => src[(ny - 1 - yy) * nx + xx];
       for (let j = 0; j < bh; j++) {
         const Y = -(y0 + (j + 0.5) * f - cy) / r, Y2 = Y * Y; if (Y2 >= 1) continue;
         const a1 = cp0 * Y, a2 = sp0 * Y;
@@ -1834,7 +1892,7 @@ function drawGlobe(g, W, H, st, o) {
           const X = (x0 + (i + 0.5) * f - cx) / r, q = X * X + Y2; if (q >= 1) continue;
           const Z = Math.sqrt(1 - q), yy = Math.floor((Math.asin(a1 + sp0 * Z) / rad - la0) / stp); if (yy < 0 || yy >= ny) continue;
           let lo = (l0 + Math.atan2(X, cp0 * Z - a2)) / rad - lo0; lo -= 360 * Math.floor(lo / 360);
-          const v = src[(ny - 1 - yy) * nx + Math.min(nx - 1, (lo / stp) | 0)]; if (v) d[j * bw + i] = v;
+          const v = pick(yy, Math.min(nx - 1, (lo / stp) | 0)); if (v) d[j * bw + i] = v;
         }
       }
       GBUF.x.putImageData(GBUF.im, 0, 0); g.imageSmoothingEnabled = false; g.drawImage(GBUF.c, x0, y0, bw * f, bh * f); g.imageSmoothingEnabled = true;
@@ -2004,7 +2062,7 @@ async function buildWorld(lead = "") {
     try { localStorage.removeItem("wtd:flight:" + [d.from.code, d.to.code].sort().join("-")); } catch (e) {}
     setData(d); say(how);
     if (jumpTop) { jumpTop = false; $("findCard").open = false; scrollTo(0, 0); }
-    makeLayer(run).then(() => { if (run === worldRun) renderSoon(); afterLoad(); });
+    makeLayer(run).then(() => { if (run === worldRun) renderSoon(); afterLoad(); snapSoon(); });
     addWinds(d, run);                      // the winds follow when they arrive, without reading the turbulence again
     const sw = "serviceWorker" in navigator && navigator.serviceWorker.controller;
     $("dataMsg").textContent = `Forecast runs to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}. ` + (sw ? "Saved for offline." : "Press Download for offline below.");
@@ -2026,7 +2084,7 @@ const worldSig = () => JSON.stringify([WX && WX.generated_utc, WX && WX.times.ma
 let layerFor = null, loaded = false;
 function layerNow() {                      // the map layer for the saved flight, without building it again
   const run = ++worldRun; layerFor = WX.generated_utc;
-  makeLayer(run).then(() => { if (run === worldRun) renderSoon(); afterLoad(); });
+  makeLayer(run).then(() => { if (run === worldRun) renderSoon(); afterLoad(); snapSoon(); });
   if (WN && !R.wind) addWinds(R, run);
 }
 function afterLoad() {                     // lists not needed to show a flight: fetched once it is up
@@ -2320,7 +2378,7 @@ async function loadLand() {
 // ---------- start
 const saved = load("wtd:data");
 if (valid(saved)) { setData(saved); $("dataMsg").textContent = "Loaded the saved forecast."; }
-quickStart(); startWorld().then(ok => { if (!ok) fetchSite(false); }); loadLand();
+snapLoad(); quickStart(); startWorld().then(ok => { if (!ok) fetchSite(false); }); loadLand();
 if (S.gps) gpsStart();
 setInterval(render, 15000);
 let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(render, 150); });
@@ -2359,6 +2417,16 @@ $("keep").addEventListener("click", keepOffline);
   window.addEventListener("appinstalled", () => { $("install").hidden = true; });
 }
 if ("serviceWorker" in navigator) {
+  // The page opens from the phone's copy. When a new version's helper takes over, the page reloads into it if
+  // nothing has been touched yet (just opened); otherwise it offers to.
+  const updating = !!navigator.serviceWorker.controller; let touched = false;
+  for (const ev of ["pointerdown", "keydown"]) addEventListener(ev, () => { touched = true; }, { capture: true, once: true });
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!updating) return;
+    if (!touched && performance.now() < 15000) { location.reload(); return; }
+    const m = $("updMsg"), b = document.createElement("button"); b.type = "button"; b.className = "chip"; b.textContent = "New version: reload";
+    b.addEventListener("click", () => location.reload()); m.textContent = ""; m.appendChild(b); m.hidden = false;
+  });
   // Whatever the page fetched before the offline helper took charge is fetched once more, so it is saved too.
   // Without this, the first visit (and the first after an update) left the lists of forecast images unsaved.
   navigator.serviceWorker.addEventListener("controllerchange", () => {
