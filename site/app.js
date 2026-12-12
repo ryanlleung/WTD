@@ -18,6 +18,9 @@ document.body.appendChild(probe);
 const CSSC = new Map();
 const css = n => { let v = CSSC.get(n); if (v === undefined) { probe.style.color = `var(${n})`; v = getComputedStyle(probe).color; CSSC.set(n, v); } return v; };
 const catColor = c => css(["--c0", "--c1", "--c2", "--c3"][c] || "--na");
+// map overlays the user turns on and off (the layers menu); S.ov holds the choices, these are the defaults
+const OV_DEFAULT = { borders: true, regions: true, cities: true, warn: true, maybe: false };
+const ov = k => k === "wind" ? !!S.windOn : (S.ov && k in S.ov ? !!S.ov[k] : OV_DEFAULT[k]);
 const pad = n => String(n).padStart(2, "0");
 const setProp = (el, k, v) => { if (el[k] !== v) el[k] = v; };   // only when it changes: every change makes the browser lay the page out again
 const fmtT = m => { const s = m < 0 ? "−" : "+"; m = Math.abs(Math.round(m)); return `${s}${Math.floor(m / 60)}h${pad(m % 60)}`; };
@@ -415,7 +418,7 @@ function drawSection(st) {
   g.clearRect(0, 0, W, H);
   g.globalAlpha = .28; g.fillStyle = catColor(0); g.fillRect(l, t, W - l - r, H - t - b);
   // every 500 ft: the forecast levels either side (and 2,000 ft below and above, for "could be"), worked out once
-  const ROWS = [];
+  const ROWS = [], ovMaybe = ov("maybe");
   for (let f = f0; f < f1; f += 5) { const z = f + 2.5; let jn = 0; for (let n = 1; n < L.length; n++) if (Math.abs(L[n] - z) < Math.abs(L[jn] - z)) jn = n;
     ROWS.push({ f, b: bracket(L, z), bl: bracket(L, z - 20), bh: bracket(L, z + 20), jn }); }
   const ipl = (e, br) => { const j0 = br[0], j1 = br[1], wj = br[2], a = e[j0], b2 = e[j1];   // as edrFl
@@ -437,8 +440,8 @@ function drawSection(st) {
       let st = (c + 1) << 10;                 // state as one number: (category + 1), mode (0 sure, 1 less sure, 2 could be), shade
       if (c > 0) st |= (q != null && q < c ? 1 : 0) << 8 | Math.min(255, Math.round(v * 50) * 2);
       else if (c === 0) {
-        let w2 = q || 0;
-        if (Hh) { const h = Math.max(cat(ipl(Hh, rw.bl)), cat(ipl(Hh, rw.b)), cat(ipl(Hh, rw.bh))); if (h > w2) w2 = h; }
+        let w2 = ovMaybe ? q || 0 : 0;
+        if (Hh && ovMaybe) { const h = Math.max(cat(ipl(Hh, rw.bl)), cat(ipl(Hh, rw.b)), cat(ipl(Hh, rw.bh))); if (h > w2) w2 = h; }
         if (w2 > 0) st = (w2 + 1) << 10 | 2 << 8;
       }
       if (last >= 0 && st !== last) { bar(last, from, rw.f); from = rw.f; }
@@ -620,7 +623,17 @@ function panBy(dx, dy) {
   $("zWorld").addEventListener("click", () => { MV.z = MV.zMin || 1; MV.lon = null; MV.lat = null; MV.follow = true; mapSoon(); });
   $("zMe").addEventListener("click", () => { MV.follow = true; if (S.globe && MV.lastMe) { MV.glon = MV.lastMe.lon; MV.glat = MV.lastMe.lat; } mapSoon(); });
   $("layerMine").addEventListener("click", () => { S.layerFl = null; save("wtd:state", S); mapSoon(); });
-  $("windOn").addEventListener("change", () => { S.windOn = $("windOn").checked; save("wtd:state", S); if (S.windOn && LAYER) layerWind(LAYER, worldRun); mapSoon(); });
+  // the layers menu: icons that turn map overlays on and off (saved)
+  const ovSync = () => document.querySelectorAll(".ov").forEach(b => b.setAttribute("aria-pressed", String(ov(b.dataset.ov))));
+  const ovShow = open => { $("ovMenu").hidden = !open; $("ovBtn").setAttribute("aria-expanded", String(open)); if (open) ovSync(); };
+  $("ovBtn").addEventListener("click", () => ovShow($("ovMenu").hidden));
+  $("map").addEventListener("pointerdown", () => { if (!$("ovMenu").hidden) ovShow(false); });
+  document.querySelectorAll(".ov").forEach(b => b.addEventListener("click", () => {
+    const k = b.dataset.ov;
+    if (k === "wind") { S.windOn = !S.windOn; if (S.windOn && LAYER) layerWind(LAYER, worldRun); }
+    else S.ov = Object.assign({}, S.ov, { [k]: !ov(k) });
+    save("wtd:state", S); ovSync(); if (k === "maybe") render(); else mapSoon();
+  }));
   $("mapT").addEventListener("input", () => { MAPT = Number($("mapT").value); mapSoon(); });
   // back to the present: the slider returns to now and the map goes to where the clock (or GPS) puts you
   $("mapNow").addEventListener("click", () => {
@@ -666,7 +679,7 @@ function drawMap(st, quick) {
   if (lay) {
     const k = layerLevel(st), LL = D.levels_fl, f = $("layerFl"); setProp(f, "min", String(LL[0])); setProp(f, "max", String(LL[LL.length - 1])); setProp(f, "value", String(k));
     setProp($("layerOut"), "textContent", `Turbulence at ${feet(k)}` + (S.layerFl == null ? (MAPT == null ? " (your altitude)" : " (your altitude then)") : ""));
-    setProp($("layerMine"), "hidden", S.layerFl == null); setProp($("windOn"), "checked", !!S.windOn);
+    setProp($("layerMine"), "hidden", S.layerFl == null);
   }
   if (!S.globe) {
   if (land) {                              // one shape in degrees, built once, drawn scaled for each copy of the world on screen
@@ -686,14 +699,26 @@ function drawMap(st, quick) {
       const xL = Xraw(geo.lo0 + sh), c0 = Math.max(0, Math.floor(-xL / cw)), c1 = Math.min(geo.nx, Math.ceil((W - xL) / cw));
       if (c1 > c0) parts.push([xL, c0, c1]);
     }
-    const img = !parts.length ? null : lay ? layerImage(lay, layerLevel(st), when, [Math.min(...parts.map(q => q[1])), Math.max(...parts.map(q => q[2])), r0, r1]) : snap.cv;
-    if (img) {
-      g.imageSmoothingEnabled = false;
+    const fine = lay && parts.length === 1 && cw >= 3 ? layerFine(lay, layerLevel(st), when, [parts[0][1], parts[0][2], r0, r1], Math.min(8, Math.ceil(cw / 2))) : null;
+    if (fine) { const xL = parts[0][0]; g.imageSmoothingEnabled = true; g.drawImage(fine.cv, xL + fine.c0 * cw, yT + fine.r0 * ch, fine.w * cw, fine.h * ch); }
+    const img = fine || !parts.length ? null : lay ? layerImage(lay, layerLevel(st), when, [Math.min(...parts.map(q => q[1])), Math.max(...parts.map(q => q[2])), r0, r1]) : snap.cv;
+    if (img) {                             // smoothed, so the 0.5 degree cells read as soft areas rather than blocks
+      g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
       for (const [xL, c0, c1] of parts) g.drawImage(img, c0, r0, c1 - c0, r1 - r0, xL + c0 * cw, yT + r0 * ch, (c1 - c0) * cw, (r1 - r0) * ch);
-      g.imageSmoothingEnabled = true;
+      g.imageSmoothingQuality = "low";
     }
   }
-  const sigs = R && R.world ? sigLive() : [];   // warnings in force now, as outlines
+  const spanLon = W / (k0 * s);            // degrees across the screen: regions and smaller cities as you zoom in
+  for (const [name, on, alpha, width] of [["regions", ov("regions") && spanLon < 70, 0.4, 0.7], ["borders", ov("borders"), 0.75, 1]]) {
+    if (!on) continue; geoGet(name); const path = geoPath(name); if (!path) continue;
+    g.save(); g.strokeStyle = css("--sub"); g.globalAlpha = alpha;
+    for (const shift of [-360, 0, 360]) {
+      const xa = Xraw(-180 + shift), xb = Xraw(180 + shift); if (xb < 0 || xa > W) continue;
+      g.save(); g.transform(k0 * s, 0, 0, -s, ox + (shift - lo0) * k0 * s, oy + la1 * s); g.lineWidth = width / s; g.stroke(path); g.restore();
+    }
+    g.restore();
+  }
+  const sigs = R && R.world && ov("warn") ? sigLive() : [];   // warnings in force now, as outlines with an icon
   const sigSeen = new Set();               // so labels of warnings sharing an area don't sit on each other
   for (const sg of sigs) {
     const hz = HAZ[sg.hazard]; g.save(); g.strokeStyle = hz[1]; g.fillStyle = hz[1]; g.lineWidth = 1.5; g.setLineDash([5, 3]); g.beginPath();
@@ -703,13 +728,12 @@ function drawMap(st, quick) {
     cx /= sg.pts.length; cy /= sg.pts.length;
     if (cx > 0 && cx < W && cy > 0 && cy < H) {
       const key = sg.hazard + ":" + Math.round(cx / 70) + ":" + Math.round(cy / 30);   // one label for warnings of a kind that sit together
-      if (!sigSeen.has(key)) {
-        sigSeen.add(key); g.setLineDash([]); g.font = "600 11px system-ui,sans-serif"; g.textAlign = "center";
-        g.lineWidth = 3; g.strokeStyle = css("--card"); g.strokeText(hz[2], cx, cy + 3); g.fillStyle = css("--ink"); g.fillText(hz[2], cx, cy + 3);
-      }
+      if (!sigSeen.has(key)) { sigSeen.add(key); g.setLineDash([]); hazIcon(g, sg.hazard, cx, cy, hz[1]); }
     }
     g.restore();
   }
+  if (ov("cities")) drawCities(g, W, H, spanLon > 140 ? 1 : spanLon > 70 ? 2 : spanLon > 30 ? 3 : spanLon > 12 ? 4 : 5, (la, lo) => [X(lo), Y(la)],
+    [[P[0], lonsU[0]], [P[P.length - 1], lonsU[lonsU.length - 1]]].map(([p, lu]) => [Xraw(lu) - 6, Y(p.lat) - 10, Xraw(lu) + 44, Y(p.lat) + 10]));
   if (lay && lay.wind && R.wind_levels_fl && S.windOn) {    // wind arrows at the slider's level
     const wd = lay.wind, WL = R.wind_levels_fl, fl = Math.max(WL[0], Math.min(WL[WL.length - 1], layerLevel(st))), [j0, j1, wj] = bracket(WL, fl);
     const stride = Math.max(1, Math.ceil(30 / (wd.ws * s))), cell = wd.ws * s * stride;
@@ -768,7 +792,7 @@ function drawMap(st, quick) {
       const gap = last ? Math.hypot(last[0] - x, last[1] - y) : Infinity, hour = Math.hypot(xb - xa, yb - ya) * 6;   // pixels to the last label; pixels per hour here
       const lx = x + nx * 9, ly = y + ny * 9;
       if (gap < 24 || ends.some(e => lx > e[0] - 30 && lx < e[0] + 90 && ly > e[1] - 12 && ly < e[1] + 26)) continue;   // too crowded, or on top of an airport's name and wind
-      g.fillText(`+${h}h` + (hour > 60 ? " " + clock(st.tk + h * 3600000) : ""), lx, ly);
+      g.fillText(`+${h}h`, lx, ly);
       last = [x, y];
     }
     g.restore();
@@ -867,7 +891,7 @@ function drawMap(st, quick) {
     g.beginPath(); g.arc(x, y, 8, 0, 7); g.stroke(); g.fill();
   }
   }
-  if (!quick) $("mapNote").textContent = (fresh ? "Blue dot: your GPS position." : "Blue dot: where the schedule puts you.") + " Dashed ring: where you are at the slider's time. Ticks: hours after takeoff. Line colour: turbulence at your planned altitude when you get there. Shading: turbulence at the slider's altitude and time, darker when stronger; paler where the forecast before this one had it smoother; faint where it could be bumpy (within about 100 km, an hour or a level, or in the forecast before)." +
+  if (!quick) $("mapNote").textContent = (fresh ? "Blue dot: your GPS position." : "Blue dot: where the schedule puts you.") + " Dashed ring: where you are at the slider's time. Ticks: hours after takeoff. Line colour: turbulence at your planned altitude when you get there. Shading: at the slider's altitude and time; blue light, orange moderate, red severe; paler where the forecast before had it smoother. Layers button: borders, regions, cities, warnings, wind, and Maybe (could be bumpy: rough air within about 100 km, an hour or a level)." +
     (flown.length ? " Thin lines: recent days' paths. Dashed line: the shortest path." : "") + (R && R.world && R.base ? " Dotted: the plan before it was moved to your position." : "") + " Dashed outlines: official warnings in force now." + (land ? "" : " Coastlines load once you're online.");
   if (S.globe) drawGlobe(gMap, W, H, st, { then, when, me, fresh });
   showPick(st, when, H);
@@ -1291,18 +1315,19 @@ const rgbOf = c => { const n = (String(c).match(/-?\d*\.?\d+/g) || [0, 0, 0]).sl
 // win: [c0, c1, r0, r1], the cells wanted (columns, and rows from the north), or none for the whole
 // world (the globe needs it all). Only those cells, plus a quarter as much again round them so small
 // drags don't rebuild it, are worked out; the rest of the picture is left empty.
-const layerKey = (lay, k, when) => [lay.id, k, Math.round(when / 60000) * 60000, [1, 2, 3].map(c => catColor(c)).join(), lay.tl.map(t => t ? 1 : 0).join("")].join("|");
+const layerKey = (lay, k, when) => [lay.id, k, Math.round(when / 60000) * 60000, [1, 2, 3].map(c => catColor(c)).join(), lay.tl.map(t => t ? 1 : 0).join(""), ov("maybe")].join("|");
 // Colours by EDR x 100 (0-255), shaded within each category as Turbli shades its map, with the steps
 // between categories kept. Three strengths: "sure", "less sure" (NOAA's forecast before this one had it
 // smoother) and the faint "could be bumpy" zone round them (within about 100 km, an hour or a forecast
 // level, or rough in the forecast before). Packed as 32-bit pixels for layerImage.
 let LUT = { key: "" };
 function edrLut() {
-  const T = D.thresholds, c = [1, 2, 3].map(k => rgbOf(catColor(k))), key = c.join() + [T.light, T.moderate, T.severe].join();
+  const T = D.thresholds, c = [1, 2, 3].map(k => rgbOf(catColor(k))), key = c.join() + [T.light, T.moderate, T.severe].join() + darkNow();
   if (LUT.key === key) return LUT;
-  const l0 = T.light * 100, l1 = T.moderate * 100, l2 = T.severe * 100;
-  const mix = (a, b, f) => a.map((x, i) => x + (b[i] - x) * f), dark = a => a.map(x => x * 0.6);
-  const stops = [[l0, c[0]], [l1 - 1, mix(c[0], c[1], 0.45)], [l1, c[1]], [(l1 + l2) / 2, mix(c[1], c[2], 0.55)], [l2, c[2]], [l2 + 25, dark(c[2])]];
+  const l0 = T.light * 100, l1 = T.moderate * 100, l2 = T.severe * 100, white = [255, 255, 255], dk = darkNow();
+  const mix = (a, b, f) => a.map((x, i) => x + (b[i] - x) * f), dark = a => a.map(x => x * 0.62);
+  // light in blues (pale to deep), moderate in oranges, severe in reds, as Turbli: light recedes, the rest stands out
+  const stops = [[l0, mix(c[0], white, 0.55)], [l1 - 1, c[0]], [l1, mix(c[1], white, 0.3)], [(l1 + l2) / 2, c[1]], [l2, c[2]], [l2 + 25, dark(c[2])]];
   const rgb = [];
   for (let v = 0; v < 256; v++) {
     let k = 0; while (k < stops.length - 1 && v > stops[k + 1][0]) k++;
@@ -1310,8 +1335,9 @@ function edrLut() {
     rgb.push((v <= va ? ca : v >= vb ? cb : mix(ca, cb, (v - va) / (vb - va))).map(Math.round));
   }
   const pack = (a, al) => ((al << 24) | (a[2] << 16) | (a[1] << 8) | a[0]) >>> 0;
-  LUT = { key, rgb, sure: Uint32Array.from(rgb, a => pack(a, 150)), less: Uint32Array.from(rgb, a => pack(a, 80)),
-          halo: Uint32Array.from([[0, 0, 0], ...c], (a, k) => k ? pack(a, 52) : 0) };
+  // stronger on a dark map, where see-through colours turn muddy
+  LUT = { key, rgb, sure: Uint32Array.from(rgb, a => pack(a, dk ? 205 : 170)), less: Uint32Array.from(rgb, a => pack(a, dk ? 105 : 85)),
+          halo: Uint32Array.from([[0, 0, 0], ...c], (a, k) => k ? pack(a, dk ? 60 : 45) : 0) };
   return LUT;
 }
 const edrRgb = v => { const a = edrLut().rgb[Math.max(0, Math.min(255, Math.round(v)))]; return `rgb(${a[0]},${a[1]},${a[2]})`; };
@@ -1367,9 +1393,120 @@ function layerImage(lay, k, when, win) {
       if (v >= l0) d[out + cc] = (q && qc < (v >= l2 ? 3 : v >= l1 ? 2 : 1) ? less : sure)[v | 0];
     }
   }
-  const Z = spread2(M, w, h, 2), halo = U.halo;   // "could be bumpy": within 2 cells (about 100 km) of any of that
-  for (let n = 0; n < w * h; n++) if (Z[n] && !d[n]) d[n] = halo[Z[n]];
+  if (ov("maybe")) {                       // "could be bumpy": within 2 cells (about 100 km) of any of that; off unless chosen
+    const Z = spread2(M, w, h, 2), halo = U.halo;
+    for (let n = 0; n < w * h; n++) if (Z[n] && !d[n]) d[n] = halo[Z[n]];
+  }
   cx.putImageData(im, c0, r0); LIMG = { key, cv, px: full ? d : null, win: [c0, c1, r0, r1], full }; return cv;
+}
+// Zoomed in, the cells on screen at finer than the forecast's 0.5 degrees: each fine pixel blends the four nearest
+// cell centres' values, so outlines run smooth (as Turbli's) instead of in steps. Cheap, because the more it
+// zooms in the fewer cells are on screen: about one fine pixel per two screen pixels whatever the zoom.
+let LFINE = { key: "" };
+function layerFine(lay, k, when, win, sub) {
+  const key = layerKey(lay, k, when) + "|" + sub, F = LFINE;
+  if (F.key === key && win[0] >= F.c0 && win[1] <= F.c1 && win[2] >= F.r0 && win[3] <= F.r1) return F;
+  const LL = D.levels_fl, T = D.thresholds, U = edrLut(), minute = Math.round(when / 60000) * 60000, nx = lay.nx, ny = lay.ny, mg = 3;
+  const c0 = Math.max(0, win[0] - mg), c1 = Math.min(nx, win[1] + mg), r0 = Math.max(0, win[2] - mg), r1 = Math.min(ny, win[3] + mg), w = c1 - c0, h = r1 - r0;
+  if (w <= 0 || h <= 0) return null;
+  let [j0, j1, wj] = bracket(LL, k), [t0, t1, wt] = bracket(lay.T, minute);
+  const A = lay.tl[t0] || lay.tl[t1], B = lay.tl[t1] || A; if (!A) return null;
+  if (j0 === j1) wj = 0; if (A === B) wt = 0;
+  const calm = CALM * 100, l0 = T.light * 100, l1 = T.moderate * 100, l2 = T.severe * 100, uj = 1 - wj, ut = 1 - wt;
+  const P = lay.plane, o0 = j0 * P, o1 = j1 * P, ro = lay.rowOff, co = lay.cols;
+  const Tn = wt < 0.5 ? A : B, pv = lay.pp && Tn.length >= (lay.pp + LL.length) * P ? (lay.pp + (wj < 0.5 ? j0 : j1)) * P : -1, maybe = ov("maybe");
+  const V = new Float32Array(w * h).fill(calm), LS = new Uint8Array(w * h), M = maybe ? new Uint8Array(w * h) : null;
+  for (let rr = 0; rr < h; rr++) {          // each cell: its value, whether less sure, and (for "maybe") the worst nearby
+    const rb = ro[ny - 1 - r0 - rr], out = rr * w;
+    for (let cc = 0; cc < w; cc++) {
+      const i = rb + co[c0 + cc], a = A[o0 + i], b = A[o1 + i], c = B[o0 + i], e = B[o1 + i], q = pv >= 0 ? Tn[pv + i] : 0;
+      if ((a | b | c | e | q) === 0) continue;
+      let mx = a > b ? a : b; if (c > mx) mx = c; if (e > mx) mx = e;
+      const qc = q ? q - 1 : 0;
+      if (M) { const mc = mx >= l2 ? 3 : mx >= l1 ? 2 : mx >= l0 ? 1 : 0; M[out + cc] = mc > qc ? mc : qc; }
+      if ((a | b | c | e) === 0) continue;
+      const v = ((a || calm) * uj + (b || calm) * wj) * ut + ((c || calm) * uj + (e || calm) * wj) * wt;
+      V[out + cc] = v; if (q && qc < (v >= l2 ? 3 : v >= l1 ? 2 : v >= l0 ? 1 : 0)) LS[out + cc] = 1;
+    }
+  }
+  const Z = M ? spread2(M, w, h, 2) : null, W2 = w * sub, H2 = h * sub;
+  const cv = F.cv || document.createElement("canvas"); if (cv.width !== W2 || cv.height !== H2) { cv.width = W2; cv.height = H2; }
+  const cx = cv.getContext("2d"), im = cx.createImageData(W2, H2), d = new Uint32Array(im.data.buffer), sure = U.sure, less = U.less, halo = U.halo;
+  const xa = new Int32Array(W2), xb = new Int32Array(W2), tx = new Float32Array(W2);
+  for (let px = 0; px < W2; px++) { const f = (px + 0.5) / sub - 0.5, x0 = Math.floor(f); tx[px] = f - x0; xa[px] = Math.max(0, x0); xb[px] = Math.min(w - 1, x0 + 1); }
+  for (let py = 0; py < H2; py++) {
+    const f = (py + 0.5) / sub - 0.5, y0 = Math.floor(f), ty = f - y0, ya = Math.max(0, y0) * w, yb = Math.min(h - 1, y0 + 1) * w, yn = ty < 0.5 ? ya : yb, out = py * W2;
+    for (let px = 0; px < W2; px++) {
+      const t = tx[px], a = V[ya + xa[px]], b = V[ya + xb[px]], c = V[yb + xa[px]], e = V[yb + xb[px]], n = yn + (t < 0.5 ? xa[px] : xb[px]);
+      if (a > calm || b > calm || c > calm || e > calm) {
+        const v = (a + (b - a) * t) * (1 - ty) + (c + (e - c) * t) * ty;
+        if (v >= l0) { d[out + px] = (LS[n] ? less : sure)[v | 0]; continue; }
+      }
+      if (Z) {                             // the "maybe" zone's edge blended too, so it is round rather than in steps
+        const za = Z[ya + xa[px]], zb = Z[ya + xb[px]], zc = Z[yb + xa[px]], ze = Z[yb + xb[px]];
+        if ((za | zb | zc | ze) && ((za ? 1 : 0) + ((zb ? 1 : 0) - (za ? 1 : 0)) * t) * (1 - ty) + ((zc ? 1 : 0) + ((ze ? 1 : 0) - (zc ? 1 : 0)) * t) * ty >= 0.5)
+          d[out + px] = halo[Math.max(za, zb, zc, ze)];
+      }
+    }
+  }
+  cx.putImageData(im, 0, 0);
+  return (LFINE = { key, cv, c0, c1, r0, r1, w, h });
+}
+// ---------- borders, regions (states, provinces, prefectures) and cities, from Natural Earth via
+// tools/geo.py: lines as [lon0, lat0, dlon, dlat, ...] in hundredths of a degree, cities as
+// [name, lon, lat, rank 1-5]. Each file is fetched the first time it is shown, then kept.
+const GEO = {}, GEOP = {}, GEOV = {};
+function geoGet(name) {
+  if (name in GEO) return GEO[name];
+  GEO[name] = null;
+  fetch("geo/" + name + ".json").then(r => r.ok ? r.json() : null).then(j => { if (j) { GEO[name] = j; mapSoon(); } }).catch(() => {});
+  return null;
+}
+function geoPath(name) {                  // one shape in degrees, drawn scaled, as the land
+  if (GEOP[name]) return GEOP[name];
+  const j = GEO[name]; if (!j || !j.lines) return null;
+  const p = new Path2D(), q = j.q || 100;
+  for (const ln of j.lines) { let x = ln[0], y = ln[1]; p.moveTo(x / q, y / q); for (let i = 2; i < ln.length; i += 2) { x += ln[i]; y += ln[i + 1]; p.lineTo(x / q, y / q); } }
+  return (GEOP[name] = p);
+}
+function geoVecs(name) {                  // for the globe: cos and sin of every point's latitude and longitude, worked out once
+  if (GEOV[name]) return GEOV[name];
+  const j = GEO[name]; if (!j || !j.lines) return null;
+  const q = j.q || 100;
+  return (GEOV[name] = j.lines.map(ln => { const a = new Float32Array(ln.length * 2); let x = ln[0], y = ln[1];
+    for (let i = 0; i < ln.length; i += 2) { if (i) { x += ln[i]; y += ln[i + 1]; } const la = y / q * rad, lo = x / q * rad, k = i * 2;
+      a[k] = Math.cos(la); a[k + 1] = Math.sin(la); a[k + 2] = Math.cos(lo); a[k + 3] = Math.sin(lo); }
+    return a; }));
+}
+// City labels, the largest first, none on top of another or of the airports' names: place(lat, lon) -> [x, y] or null.
+function drawCities(g, W, H, maxRank, place, avoid) {
+  const j = geoGet("cities"); if (!j) return;
+  const q = j.q || 100, boxes = avoid.slice(), ink = css("--ink"), halo = css("--card");
+  g.save(); g.font = "10px system-ui,sans-serif"; g.textBaseline = "middle"; g.lineWidth = 3; g.lineJoin = "round";
+  let n = 0;
+  for (const [name, x, y, rk] of j.c) {
+    if (rk > maxRank) break;               // sorted by rank
+    const pt = place(y / q, x / q); if (!pt) continue;
+    const [px, py] = pt; if (px < 3 || px > W - 3 || py < 3 || py > H - 3) continue;
+    const tw = g.measureText(name).width, b = px + 6 + tw > W ? [px - 7 - tw, py - 7, px + 3, py + 7] : [px - 3, py - 7, px + 6 + tw, py + 7];
+    if (boxes.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1])) continue;
+    boxes.push(b); g.fillStyle = ink; g.beginPath(); g.arc(px, py, 2, 0, 7); g.fill();
+    const tx = b[0] === px - 3 ? px + 5 : px - 5 - tw; g.strokeStyle = halo; g.strokeText(name, tx, py); g.fillText(name, tx, py);
+    if (++n >= 60) break;
+  }
+  g.restore();
+}
+// A warning's kind as a small icon (no words): storm, icing, turbulence, mountain waves, ash, cyclone.
+function hazIcon(g, kind, x, y, col) {
+  g.save(); g.translate(x, y); g.fillStyle = col; g.strokeStyle = css("--card"); g.lineWidth = 1.5;
+  g.beginPath(); g.arc(0, 0, 9, 0, 7); g.fill(); g.stroke();
+  g.strokeStyle = "#fff"; g.fillStyle = "#fff"; g.lineWidth = 1.6; g.lineCap = "round"; g.lineJoin = "round"; g.beginPath();
+  if (kind === "TS") { g.moveTo(1.5, -6); g.lineTo(-3, 1); g.lineTo(0, 1); g.lineTo(-1.5, 6); g.lineTo(3, -1); g.lineTo(0, -1); g.closePath(); g.fill(); }
+  else if (kind === "ICE") { for (const a of [0, 1.047, 2.094]) { g.moveTo(-5.5 * Math.cos(a), -5.5 * Math.sin(a)); g.lineTo(5.5 * Math.cos(a), 5.5 * Math.sin(a)); } g.stroke(); }
+  else if (kind === "VA") { g.moveTo(-5, 4); g.lineTo(0, -4); g.lineTo(5, 4); g.closePath(); g.fill(); }
+  else if (kind === "TC") { g.arc(0, 0, 3, 0, 7); g.moveTo(3, -1); g.quadraticCurveTo(4, -6, -2, -6); g.moveTo(-3, 1); g.quadraticCurveTo(-4, 6, 2, 6); g.stroke(); }
+  else { for (const dy of kind === "MTW" ? [0] : [-2.5, 2.5]) { g.moveTo(-5.5, dy); g.bezierCurveTo(-3, dy - 3.5, -1, dy + 3.5, 1.5, dy); g.bezierCurveTo(3, dy - 2, 4.5, dy - 2, 5.5, dy); } g.stroke(); }
+  g.restore();
 }
 // ---------- globe view: the same map on a sphere (orthographic), turned by dragging
 // ---------- 3D: the area round the route as a block, viewed at an angle. Turbulence at every
@@ -1874,7 +2011,21 @@ function drawGlobe(g, W, H, st, o) {
       GBUF.x.putImageData(GBUF.im, 0, 0); g.drawImage(GBUF.c, x0, y0, bw * f, bh * f);   // smoothed up to the screen's finer pixels, so edges glide as it turns rather than step
     }
   }
-  for (const sg of R && R.world ? sigLive() : []) { g.save(); g.strokeStyle = HAZ[sg.hazard][1]; g.lineWidth = 1.5; g.setLineDash([5, 3]); line([...sg.pts, sg.pts[0]]); g.restore(); }
+  { // borders, and regions once zoomed in, cut where they go round the back
+    const c0 = Math.cos(l0), s0 = Math.sin(l0), gz = MV.gz || 1;
+    for (const [name, on, alpha, width] of [["regions", ov("regions") && gz >= 3, 0.4, 0.7], ["borders", ov("borders"), 0.75, 1]]) {
+      if (!on) continue; geoGet(name); const LV = geoVecs(name); if (!LV) continue;
+      g.save(); g.strokeStyle = css("--sub"); g.globalAlpha = alpha; g.lineWidth = width; g.beginPath();
+      for (const a of LV) { let on2 = false;
+        for (let i = 0; i < a.length; i += 4) {
+          const cp = a[i], sp = a[i + 1], cd = a[i + 2] * c0 + a[i + 3] * s0, sd = a[i + 3] * c0 - a[i + 2] * s0, z = sp0 * sp + cp0 * cp * cd;
+          if (z > 0) { const x = cx + r * cp * sd, y = cy - r * (cp0 * sp - sp0 * cp * cd); on2 ? g.lineTo(x, y) : g.moveTo(x, y); on2 = true; } else on2 = false;
+        } }
+      g.stroke(); g.restore();
+    }
+    if (ov("cities")) drawCities(g, W, H, gz < 1.5 ? 1 : gz < 3 ? 2 : gz < 6 ? 3 : 4, (la, lo) => { const q = pj(la, lo); return q[2] > 0.05 ? [q[0], q[1]] : null; }, []);
+  }
+  for (const sg of R && R.world && ov("warn") ? sigLive() : []) { g.save(); g.strokeStyle = HAZ[sg.hazard][1]; g.lineWidth = 1.5; g.setLineDash([5, 3]); line([...sg.pts, sg.pts[0]]); g.restore(); }
   const plan = t => S.alt === "fixed" ? S.fl : planFl(t);
   g.lineCap = "round"; g.lineJoin = "round"; g.lineWidth = 6; g.strokeStyle = css("--card"); line(P.map(p => [p.lat, p.lon]));
   g.lineWidth = 3.5;
@@ -2265,7 +2416,7 @@ $("refresh").addEventListener("click", async () => { tiles.clear(); if (!await s
 // ---------- settings
 const bind = (id, key, num) => { const el = $(id); el.value = S[key]; el.addEventListener("input", () => { S[key] = num ? Number(el.value) : el.value; save("wtd:state", S); render(); }); };
 // Light or dark: the phone's choice unless one is picked here (S.theme; the head applies it before anything is drawn)
-const darkNow = () => S.theme === "dark" || (S.theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+function darkNow() { return S.theme === "dark" || (S.theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches); }   // hoisted: the colours need it before this line runs
 function applyTheme() {
   const t = S.theme === "light" || S.theme === "dark" ? S.theme : null, dark = darkNow(), b = $("themeBtn");
   if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
@@ -2369,7 +2520,7 @@ async function keepOffline() {
   if (!navigator.serviceWorker.controller) return say("The offline helper isn't running yet. Reload the page once and press this again.");
   $("keep").disabled = true;
   try {
-    const want = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", "airports.json", "runways.json", "data/wx/airports.json", "data/sigmet/latest.json", LAND_URL]);
+    const want = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", "airports.json", "runways.json", "data/wx/airports.json", "data/sigmet/latest.json", LAND_URL, "geo/borders.json", "geo/regions.json", "geo/cities.json"]);
     for (const [dir, list] of [["data/wafs/", WX], ["data/wind/", WN]]) if (list) { want.add(dir + "index.json"); list.times.forEach(t => want.add(dir + t.file)); }
     for (const r of performance.getEntriesByType("resource")) if (r.name.startsWith(location.origin) && /\/data\/tracks\//.test(r.name)) want.add(r.name.split("?")[0]);
     const urls = [...want]; let done = 0, bytes = 0; const missing = [];
