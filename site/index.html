@@ -180,6 +180,17 @@ label{font-size:14px;color:var(--sub)}
   <details id="avoidWrap" class="sub" hidden><summary>Did earlier flights go round rough air?</summary><div id="avoidBox" hidden></div></details>
 </section>
 
+<section class="card needs-flight" id="v3Card">
+  <h2>3D</h2>
+  <div class="fig" style="height:340px"><canvas id="v3" role="img" aria-label="Turbulence round the route in 3D, every altitude"></canvas>
+    <div style="position:absolute;right:6px;top:6px;display:flex;flex-direction:column;gap:8px">
+      <button type="button" id="v3In" aria-label="Zoom in" style="min-width:48px;min-height:48px;padding:0">+</button>
+      <button type="button" id="v3Out" aria-label="Zoom out" style="min-width:48px;min-height:48px;padding:0">−</button>
+      <button type="button" id="v3Reset" aria-label="Back to the first view" style="min-width:48px;min-height:48px;padding:0;font-size:13px">Reset</button>
+    </div></div>
+  <div class="sub" id="v3Note" style="margin-top:6px">Drag to turn, two fingers to zoom and move. Same time as the map.</div>
+</section>
+
 <section class="card needs-flight">
   <h2>Every altitude, whole flight</h2>
   <div class="fig" style="height:300px"><canvas id="xs" role="img" aria-label="Turbulence by flight time and altitude"></canvas></div>
@@ -1115,6 +1126,7 @@ function drawMap(st, quick) {
     (flown.length ? " Thin lines: recent days' paths. Dashed line: the shortest path." : "") + (R && R.world && R.base ? " Dotted: the plan before it was moved to your position." : "") + " Dashed outlines: official warnings in force now." + (land ? "" : " Coastlines load once you're online.");
   if (S.globe) drawGlobe(gMap, W, H, st, { then, when, me, fresh });
   showPick(st, when, H);
+  MV.when = when; MV.tv = tv; draw3D(st);
 }
 
 function listPatches(st) {
@@ -1499,6 +1511,140 @@ function layerImage(lay, k, when) {
   cx.putImageData(im, 0, 0); LIMG = { key, cv, px: d }; return cv;
 }
 // ---------- globe view: the same map on a sphere (orthographic), turned by dragging
+// ---------- 3D: the area round the route as a block, viewed at an angle. Turbulence at every
+// 1,000 ft from the lowest to the highest forecast level is a see-through layer, so rough air
+// that spans heights reads as a shape; land is on the floor and the route at its planned
+// altitude. Plain canvas: a level seen at an angle is still a flat picture, so each layer is
+// one image drawn with a slanted transform. Only drawn while the card is on screen.
+const V3 = { az: null, el: 0.62, z: 1, px: 0, py: 0, stale: true, key: "" };   // turn (null: side-on to the route), tilt (radians; 0 side-on), zoom, offset
+let V3IMG = { key: "" }, v3q = 0;
+const v3Soon = () => { if (!v3q) v3q = requestAnimationFrame(() => { v3q = 0; if (D) draw3D(current(), true); }); };
+function v3Region(lay) {                  // the cells round the route, columns [x0, x1) and rows [y0, y1) from the south
+  const P = D.points, lonsU = [P[0].lon]; for (let i = 1; i < P.length; i++) lonsU.push(lonsU[i - 1] + ((P[i].lon - lonsU[i - 1] + 540) % 360) - 180);
+  const m = 6, lats = P.map(p => p.lat), st = lay.step;
+  return { lonsU, x0: Math.max(0, Math.floor((Math.min(...lonsU) - m - lay.lo0) / st)), x1: Math.min(lay.nx, Math.ceil((Math.max(...lonsU) + m - lay.lo0) / st)),
+           y0: Math.max(0, Math.floor((Math.min(...lats) - m - lay.la0) / st)), y1: Math.min(lay.ny, Math.ceil((Math.max(...lats) + m - lay.la0) / st)) };
+}
+function v3Sheet(lay, minute, G) {        // every layer of the region, stacked in one image (north up in each)
+  const LL = D.levels_fl, colors = [1, 2, 3].map(c => catColor(c));
+  const key = [lay.id, minute, G.x0, G.x1, G.y0, G.y1, colors.join(), lay.tl.map(t => t ? 1 : 0).join("")].join("|");
+  if (V3IMG.key === key) return V3IMG;
+  const [t0, t1, wt0] = bracket(lay.T, minute), A = lay.tl[t0] || lay.tl[t1], B = lay.tl[t1] || A; if (!A) return null;
+  const w = G.x1 - G.x0, h = G.y1 - G.y0, fls = []; for (let f = LL[0]; f <= LL[LL.length - 1]; f += 10) fls.push(f);
+  const cv = V3IMG.cv || document.createElement("canvas"); cv.width = w; cv.height = h * fls.length;
+  const g = cv.getContext("2d"), im = g.createImageData(w, h * fls.length), d = new Uint32Array(im.data.buffer);
+  const T = D.thresholds, calm = CALM * 100, l0 = T.light * 100, l1 = T.moderate * 100, l2 = T.severe * 100, P = lay.plane, wt = A === B ? 0 : wt0;
+  const px = colors.map(rgbOf).map(([r, gg, b], k) => (([22, 40, 90][k] << 24) | (b << 16) | (gg << 8) | r) >>> 0);   // light faint, severe strong
+  fls.forEach((f, s) => {
+    let [j0, j1, wj] = bracket(LL, f); if (j0 === j1) wj = 0; const o0 = j0 * P, o1 = j1 * P;
+    for (let yy = 0; yy < h; yy++) {
+      const rb = lay.rowOff[G.y1 - 1 - yy], out = (s * h + yy) * w;
+      for (let xx = 0; xx < w; xx++) {
+        const i = rb + lay.cols[G.x0 + xx], a = A[o0 + i], b = A[o1 + i], c = B[o0 + i], e = B[o1 + i];
+        if ((a | b | c | e) === 0) continue;
+        const v = ((a || calm) * (1 - wj) + (b || calm) * wj) * (1 - wt) + ((c || calm) * (1 - wj) + (e || calm) * wj) * wt;
+        if (v >= l0) d[out + xx] = v >= l2 ? px[2] : v >= l1 ? px[1] : px[0];
+      }
+    }
+  });
+  g.putImageData(im, 0, 0); V3IMG = { key, cv, w, h, fls }; return V3IMG;
+}
+function draw3D(st, own) {
+  const card = $("v3Card"), lay = R && R.world && LAYER ? LAYER : null;
+  card.hidden = !lay; if (!lay || MV.when == null) return;
+  const box = card.getBoundingClientRect(); if (box.bottom < -80 || box.top > innerHeight + 80) { V3.stale = true; return; }   // off screen: drawn when it comes into view
+  V3.stale = false;
+  const [g, W, H] = sizeCanvas($("v3")), dpr = devicePixelRatio || 1, G = v3Region(lay), sh = v3Sheet(lay, Math.round(MV.when / 60000) * 60000, G);
+  const stp = lay.step, latC = lay.la0 + (G.y0 + G.y1) / 2 * stp, lonC = lay.lo0 + (G.x0 + G.x1) / 2 * stp, k = Math.cos(latC * rad);
+  const sU = (G.x1 - G.x0) * stp * k, sV = (G.y1 - G.y0) * stp, Hs = 0.38 * Math.max(sU, sV), LL = D.levels_fl, top = LL[LL.length - 1], zOf = fl => Math.max(0, fl) / top * Hs;
+  if (V3.key !== D.from.code + D.to.code) { V3.key = D.from.code + D.to.code; V3.az = null; }
+  if (V3.az == null) {                     // first view: the route runs across, so its climb and descent show
+    const du = (G.lonsU[G.lonsU.length - 1] - G.lonsU[0]) * k, dv = D.points[D.points.length - 1].lat - D.points[0].lat;
+    V3.az = -Math.atan2(dv, du) + 0.35;
+  }
+  const ca = Math.cos(V3.az), sa = Math.sin(V3.az), ce = Math.cos(V3.el), se = Math.sin(V3.el);
+  const prj = (u, v, z) => [u * ca - v * sa, -((u * sa + v * ca) * se + z * ce)];
+  const cs = []; for (const u of [-sU / 2, sU / 2]) for (const v of [-sV / 2, sV / 2]) for (const z of [0, Hs]) cs.push(prj(u, v, z));
+  const xa = Math.min(...cs.map(c => c[0])), xb = Math.max(...cs.map(c => c[0])), ya = Math.min(...cs.map(c => c[1])), yb = Math.max(...cs.map(c => c[1]));
+  const L0 = 34, R0 = 60;                  // room for the height labels on the left and the buttons on the right
+  const sc = Math.min((W - L0 - R0) / (xb - xa), (H - 24) / (yb - ya)) * V3.z, ox = L0 + (W - L0 - R0) / 2 - sc * (xa + xb) / 2 + V3.px, oy = H / 2 - sc * (ya + yb) / 2 + V3.py;
+  const at = (lat, lon, fl) => { const [x, y] = prj((lon - lonC) * k, lat - latC, zOf(fl)); return [ox + sc * x, oy + sc * y]; };
+  const corner = (u, v, z) => { const [x, y] = prj(u, v, z); return [ox + sc * x, oy + sc * y]; };
+  const fl4 = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [a * sU / 2, b * sV / 2]);
+  // the floor and the land on it
+  g.beginPath(); fl4.forEach(([u, v], i) => { const [x, y] = corner(u, v, 0); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath();
+  g.fillStyle = css("--bg"); g.fill(); g.save(); g.clip();
+  if (land) {
+    g.fillStyle = css("--land"); const path = landPath();
+    for (const shift of [-360, 0, 360]) {
+      g.setTransform(dpr * sc * ca * k, -dpr * sc * se * sa * k, -dpr * sc * sa, -dpr * sc * se * ca,
+        dpr * (ox + sc * (ca * k * (shift - lonC) + sa * latC)), dpr * (oy - sc * se * (sa * k * (shift - lonC) - ca * latC)));
+      g.fill(path, "evenodd");
+    }
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  g.restore();
+  // the block's edges and an altitude scale on the corner nearest the left
+  g.strokeStyle = css("--line"); g.lineWidth = 1; g.fillStyle = css("--sub"); g.font = "10px system-ui,sans-serif";
+  const ups = fl4.map(([u, v]) => [corner(u, v, 0), corner(u, v, Hs)]);
+  ups.forEach(([a, b]) => { g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); });
+  g.beginPath(); ups.forEach(([, b], i) => i ? g.lineTo(b[0], b[1]) : g.moveTo(b[0], b[1])); g.closePath(); g.stroke();
+  const left = ups.reduce((m, c) => c[0][0] < m[0][0] ? c : m), lu = fl4[ups.indexOf(left)];
+  g.textAlign = "right"; g.textBaseline = "middle";
+  for (let f = 100; f <= top; f += 100) { const [x, y] = corner(lu[0], lu[1], zOf(f)); g.beginPath(); g.moveTo(x - 3, y); g.lineTo(x, y); g.stroke(); g.fillText(`${f / 10}k`, x - 5, y); }
+  // the route: its shadow on the floor, then the layers below it, the line, and the layers above it
+  const P = D.points, lonU = G.lonsU, plan = t => S.alt === "fixed" ? S.fl : planFl(t), cruise = Math.max(...P.map(p => plan(p.t)));
+  g.strokeStyle = css("--sub"); g.globalAlpha = 0.5; g.lineWidth = 1.5; g.beginPath();
+  P.forEach((p, i) => { const [x, y] = at(p.lat, lonU[i], 0); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); g.globalAlpha = 1;
+  const layers = (lo, hi) => {
+    if (!sh) return;
+    const u0 = (lay.lo0 + G.x0 * stp - lonC) * k, v0 = lay.la0 + G.y1 * stp - latC, du = stp * k;
+    sh.fls.forEach((f, s) => {
+      if (f < lo || f >= hi) return;
+      const z = zOf(f);
+      g.setTransform(dpr * sc * ca * du, -dpr * sc * se * sa * du, dpr * sc * sa * stp, dpr * sc * se * ca * stp,
+        dpr * (ox + sc * (ca * u0 - sa * v0)), dpr * (oy - sc * (se * (sa * u0 + ca * v0) + z * ce)));
+      g.drawImage(sh.cv, 0, s * sh.h, sh.w, sh.h, 0, 0, sh.w, sh.h);
+    });
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+  layers(-1, cruise + 5);
+  g.strokeStyle = css("--sub"); g.globalAlpha = 0.35; g.lineWidth = 1;
+  for (let h = 0; h * 60 <= st.dur; h++) { const t = Math.min(st.dur, h * 60), q = trackAt(t), a = at(q.lat, q.lon + 360 * Math.round((lonU[0] - q.lon) / 360), 0), b = at(q.lat, q.lon + 360 * Math.round((lonU[0] - q.lon) / 360), plan(t)); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); }
+  g.globalAlpha = 1; g.lineCap = "round"; g.lineJoin = "round"; g.lineWidth = 5; g.strokeStyle = css("--card"); g.beginPath();
+  P.forEach((p, i) => { const [x, y] = at(p.lat, lonU[i], plan(p.t)); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke();
+  g.lineWidth = 3;
+  for (let i = 0; i < P.length - 1; i++) {
+    const tm = (P[i].t + P[i + 1].t) / 2, a = at(P[i].lat, lonU[i], plan(P[i].t)), b = at(P[i + 1].lat, lonU[i + 1], plan(P[i + 1].t));
+    g.strokeStyle = catColor(Math.max(0, cat(edrAt(tm, plan(tm))))); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+  }
+  layers(cruise + 5, 1e9);
+  // airports and you, always on top
+  g.fillStyle = css("--ink"); g.font = "600 12px system-ui,sans-serif"; g.textAlign = "left"; g.textBaseline = "alphabetic";
+  for (const [p, lu, name] of [[P[0], lonU[0], D.from.code], [P[P.length - 1], lonU[lonU.length - 1], D.to.code]]) { const [x, y] = at(p.lat, lu, 0); g.beginPath(); g.arc(x, y, 3.5, 0, 7); g.fill(); g.fillText(name, x + 6, y + 4); }
+  { const tv = MV.tv != null ? MV.tv : st.tc, q = trackAt(tv), [x, y] = at(q.lat, q.lon + 360 * Math.round((lonU[0] - q.lon) / 360), plan(tv));
+    g.fillStyle = css("--you"); g.strokeStyle = "#fff"; g.lineWidth = 2.5; g.beginPath(); g.arc(x, y, 6, 0, 7); g.stroke(); g.fill(); }
+  const note = `Drag to turn, two fingers to zoom and move. Shown for ${clock(MV.when)}, the map's time.`; if ($("v3Note").textContent !== note) $("v3Note").textContent = note;
+}
+{
+  const cv = $("v3"), pts = new Map(); let gap = 0, mid = null;
+  cv.style.touchAction = "none";
+  const two = () => { const [a, b] = [...pts.values()]; return [Math.hypot(a.x - b.x, a.y - b.y), (a.x + b.x) / 2, (a.y + b.y) / 2]; };
+  cv.addEventListener("pointerdown", e => { pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (pts.size === 2) { const [d, x, y] = two(); gap = d; mid = [x, y]; } });
+  cv.addEventListener("pointermove", e => {
+    const p = pts.get(e.pointerId); if (!p) return;
+    const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+    if (pts.size === 1) { V3.az += dx * 0.008; V3.el = Math.max(0.12, Math.min(1.52, V3.el + dy * 0.008)); }
+    else if (pts.size === 2) { const [d, x, y] = two(); if (gap > 0) V3.z = Math.max(0.6, Math.min(8, V3.z * d / gap)); gap = d; if (mid) { V3.px += x - mid[0]; V3.py += y - mid[1]; } mid = [x, y]; }
+    v3Soon();
+  });
+  for (const ev of ["pointerup", "pointercancel", "pointerleave"]) cv.addEventListener(ev, e => { pts.delete(e.pointerId); gap = 0; mid = null; });
+  cv.addEventListener("wheel", e => { e.preventDefault(); V3.z = Math.max(0.6, Math.min(8, V3.z * (e.deltaY < 0 ? 1.2 : 1 / 1.2))); v3Soon(); }, { passive: false });
+  $("v3In").addEventListener("click", () => { V3.z = Math.min(8, V3.z * 1.4); v3Soon(); });
+  $("v3Out").addEventListener("click", () => { V3.z = Math.max(0.6, V3.z / 1.4); v3Soon(); });
+  $("v3Reset").addEventListener("click", () => { Object.assign(V3, { az: null, el: 0.62, z: 1, px: 0, py: 0 }); v3Soon(); });
+  if ("IntersectionObserver" in window) new IntersectionObserver(es => { if (es.some(x => x.isIntersecting) && V3.stale) v3Soon(); }).observe($("v3Card"));
+}
 // The coastlines as one shape in degrees (x = longitude, y = latitude), built once.
 let LANDP = null;
 function landPath() {
