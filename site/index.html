@@ -1614,7 +1614,9 @@ function drawGlobe(g, W, H, st, o) {
   for (let la = -60; la <= 60; la += 30) line(Array.from({ length: 91 }, (_, i) => [la, -180 + i * 4]));
   const lay = R && R.world && LAYER ? LAYER : null;
   if (lay && layerImage(lay, layerLevel(st), o.when) && LIMG.px) {   // the layer as one picture: each screen pixel looked up through the projection
-    const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(W, Math.ceil(cx + r)), y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(H, Math.ceil(cy + r));
+    // whole pixels: the map is often a fraction of a pixel wide (a 1080-pixel phone is 411.43 wide), and a
+    // fractional row length put every pixel at a fractional place in the buffer, where it was dropped
+    const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(Math.ceil(W), Math.ceil(cx + r)), y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(Math.ceil(H), Math.ceil(cy + r));
     const nw = x1 - x0, nh = y1 - y0;
     if (nw > 0 && nh > 0) {
       if (!GBUF || GBUF.w !== nw || GBUF.h !== nh) { const c = document.createElement("canvas"); c.width = nw; c.height = nh; const x = c.getContext("2d"), im = x.createImageData(nw, nh); GBUF = { w: nw, h: nh, c, x, im, d: new Uint32Array(im.data.buffer) }; }
