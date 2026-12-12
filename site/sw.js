@@ -1,7 +1,7 @@
 // Keeps the page, the last forecast and the coastline file available offline.
 // The page itself and the data are kept apart, so a new version of the page doesn't throw the saved forecast away.
-const APP = "wtd-app-v40", DATA = "wtd-data";
-const CORE = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg"];
+const V = 41, APP = "wtd-app-v" + V, DATA = "wtd-data";   // V: bump when the page changes; index.html loads app.js?v=V
+const CORE = ["./", "./index.html", "./app.js?v=" + V, "./manifest.webmanifest", "./icon.svg"];   // kept at install, so Chrome also keeps app.js compiled
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(APP).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));
@@ -42,8 +42,8 @@ self.addEventListener("fetch", e => {
   const req = e.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
-  if (url.origin === self.location.origin && /\/data\/wafs\/[^/]+\.gz$/.test(url.pathname)) {
-    // Forecast files are named by run and never change: from the phone when it has them.
+  if (url.origin === self.location.origin && (/\/data\/wafs\/[^/]+\.gz$/.test(url.pathname) || (/\/app\.js$/.test(url.pathname) && url.search))) {
+    // Forecast files are named by run, and app.js by version, so they never change: from the phone when it has them.
     e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(res => {
       if (res.ok) keepCopy(req, res, url);
       return res;

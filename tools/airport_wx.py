@@ -4,7 +4,7 @@
     python tools/airport_wx.py flights.txt OUT_DIR
 
 Writes OUT_DIR/airports.json for the airports in flights.txt and the large airports the
-page lists first (HUBS in site/index.html). The source is NOAA's public
+page lists first (HUBS in site/app.js). The source is NOAA's public
 aviationweather.gov data API, which sends no CORS header, so a browser can't read it
 directly. Standard library only; prints and carries on if the API doesn't answer.
 """
@@ -70,7 +70,8 @@ def main(argv):
     site = os.path.join(here, "..", "site")
     ap = json.load(open(os.path.join(site, "airports.json"), encoding="utf-8"))
     icao = {a[0]: a[1] for a in ap["airports"]}
-    codes = [c for c in wanted(open(argv[1], encoding="utf-8").read(), open(os.path.join(site, "index.html"), encoding="utf-8").read()) if icao.get(c)]
+    page = "".join(open(os.path.join(site, f), encoding="utf-8").read() for f in ("index.html", "app.js") if os.path.exists(os.path.join(site, f)))   # HUBS lives in app.js
+    codes = [c for c in wanted(open(argv[1], encoding="utf-8").read(), page) if icao.get(c)]
     back = {icao[c]: c for c in codes}
     out = {c: {} for c in codes}
     ids = list(back)
