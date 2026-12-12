@@ -331,17 +331,22 @@ def test_mirror_file_round_trip():
         body = gzip.decompress(open(os.path.join(d, name), "rb").read())
     assert (g.decode_runs(body, want.size).reshape(want.shape) == want).all()
     assert want.shape == (17 * 600, 900) and not want[9 * 600:].any()   # no previous run: the comparison planes are empty
-    # the previous run, compared: where its category differs, 1 + its category
+    # the previous run, compared: only where nothing as rough is within 2 pixels in the other run
     prev = {fl: v.copy() for fl, v in edr.items()}
     prev[340][10, 20:25] = 0.23; prev[340][10, 25:30] = 0.15; prev[300][50, 50] = 0.47
     t = g.mirror_tile(edr, np.full((600, 900), 0.3, "float32"), prev)
     j340, j300 = list(g.WAFS_LEVELS).index(340), list(g.WAFS_LEVELS).index(300)
     p340, p300 = t[(9 + j340) * 600:(10 + j340) * 600], t[(9 + j300) * 600:(10 + j300) * 600]
-    assert (p340[10, 20:25] == 0).all() and (p340[10, 25:30] == 2).all() and p300[50, 50] == 4 and p300.sum() == 4
+    assert (p340[10, 20:27] == 0).all() and (p340[10, 27:30] == 2).all() and p340.sum() == 6   # moderate now, light before
+    assert p300[50, 50] == 4 and p300.sum() == 4                                                # severe before, nothing now
+    moved = {fl: np.roll(v, 2, axis=1) for fl, v in edr.items()}                               # moved two pixels: no difference
+    assert not g.mirror_tile(edr, None, moved)[9 * 600:].any()
+    a = np.zeros((5, 7), "uint8"); a[2, 3] = 3
+    assert (g.grow(a, 1) == np.pad(np.full((3, 3), 3, "uint8"), ((1, 1), (2, 2)))).all()
     with tempfile.TemporaryDirectory() as d:
         name = g.save_mirror_tile(d, datetime(2026, 12, 11, 3, tzinfo=timezone.utc), datetime(2026, 12, 10, 18, tzinfo=timezone.utc), edr,
                                   np.zeros((600, 900), "float32"), prev)
-        assert name == "2026121103_2026121018sp.gz"   # storm image and comparison in: a new name
+        assert name == "2026121103_2026121018sc.gz"   # storm image and comparison in: a new name
     x = np.array([0, 0, 5, 5, 5, 0, 200, 0, 0, 0, 255, 255] + [0] * 300 + [7], np.uint8)   # gaps over 127 take two bytes
     assert (g.decode_runs(g.encode_runs(x), x.size) == x).all()
 

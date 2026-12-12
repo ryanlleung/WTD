@@ -651,14 +651,33 @@ def edr_category(edr, thr=DEFAULT_THRESHOLDS):
     return np.digitize(edr, [thr["light"], thr["moderate"], thr["severe"]]).astype("uint8")
 
 
+def grow(a, r=2):
+    """The largest value within r pixels (a square), for comparing two runs without counting
+    patches that only moved a pixel or two (the map's pixels are about 40 km)."""
+    import numpy as np
+    p = np.pad(a, ((r, r), (r, r)), mode="wrap")   # across, the map's two edges meet at the date line
+    out = a.copy()
+    for d in range(2 * r + 1):
+        np.maximum(out, p[r:-r, d:d + a.shape[1]] if d < 2 * r else p[r:-r, d:], out=out)
+    p = np.pad(out, r, mode="edge")
+    res = out.copy()
+    for d in range(2 * r + 1):
+        np.maximum(res, p[d:d + a.shape[0], r:-r] if d < 2 * r else p[d:, r:-r], out=res)
+    return res
+
+
 def mirror_tile(edr, cb, prev=None):
     """One valid time as a single grey image: the 8 levels stacked top to bottom, then
     the storm cover, then 8 planes comparing NOAA's previous run (6 h older) for the same
     time. Pixel value = EDR * 100 (or cover in percent); 255 = no storm image. In the
-    comparison planes, 0 where the previous run gave the same category (or there is no
-    previous run), else 1 + its category (1 smooth, 2 light, 3 moderate, 4 severe): mostly
-    0, so they cost little in the file. The page draws rough air the previous run didn't
-    have paler, and air it called rough as "could be bumpy"."""
+    comparison planes, 1 + the previous run's category (1 smooth, 2 light, 3 moderate,
+    4 severe) where the two really differ, else 0: where this run has rough air and the
+    previous one had nothing as rough within 2 pixels (about 80 km), the previous run's
+    worst there; where the previous run had rougher air with nothing as rough in this one
+    within 2 pixels, its category. A patch that only moved a pixel or two isn't counted,
+    which keeps these planes nearly empty (comparing pixel by pixel made the files 70%
+    bigger). The page draws the first kind paler ("less sure") and the second as "could
+    be bumpy"."""
     import numpy as np
     tiles = [np.clip(np.rint(edr[fl] * 100), 0, 200) for fl in WAFS_LEVELS]
     tiles.append(np.full(tiles[0].shape, MIRROR_NO_DATA) if cb is None else np.clip(np.rint(cb * 100), 0, 100))
@@ -667,7 +686,8 @@ def mirror_tile(edr, cb, prev=None):
             tiles.append(np.zeros(tiles[0].shape))
         else:
             now_c, was = edr_category(edr[fl]), edr_category(prev[fl])
-            tiles.append(np.where(was != now_c, was + 1, 0))
+            was_g, now_g = grow(was), grow(now_c)
+            tiles.append(np.where((now_c > 0) & (was_g < now_c), was_g + 1, np.where(was > now_g, was + 1, 0)))
     return np.concatenate(tiles).astype("uint8")
 
 
@@ -723,10 +743,10 @@ def save_mirror_tile(out_dir, valid, run, edr, cb, prev=None):
     service worker can keep it. The browser unzips it natively and fills the runs in
     place, about ten times faster than reading back a PNG through a canvas, and the file
     is a little smaller than the PNG was. Returns the file name: "s" in it once the storm
-    image was there, "p" once the previous run was compared, so a file that gains either
+    image was there, "c" once the previous run was compared, so a file that gains either
     gets a new name (a phone keeps a file by name and would never fetch it again)."""
     import gzip
-    name = f"{valid:%Y%m%d%H}_{run:%Y%m%d%H}{'s' if cb is not None else ''}{'p' if prev is not None else ''}.gz"
+    name = f"{valid:%Y%m%d%H}_{run:%Y%m%d%H}{'s' if cb is not None else ''}{'c' if prev is not None else ''}.gz"
     with open(os.path.join(out_dir, name), "wb") as f:
         f.write(gzip.compress(encode_runs(mirror_tile(edr, cb, prev)), 9, mtime=0))
     return name
