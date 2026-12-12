@@ -1312,15 +1312,167 @@ function v3Sheet(lay, minute, G, every = 20) {   // every layer of the region, s
   });
   g.putImageData(im, 0, 0); V3IMG = { key, cv, w, h, fls }; return V3IMG;
 }
+// ---------- 3D shapes on the phone's graphics chip (WebGL, built into the browser; no library). The turbulence
+// becomes surfaces round the light, moderate and severe areas (naive surface nets over a grid of 1° by 2,000 ft,
+// the larger of each 2×2 cells kept so peaks survive), lit from the upper left; light and moderate are
+// see-through so the severe cores show inside. The grid and shapes are in grid units and placed by the shader, so a
+// turn, a zoom or a new height only redraws; a new time rebuilds them. Without WebGL the stacked layers stand in.
+const V3GL = { gl: null, failed: false, mesh: null, floor: null };
+const V3H = [0.2, 0.38, 0.6, 0.9];        // heights the Height button steps through, as a share of the block's width
+function v3Field(lay, minute, G) {
+  const LL = D.levels_fl, P = lay.plane, calm = CALM * 100;
+  const [t0, t1, wt0] = bracket(lay.T, minute), A = lay.tl[t0] || lay.tl[t1], B = lay.tl[t1] || A; if (!A) return null;
+  const wt = A === B ? 0 : wt0, w = G.x1 - G.x0, h = G.y1 - G.y0;
+  const lev = LL.map((_, j) => {           // each forecast level blended between the two times, rows from the south (calm where neither has anything)
+    const q = new Float32Array(w * h).fill(calm), o = j * P;
+    for (let yy = 0; yy < h; yy++) { const rb = lay.rowOff[G.y0 + yy], out = yy * w; for (let xx = 0; xx < w; xx++) { const i = rb + lay.cols[G.x0 + xx], a = A[o + i], c = B[o + i]; if (a | c) q[out + xx] = (a || calm) * (1 - wt) + (c || calm) * wt; } }
+    return q;
+  });
+  const fls = []; for (let f = LL[0]; f <= LL[LL.length - 1]; f += 20) fls.push(f);
+  const nx = Math.ceil(w / 2), ny = Math.ceil(h / 2), nz = fls.length, NX = nx + 2, NY = ny + 2, NZ = nz + 2, f = new Float32Array(NX * NY * NZ);   // a border of nothing all round, so shapes close
+  fls.forEach((fl, kk) => {
+    let [j0, j1, wj] = bracket(LL, fl); if (j0 === j1) wj = 0; const p0 = lev[j0], p1 = lev[j1];
+    for (let jj = 0; jj < ny; jj++) for (let ii = 0; ii < nx; ii++) {
+      let m = calm;
+      for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
+        const x = ii * 2 + dx, y = jj * 2 + dy; if (x >= w || y >= h) continue;
+        const c = y * w + x, v = p0[c] * (1 - wj) + p1[c] * wj; if (v > m) m = v;
+      }
+      f[((kk + 1) * NY + jj + 1) * NX + ii + 1] = m;
+    }
+  });
+  return { f, NX, NY, NZ, fl0: fls[0] - 20, dfl: 20 };   // node (I, J, K): column G.x0 + 2I - 1, row G.y0 + 2J - 1 (0.5° cells), flight level fl0 + K * dfl
+}
+const V3EDGES = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
+function v3Nets(F, T) {                   // triangles (grid units) and their normals round where the field reaches T
+  const { f, NX, NY, NZ } = F, SY = NX, SZ = NX * NY, cell = new Int32Array(NX * NY * NZ), c = new Float32Array(8);
+  let V = new Float32Array(3 * 4096), nv = 0;
+  for (let k = 0; k < NZ - 1; k++) for (let j = 0; j < NY - 1; j++) for (let i = 0; i < NX - 1; i++) {
+    const b = k * SZ + j * SY + i; let mask = 0;
+    c[0] = f[b]; c[1] = f[b + 1]; c[2] = f[b + SY]; c[3] = f[b + SY + 1]; c[4] = f[b + SZ]; c[5] = f[b + SZ + 1]; c[6] = f[b + SZ + SY]; c[7] = f[b + SZ + SY + 1];
+    for (let q = 0; q < 8; q++) if (c[q] >= T) mask |= 1 << q;
+    if (mask === 0 || mask === 255) { cell[b] = -1; continue; }
+    let sx = 0, sy = 0, sz = 0, n = 0;
+    for (let e = 0; e < 12; e++) {
+      const a = V3EDGES[e][0], d = V3EDGES[e][1]; if (((mask >> a) & 1) === ((mask >> d) & 1)) continue;
+      const t = (T - c[a]) / (c[d] - c[a]), ax = a & 1, ay = (a >> 1) & 1, az = a >> 2;
+      sx += ax + t * ((d & 1) - ax); sy += ay + t * (((d >> 1) & 1) - ay); sz += az + t * ((d >> 2) - az); n++;
+    }
+    if (3 * nv + 3 > V.length) { const W2 = new Float32Array(V.length * 2); W2.set(V); V = W2; }
+    V[3 * nv] = i + sx / n; V[3 * nv + 1] = j + sy / n; V[3 * nv + 2] = k + sz / n; cell[b] = nv++;
+  }
+  const N = new Float32Array(3 * nv); let Q = new Int32Array(4 * 4096), nq = 0;
+  const quad = (a, b2, c2, d) => {
+    if (a < 0 || b2 < 0 || c2 < 0 || d < 0) return;
+    const e1x = V[3 * c2] - V[3 * a], e1y = V[3 * c2 + 1] - V[3 * a + 1], e1z = V[3 * c2 + 2] - V[3 * a + 2];
+    const e2x = V[3 * d] - V[3 * b2], e2y = V[3 * d + 1] - V[3 * b2 + 1], e2z = V[3 * d + 2] - V[3 * b2 + 2];
+    const nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+    N[3 * a] += nx; N[3 * a + 1] += ny; N[3 * a + 2] += nz; N[3 * b2] += nx; N[3 * b2 + 1] += ny; N[3 * b2 + 2] += nz;
+    N[3 * c2] += nx; N[3 * c2 + 1] += ny; N[3 * c2 + 2] += nz; N[3 * d] += nx; N[3 * d + 1] += ny; N[3 * d + 2] += nz;
+    if (4 * nq + 4 > Q.length) { const Q2 = new Int32Array(Q.length * 2); Q2.set(Q); Q = Q2; }
+    Q[4 * nq] = a; Q[4 * nq + 1] = b2; Q[4 * nq + 2] = c2; Q[4 * nq + 3] = d; nq++;
+  };
+  for (let k = 1; k < NZ - 1; k++) for (let j = 1; j < NY - 1; j++) for (let i = 1; i < NX - 1; i++) {
+    const b = k * SZ + j * SY + i, v = f[b] >= T;
+    if ((f[b + 1] >= T) !== v) v ? quad(cell[b - SY - SZ], cell[b - SZ], cell[b], cell[b - SY]) : quad(cell[b - SY], cell[b], cell[b - SZ], cell[b - SY - SZ]);
+    if ((f[b + SY] >= T) !== v) v ? quad(cell[b - 1 - SZ], cell[b - 1], cell[b], cell[b - SZ]) : quad(cell[b - SZ], cell[b], cell[b - 1], cell[b - 1 - SZ]);
+    if ((f[b + SZ] >= T) !== v) v ? quad(cell[b - 1 - SY], cell[b - SY], cell[b], cell[b - 1]) : quad(cell[b - 1], cell[b], cell[b - SY], cell[b - 1 - SY]);
+  }
+  const out = new Float32Array(nq * 36);   // two triangles a quad, x, y, z, nx, ny, nz per corner
+  let o = 0; const put = q => { out[o++] = V[3 * q]; out[o++] = V[3 * q + 1]; out[o++] = V[3 * q + 2]; out[o++] = N[3 * q]; out[o++] = N[3 * q + 1]; out[o++] = N[3 * q + 2]; };
+  for (let m = 0; m < nq; m++) { const a = Q[4 * m], b2 = Q[4 * m + 1], c2 = Q[4 * m + 2], d = Q[4 * m + 3]; put(a); put(b2); put(c2); put(a); put(c2); put(d); }
+  return out;
+}
+function v3glInit() {
+  if (V3GL.gl || V3GL.failed) return V3GL.gl;
+  try {
+    const cv = $("v3gl"), gl = cv.getContext("webgl", { antialias: true, premultipliedAlpha: true, alpha: true });
+    if (!gl) throw new Error("no WebGL");
+    const comp = (t, src) => { const x = gl.createShader(t); gl.shaderSource(x, src); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; };
+    const link = (vs, fs) => { const pr = gl.createProgram(); gl.attachShader(pr, comp(gl.VERTEX_SHADER, vs)); gl.attachShader(pr, comp(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(pr); if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr)); return pr; };
+    // grid units to the block (g0 + p * gd), then the same view as the 2D drawing: turn (rot.xy), tilt (rot.zw), scale and place (scr)
+    const place = `uniform vec4 rot; uniform vec3 scr; uniform vec2 size; uniform float dep; uniform vec3 g0; uniform vec3 gd; uniform vec3 lo; uniform vec3 hi;
+      vec4 place(vec3 w) { float x = w.x * rot.x - w.y * rot.y, yr = w.x * rot.y + w.y * rot.x, up = yr * rot.w + w.z * rot.z, d = yr * rot.z - w.z * rot.w;
+        return vec4((scr.x + scr.z * x) / size.x * 2.0 - 1.0, 1.0 - (scr.y - scr.z * up) / size.y * 2.0, d / dep, 1.0); }`;
+    const surf = link(`attribute vec3 p; attribute vec3 n; ${place} varying float lit;
+      void main() { gl_Position = place(clamp(g0 + p * gd, lo, hi));   // kept inside the block: shapes are cut flat by its faces
+        vec3 m = normalize(n / gd); float mx = m.x * rot.x - m.y * rot.y, myr = m.x * rot.y + m.y * rot.x;
+        vec3 v = normalize(vec3(mx, myr * rot.w + m.z * rot.z, -(myr * rot.z - m.z * rot.w)));
+        lit = 0.42 + 0.58 * abs(dot(v, normalize(vec3(-0.45, 0.75, 0.5)))); }`,
+      `precision mediump float; uniform vec4 col; varying float lit; void main() { gl_FragColor = vec4(col.rgb * lit * col.a, col.a); }`);
+    const flat = link(`attribute vec3 p; attribute vec2 t; ${place} varying vec2 tc; void main() { gl_Position = place(p); tc = t; }`,
+      `precision mediump float; uniform sampler2D tex; varying vec2 tc; void main() { gl_FragColor = texture2D(tex, tc); }`);
+    V3GL.gl = gl; V3GL.surf = surf; V3GL.flat = flat; V3GL.buf = { floor: gl.createBuffer(), s: [gl.createBuffer(), gl.createBuffer(), gl.createBuffer()] };
+    cv.addEventListener("webglcontextlost", e => { e.preventDefault(); V3GL.gl = null; V3GL.failed = true; V3GL.mesh = V3GL.floor = null; v3Soon(); });
+    return gl;
+  } catch (e) { V3GL.failed = true; return null; }
+}
+// Draws the floor and the shapes; false if WebGL can't be used (the caller then draws the stacked layers).
+function v3glDraw(o) {
+  const gl = v3glInit(); if (!gl) return false;
+  const { lay, G, minute, W, H, dpr, ca, sa, ce, se, sc, ox, oy, k, lonC, latC, sU, sV, Hs, zOf } = o, cv = $("v3gl");
+  const w = Math.round(W * dpr), h = Math.round(H * dpr); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  const T = D.thresholds, cols = [1, 2, 3].map(c => rgbOf(catColor(c)).map(x => x / 255));
+  const mk = [lay.id, minute, G.x0, G.x1, G.y0, G.y1, lay.tl.map(t => t ? 1 : 0).join("")].join("|");
+  if (!V3GL.mesh || V3GL.mesh.key !== mk) {   // a new time or area: the grid and the three shapes again
+    const F = v3Field(lay, minute, G); if (!F) return false;
+    const m = { key: mk, F, n: [] };
+    [T.light, T.moderate, T.severe].forEach((th, i) => { const a = v3Nets(F, th * 100); gl.bindBuffer(gl.ARRAY_BUFFER, V3GL.buf.s[i]); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW); m.n[i] = a.length / 6; });
+    V3GL.mesh = m;
+  }
+  const fk = [G.x0, G.x1, G.y0, G.y1, css("--bg"), css("--land"), !!land].join("|");
+  if (!V3GL.floor || V3GL.floor.key !== fk) {   // the floor: the area's land as a picture
+    const pw = 512, ph = Math.max(64, Math.min(1024, Math.round(512 * sV / sU))), c2 = document.createElement("canvas"); c2.width = pw; c2.height = ph;
+    const g2 = c2.getContext("2d"); g2.fillStyle = css("--bg"); g2.fillRect(0, 0, pw, ph);
+    if (land) { g2.fillStyle = css("--land"); const lon0 = lonC - sU / 2 / k, lat1 = latC + sV / 2, sx = pw / (sU / k), sy = ph / sV;
+      for (const shift of [-360, 0, 360]) { g2.setTransform(sx, 0, 0, -sy, (shift - lon0) * sx, lat1 * sy); g2.fill(landPath(), "evenodd"); } }
+    const tex = (V3GL.floor && V3GL.floor.tex) || gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c2);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const u = sU / 2, v = sV / 2; gl.bindBuffer(gl.ARRAY_BUFFER, V3GL.buf.floor);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-u, -v, 0, 0, 1, u, -v, 0, 1, 1, u, v, 0, 1, 0, -u, -v, 0, 0, 1, u, v, 0, 1, 0, -u, v, 0, 0, 0]), gl.STATIC_DRAW);
+    V3GL.floor = { key: fk, tex };
+  }
+  gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  const dep = Math.hypot(sU, sV, Hs) * 0.6 + 1;
+  const uni = pr => { gl.useProgram(pr); const U = n => gl.getUniformLocation(pr, n);
+    gl.uniform4f(U("rot"), ca, sa, ce, se); gl.uniform3f(U("scr"), ox, oy, sc); gl.uniform2f(U("size"), W, H); gl.uniform1f(U("dep"), dep); return U; };
+  // floor
+  let U = uni(V3GL.flat); gl.uniform3f(U("lo"), -1e9, -1e9, -1e9); gl.uniform3f(U("hi"), 1e9, 1e9, 1e9); gl.uniform3f(U("g0"), 0, 0, 0); gl.uniform3f(U("gd"), 1, 1, 1); gl.uniform1i(U("tex"), 0);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, V3GL.floor.tex); gl.bindBuffer(gl.ARRAY_BUFFER, V3GL.buf.floor);
+  const ap = gl.getAttribLocation(V3GL.flat, "p"), at = gl.getAttribLocation(V3GL.flat, "t");
+  gl.enableVertexAttribArray(ap); gl.vertexAttribPointer(ap, 3, gl.FLOAT, false, 20, 0); gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 20, 12);
+  gl.depthMask(true); gl.drawArrays(gl.TRIANGLES, 0, 6); gl.disableVertexAttribArray(at);
+  // shapes: grid node (I, J, K) sits at column G.x0 + 2I - 1 (0.5° cells), row G.y0 + 2J - 1, level fl0 + K * dfl
+  const F = V3GL.mesh.F, stp = lay.step;
+  U = uni(V3GL.surf);
+  gl.uniform3f(U("g0"), (lay.lo0 + (G.x0 - 1) * stp - lonC) * k, lay.la0 + (G.y0 - 1) * stp - latC, zOf(F.fl0));   // node I is the middle of cells 2I-2 and 2I-1
+  gl.uniform3f(U("gd"), 2 * stp * k, 2 * stp, zOf(F.fl0 + F.dfl) - zOf(F.fl0));
+  gl.uniform3f(U("lo"), -sU / 2, -sV / 2, zOf(D.levels_fl[0])); gl.uniform3f(U("hi"), sU / 2, sV / 2, zOf(D.levels_fl[D.levels_fl.length - 1]));
+  const sp = gl.getAttribLocation(V3GL.surf, "p"), sn = gl.getAttribLocation(V3GL.surf, "n");
+  gl.enableVertexAttribArray(sp); gl.enableVertexAttribArray(sn);
+  for (const [i, alpha, write] of [[2, 1, true], [1, 0.5, false], [0, 0.26, false]]) {   // severe solid first, then the see-through shells round it
+    if (!V3GL.mesh.n[i]) continue;
+    gl.bindBuffer(gl.ARRAY_BUFFER, V3GL.buf.s[i]); gl.vertexAttribPointer(sp, 3, gl.FLOAT, false, 24, 0); gl.vertexAttribPointer(sn, 3, gl.FLOAT, false, 24, 12);
+    gl.uniform4f(U("col"), cols[i][0], cols[i][1], cols[i][2], alpha); gl.depthMask(write); gl.drawArrays(gl.TRIANGLES, 0, V3GL.mesh.n[i]);
+  }
+  gl.depthMask(true); gl.disableVertexAttribArray(sn);
+  return true;
+}
 function draw3D(st, own) {
   const card = $("v3Card"), lay = R && R.world && LAYER ? LAYER : null;
   card.hidden = !lay; if (!lay || MV.when == null) return;
   const box = card.getBoundingClientRect(); if (box.bottom < -80 || box.top > innerHeight + 80) { V3.stale = true; return; }   // off screen: drawn when it comes into view
   V3.stale = false;
   const minute = Math.round(MV.when / 60000) * 60000;   // always every 2,000 ft: fewer layers while the time moved, then more, made the shapes jump
-  const [g, W, H] = sizeCanvas($("v3")), dpr = devicePixelRatio || 1, G = v3Region(lay), sh = v3Sheet(lay, minute, G);
-  const stp = lay.step, latC = lay.la0 + (G.y0 + G.y1) / 2 * stp, lonC = lay.lo0 + (G.x0 + G.x1) / 2 * stp, k = Math.cos(latC * rad);
-  const sU = (G.x1 - G.x0) * stp * k, sV = (G.y1 - G.y0) * stp, Hs = 0.38 * Math.max(sU, sV), LL = D.levels_fl, top = LL[LL.length - 1], zOf = fl => Math.max(0, fl) / top * Hs;
+  const G = v3Region(lay), stp = lay.step, latC = lay.la0 + (G.y0 + G.y1) / 2 * stp, lonC = lay.lo0 + (G.x0 + G.x1) / 2 * stp, k = Math.cos(latC * rad);
+  const sU = (G.x1 - G.x0) * stp * k, sV = (G.y1 - G.y0) * stp, Hs = V3H[S.v3h != null ? S.v3h : 1] * Math.max(sU, sV), LL = D.levels_fl, top = LL[LL.length - 1], zOf = fl => Math.max(0, fl) / top * Hs;
+  const L0 = 34, R0 = 60, D2 = Math.hypot(sU, sV);   // room for the height labels on the left and the buttons on the right
+  // the card is as tall as the block needs at its widest turn and tilt (D2 across, D2 by Hs up), so the width sets the scale and no angle cuts it off
+  const fig = $("v3").parentNode, hNeed = Math.round(Math.max(240, Math.min(480, 16 + Math.hypot(D2, Hs) * (fig.clientWidth - L0 - R0) / D2)));
+  if (Math.abs(fig.offsetHeight - hNeed) > 1) fig.style.height = hNeed + "px";
+  const [g, W, H] = sizeCanvas($("v3")), dpr = devicePixelRatio || 1;
   if (V3.key !== D.from.code + D.to.code) { V3.key = D.from.code + D.to.code; V3.az = null; }
   if (V3.az == null) {                     // first view: the route runs across, so its climb and descent show
     const du = (G.lonsU[G.lonsU.length - 1] - G.lonsU[0]) * k, dv = D.points[D.points.length - 1].lat - D.points[0].lat;
@@ -1330,12 +1482,15 @@ function draw3D(st, own) {
   const prj = (u, v, z) => [u * ca - v * sa, -((u * sa + v * ca) * se + z * ce)];
   // one scale and centre for every angle, from the block's size, so turning it only turns it (fitting its outline at
   // each angle made it grow and shrink as it turned, which the user found weird, 12 Dec)
-  const L0 = 34, R0 = 60, D2 = Math.hypot(sU, sV), [mx, my] = prj(0, 0, Hs / 2);   // room for the height labels on the left and the buttons on the right
-  const sc = Math.min((W - L0 - R0) / D2, (H - 16) / Math.hypot(D2 * 0.8, Hs)) * V3.z, ox = L0 + (W - L0 - R0) / 2 - sc * mx + V3.px, oy = H / 2 - sc * my + V3.py;
+  const [mx, my] = prj(0, 0, Hs / 2);
+  const sc = Math.min((W - L0 - R0) / D2, (H - 16) / Math.hypot(D2, Hs)) * V3.z, ox = L0 + (W - L0 - R0) / 2 - sc * mx + V3.px, oy = H / 2 - sc * my + V3.py;
   const at = (lat, lon, fl) => { const [x, y] = prj((lon - lonC) * k, lat - latC, zOf(fl)); return [ox + sc * x, oy + sc * y]; };
   const corner = (u, v, z) => { const [x, y] = prj(u, v, z); return [ox + sc * x, oy + sc * y]; };
   const fl4 = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [a * sU / 2, b * sV / 2]);
-  // the floor and the land on it
+  const gl3 = v3glDraw({ lay, G, minute, W, H, dpr, ca, sa, ce, se, sc, ox, oy, k, lonC, latC, sU, sV, Hs, zOf });   // the shapes on the graphics chip
+  const sh = gl3 ? null : v3Sheet(lay, minute, G);   // else the stacked layers
+  // the floor and the land on it (on the graphics chip when it draws)
+  if (!gl3) {
   g.beginPath(); fl4.forEach(([u, v], i) => { const [x, y] = corner(u, v, 0); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath();
   g.fillStyle = css("--bg"); g.fill(); g.save(); g.clip();
   if (land) {
@@ -1348,6 +1503,7 @@ function draw3D(st, own) {
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
   g.restore();
+  }
   // the block's edges and an altitude scale on the corner nearest the left
   g.strokeStyle = css("--line"); g.lineWidth = 1; g.fillStyle = css("--sub"); g.font = "10px system-ui,sans-serif";
   const ups = fl4.map(([u, v]) => [corner(u, v, 0), corner(u, v, Hs)]);
@@ -1355,7 +1511,8 @@ function draw3D(st, own) {
   g.beginPath(); ups.forEach(([, b], i) => i ? g.lineTo(b[0], b[1]) : g.moveTo(b[0], b[1])); g.closePath(); g.stroke();
   const left = ups.reduce((m, c) => c[0][0] < m[0][0] ? c : m), lu = fl4[ups.indexOf(left)];
   g.textAlign = "right"; g.textBaseline = "middle";
-  for (let f = 100; f <= top; f += 100) { const [x, y] = corner(lu[0], lu[1], zOf(f)); g.beginPath(); g.moveTo(x - 3, y); g.lineTo(x, y); g.stroke(); g.fillText(`${f / 10}k`, x - 5, y); }
+  const gap = Math.abs(corner(lu[0], lu[1], zOf(100))[1] - corner(lu[0], lu[1], 0)[1]), every = gap >= 11 ? 100 : gap >= 5.5 ? 200 : 0;   // seen from above the heights close up: fewer labels, then none
+  if (every) for (let f = every; f <= top; f += every) { const [x, y] = corner(lu[0], lu[1], zOf(f)); g.beginPath(); g.moveTo(x - 3, y); g.lineTo(x, y); g.stroke(); g.fillText(`${f / 10}k`, x - 5, y); }
   // the route: its shadow on the floor, then the layers below it, the line, and the layers above it
   const P = D.points, lonU = G.lonsU, plan = t => S.alt === "fixed" ? S.fl : planFl(t), cruise = Math.max(...P.map(p => plan(p.t)));
   g.strokeStyle = css("--sub"); g.globalAlpha = 0.5; g.lineWidth = 1.5; g.beginPath();
@@ -1407,6 +1564,7 @@ function draw3D(st, own) {
   $("v3In").addEventListener("click", () => { V3.z = Math.min(8, V3.z * 1.4); v3Soon(); });
   $("v3Out").addEventListener("click", () => { V3.z = Math.max(0.6, V3.z / 1.4); v3Soon(); });
   $("v3Reset").addEventListener("click", () => { Object.assign(V3, { az: null, el: 0.62, z: 1, px: 0, py: 0 }); v3Soon(); });
+  $("v3H").addEventListener("click", () => { S.v3h = ((S.v3h != null ? S.v3h : 1) + 1) % V3H.length; save("wtd:state", S); v3Soon(); });
   if ("IntersectionObserver" in window) new IntersectionObserver(es => { if (es.some(x => x.isIntersecting) && V3.stale) v3Soon(); }).observe($("v3Card"));
 }
 // ---------- the last map shading, kept on the phone so a reopened page shows it in its first frame, while
