@@ -84,6 +84,16 @@ jobs:
         timeout-minutes: 10
         run: python gtg_route.py --mirror-winds _site/data/wind
 
+      - name: Keep the map overlay files between runs
+        uses: actions/cache@v4
+        with:
+          path: .geo
+          key: geo-${{ hashFiles('tools/geo.py') }}
+
+      - name: Map overlays (borders, regions, cities from Natural Earth)
+        continue-on-error: true
+        run: python tools/geo.py _site/geo .geo
+
       - name: Mirror current SIGMETs
         continue-on-error: true
         timeout-minutes: 5
