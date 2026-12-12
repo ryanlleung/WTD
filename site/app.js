@@ -153,7 +153,7 @@ function buildFlight() {
   const level = f => { if (!prof) return F.cruise; let v = prof[0][1]; for (const [at, fl] of prof) { if (at <= f + 1e-9) v = fl; else break; } return v; };
   const ownRamp = !!prof && prof[0][1] < 100;   // a recorded profile already has its climb and descent
   const steps = Math.max(2, Math.ceil(dur / 5));
-  const cut = (route, edr, cb, wind, sky) => {
+  const cut = (route, edr, cb, wind, sky, hi, pc) => {
     const n = route.length, pts = [];
     for (let q = 0; q <= steps; q++) {
       const t = Math.min(dur, q * 5), f = t / dur, x = (F.rev ? 1 - f : f) * (n - 1);
@@ -166,6 +166,9 @@ function buildFlight() {
         fl: t <= 0 || t >= dur ? 0 : Math.round(ownRamp ? level(f) : Math.min(level(f), level(0) * t / climb, level(1) * (dur - t) / descent)),
         edr: R.levels_fl.map((_, j) => { const v = inside ? mix((k, i) => edr[k][i][j], i0, i1, wi, k0, k1, wk) : null; return v == null ? null : Math.round(v * 1000) / 1000; }),
         cb: inside && cb ? mix((k, i) => cb[k][i], i0, i1, wi, k0, k1, wk) : null,
+        // how sure: the worst within about 100 km at either time, and the forecast before this one's category (nearer time)
+        hi: inside && hi && hi[k0] && hi[k1] ? R.levels_fl.map((_, j) => Math.max(hi[k0][i0][j] ?? 0, hi[k0][i1][j] ?? 0, hi[k1][i0][j] ?? 0, hi[k1][i1][j] ?? 0)) : null,
+        pc: (() => { const k = wk < 0.5 ? k0 : k1, a = inside && pc && pc[k] && pc[k][i0], b = a && pc[k][i1]; return a && b ? a.map((v, j) => Math.max(v, b[j])) : null; })(),
         trop: inside && sky && sky[k0] && sky[k1] ? Math.round(mix((k, i) => sky[k][i][0], i0, i1, wi, k0, k1, wk)) : null,
         top: inside && sky && sky[k0] && sky[k1] ? Math.max(sky[k0][i0][1], sky[k0][i1][1], sky[k1][i0][1], sky[k1][i1][1]) : null,   // storm tops: the highest nearby
         wind: (() => {                     // [east, north] kt at the planned level
@@ -177,7 +180,7 @@ function buildFlight() {
     }
     return pts;
   };
-  const pts = cut(R.route, R.edr, R.cb, R.world && !F.rev ? R.wind : null, R.world && !F.rev ? R.sky : null);
+  const pts = cut(R.route, R.edr, R.cb, R.world && !F.rev ? R.wind : null, R.world && !F.rev ? R.sky : null, R.hi, R.pc);
   const alts = R.world && !F.rev && Array.isArray(R.alts) ? R.alts.map(a => ({ day: a.day, hand: a.hand, points: cut(a.route, a.edr, null) })) : [];
   const levelNote = prof ? ` Altitudes from past flights: ${[...new Set(prof.map(q => "FL" + q[1]))].slice(0, 5).join(", ")}.` : "";
   D = {
@@ -411,16 +414,35 @@ function drawSection(st) {
   const X = m => l + (m / dur) * (W - l - r), Y = f => t + (1 - (f - f0) / (f1 - f0)) * (H - t - b);
   g.clearRect(0, 0, W, H);
   g.globalAlpha = .28; g.fillStyle = catColor(0); g.fillRect(l, t, W - l - r, H - t - b);
+  // every 500 ft: the forecast levels either side (and 2,000 ft below and above, for "could be"), worked out once
+  const ROWS = [];
+  for (let f = f0; f < f1; f += 5) { const z = f + 2.5; let jn = 0; for (let n = 1; n < L.length; n++) if (Math.abs(L[n] - z) < Math.abs(L[jn] - z)) jn = n;
+    ROWS.push({ f, b: bracket(L, z), bl: bracket(L, z - 20), bh: bracket(L, z + 20), jn }); }
+  const ipl = (e, br) => { const j0 = br[0], j1 = br[1], wj = br[2], a = e[j0], b2 = e[j1];   // as edrFl
+    if (a == null || b2 == null || j0 === j1 || wj === 0) return a == null ? b2 : a;
+    return (a > 0 ? a : CALM) * (1 - wj) + (b2 > 0 ? b2 : CALM) * wj; };
   for (let i = 0; i < P.length; i++) {
     const x0 = X(i ? (P[i - 1].t + P[i].t) / 2 : 0), x1 = X(i < P.length - 1 ? (P[i].t + P[i + 1].t) / 2 : dur);
-    // every 500 ft, read between the forecast's levels; rows of one colour are drawn as one bar
-    const bar = (c, a, z) => { if (c === 0) return; g.globalAlpha = c < 0 ? .5 : 1; g.fillStyle = catColor(c); const bw = Math.max(x1 - x0 + .6, c >= 2 ? 3 : 0); g.fillRect(x0, Y(z), bw, Y(a) - Y(z) + .6);
-      if (c >= 3) { g.strokeStyle = ink; g.lineWidth = 1; g.strokeRect(x0 + .5, Y(z) + .5, bw - 1, Y(a) - Y(z) - .4); } };   // severe has a dark edge too, so it isn't told by colour alone
-    let from = f0, last = null;
-    for (let f = f0; f < f1; f += 5) {
-      const c = cat(edrFl(P[i].edr, f + 2.5));
-      if (last != null && c !== last) { bar(last, from, f); from = f; }
-      last = c;
+    // every 500 ft, read between the forecast's levels, shaded by strength; paler where the forecast before this one
+    // had it smoother, faint where it could be bumpy (within about 100 km or 2,000 ft, or in the forecast before);
+    // rows that look the same are drawn as one bar
+    const Pi = P[i], E = Pi.edr, Hh = Pi.hi, Q = Pi.pc;
+    const bar = (st, a, z) => { const c = (st >> 10) - 1, mode = (st >> 8) & 3, sh = st & 255; if (c === 0) return;
+      g.globalAlpha = c < 0 ? .5 : mode === 1 ? .5 : mode === 2 ? .22 : 1; g.fillStyle = c < 0 || mode === 2 ? catColor(c) : edrRgb(sh);
+      const bw = Math.max(x1 - x0 + .6, c >= 2 && mode < 2 ? 3 : 0); g.fillRect(x0, Y(z), bw, Y(a) - Y(z) + .6);
+      if (c >= 3 && mode < 2) { g.strokeStyle = ink; g.lineWidth = 1; g.strokeRect(x0 + .5, Y(z) + .5, bw - 1, Y(a) - Y(z) - .4); } };   // severe has a dark edge too, so it isn't told by colour alone
+    let from = f0, last = -1;
+    for (let n = 0; n < ROWS.length; n++) {
+      const rw = ROWS[n], v = ipl(E, rw.b), c = cat(v), q = Q ? Q[rw.jn] : null;
+      let st = (c + 1) << 10;                 // state as one number: (category + 1), mode (0 sure, 1 less sure, 2 could be), shade
+      if (c > 0) st |= (q != null && q < c ? 1 : 0) << 8 | Math.min(255, Math.round(v * 50) * 2);
+      else if (c === 0) {
+        let w2 = q || 0;
+        if (Hh) { const h = Math.max(cat(ipl(Hh, rw.bl)), cat(ipl(Hh, rw.b)), cat(ipl(Hh, rw.bh))); if (h > w2) w2 = h; }
+        if (w2 > 0) st = (w2 + 1) << 10 | 2 << 8;
+      }
+      if (last >= 0 && st !== last) { bar(last, from, rw.f); from = rw.f; }
+      last = st;
     }
     bar(last, from, f1);
   }
@@ -845,7 +867,7 @@ function drawMap(st, quick) {
     g.beginPath(); g.arc(x, y, 8, 0, 7); g.stroke(); g.fill();
   }
   }
-  if (!quick) $("mapNote").textContent = (fresh ? "Blue dot: your GPS position." : "Blue dot: where the schedule puts you.") + " Dashed ring: where you are at the slider's time. Ticks: hours after takeoff. Line colour: turbulence at your planned altitude when you get there. Shading: turbulence at the slider's altitude and time." +
+  if (!quick) $("mapNote").textContent = (fresh ? "Blue dot: your GPS position." : "Blue dot: where the schedule puts you.") + " Dashed ring: where you are at the slider's time. Ticks: hours after takeoff. Line colour: turbulence at your planned altitude when you get there. Shading: turbulence at the slider's altitude and time, darker when stronger; paler where the forecast before this one had it smoother; faint where it could be bumpy (within about 100 km, an hour or a level, or in the forecast before)." +
     (flown.length ? " Thin lines: recent days' paths. Dashed line: the shortest path." : "") + (R && R.world && R.base ? " Dotted: the plan before it was moved to your position." : "") + " Dashed outlines: official warnings in force now." + (land ? "" : " Coastlines load once you're online.");
   if (S.globe) drawGlobe(gMap, W, H, st, { then, when, me, fresh });
   showPick(st, when, H);
@@ -1046,7 +1068,7 @@ async function readTile(file) {
 // browser allows it, so the screen never waits; else here.
 async function unpack(b, file) {
   if (typeof DecompressionStream === "undefined") throw new Error("This browser is too old to read the forecast. Update Chrome.");
-  const [w, h] = WX.size, size = w * h * (WX.levels_fl.length + 1);
+  const [w, h] = WX.size, size = w * h * (WX.planes || WX.levels_fl.length + 1);
   if (pool !== false) try { return await unpackOff(b.buffer, size); } catch (e) { pool = false; tiles.delete(file); return readTile(file); }   // background threads failed: once more here
   return unpackRuns(b, size);
 }
@@ -1092,6 +1114,35 @@ function tileValue(t, k, lat, lon) {
     if (v !== WX.no_data && v > m) m = v;
   }
   return m < 0 ? null : m / 100;
+}
+// The largest value within r pixels (one pixel is about 40 km), for the "could be bumpy" zone along the route.
+function tileNear(t, k, lat, lon, r) {
+  if (Math.abs(lat) > WX.lat) return null;
+  const [w, h] = WX.size, merc = la => Math.log(Math.tan(Math.PI / 4 + la * rad / 2)), top = merc(WX.lat);
+  const lo = ((lon + 180) % 360 + 360) % 360 - 180;
+  const c = Math.min(w - 1, Math.max(0, Math.floor((lo + WX.lon) / (2 * WX.lon) * w))), rw = Math.floor((top - merc(lat)) / (2 * top) * h);
+  let m = 0;
+  for (let dr = -r; dr <= r; dr++) for (let dc = -r; dc <= r; dc++) {
+    const v = t[(k * h + Math.min(h - 1, Math.max(0, rw + dr))) * w + (c + dc + w) % w];
+    if (v !== WX.no_data && v > m) m = v;
+  }
+  return m / 100;
+}
+// The forecast before this one (NOAA's run 6 h older) at a point: its worst category over the same pixels as
+// tileValue (0 smooth to 3 severe), or null when the file has no comparison.
+function tilePrev(t, k, lat, lon) {
+  const pp = WX.prev_planes, [w, h] = WX.size, L = WX.levels_fl.length;
+  if (!pp || t.length < (pp + L) * w * h || Math.abs(lat) > WX.lat) return null;
+  const merc = la => Math.log(Math.tan(Math.PI / 4 + la * rad / 2)), top = merc(WX.lat), T = WX.thresholds;
+  const lo = ((lon + 180) % 360 + 360) % 360 - 180;
+  const c = Math.min(w - 1, Math.max(0, Math.floor((lo + WX.lon) / (2 * WX.lon) * w))), r = Math.floor((top - merc(lat)) / (2 * top) * h);
+  let m = 0;
+  for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+    const rr = Math.min(h - 1, Math.max(0, r + dr)), cc = (c + dc + w) % w, q = t[((pp + k) * h + rr) * w + cc], v = t[(k * h + rr) * w + cc];
+    const x = q ? q - 1 : v >= T.severe * 100 ? 3 : v >= T.moderate * 100 ? 2 : v >= T.light * 100 ? 1 : 0;
+    if (x > m) m = x;
+  }
+  return m;
 }
 // ---------- winds near cruise level (NOAA's GFS forecast, mirrored by the site as small images)
 // One image per time: three flight levels stacked, 1 degree per pixel from 90N and 0E;
@@ -1202,6 +1253,7 @@ async function makeLayer(run) {
   if (run !== worldRun) return;
   SNAP = null;                             // the real shading from here on
   const lay = LAYER = { id: Math.random(), la0, la1, lo0, step, nx, ny, T: Tl, tl, plane: w * h, L, nd: WX.no_data,
+            pp: WX.prev_planes || 0, prev: WX.times.slice(kA, kB + 1).map(x => !!x.prev_run),
             rowOff: Int32Array.from(rows, r => r * w), cols: Int32Array.from(cols), wind: null };
   files.forEach((f, k) => { if (!tl[k]) loadTile(f).then(t => { if (LAYER !== lay) return; tl[k] = t; if (shown().includes(k)) renderSoon(); }).catch(() => {}); });
   if (S.windOn) layerWind(LAYER, run);
@@ -1240,8 +1292,53 @@ const rgbOf = c => { const n = (String(c).match(/-?\d*\.?\d+/g) || [0, 0, 0]).sl
 // world (the globe needs it all). Only those cells, plus a quarter as much again round them so small
 // drags don't rebuild it, are worked out; the rest of the picture is left empty.
 const layerKey = (lay, k, when) => [lay.id, k, Math.round(when / 60000) * 60000, [1, 2, 3].map(c => catColor(c)).join(), lay.tl.map(t => t ? 1 : 0).join("")].join("|");
+// Colours by EDR x 100 (0-255), shaded within each category as Turbli shades its map, with the steps
+// between categories kept. Three strengths: "sure", "less sure" (NOAA's forecast before this one had it
+// smoother) and the faint "could be bumpy" zone round them (within about 100 km, an hour or a forecast
+// level, or rough in the forecast before). Packed as 32-bit pixels for layerImage.
+let LUT = { key: "" };
+function edrLut() {
+  const T = D.thresholds, c = [1, 2, 3].map(k => rgbOf(catColor(k))), key = c.join() + [T.light, T.moderate, T.severe].join();
+  if (LUT.key === key) return LUT;
+  const l0 = T.light * 100, l1 = T.moderate * 100, l2 = T.severe * 100;
+  const mix = (a, b, f) => a.map((x, i) => x + (b[i] - x) * f), dark = a => a.map(x => x * 0.6);
+  const stops = [[l0, c[0]], [l1 - 1, mix(c[0], c[1], 0.45)], [l1, c[1]], [(l1 + l2) / 2, mix(c[1], c[2], 0.55)], [l2, c[2]], [l2 + 25, dark(c[2])]];
+  const rgb = [];
+  for (let v = 0; v < 256; v++) {
+    let k = 0; while (k < stops.length - 1 && v > stops[k + 1][0]) k++;
+    const [va, ca] = stops[k], [vb, cb] = stops[Math.min(k + 1, stops.length - 1)];
+    rgb.push((v <= va ? ca : v >= vb ? cb : mix(ca, cb, (v - va) / (vb - va))).map(Math.round));
+  }
+  const pack = (a, al) => ((al << 24) | (a[2] << 16) | (a[1] << 8) | a[0]) >>> 0;
+  LUT = { key, rgb, sure: Uint32Array.from(rgb, a => pack(a, 150)), less: Uint32Array.from(rgb, a => pack(a, 80)),
+          halo: Uint32Array.from([[0, 0, 0], ...c], (a, k) => k ? pack(a, 52) : 0) };
+  return LUT;
+}
+const edrRgb = v => { const a = edrLut().rgb[Math.max(0, Math.min(255, Math.round(v)))]; return `rgb(${a[0]},${a[1]},${a[2]})`; };
+// The largest value within r cells, across then down; only cells with something spread, as most are empty.
+function spread2(M, w, h, r) {
+  const t = new Uint8Array(w * h), o = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {           // across: a run of equal values only spreads from its two ends
+    const b = y * w;
+    for (let x = 0; x < w; x++) {
+      const v = M[b + x]; if (!v) continue;
+      let e = x; while (e + 1 < w && M[b + e + 1] === v) e++;
+      for (let xx = Math.max(0, x - r), x1 = Math.min(w - 1, e + r); xx <= x1; xx++) if (t[b + xx] < v) t[b + xx] = v;
+      x = e;
+    }
+  }
+  for (let x = 0; x < w; x++) {           // down, the same way
+    for (let y = 0; y < h; y++) {
+      const v = t[y * w + x]; if (!v) continue;
+      let e = y; while (e + 1 < h && t[(e + 1) * w + x] === v) e++;
+      for (let yy = Math.max(0, y - r), y1 = Math.min(h - 1, e + r); yy <= y1; yy++) { const n = yy * w + x; if (o[n] < v) o[n] = v; }
+      y = e;
+    }
+  }
+  return o;
+}
 function layerImage(lay, k, when, win) {
-  const LL = D.levels_fl, T = D.thresholds, colors = [1, 2, 3].map(c => catColor(c)), minute = Math.round(when / 60000) * 60000, nx = lay.nx, ny = lay.ny;
+  const LL = D.levels_fl, T = D.thresholds, U = edrLut(), minute = Math.round(when / 60000) * 60000, nx = lay.nx, ny = lay.ny;
   const key = layerKey(lay, k, when), L = LIMG.win;
   if (LIMG.key === key && LIMG.cv && (LIMG.full || (win && win[0] >= L[0] && win[1] <= L[1] && win[2] >= L[2] && win[3] <= L[3]))) return LIMG.cv;
   let [c0, c1, r0, r1] = win || [0, nx, 0, ny];
@@ -1251,20 +1348,27 @@ function layerImage(lay, k, when, win) {
   const A = lay.tl[t0] || lay.tl[t1], B = lay.tl[t1] || A; if (!A) return null;   // a map not in yet: the other one stands in
   if (j0 === j1) wj = 0; if (A === B) wt = 0;
   const calm = CALM * 100, l0 = T.light * 100, l1 = T.moderate * 100, l2 = T.severe * 100, uj = 1 - wj, ut = 1 - wt;
-  const px = colors.map(rgbOf).map(([r, g, b]) => ((128 << 24) | (b << 16) | (g << 8) | r) >>> 0);   // one 32-bit write per cell, half see-through
   const P = lay.plane, o0 = j0 * P, o1 = j1 * P, ro = lay.rowOff, co = lay.cols, w = c1 - c0, h = r1 - r0;
+  // the forecast before this one, at the nearer time and level: 0 = same category (or none), else 1 + its category
+  const Tn = wt < 0.5 ? A : B, pv = lay.pp && Tn.length >= (lay.pp + LL.length) * P ? (lay.pp + (wj < 0.5 ? j0 : j1)) * P : -1;
   const cv = LIMG.cv || document.createElement("canvas"), cx = cv.getContext("2d");
   if (cv.width !== nx || cv.height !== ny) { cv.width = nx; cv.height = ny; } else cx.clearRect(0, 0, nx, ny);
-  const im = cx.createImageData(w, h), d = new Uint32Array(im.data.buffer);
+  const im = cx.createImageData(w, h), d = new Uint32Array(im.data.buffer), M = new Uint8Array(w * h), sure = U.sure, less = U.less;
   for (let rr = 0; rr < h; rr++) {
     const rb = ro[ny - 1 - r0 - rr], out = rr * w;
     for (let cc = 0; cc < w; cc++) {
-      const i = rb + co[c0 + cc], a = A[o0 + i], b = A[o1 + i], c = B[o0 + i], e = B[o1 + i];
-      if ((a | b | c | e) === 0) continue;   // most of the world: nothing at either level or time
+      const i = rb + co[c0 + cc], a = A[o0 + i], b = A[o1 + i], c = B[o0 + i], e = B[o1 + i], q = pv >= 0 ? Tn[pv + i] : 0;
+      if ((a | b | c | e | q) === 0) continue;   // most of the world: nothing at either level or time
+      let mx = a > b ? a : b; if (c > mx) mx = c; if (e > mx) mx = e;
+      if (mx < l0) { if (q > 1) M[out + cc] = q - 1; continue; }   // the forecast before had rough air here
+      const qc = q ? q - 1 : 0, mc = mx >= l2 ? 3 : mx >= l1 ? 2 : 1;
+      M[out + cc] = mc > qc ? mc : qc;        // the worst at either time or level, or in the forecast before
       const v = ((a || calm) * uj + (b || calm) * wj) * ut + ((c || calm) * uj + (e || calm) * wj) * wt;
-      if (v >= l0) d[out + cc] = v >= l2 ? px[2] : v >= l1 ? px[1] : px[0];
+      if (v >= l0) d[out + cc] = (q && qc < (v >= l2 ? 3 : v >= l1 ? 2 : 1) ? less : sure)[v | 0];
     }
   }
+  const Z = spread2(M, w, h, 2), halo = U.halo;   // "could be bumpy": within 2 cells (about 100 km) of any of that
+  for (let n = 0; n < w * h; n++) if (Z[n] && !d[n]) d[n] = halo[Z[n]];
   cx.putImageData(im, c0, r0); LIMG = { key, cv, px: full ? d : null, win: [c0, c1, r0, r1], full }; return cv;
 }
 // ---------- globe view: the same map on a sphere (orthographic), turned by dragging
@@ -1650,6 +1754,20 @@ function showPick(st, when, H) {
       hc = cat(at(j0) * (1 - wj) + at(j1) * wj); head = hc > 0 ? CATS[hc] + " turbulence" : "Smooth";
       const rough = LL.map((fl, j) => [fl, cat(at(j))]).filter(z => z[1] > 0), worst = Math.max(0, ...rough.map(z => z[1]));
       lines.push(!rough.length ? "Smooth at every level." : (rough.length === 1 ? `Bumpy only at ${feet(rough[0][0])}` : `Bumpy ${feet(rough[0][0]).replace(" ft", "")}–${feet(rough[rough.length - 1][0])}`) + (worst > 1 ? `, worst ${CATS[worst].toLowerCase()}.` : "."));
+      // how sure: the forecast before this one (NOAA's run 6 h older), and anything rough close by
+      const kn = wt < 0.5 ? t0 : t1, Tn = wt < 0.5 ? A : B, jn = wj < 0.5 ? j0 : j1, T3 = D.thresholds;
+      const prevOk = Tn && lay.pp && lay.prev[kn] && Tn.length >= (lay.pp + LL.length) * lay.plane;
+      const q = prevOk ? Tn[(lay.pp + jn) * lay.plane + i] : 0, qc = q ? q - 1 : hc;
+      const rc = v => v >= T3.severe * 100 ? 3 : v >= T3.moderate * 100 ? 2 : v >= T3.light * 100 ? 1 : 0;
+      let near = 0;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+        const yy = y + dy, xx = (x + dx + lay.nx) % lay.nx; if (yy < 0 || yy >= lay.ny) continue;
+        const n = lay.rowOff[yy] + lay.cols[xx];
+        for (const Tt of [A, B]) if (Tt) for (const j of [j0, j1]) { const v = Tt[j * lay.plane + n]; if (v !== lay.nd) near = Math.max(near, rc(v)); }
+      }
+      if (hc > 0 && prevOk) lines.push(qc >= hc ? "Likely: the forecast before this one agreed." : `Less sure: the forecast before had it ${qc ? "lighter" : "smooth"}.`);
+      else if (hc === 0 && prevOk && qc > 0) lines.push(`Could be bumpy: the forecast before had ${CATS[qc].toLowerCase()} here.`);
+      else if (hc === 0 && near > 0) lines.push(`Could be bumpy: ${CATS[near].toLowerCase()} within about 100 km, an hour or a level.`);
       const S2 = wt < 0.5 ? A : B; if (S2 && S2.length >= (LL.length + 1) * lay.plane && px(S2, LL.length) > 0) lines.push("Storm cloud here.");
     }
   }
@@ -1887,7 +2005,7 @@ async function buildWorld(lead = "") {
       } catch (e) { how = e.done ? e.sparse : (e.sparse || `Couldn't load flown paths (${e.message || "no answer"}). `) + how; }
     }
     let route = densify(path), base = null, bent = null;
-    const L = WX.levels_fl, edr = [], cb = [];
+    const L = WX.levels_fl, edr = [], cb = [], hi = [], pc = [];
     if (bend && (bend.key !== WF.from.code + WF.to.code || Date.now() - bend.ts > 30 * 60000)) bend = null;
     if (bend) {                            // through where you really are
       const n = route.length; base = route; bent = { d: bend.d, f: bend.f };
@@ -1903,6 +2021,8 @@ async function buildWorld(lead = "") {
       const out = !want(i), t = out ? null : await loadTile(WX.times[i].file);
       edr.push(route.map(p => L.map((_, k) => out ? null : tileValue(t, k, p.lat, p.lon))));
       cb.push(route.map(p => out ? null : tileValue(t, L.length, p.lat, p.lon)));
+      hi.push(out ? null : route.map(p => L.map((_, k) => tileNear(t, k, p.lat, p.lon, 3))));
+      pc.push(out || !WX.times[i].prev_run ? null : route.map(p => L.map((_, k) => tilePrev(t, k, p.lat, p.lon))));
       for (const a of alts) a.edr.push(a.route.map(p => L.map((_, k) => out ? null : tileValue(t, k, p.lat, p.lon))));
     }
     if (run !== worldRun) return;
@@ -1911,7 +2031,7 @@ async function buildWorld(lead = "") {
       version: 2, world: true, from: WF.from, to: WF.to,
       default_flight: { flight: WF.name, from: WF.from.code, dep_utc: new Date(WF.depMs).toISOString(), duration_min: WF.dur, cruise_fl: WF.cruise, guess: !!WF.guess },
       corridor_km: 60, thresholds: WX.thresholds, levels_fl: L, times_utc: WX.times.map(x => x.utc),
-      route: r3(route), edr, cb, wind: null, sky: [], wind_levels_fl: null, wind_run: null, tracks, flown, route_kind: kind, base: base && r3(base), bend: bent,
+      route: r3(route), edr, cb, hi, pc, wind: null, sky: [], wind_levels_fl: null, wind_run: null, tracks, flown, route_kind: kind, base: base && r3(base), bend: bent,
       alts: alts.map(a => ({ day: a.day, hand: a.hand, route: r3(a.route), edr: a.edr })), profile: WF.own ? null : prof,
       source: { kind: "wafs-maps", note: WX.note + " " + how, official_from_utc: WX.times[0].utc, official_to_utc: WX.times[WX.times.length - 1].utc,
                 wafs_runs: [...new Set(WX.times.map(x => x.run))], run_utc: WX.times[WX.times.length - 1].run },

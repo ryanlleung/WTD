@@ -53,8 +53,10 @@ jobs:
           import json, collections
           ix = json.load(open("_site/data/wafs/index.json")); T = ix["times"]
           runs = collections.Counter(t["run"] for t in T)
-          print("::notice title=Forecast copied::%d times, %s to %s; runs %s; storm cover on %d" % (len(T), T[0]["utc"][5:16], T[-1]["utc"][5:16],
-                ", ".join("%s x%d" % rn for rn in sorted(runs.items(), reverse=True)), sum(t["storms"] for t in T)))'
+          import os
+          kb = sum(os.path.getsize("_site/data/wafs/" + t["file"]) for t in T) / 1024
+          print("::notice title=Forecast copied::%d times, %s to %s; runs %s; storm cover on %d; compared with the run before on %d; %.0f KB" % (len(T), T[0]["utc"][5:16], T[-1]["utc"][5:16],
+                ", ".join("%s x%d" % rn for rn in sorted(runs.items(), reverse=True)), sum(t["storms"] for t in T), sum(bool(t.get("prev_run")) for t in T), kb))'
 
       - name: Report the forecast along CX138 (a notice, to check the page against other sites)
         continue-on-error: true

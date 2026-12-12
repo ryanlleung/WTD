@@ -594,22 +594,35 @@ def wafs_runs(valid, now):
     return out
 
 
+def wafs_url(run, fhr, prod):
+    return WAFS_IMG.format(ymd=run.strftime("%Y%m%d"), hh=run.strftime("%H"), fhr=fhr, prod=prod)
+
+
+def fetch_wafs_levels(run, fhr):
+    """One run's 8 level maps for one forecast hour: {flight level: EDR, 0 where the image
+    shows nothing}, or None if the run doesn't have them (yet)."""
+    from concurrent.futures import ThreadPoolExecutor
+    try:
+        with ThreadPoolExecutor(4) as ex:
+            raw = list(ex.map(lambda prod: http_get(wafs_url(run, fhr, prod), timeout=40, tries=2), WAFS_LEVELS.values()))
+    except Exception:
+        return None
+    edr = {}
+    for (fl, prod), data in zip(WAFS_LEVELS.items(), raw):
+        v = decode_wafs_png(data, WAFS_EDR_RAMP, prod)
+        edr[fl] = (v + 1) / 100 * (v >= WAFS_MIN * 100 - 0.5)        # the middle of each step of 2
+    return edr
+
+
 def fetch_wafs_images(valid, now=None):
     """The official forecast for one valid time as the maps' own 600x900 pixels:
     ({flight level: EDR, 0 where the image shows nothing}, storm cover or None, run). None if no run has it."""
-    from concurrent.futures import ThreadPoolExecutor
     now = now or datetime.now(timezone.utc)
     for run, fhr in wafs_runs(valid, now):
-        url = lambda prod: WAFS_IMG.format(ymd=run.strftime("%Y%m%d"), hh=run.strftime("%H"), fhr=fhr, prod=prod)
-        try:
-            with ThreadPoolExecutor(4) as ex:
-                raw = list(ex.map(lambda prod: http_get(url(prod), timeout=40, tries=2), WAFS_LEVELS.values()))
-        except Exception:
+        url = lambda prod: wafs_url(run, fhr, prod)
+        edr = fetch_wafs_levels(run, fhr)
+        if edr is None:
             continue                      # this run doesn't have the hour (yet); try an older one
-        edr = {}
-        for (fl, prod), data in zip(WAFS_LEVELS.items(), raw):
-            v = decode_wafs_png(data, WAFS_EDR_RAMP, prod)
-            edr[fl] = (v + 1) / 100 * (v >= WAFS_MIN * 100 - 0.5)        # the middle of each step of 2
         cb = None
         try:
             cb = decode_wafs_png(http_get(url(WAFS_CB), timeout=40, tries=2), WAFS_CB_RAMP, WAFS_CB) / 100
@@ -632,12 +645,29 @@ def fetch_wafs_hour(valid, lats, lons, now=None):
 MIRROR_NO_DATA = 255
 
 
-def mirror_tile(edr, cb):
+def edr_category(edr, thr=DEFAULT_THRESHOLDS):
+    """0 smooth, 1 light, 2 moderate, 3 severe, for an array of EDR."""
+    import numpy as np
+    return np.digitize(edr, [thr["light"], thr["moderate"], thr["severe"]]).astype("uint8")
+
+
+def mirror_tile(edr, cb, prev=None):
     """One valid time as a single grey image: the 8 levels stacked top to bottom, then
-    the storm cover. Pixel value = EDR * 100 (or cover in percent); 255 = no storm image."""
+    the storm cover, then 8 planes comparing NOAA's previous run (6 h older) for the same
+    time. Pixel value = EDR * 100 (or cover in percent); 255 = no storm image. In the
+    comparison planes, 0 where the previous run gave the same category (or there is no
+    previous run), else 1 + its category (1 smooth, 2 light, 3 moderate, 4 severe): mostly
+    0, so they cost little in the file. The page draws rough air the previous run didn't
+    have paler, and air it called rough as "could be bumpy"."""
     import numpy as np
     tiles = [np.clip(np.rint(edr[fl] * 100), 0, 200) for fl in WAFS_LEVELS]
     tiles.append(np.full(tiles[0].shape, MIRROR_NO_DATA) if cb is None else np.clip(np.rint(cb * 100), 0, 100))
+    for fl in WAFS_LEVELS:
+        if prev is None:
+            tiles.append(np.zeros(tiles[0].shape))
+        else:
+            now_c, was = edr_category(edr[fl]), edr_category(prev[fl])
+            tiles.append(np.where(was != now_c, was + 1, 0))
     return np.concatenate(tiles).astype("uint8")
 
 
@@ -687,16 +717,18 @@ def decode_runs(body, size):
     return out
 
 
-def save_mirror_tile(out_dir, valid, run, edr, cb):
+def save_mirror_tile(out_dir, valid, run, edr, cb, prev=None):
     """Write one valid time for the page: mirror_tile as runs (encode_runs), gzipped.
     Named by valid time and run, so a file never changes once written and the page's
     service worker can keep it. The browser unzips it natively and fills the runs in
     place, about ten times faster than reading back a PNG through a canvas, and the file
-    is a little smaller than the PNG was. Returns the file name."""
+    is a little smaller than the PNG was. Returns the file name: "s" in it once the storm
+    image was there, "p" once the previous run was compared, so a file that gains either
+    gets a new name (a phone keeps a file by name and would never fetch it again)."""
     import gzip
-    name = f"{valid:%Y%m%d%H}_{run:%Y%m%d%H}.gz"
+    name = f"{valid:%Y%m%d%H}_{run:%Y%m%d%H}{'s' if cb is not None else ''}{'p' if prev is not None else ''}.gz"
     with open(os.path.join(out_dir, name), "wb") as f:
-        f.write(gzip.compress(encode_runs(mirror_tile(edr, cb)), 9, mtime=0))
+        f.write(gzip.compress(encode_runs(mirror_tile(edr, cb, prev)), 9, mtime=0))
     return name
 
 
@@ -712,20 +744,24 @@ def mirror(out_dir, hours=51, now=None):
         got = fetch_wafs_images(t, now)
         if got is not None:
             edr, cb, run = got
-            name = save_mirror_tile(out_dir, t, run, edr, cb)
+            pr, pf = run - timedelta(hours=6), int((t - run).total_seconds() // 3600) + 6
+            prev = fetch_wafs_levels(pr, pf) if pf in WAFS_HOURS else None   # the run before, for how sure it is
+            name = save_mirror_tile(out_dir, t, run, edr, cb, prev)
             times.append({"utc": t.strftime("%Y-%m-%dT%H:%M:%SZ"), "file": name, "run": run.strftime("%Y-%m-%dT%HZ"),
-                          "storms": cb is not None})
-            log(f"  {t:%d %b %H:%MZ} from the {run:%d %b %HZ} run")
+                          "storms": cb is not None, "prev_run": pr.strftime("%Y-%m-%dT%HZ") if prev is not None else None})
+            log(f"  {t:%d %b %H:%MZ} from the {run:%d %b %HZ} run" + (f", compared with the {pr:%HZ} run" if prev is not None else ""))
         t += timedelta(hours=3)
     if not times:
         raise SystemExit("NOAA's WAFS maps had nothing for the next two days.")
     index = {
         "version": 2, "generated_utc": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "times": times, "coding": "runs",
-        "format": "gzip of encode_runs: the 900x600 levels stacked top to bottom, then the storm cover, as runs of equal non-zero values",
+        "format": "gzip of encode_runs: the 900x600 levels stacked top to bottom, then the storm cover, then the "
+                  "previous run's category where it differs (mirror_tile), as runs of equal non-zero values",
+        "planes": 2 * len(WAFS_LEVELS) + 1, "prev_planes": len(WAFS_LEVELS) + 1,
         "levels_fl": list(WAFS_LEVELS), "size": list(WAFS_SIZE), "lat": WAFS_LAT, "lon": WAFS_LON,
         "min_edr": WAFS_MIN, "no_data": MIRROR_NO_DATA, "thresholds": DEFAULT_THRESHOLDS,
-        "note": "Turbulence: the official WAFS forecast from NOAA and the UK Met Office, the same source Turbli "
-                f"uses, read from NOAA's public maps. Those maps show EDR from {WAFS_MIN:.2f} up in steps of 0.02, "
+        "note": "Turbulence: the official WAFS forecast from NOAA and the UK Met Office (Turbli uses NOAA's GTG, "
+                f"which goes into it), read from NOAA's public maps. Those maps show EDR from {WAFS_MIN:.2f} up in steps of 0.02, "
                 "at 8 flight levels, for about two days ahead; anything lighter counts as smooth. Storm strip: "
                 "storm-cloud cover from the same official maps.",
     }
