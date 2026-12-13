@@ -2162,9 +2162,13 @@ async function buildWorld(lead = "") {
     WX.times.forEach((x, i) => { if (want(i)) loadTile(x.file).catch(() => {}); });   // all at once, while the paths are looked up
     let path = [WF.from, WF.to], tracks = [], flown = [], file = null, kind = "direct", how = "Route: the shortest path.";
     const whole = t => [WF.from, ...t.pts.map(([lat, lon]) => ({ lat, lon })), WF.to];
-    if (WF.name) try { file = await recentTracks(WF.name, WF.from.code, WF.to.code); if (file && Array.isArray(file.flown)) flown = file.flown; } catch (e) { file = undefined; }
-    if (WF.follow && !WF.name) how = "I can only look for flown paths when the flight has a flight number. " + how;
-    if (WF.follow && WF.name) {
+    // only the airports typed: follow the listed flight that flies this pair, if there is one (tools/tracks.py's index)
+    let byPair = null;
+    if (!WF.name && WF.follow) try { const ix = await (await fetch("data/tracks/index.json")).json(); byPair = ix && ix.pairs && ix.pairs[WF.from.code + "-" + WF.to.code] || null; } catch (e) {}
+    const nm = WF.name || byPair;
+    if (nm) try { file = await recentTracks(nm, WF.from.code, WF.to.code); if (file && Array.isArray(file.flown)) flown = file.flown; } catch (e) { file = undefined; }
+    if (WF.follow && !nm) how = "I can only look for flown paths when the flight has a flight number. " + how;
+    if (WF.follow && nm) {
       say("Looking for this flight's recent paths…");
       try {
         if (file === undefined) throw new Error("no answer");
@@ -2176,8 +2180,8 @@ async function buildWorld(lead = "") {
           if (tracks[0].hand) { path = flown; kind = "track"; throw { sparse: "Route: traced from a recent flight, good to about 100 km. ", done: true }; }
           if (cover < 0.3) throw { sparse: `Receivers on the ground saw only ${Math.round(cover * 100)}% of this flight's latest path, mostly near the airports, which is too little to follow. ` };
           path = flown; kind = "track";
-          how = `Route: as flown on ${new Date(tracks[0].day).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}.`;
-        } else how = (got ? "OpenSky has no recent path for this flight yet. " : `Flown paths are only collected for flights listed in the repository's flights.txt, and ${WF.name} ${WF.from.code}→${WF.to.code} isn't there. `) + how;
+          how = `Route: as ${byPair ? byPair + " " : ""}flew on ${new Date(tracks[0].day).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}.`;
+        } else how = (got ? "OpenSky has no recent path for this flight yet. " : `Flown paths are only collected for flights listed in the repository's flights.txt, and ${nm} ${WF.from.code}→${WF.to.code} isn't there. `) + how;
       } catch (e) { how = e.done ? e.sparse : (e.sparse || `Couldn't load flown paths (${e.message || "no answer"}). `) + how; }
     }
     let route = densify(path), base = null, bent = null;
@@ -2234,7 +2238,8 @@ function worldEdited(id) {
 }
 // What a built flight depends on: the forecast files and the flight. The same again means
 // the saved flight is still right and only the map layer needs reading.
-const worldSig = () => JSON.stringify([WX && WX.generated_utc, WX && WX.times.map(x => x.file).join(), WF]);
+const BUILD = 2;                           // bump when buildWorld changes what it makes, so saved flights are built again
+const worldSig = () => JSON.stringify([BUILD, WX && WX.generated_utc, WX && WX.times.map(x => x.file).join(), WF]);
 let layerFor = null, loaded = false;
 function layerNow() {                      // the map layer for the saved flight, without building it again
   const run = ++worldRun; layerFor = WX.generated_utc;
