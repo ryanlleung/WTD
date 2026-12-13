@@ -33,7 +33,7 @@ All four airports are in zones without daylight saving, so the flights are the s
 - `lib/run.mjs` steps the clock a minute at a time and delivers each event at its moment. Fixes are dropped while the screen is off, because `watchPosition` doesn't call back then. Each row records the truth (place, level, minutes along the plan), what the page would show (`current()`: minutes, level, the "how" line, whether the route is bent) and the error. Both are measured as minutes along the **unbent** plan, so a route bent through a bad fix can't hide its own error.
 - `lib/checks.mjs` turns the T3 exit criteria into checks with limits. Each gives pass, FAIL, or hook (the page doesn't report that yet).
 
-## What the current page does (baseline, app.js?v=48)
+## What the current page does (baseline, app.js?v=48 and v49: same results)
 
 `baseline.json` has every result. In short:
 
