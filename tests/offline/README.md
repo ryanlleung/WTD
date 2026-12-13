@@ -1,0 +1,26 @@
+# Offline and refresh checks (synthetic data)
+
+Everything here uses made-up forecast files (`make_fixture.py`), a fixed clock (2030-01-15 07:00Z) and
+a local server that mimics GitHub Pages under `/WTD/`, so the service worker's scope and relative URLs
+match production. Nothing calls NOAA, GitHub or any other live service. Needs numpy (for the fixture),
+Node and Playwright with Chromium.
+
+```sh
+python tests/test_gtg_route.py                          # the existing offline suite
+python tests/offline/make_fixture.py /tmp/wtd-offline    # site copy + synthetic runs A (00Z) and B (06Z), ~85 KB
+python tests/offline/serve.py /tmp/wtd-offline 8765 &    # http://127.0.0.1:8765/WTD/
+node tests/offline/refresh_interrupt.js http://127.0.0.1:8765 /tmp/wtd-out      # KEEP=1 or 3, PAIR=LHR-FRA or LAX-NRT
+node tests/offline/cache_owner.js http://127.0.0.1:8765 /tmp/wtd-offline /tmp/wtd-out
+```
+
+`refresh_interrupt.js` runs four fresh browser starts on one profile: (1) online with run A, load a
+flight and press Download for offline; (2) cold start offline; (3) online with run B published but the
+connection dropped on every B forecast file after the first `KEEP`; (4) cold start offline again. After
+steps 2 and 4 it opens the All times map at its last time and delays the departure by 3 h. It prints the
+page's messages, which caches exist, how many run A and run B files are kept, and writes screenshots.
+
+`cache_owner.js` saves a flight, adds an unrelated cache on the same origin (as another
+`<user>.github.io/<repo>/` page would have), publishes "version 999" of the page in the fixture folder,
+and checks what survives, then reopens offline.
+
+`serve.py` phases: `GET /__ctl?phase=A`, `phase=B`, `phase=cut&keep=N`.
