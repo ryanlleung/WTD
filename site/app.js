@@ -682,12 +682,10 @@ function drawMap(st, quick) {
     setProp($("layerMine"), "hidden", S.layerFl == null);
   }
   if (!S.globe) {
-  if (land) {                              // one shape in degrees, built once, drawn scaled for each copy of the world on screen
-    g.fillStyle = css("--land"); const path = landPath();
-    for (const shift of [-360, 0, 360]) {
-      const xa = Xraw(-180 + shift), xb = Xraw(180 + shift); if (xb < 0 || xa > W) continue;
-      g.save(); g.transform(k0 * s, 0, 0, -s, ox + (shift - lo0) * k0 * s, oy + la1 * s); g.fill(path, "evenodd"); g.restore();
-    }
+  {                                        // one shape in degrees, drawn scaled for each copy of the world on screen; finer as it zooms in
+    g.fillStyle = css("--land");
+    landFill(g, 1 / s, lo0 - ox / (k0 * s), lo0 + (W - ox) / (k0 * s), la1 - (H - oy) / s, la1 + oy / s,
+      shift => g.transform(k0 * s, 0, 0, -s, ox + (shift - lo0) * k0 * s, oy + la1 * s));
   }
   const snap = !lay && snapFits(st, when) ? SNAP : null, geo = lay || (snap && snap.meta.geo);
   if (geo) {
@@ -699,7 +697,8 @@ function drawMap(st, quick) {
       const xL = Xraw(geo.lo0 + sh), c0 = Math.max(0, Math.floor(-xL / cw)), c1 = Math.min(geo.nx, Math.ceil((W - xL) / cw));
       if (c1 > c0) parts.push([xL, c0, c1]);
     }
-    const fine = lay && parts.length === 1 && cw >= 3 ? layerFine(lay, layerLevel(st), when, [parts[0][1], parts[0][2], r0, r1], Math.min(8, Math.ceil(cw / 2))) : null;
+    const sub = parts.length ? Math.max(1, Math.min(Math.ceil(cw / 2), Math.floor(Math.sqrt(2.5e5 / ((parts[0][2] - parts[0][1] + 6) * (r1 - r0 + 6)))))) : 1;   // about a pixel per two on screen, within a budget
+    const fine = lay && parts.length === 1 && cw >= 3 ? layerFine(lay, layerLevel(st), when, [parts[0][1], parts[0][2], r0, r1], sub) : null;
     if (fine) { const xL = parts[0][0]; g.imageSmoothingEnabled = true; g.drawImage(fine.cv, xL + fine.c0 * cw, yT + fine.r0 * ch, fine.w * cw, fine.h * ch); }
     const img = fine || !parts.length ? null : lay ? layerImage(lay, layerLevel(st), when, [Math.min(...parts.map(q => q[1])), Math.max(...parts.map(q => q[2])), r0, r1]) : snap.cv;
     if (img) {                             // smoothed, so the 0.5 degree cells read as soft areas rather than blocks
@@ -1682,12 +1681,12 @@ function v3glDraw(o) {
     [T.light, T.moderate, T.severe].forEach((th, i) => { const a = v3Nets(F, th * 100); gl.bindBuffer(gl.ARRAY_BUFFER, V3GL.buf.s[i]); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW); m.n[i] = a.length / 6; });
     V3GL.mesh = m;
   }
-  const fk = [G.x0, G.x1, G.y0, G.y1, css("--bg"), css("--land"), !!land].join("|");
+  const fk = [G.x0, G.x1, G.y0, G.y1, css("--bg"), css("--land"), !!land, LANDGEN].join("|");
   if (!V3GL.floor || V3GL.floor.key !== fk) {   // the floor: the area's land as a picture
     const pw = 512, ph = Math.max(64, Math.min(1024, Math.round(512 * sV / sU))), c2 = document.createElement("canvas"); c2.width = pw; c2.height = ph;
     const g2 = c2.getContext("2d"); g2.fillStyle = css("--bg"); g2.fillRect(0, 0, pw, ph);
-    if (land) { g2.fillStyle = css("--land"); const lon0 = lonC - sU / 2 / k, lat1 = latC + sV / 2, sx = pw / (sU / k), sy = ph / sV;
-      for (const shift of [-360, 0, 360]) { g2.setTransform(sx, 0, 0, -sy, (shift - lon0) * sx, lat1 * sy); g2.fill(landPath(), "evenodd"); } }
+    { g2.fillStyle = css("--land"); const lon0 = lonC - sU / 2 / k, lat1 = latC + sV / 2, sx = pw / (sU / k), sy = ph / sV;
+      landFill(g2, 1 / sx, lon0, lon0 + sU / k, lat1 - sV, lat1, shift => g2.setTransform(sx, 0, 0, -sy, (shift - lon0) * sx, lat1 * sy)); }
     const tex = (V3GL.floor && V3GL.floor.tex) || gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c2);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -1755,13 +1754,11 @@ function draw3D(st, own) {
   if (!gl3) {
   g.beginPath(); fl4.forEach(([u, v], i) => { const [x, y] = corner(u, v, 0); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath();
   g.fillStyle = css("--bg"); g.fill(); g.save(); g.clip();
-  if (land) {
-    g.fillStyle = css("--land"); const path = landPath();
-    for (const shift of [-360, 0, 360]) {
+  {
+    g.fillStyle = css("--land");
+    landFill(g, 1 / (sc * k), lonC - sU / 2 / k, lonC + sU / 2 / k, latC - sV / 2, latC + sV / 2, shift =>
       g.setTransform(dpr * sc * ca * k, -dpr * sc * se * sa * k, -dpr * sc * sa, -dpr * sc * se * ca,
-        dpr * (ox + sc * (ca * k * (shift - lonC) + sa * latC)), dpr * (oy - sc * se * (sa * k * (shift - lonC) - ca * latC)));
-      g.fill(path, "evenodd");
-    }
+        dpr * (ox + sc * (ca * k * (shift - lonC) + sa * latC)), dpr * (oy - sc * se * (sa * k * (shift - lonC) - ca * latC))));
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
   g.restore();
@@ -1875,7 +1872,26 @@ let LANDV = null;
 function landVecs() {
   if (LANDV && LANDV.src === land) return LANDV.v;
   const v = land.map(poly => poly.map(ring => { const a = new Float64Array(ring.length * 4); ring.forEach(([lo, la], i) => { const p = la * rad, l = lo * rad; a[4 * i] = Math.cos(p); a[4 * i + 1] = Math.sin(p); a[4 * i + 2] = Math.cos(l); a[4 * i + 3] = Math.sin(l); }); return a; }));
-  LANDV = { src: land, v }; return v;
+  v.forEach(landCap); LANDV = { src: land, v }; return v;
+}
+// Where a polygon is on the sphere (centre and angular radius), so the globe can skip those out of view.
+function landCap(poly) {
+  const a = poly[0]; let x = 0, y = 0, z = 0;
+  for (let i = 0; i < a.length; i += 4) { x += a[i] * a[i + 2]; y += a[i] * a[i + 3]; z += a[i + 1]; }
+  const n = Math.hypot(x, y, z) || 1; x /= n; y /= n; z /= n; let mn = 1;
+  for (let i = 0; i < a.length; i += 4) { const d = a[i] * a[i + 2] * x + a[i] * a[i + 3] * y + a[i + 1] * z; if (d < mn) mn = d; }
+  poly.cx = x; poly.cy = y; poly.cz = z; poly.cr = n < 1e-9 ? Math.PI : Math.acos(Math.max(-1, mn));
+  for (const r of poly) {                  // and each run of 32 points, so runs wholly off screen can be cut short
+    const m = Math.ceil(r.length / 128), ch = new Float64Array(m * 4);
+    for (let c = 0; c < m; c++) {
+      const i0 = c * 128, i1 = Math.min(r.length, i0 + 128); let X = 0, Y = 0, Z = 0, lo = 1;
+      for (let i = i0; i < i1; i += 4) { X += r[i] * r[i + 2]; Y += r[i] * r[i + 3]; Z += r[i + 1]; }
+      const N = Math.hypot(X, Y, Z) || 1; X /= N; Y /= N; Z /= N;
+      for (let i = i0; i < i1; i += 4) { const d = r[i] * r[i + 2] * X + r[i] * r[i + 3] * Y + r[i + 1] * Z; if (d < lo) lo = d; }
+      ch.set([X, Y, Z, Math.acos(Math.max(-1, lo))], c * 4);
+    }
+    r.ch = ch;
+  }
 }
 // The coastlines as one shape in degrees (x = longitude, y = latitude), built once.
 let LANDP = null;
@@ -1884,6 +1900,95 @@ function landPath() {
   const p = new Path2D();
   for (const poly of land) for (const ring of poly) { ring.forEach(([lo, la], i) => i ? p.lineTo(lo, la) : p.moveTo(lo, la)); p.closePath(); }
   LANDP = { src: land, p }; return p;
+}
+// ---------- finer coastlines when zoomed in: Natural Earth 1:50m and 1:10m cut into tiles (tools/geo.py, geo/land/)
+// Level 0 is the world file above (1:110m). Each level is drawn below its degrees per screen point (LDPP) once
+// every tile it needs in view is here; until then the finest level already complete is drawn.
+const LDPP = [Infinity, 0.25, 0.04, 0.012];
+let LIX, LANDGEN = 0;                      // the tile list (undefined: not asked, null: loading, false: none); bumped when tiles arrive
+const LT = new Map(), LPATH = new Map();   // "level/lon_lat" -> { polys } once here, { at } while loading or after a failure
+const landArrived = () => { LANDGEN++; mapSoon(); v3Soon(); };
+function landIx() {
+  if (LIX !== undefined) return LIX;
+  LIX = null;
+  fetch("geo/land/index.json").then(r => r.ok ? r.json() : null).then(j => {
+    if (!j || !Array.isArray(j.levels)) throw 0;
+    j.by = {}; for (const L of j.levels) { L.set = new Set(L.t); j.by[L.lv] = L; }
+    LIX = j; landArrived();
+  }).catch(() => { LIX = false; setTimeout(() => { LIX = undefined; }, 30000); });   // asked again later
+  return null;
+}
+function landTile(id, ask) {               // the tile if it is here; with ask, fetched if not
+  const t = LT.get(id); if (t && t.polys) return t;
+  if (!ask || (t && Date.now() - t.at < 30000)) return null;
+  LT.set(id, { at: Date.now() });
+  fetch(`geo/land/${id}.json?v=${LIX.id}`).then(r => r.ok ? r.json() : Promise.reject()).then(j => {
+    const q = j.q;
+    const polys = j.p.map(pr => pr.map(rg => { const a = new Float64Array(rg.length); let x = 0, y = 0; for (let i = 0; i < rg.length; i += 2) { x += rg[i]; y += rg[i + 1]; a[i] = x / q; a[i + 1] = y / q; } return a; }));
+    LT.set(id, { polys }); landArrived();
+  }).catch(() => {});
+  return null;
+}
+function landIds(L, boxes) {                // the tiles of a level with land in [lon0, lon1, lat0, lat1] boxes (longitudes within ±180)
+  const d = L.d, ids = new Set(), nc = Math.round(360 / d), nr = Math.round(180 / d);
+  for (const [a, b, c, e] of boxes) {
+    const c0 = Math.max(0, Math.floor((a + 180) / d)), c1 = Math.min(nc - 1, Math.floor((b + 180) / d));
+    const r0 = Math.max(0, Math.floor((c + 90) / d)), r1 = Math.min(nr - 1, Math.floor((e + 90) / d));
+    if ((c1 - c0 + 1) * (r1 - r0 + 1) > 400) return null;   // far too many for this level
+    for (let i = c0; i <= c1; i++) for (let j = r0; j <= r1; j++) {
+      const lo = i * d - 180, la = j * d - 90, k = lo + "_" + la;
+      if (L.set.has(k)) ids.add(L.lv + "/" + k);
+    }
+  }
+  return [...ids];
+}
+// The tiles to draw for a view at dpp degrees per screen point, or null for the world file.
+function landPick(dpp, boxes) {
+  const ix = landIx(); if (!ix) return null;
+  let want = 0, asked = false; for (let l = 1; l < LDPP.length; l++) if (dpp < LDPP[l]) want = l;
+  for (let l = want; l >= 1; l--) {
+    const L = ix.by[l]; if (!L) continue;
+    const ids = landIds(L, boxes); if (!ids || ids.length > 80) continue;
+    let ready = true; for (const id of ids) if (!landTile(id, !asked)) ready = false;   // only the finest level that fits is fetched
+    asked = true; if (ready) return ids;
+  }
+  return null;
+}
+function landPathOf(ids) {                 // one shape in degrees for a set of tiles (a shared edge has no seam when filled at once)
+  const key = ids.join(); let p = LPATH.get(key);
+  if (p) { LPATH.delete(key); LPATH.set(key, p); return p; }
+  p = new Path2D();
+  for (const id of ids) {
+    const t = LT.get(id);
+    if (!t.path) { t.path = new Path2D(); for (const poly of t.polys) for (const a of poly) { t.path.moveTo(a[0], a[1]); for (let i = 2; i < a.length; i += 2) t.path.lineTo(a[i], a[i + 1]); t.path.closePath(); } }
+    p.addPath(t.path);
+  }
+  LPATH.set(key, p); if (LPATH.size > 8) LPATH.delete(LPATH.keys().next().value);
+  return p;
+}
+let LW;                                     // level 1 uncut (geo/land/world1.json), for the globe: { vecs } once here
+function landWorld() {
+  const ix = landIx(); if (!ix || !ix.world) return null;
+  if (LW && LW.vecs) return LW;
+  if (LW && Date.now() - LW.at < 30000) return null;
+  LW = { at: Date.now() };
+  fetch(`geo/land/${ix.world}?v=${ix.id}`).then(r => r.ok ? r.json() : Promise.reject()).then(j => {
+    const q = j.q, vecs = j.p.map(pr => pr.map(rg => { const v = new Float64Array(rg.length * 2); let x = 0, y = 0;
+      for (let i = 0, k = 0; i < rg.length; i += 2, k += 4) { x += rg[i]; y += rg[i + 1]; const p = y / q * rad, l = x / q * rad; v[k] = Math.cos(p); v[k + 1] = Math.sin(p); v[k + 2] = Math.cos(l); v[k + 3] = Math.sin(l); }
+      return v; }));
+    vecs.forEach(landCap); LW = { vecs }; landArrived();
+  }).catch(() => {});
+  return null;
+}
+// Fills the land in longitudes lonL..lonR (may run past ±180) and latitudes latB..latT at dpp degrees per screen
+// point; tf(shift) sets the canvas transform (degrees to pixels) for the copy of the world shifted by shift degrees.
+function landFill(g, dpp, lonL, lonR, latB, latT, tf) {
+  for (const shift of [-360, 0, 360]) {
+    const a = Math.max(-180, lonL - shift), b = Math.min(180, lonR - shift); if (b <= a) continue;
+    const ids = landPick(dpp, [[a, b, Math.max(-90, latB), Math.min(90, latT)]]);
+    const path = ids ? landPathOf(ids) : land ? landPath() : null; if (!path) continue;
+    g.save(); tf(shift); g.fill(path, "evenodd"); g.restore();
+  }
 }
 // ---------- tap the map: what is going on at that spot, at the slider's altitude and time
 let PICK = null;                           // { lat, lon } tapped, or null
@@ -1961,17 +2066,30 @@ function drawGlobe(g, W, H, st, o) {
   };
   g.clearRect(0, 0, W, H);
   g.save(); g.beginPath(); g.arc(cx, cy, r, 0, 2 * Math.PI); g.fillStyle = css("--card"); g.fill(); g.clip();
-  if (land) {                              // land, cut where it goes round the back and closed along the rim
-    g.fillStyle = css("--land");
-    const cl0 = Math.cos(l0), sl0 = Math.sin(l0), LV = landVecs();   // sines and cosines of every coast point, worked out once
+  const gReach = Math.hypot(W, H) / 2 / r, gRho = gReach >= 1 ? Math.PI / 2 : Math.asin(gReach);   // how far from the centre the screen reaches (radians)
+  const gW = 1 / (r * rad) < LDPP[1] ? landWorld() : null;   // finer coastlines once zoomed in (whole polygons: see tools/geo.py)
+  if (land || gW) {                        // land, cut where it goes round the back and closed along the rim
+    g.fillStyle = css("--land"); g.beginPath();   // all of it as one shape: tiles meet without a seam
+    const cl0 = Math.cos(l0), sl0 = Math.sin(l0), LV = gW ? gW.vecs : landVecs();   // sines and cosines of every coast point, worked out once
     const v3 = (a, i) => { const cp = a[i], sp = a[i + 1], cd = a[i + 2] * cl0 + a[i + 3] * sl0, sd = a[i + 3] * cl0 - a[i + 2] * sl0;
       return [cp * sd, cp0 * sp - sp0 * cp * cd, sp0 * sp + cp0 * cp * cd]; };
     const at = v => [cx + r * v[0], cy - r * v[1]], ang = v => Math.atan2(-v[1], v[0]), TAU = 2 * Math.PI;
-    const edge = (a, b) => { const t = a[2] / (a[2] - b[2]), x = a[0] + t * (b[0] - a[0]), y = a[1] + t * (b[1] - a[1]), n = Math.hypot(x, y) || 1; return [x / n, y / n, 0]; };
+    const edge = (a, b) => { if (a[2] > b[2]) { const c = a; a = b; b = c; }   // the same either way round, to the last bit: a coast that
+      const t = a[2] / (a[2] - b[2]), x = a[0] + t * (b[0] - a[0]), y = a[1] + t * (b[1] - a[1]), n = Math.hypot(x, y) || 1; return [x / n, y / n, 0]; };   // goes out and back along a tile's edge must meet itself
+    const vx = cp0 * cl0, vy = cp0 * sl0, vz = sp0;   // the view's centre on the sphere
     for (const poly of LV) {
+      if (poly.cr != null && poly.cx * vx + poly.cy * vy + poly.cz * vz < Math.cos(Math.min(Math.PI, gRho + poly.cr))) continue;   // wholly off screen
       const whole = [], frags = [];        // rings wholly in view; pieces that enter and leave over the rim
       for (const ra of poly) {
-        const V = new Array(ra.length >> 2); for (let q = 0; q < V.length; q++) V[q] = v3(ra, q << 2);
+        const V = [], np = ra.length >> 2, ch = ra.ch;
+        for (let c = 0, q0 = 0; q0 < np; c++, q0 += 32) {
+          const q1 = Math.min(np, q0 + 32);
+          if (ch && gRho < 1.5) {              // zoomed in: a run in front of the rim but off screen needs only its ends (it stays off screen)
+            const ang = Math.acos(Math.max(-1, Math.min(1, ch[4 * c] * vx + ch[4 * c + 1] * vy + ch[4 * c + 2] * vz))), cr = ch[4 * c + 3];
+            if (ang + cr < Math.PI / 2 - 0.01 && ang - cr > gRho + 0.01) { V.push(v3(ra, q0 << 2)); if (q1 - 1 > q0) V.push(v3(ra, (q1 - 1) << 2)); continue; }
+          }
+          for (let q = q0; q < q1; q++) V.push(v3(ra, q << 2));
+        }
         const n = V.length, s = V.findIndex(v => v[2] <= 0);
         if (s < 0) { whole.push(V); continue; }
         let cur = null;
@@ -1983,7 +2101,6 @@ function drawGlobe(g, W, H, st, o) {
         }
       }
       if (!whole.length && !frags.length) continue;
-      g.beginPath();
       for (const V of whole) { V.forEach((v, i) => { const [x, y] = at(v); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath(); }
       // Natural Earth rings run clockwise with the land on their right, so from where a
       // coast leaves the view, the land runs clockwise round the rim to the next coast coming in.
@@ -1995,13 +2112,13 @@ function drawGlobe(g, W, H, st, o) {
           used[f] = true;
           for (const v of frags[f].pts) { const [x, y] = at(v); first ? g.moveTo(x, y) : g.lineTo(x, y); first = false; }
           const e = frags[f].aout; let next = i0, gap = TAU;
-          frags.forEach((h, j) => { if (used[j] && j !== i0) return; const d = ((h.ain - e) % TAU + TAU) % TAU; if (d < gap) { gap = d; next = j; } });
+          frags.forEach((h, j) => { if (used[j] && j !== i0) return; let d = ((h.ain - e) % TAU + TAU) % TAU; if (d > TAU - 1e-9) d = 0; if (d < gap) { gap = d; next = j; } });
           g.arc(cx, cy, r, e, e + gap); f = next;
         }
         g.closePath();
       }
-      g.fill("evenodd");
     }
+    g.fill("evenodd");
   }
   g.strokeStyle = css("--line"); g.lineWidth = 1;
   for (let lo = -180; lo < 180; lo += 30) line(Array.from({ length: 41 }, (_, i) => [-80 + i * 4, lo]));
@@ -2553,6 +2670,19 @@ async function keepOffline() {
     const want = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", "airports.json", "runways.json", "data/wx/airports.json", "data/sigmet/latest.json", LAND_URL, "geo/borders.json", "geo/regions.json", "geo/cities.json"]);
     for (const [dir, list] of [["data/wafs/", WX], ["data/wind/", WN]]) if (list) { want.add(dir + "index.json"); list.times.forEach(t => want.add(dir + t.file)); }
     for (const r of performance.getEntriesByType("resource")) if (r.name.startsWith(location.origin) && /\/data\/tracks\//.test(r.name)) want.add(r.name.split("?")[0]);
+    try {   // finer coastlines: all of the 1:50m level, and the 1:10m tiles along the route and next to it
+      const ix = await (await fetch("geo/land/index.json")).json(); want.add("geo/land/index.json");
+      for (const L of ix.levels) {
+        const has = new Set(L.t), d = L.d, pick = new Set();
+        if (L.lv === 1) L.t.forEach(k => pick.add(k));
+        else if (D) for (const p of D.points) for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+          const lo = (Math.floor((p.lon + 180) / d) + i) * d - 180, la = (Math.floor((p.lat + 90) / d) + j) * d - 90;
+          const k = (((lo + 180) % 360 + 360) % 360 - 180) + "_" + la; if (has.has(k)) pick.add(k);
+        }
+        pick.forEach(k => want.add(`geo/land/${L.lv}/${k}.json?v=${ix.id}`));
+      }
+      if (ix.world) want.add(`geo/land/${ix.world}?v=${ix.id}`);
+    } catch (e) {}
     const urls = [...want]; let done = 0, bytes = 0; const missing = [];
     const one = async u => {
       try { const r = await fetch(u); if (r.ok) bytes += (await r.blob()).size; } catch (e) {}

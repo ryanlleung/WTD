@@ -2,8 +2,10 @@
 
 Run:  python -m pytest tests   or   python tests/test_gtg_route.py
 """
+import json
 import math
 import os
+import tempfile
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -486,6 +488,44 @@ def test_site_files_are_whole():
     import re
     v = re.search(r"const V = (\d+)", sw).group(1)                  # the page and its code always come as a pair
     assert f'src="app.js?v={v}"' in page, "index.html must load app.js?v=" + v + ", the version sw.js keeps"
+
+
+def test_coastline_tiles():
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+    import geo
+    # an L-shaped island, clockwise, from 5 to 25 east and 5 to 25 north: cut into 10 degree tiles
+    ring = [(5, 5), (5, 25), (15, 25), (15, 15), (25, 15), (25, 5)]
+    assert geo.ring_area(ring) < 0
+    tiles = geo.cut_tiles([[ring]], 10)
+    # the tile at 20-30 E, 20-30 N is sea; the others hold the pieces, and the pieces add up to the whole
+    assert sorted(tiles) == [(c, r) for c in (18, 19, 20) for r in (9, 10, 11) if (c, r) not in ((20, 11),)]
+    total = sum(abs(geo.ring_area(p[0])) for tp in tiles.values() for p in tp)
+    assert abs(total - abs(geo.ring_area(ring))) < 1e-9
+    assert all(geo.ring_area(p[0]) < 0 for tp in tiles.values() for p in tp), "still clockwise"
+    # the cut edges get a point every degree, so two tiles draw their shared edge the same on the globe
+    piece = tiles[(18, 9)][0][0]
+    dense = geo.densify(piece, (0, 10, 0, 10))
+    on_edge = sorted(p[1] for p in dense if p[0] == 10)
+    assert on_edge == [float(k) for k in range(5, 11)], on_edge
+    packed = geo.pack_ring(dense, 100)
+    assert packed[:2] == [round(dense[0][0] * 100), round(dense[0][1] * 100)] and len(packed) % 2 == 0
+    # a whole build from a stand-in file, with the uncut file for the globe
+    tmp = tempfile.mkdtemp()
+    src = os.path.join(tmp, "src"); os.makedirs(src)
+    gj = {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {},
+          "geometry": {"type": "Polygon", "coordinates": [[list(p) for p in ring + [ring[0]]]]}}]}
+    for n in ("ne_50m_land", "ne_10m_land"):
+        json.dump(gj, open(os.path.join(src, n + ".geojson"), "w"))
+    old = os.environ.get("NE_DIR"); os.environ["NE_DIR"] = src
+    try:
+        geo.build_land(os.path.join(tmp, "land"))
+    finally:
+        os.environ.pop("NE_DIR") if old is None else os.environ.__setitem__("NE_DIR", old)
+    ix = json.load(open(os.path.join(tmp, "land", "index.json")))
+    assert [L["lv"] for L in ix["levels"]] == [1, 2, 3] and ix["world"] == "world1.json" and len(ix["id"]) == 10
+    assert ix["levels"][1]["t"] == ["0_0", "0_10", "0_20", "10_0", "10_10", "10_20", "20_0", "20_10"], ix["levels"][1]["t"]
+    w = json.load(open(os.path.join(tmp, "land", "world1.json")))
+    assert len(w["p"]) == 1 and len(w["p"][0][0]) == 12, "uncut: one ring of six corners"
 
 
 def test_parsers():
