@@ -85,6 +85,9 @@ def parse_list(text):
             except (ValueError, IndexError):
                 when = None
             w = w[:k] + w[k + 2:]
+        if "NEXT" in w:                  # a flight still to come, for tools/route_report.py
+            k = w.index("NEXT")
+            w = w[:k] + w[k + 2:]
         if "LEVELS" in w:
             k = w.index("LEVELS")
             j = w.index("VIA") if "VIA" in w[k:] else len(w)

@@ -5,11 +5,13 @@ published site or the run's logs), so the workflow runs this after the copy and 
 result as a notice, which the session can read from the job's annotations. Used to check
 the page against other sites by hand, for example Turbli.
 
-    python tools/route_report.py _site/data/wafs CX138
+    python tools/route_report.py _site/data/wafs UO814 [--area]
 
-The flight's takeoff is the next time of day given by its FLOWN word (from two hours
-before the copy was made), its duration that of the FLOWN flight. The route is the VIA path
-flown at an even speed; cruise levels from LEVELS (climb and descent left out).
+The flight's takeoff and landing come from its NEXT word in flights.txt (a flight still to
+come), else from the next time of day given by its FLOWN word (from two hours before the copy
+was made) with the FLOWN flight's duration. The route is the VIA path, or the great circle,
+flown at an even speed; cruise levels from LEVELS (climb and descent left out). --area adds
+how much of the map is coloured.
 """
 import gzip
 import json
@@ -118,17 +120,26 @@ def main():
     dir_, flight = sys.argv[1], sys.argv[2].upper()
     index = json.load(open(os.path.join(dir_, "index.json")))
     here = os.path.join(os.path.dirname(__file__), "..", "flights.txt")
-    rows = [r for r in parse_list(open(here).read()) if r[0] == flight]
-    if not rows or not rows[0][6]:
-        raise SystemExit(f"{flight}: no FLOWN time in flights.txt")
+    text = open(here).read()
+    rows = [r for r in parse_list(text) if r[0] == flight]
+    nxt = next((ln.split()[ln.split().index("NEXT") + 1] for ln in text.upper().splitlines()
+                if ln.split()[:1] == [flight] and "NEXT" in ln.split()), None)
+    if not rows or not (rows[0][6] or nxt):
+        raise SystemExit(f"{flight}: no NEXT or FLOWN time in flights.txt")
     _, a, b, _, via, levels, when = rows[0]
     made = datetime.strptime(index["generated_utc"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    t0 = datetime.fromtimestamp(when[0], timezone.utc)
-    dur = timedelta(seconds=when[1] - when[0])
-    off = made - timedelta(hours=2)
-    take = off.replace(hour=t0.hour, minute=t0.minute, second=0, microsecond=0)
-    if take < off:
-        take += timedelta(days=1)
+    if nxt:
+        s0, s1 = nxt.split("/")
+        take = datetime.strptime(s0, "%Y-%m-%dT%H:%M").replace(tzinfo=timezone.utc)
+        land = datetime.strptime(s0[:11] + s1, "%Y-%m-%dT%H:%M").replace(tzinfo=timezone.utc)
+        dur = (land if land > take else land + timedelta(days=1)) - take
+    else:
+        t0 = datetime.fromtimestamp(when[0], timezone.utc)
+        dur = timedelta(seconds=when[1] - when[0])
+        off = made - timedelta(hours=2)
+        take = off.replace(hour=t0.hour, minute=t0.minute, second=0, microsecond=0)
+        if take < off:
+            take += timedelta(days=1)
     pts = [G.AIRPORTS[a][:2]] + [tuple(p) for p in via] + [G.AIRPORTS[b][:2]]
     legs = [G.gc_km(p, q) for p, q in zip(pts, pts[1:])]
     total = sum(legs)
@@ -149,6 +160,11 @@ def main():
 
     tiles = load(dir_, index)
     runs = sorted({t["run"] for t in index["times"]})
+    last = tiles[-1][0]
+    if take > last:
+        msg = f"{flight} {a}-{b}, takeoff {take:%d %b %H:%MZ}: not in the forecast yet (it reaches {last:%d %b %H:%MZ})"
+        print(msg); print("::notice title=Along " + flight + "::" + msg)
+        return
     lines = [f"{flight} {a}-{b}, takeoff {take:%d %b %H:%MZ}, {dur.seconds // 3600} h {dur.seconds % 3600 // 60:02d} min; "
              f"WAFS runs {', '.join(runs)}. EDRx100 (14 light, 20 moderate, 45 severe; {CALM} = blank)",
              "UTC   +h:mm  lat   lon    | plan FL: cat (edr) | " + " ".join(f"FL{f}" for f in COMPARE_FL) + " | storm%"]
@@ -168,6 +184,8 @@ def main():
         t += timedelta(minutes=30)
     print("\n".join(lines))
     print("::notice title=Along " + flight + "::" + "%0A".join(lines))
+    if "--area" not in sys.argv:
+        return
     try:
         a = area_report(index, tiles)
         print(a)
