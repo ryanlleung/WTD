@@ -1,4 +1,4 @@
-"""Borders, regions (states, provinces, prefectures) and cities for the page's map overlay,
+"""Borders, regions (states, provinces, prefectures), cities and finer coastlines for the page's map,
 from Natural Earth (public domain), packed small. Run by the workflow; the result is kept
 between runs (actions/cache keyed on this file), as the sources only change with Natural
 Earth releases. Claude's sessions can't reach the sources, so this only runs on GitHub.
@@ -9,8 +9,22 @@ Lines are simplified (Douglas-Peucker), put on a 0.01 degree grid and written as
 [lon0, lat0, dlon1, dlat1, ...] in hundredths of a degree. Cities are
 [name, lon, lat, rank] with rank 1 (5 million people or more) to 5 (50,000 or more), so the page
 can show the big ones when zoomed out and more as it zooms in.
+
+Coastlines (land/): the page draws Natural Earth's 1:110 million land when the whole world is in view,
+and these finer levels as it zooms in, cut into square tiles so only the tiles on screen are loaded
+(LAND below: 1:50 million, then 1:10 million twice, simplified less each time). Each polygon is cut
+to the tile (Sutherland-Hodgman, halving the world until the tiles are reached), and the cut edges get
+a point every degree so the globe draws the shared edge of two tiles the same from both sides.
+land/index.json lists the tiles that have land; a tile is {"q": grid, "p": [[ring, ...], ...]} with
+each ring [x0, y0, dx1, dy1, ...] on the grid, clockwise with the land on its right. land/world1.json
+is level 1 uncut, for the globe: where a coast goes over the horizon the globe closes the land along the
+rim, which needs whole polygons (a cut tile's edges can double back on themselves).
+
+NE_DIR=folder reads the .geojson files from a folder instead (for testing without the network).
 """
+import hashlib
 import json
+import math
 import os
 import shutil
 import sys
@@ -21,6 +35,11 @@ REFS = ["v5.1.2", "master"]
 LINES = {"borders": ("ne_50m_admin_0_boundary_lines_land", 0.02),
          "regions": ("ne_10m_admin_1_states_provinces_lines", 0.03)}
 CITIES = "ne_10m_populated_places_simple"
+LAND = [  # level, source, simplify tolerance (degrees), grid (points per degree), tile size (degrees)
+    (1, "ne_50m_land", 0.012, 100, 30),
+    (2, "ne_10m_land", 0.006, 1000, 10),
+    (3, "ne_10m_land", 0.0015, 1000, 5),
+]
 RANKS = [(5e6, 1), (1e6, 2), (3e5, 3), (1e5, 4), (5e4, 5)]
 
 
@@ -29,6 +48,9 @@ def log(*a):
 
 
 def fetch(name):
+    if os.environ.get("NE_DIR"):
+        with open(os.path.join(os.environ["NE_DIR"], name + ".geojson")) as f:
+            return json.load(f)
     last = None
     for ref in REFS:
         url = SRC.format(ref=ref, name=name)
@@ -122,13 +144,171 @@ def build_cities():
     return {"v": 1, "q": 100, "c": [[n, x, y, r] for r, _, n, x, y in rows]}, f"{len(rows)} cities"
 
 
+def polygons_of(gj):
+    for f in gj["features"]:
+        g = f.get("geometry") or {}
+        if g.get("type") == "Polygon":
+            yield g["coordinates"]
+        elif g.get("type") == "MultiPolygon":
+            yield from g["coordinates"]
+
+
+def ring_area(r):
+    return sum(r[i][0] * r[i + 1][1] - r[i + 1][0] * r[i][1] for i in range(-1, len(r) - 1)) / 2
+
+
+def clip_ring(ring, axis, v, low):
+    """The part of an open ring on one side of the line x (axis 0) or y (axis 1) = v."""
+    out = []
+    if not ring:
+        return out
+    prev = ring[-1]
+    pin = prev[axis] <= v if low else prev[axis] >= v
+    for cur in ring:
+        cin = cur[axis] <= v if low else cur[axis] >= v
+        if cin != pin:
+            t = (v - prev[axis]) / (cur[axis] - prev[axis])
+            out.append((v, prev[1] + t * (cur[1] - prev[1])) if axis == 0 else (prev[0] + t * (cur[0] - prev[0]), v))
+        if cin:
+            out.append(cur)
+        prev, pin = cur, cin
+    return out
+
+
+def cut_tiles(polys, d):
+    """{(column, row): [polygon, ...]} for d-degree tiles, polygons as lists of open rings."""
+    tiles = {}
+
+    def bbox(ring, axis):
+        vals = [p[axis] for p in ring]
+        return min(vals), max(vals)
+
+    def go(polys, c0, c1, r0, r1):
+        if not polys:
+            return
+        if c1 - c0 == 1 and r1 - r0 == 1:
+            tiles[(c0, r0)] = polys
+            return
+        if c1 - c0 >= r1 - r0:
+            m, axis = (c0 + c1) // 2, 0
+            v = -180 + m * d
+            parts = ((c0, m, r0, r1), (m, c1, r0, r1))
+        else:
+            m, axis = (r0 + r1) // 2, 1
+            v = -90 + m * d
+            parts = ((c0, c1, r0, m), (c0, c1, m, r1))
+        lo, hi = [], []
+        for poly in polys:
+            a, b = bbox(poly[0], axis)
+            if b <= v:
+                lo.append(poly)
+                continue
+            if a >= v:
+                hi.append(poly)
+                continue
+            for side, low in ((lo, True), (hi, False)):
+                ext = clip_ring(poly[0], axis, v, low)
+                if len(ext) < 3:
+                    continue
+                side.append([ext] + [h for h in (clip_ring(r, axis, v, low) for r in poly[1:]) if len(h) >= 3])
+        go(lo, *parts[0])
+        go(hi, *parts[1])
+
+    go(polys, 0, round(360 / d), 0, round(180 / d))
+    return tiles
+
+
+def densify(ring, box, step=1.0):
+    """A point every step degrees along the parts of a ring that run along the tile's edge."""
+    x0, x1, y0, y1 = box
+    out, n = [], len(ring)
+    for i in range(n):
+        p, q = ring[i], ring[(i + 1) % n]
+        out.append(p)
+        for axis, edges in ((0, (x0, x1)), (1, (y0, y1))):
+            if p[axis] == q[axis] and p[axis] in edges:
+                o = 1 - axis
+                a, b = p[o], q[o]
+                ks = range(math.floor(a / step) + 1, math.ceil(b / step)) if b > a else range(math.ceil(a / step) - 1, math.floor(b / step), -1)
+                out += [(p[0], k * step) if axis == 0 else (k * step, p[1]) for k in ks]
+                break
+    return out
+
+
+def pack_ring(ring, q):
+    out, px, py = [], None, None
+    for lon, lat in ring:
+        x, y = round(lon * q), round(lat * q)
+        if (x, y) == (px, py):
+            continue
+        out += [x, y] if px is None else [x - px, y - py]
+        px, py = x, y
+    if len(out) >= 4 and out[-2:] == [0, 0]:
+        out = out[:-2]
+    return out if len(out) >= 6 else None
+
+
+def build_land(out_dir):
+    """land/<level>/<lon>_<lat>.json tiles and land/index.json; returns the notice text."""
+    src, levels, notes, h = {}, [], [], hashlib.sha1()
+    for lv, name, tol, q, d in LAND:
+        if name not in src:
+            src[name] = list(polygons_of(fetch(name)))
+        polys, n_in, n_out = [], 0, 0
+        for poly in src[name]:
+            rings = []
+            for i, r in enumerate(poly):
+                pts = [(float(p[0]), float(p[1])) for p in r]
+                n_in += len(pts)
+                s = simplify(pts, tol)[:-1]          # open ring
+                if len(s) < 3 or abs(ring_area(s)) < tol * tol:
+                    if i == 0:
+                        break
+                    continue
+                if (ring_area(s) < 0) != (i == 0):   # outer rings clockwise, holes the other way
+                    s.reverse()
+                rings.append(s)
+            if rings:
+                polys.append(rings)
+        if lv == 1:                                  # uncut, for the globe
+            packed = [pr for pr in ([pk for pk in (pack_ring(ring, q) for ring in poly) if pk] for poly in polys) if pr]
+            body = json.dumps({"q": q, "p": packed}, separators=(",", ":"))
+            h.update(b"world1:" + body.encode())
+            os.makedirs(out_dir, exist_ok=True)
+            with open(os.path.join(out_dir, "world1.json"), "w") as f:
+                f.write(body)
+            notes.append(f"globe file {len(body) / 1024:.0f} KB")
+        tiles, names, size = cut_tiles(polys, d), [], 0
+        os.makedirs(os.path.join(out_dir, str(lv)), exist_ok=True)
+        for (c, r), tp in sorted(tiles.items()):
+            lon, lat = -180 + c * d, -90 + r * d
+            box = (lon, lon + d, lat, lat + d)
+            packed = [pr for pr in ([pk for pk in (pack_ring(densify(ring, box), q) for ring in poly) if pk] for poly in tp) if pr]
+            if not packed:
+                continue
+            n_out += sum(len(rg) // 2 for pr in packed for rg in pr)
+            key = f"{lon}_{lat}"
+            body = json.dumps({"q": q, "p": packed}, separators=(",", ":"))
+            h.update(f"{lv}/{key}:".encode() + body.encode())
+            with open(os.path.join(out_dir, str(lv), key + ".json"), "w") as f:
+                f.write(body)
+            names.append(key)
+            size += len(body)
+        levels.append({"lv": lv, "d": d, "tol": tol, "t": names})
+        notes.append(f"level {lv}: {len(names)} tiles, {size / 1024:.0f} KB, {n_in} -> {n_out} points")
+    with open(os.path.join(out_dir, "index.json"), "w") as f:
+        json.dump({"v": 1, "id": h.hexdigest()[:10], "levels": levels, "world": "world1.json"}, f, separators=(",", ":"))
+    return "land " + "; ".join(notes)
+
+
 def main():
     out, cache = sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None
     os.makedirs(out, exist_ok=True)
     names = list(LINES) + ["cities"]
-    if cache and all(os.path.exists(os.path.join(cache, n + ".json")) for n in names):
+    if cache and all(os.path.exists(os.path.join(cache, n + ".json")) for n in names) and os.path.exists(os.path.join(cache, "land", "index.json")):
         for n in names:
             shutil.copy(os.path.join(cache, n + ".json"), os.path.join(out, n + ".json"))
+        shutil.copytree(os.path.join(cache, "land"), os.path.join(out, "land"), dirs_exist_ok=True)
         note = "from the cache"
     else:
         notes = []
@@ -144,6 +324,13 @@ def main():
                 with open(os.path.join(dst, n + ".json"), "w") as f:
                     json.dump(d, f, separators=(",", ":"), ensure_ascii=False)
             notes.append(f"{n}: {what}")
+        try:
+            notes.append(build_land(os.path.join(out, "land")))
+            if cache:
+                shutil.copytree(os.path.join(out, "land"), os.path.join(cache, "land"), dirs_exist_ok=True)
+        except Exception as e:
+            log(f"land: failed: {e}")
+            notes.append("land failed")
         note = "; ".join(notes)
     sizes = ", ".join(f"{n} {os.path.getsize(os.path.join(out, n + '.json')) / 1024:.0f} KB"
                       for n in names if os.path.exists(os.path.join(out, n + ".json")))
