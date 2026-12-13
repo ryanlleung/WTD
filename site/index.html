@@ -51,6 +51,9 @@ main.empty .top{order:-2}
 .banner{border:1px solid var(--c2);border-radius:10px;padding:8px 10px;margin:0 0 12px;font-size:15px}
 .ends{display:flex;justify-content:space-between;font-size:12px;color:var(--sub);margin-top:-6px}
 .chip{min-height:32px;padding:0 10px;font-size:13px;border-radius:999px}
+.seg{display:inline-flex;flex:none;border:1px solid var(--line);border-radius:999px;overflow:hidden}
+.seg button{border:0;border-radius:0;min-height:40px;padding:0 13px;font-size:14px;background:none;color:var(--sub)}
+.seg button[aria-selected="true"]{background:var(--ink);color:var(--bg)}
 #patches .p{display:flex;gap:10px;align-items:baseline;padding:6px 0;border-top:1px solid var(--line);font-size:16px}
 #patches .p:first-child{border-top:0}
 #patches .p i{flex:none;width:12px;height:12px;border-radius:3px}
@@ -149,7 +152,8 @@ label{font-size:14px;color:var(--sub)}
 </section>
 
 <section class="card needs-flight">
-  <h2>Route</h2>
+  <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><h2 style="flex:1;margin:0">Map</h2>
+    <div class="seg" id="mapTabs" role="tablist" aria-label="Map time"><button type="button" role="tab" id="tabFlight" aria-selected="true">Flight</button><button type="button" role="tab" id="tabAll" aria-selected="false">All times</button></div></div>
   <div class="fig" style="height:320px"><canvas id="map" role="img" aria-label="Map of the route coloured by turbulence at the planned altitude"></canvas>
     <button type="button" id="zGlobe" aria-label="Show the map as a globe" style="position:absolute;left:6px;top:6px;min-width:56px;min-height:44px;padding:0 10px;font-size:13px">Globe</button>
     <button type="button" id="ovBtn" aria-label="Map layers" aria-expanded="false" style="position:absolute;left:6px;top:56px;min-width:44px;min-height:44px;padding:0;display:grid;place-items:center">
@@ -173,8 +177,8 @@ label{font-size:14px;color:var(--sub)}
       <button type="button" id="pickX" aria-label="Close" style="position:absolute;right:0;top:0;min-width:40px;min-height:40px;padding:0;border:0;background:none;font-size:20px">×</button>
       <div id="pickBody"></div></div></div>
   <div style="margin-top:8px">
-    <div style="display:flex;gap:8px;align-items:center;min-height:44px"><span id="mapTOut" style="flex:1">Time</span><button type="button" id="mapNow">Where I am now</button></div>
-    <input type="range" id="mapT" min="0" max="540" step="5" aria-label="Time of the flight shown on the map">
+    <div style="display:flex;gap:8px;align-items:center;min-height:44px"><span id="mapTOut" style="flex:1">Time</span><button type="button" id="mapPlay" aria-label="Play through the forecast" hidden style="min-width:48px;padding:0">▶</button><button type="button" id="mapNow">Where I am now</button></div>
+    <input type="range" id="mapT" min="0" max="540" step="5" aria-label="Time shown on the map">
   </div>
   <div id="layerBox" hidden style="margin-top:10px">
     <div style="display:flex;gap:8px;align-items:center;min-height:44px"><span id="layerOut" style="flex:1;font-size:16px">Turbulence areas</span><button type="button" id="layerMine" class="chip" hidden>My altitude</button></div>
@@ -287,8 +291,8 @@ label{font-size:14px;color:var(--sub)}
     <label>Forecast data</label>
     <div class="row"><button id="refresh" type="button">Check for new forecast</button></div>
     <div class="sub" id="dataMsg"></div>
-    <details class="sub"><summary>One-tap Update button</summary>
-      <p style="margin:6px 0">Paste a GitHub fine-grained token for this repository only, with Actions: read and write. It stays on this phone.</p>
+    <details class="sub"><summary>Run a fresh copy now (optional)</summary>
+      <p style="margin:6px 0">The forecast updates itself every 3 hours. To make Update also run a new copy straight away, paste a GitHub fine-grained token for this repository only, with Actions: read and write. It stays on this phone.</p>
       <div class="row"><input type="password" id="tok" autocomplete="off" placeholder="github_pat_…" aria-label="GitHub token" style="flex:1;min-height:44px"><button type="button" id="tokSave">Save</button><button type="button" id="tokForget">Forget</button></div>
       <div id="tokMsg"></div>
     </details>
@@ -303,6 +307,6 @@ label{font-size:14px;color:var(--sub)}
 </main>
 
 <div id="sug"></div>
-<script id="appjs" src="app.js?v=47"></script>
+<script id="appjs" src="app.js?v=48"></script>
 </body>
 </html>
