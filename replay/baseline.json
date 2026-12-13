@@ -1,0 +1,113 @@
+{
+ "note": "Check results of the page's current position code on the synthetic fixtures (node replay/replay.mjs --record). pass/FAIL/hook (the page doesn't report it yet).",
+ "app": "site/app.js",
+ "results": {
+  "oceanic_overnight:main": {
+   "late_departure_on_ground": "FAIL",
+   "gps_tracks": "pass",
+   "keeps_last_fix": "FAIL",
+   "resume_no_jump": "FAIL",
+   "clock_not_gps": "pass",
+   "clock_uncertainty": "hook",
+   "clock_source": "hook",
+   "implausible_rejected": "FAIL",
+   "ife_left_corrects": "FAIL",
+   "weave_no_switching": "pass",
+   "weave_tracks": "pass",
+   "manual_level_kept": "pass",
+   "inconsistent_contained": "FAIL",
+   "detour_reacquired": "pass",
+   "detour_bends": "pass",
+   "older_fix_ignored": "FAIL"
+  },
+  "oceanic_overnight:stale_prep": {
+   "late_departure_on_ground": "FAIL",
+   "gps_tracks": "pass",
+   "keeps_last_fix": "FAIL",
+   "resume_no_jump": "FAIL",
+   "clock_not_gps": "pass",
+   "clock_uncertainty": "hook",
+   "clock_source": "hook",
+   "implausible_rejected": "FAIL",
+   "ife_left_corrects": "FAIL",
+   "weave_no_switching": "pass",
+   "weave_tracks": "pass",
+   "manual_level_kept": "pass",
+   "inconsistent_contained": "FAIL",
+   "detour_reacquired": "pass",
+   "detour_bends": "pass",
+   "older_fix_ignored": "FAIL",
+   "expiry_reported": "hook"
+  },
+  "oceanic_overnight:pressed_takeoff": {
+   "late_departure_on_ground": "FAIL",
+   "gps_tracks": "pass",
+   "keeps_last_fix": "pass",
+   "resume_no_jump": "pass",
+   "clock_not_gps": "pass",
+   "clock_uncertainty": "hook",
+   "clock_source": "hook",
+   "implausible_rejected": "FAIL",
+   "ife_left_corrects": "FAIL",
+   "weave_no_switching": "pass",
+   "weave_tracks": "pass",
+   "manual_level_kept": "pass",
+   "inconsistent_contained": "FAIL",
+   "detour_reacquired": "pass",
+   "detour_bends": "pass",
+   "older_fix_ignored": "FAIL"
+  },
+  "short_intl:main": {
+   "late_departure_on_ground": "FAIL",
+   "gps_tracks": "pass",
+   "outage_holds": "FAIL",
+   "outage_not_gps": "pass",
+   "outage_uncertainty": "hook",
+   "outage_source": "hook",
+   "ambiguous_city_right_side": "pass",
+   "no_freeze_after_fix": "FAIL",
+   "gps_altitude_follows_step": "pass"
+  },
+  "short_intl:no_takeoff_press": {
+   "late_departure_on_ground": "FAIL",
+   "gps_tracks": "pass",
+   "outage_holds": "FAIL",
+   "outage_not_gps": "pass",
+   "outage_uncertainty": "hook",
+   "outage_source": "hook",
+   "ambiguous_city_right_side": "FAIL",
+   "no_freeze_after_fix": "FAIL",
+   "gps_altitude_follows_step": "pass",
+   "ambiguous_city_wrong_clock": "FAIL"
+  },
+  "short_intl:missing_altitude": {
+   "late_departure_on_ground": "FAIL",
+   "gps_tracks": "pass",
+   "outage_holds": "FAIL",
+   "outage_not_gps": "pass",
+   "outage_uncertainty": "hook",
+   "outage_source": "hook",
+   "ambiguous_city_right_side": "pass",
+   "no_freeze_after_fix": "FAIL",
+   "no_altitude_says_planned": "pass"
+  },
+  "short_intl:utc_midnight": {
+   "late_departure_on_ground": "FAIL",
+   "gps_tracks": "pass",
+   "outage_holds": "FAIL",
+   "outage_not_gps": "pass",
+   "outage_uncertainty": "hook",
+   "outage_source": "hook",
+   "ambiguous_city_right_side": "pass",
+   "no_freeze_after_fix": "FAIL",
+   "gps_altitude_follows_step": "pass"
+  },
+  "short_intl:boundary_40km": {
+   "late_departure_on_ground": "FAIL",
+   "gps_tracks": "pass",
+   "gps_altitude_follows_step": "pass",
+   "weave_no_switching": "pass",
+   "weave_tracks": "pass"
+  }
+ }
+}

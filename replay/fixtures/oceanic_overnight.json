@@ -1,0 +1,514 @@
+{
+  "id": "oceanic_overnight",
+  "synthetic": true,
+  "note": "SYNTHETIC. A made-up 12-hour overnight flight, Honolulu to Manila, across the Pacific and the date line (no daylight saving at either end). 75 min late off the ground and the passenger never presses Took off now; GPS only near a window at times; a long screen-off spell; a stale cached fix and an implausible network fix on waking; step climbs FL340, 360, 380 with the level set by hand; weaving near 40 km off track; a 120 km weather detour; inconsistent seat-back distances; a GPS fix that arrives after a newer seat-back correction. Past tracks only seen near the airports. Not a real itinerary.",
+  "seed": 900,
+  "flight": {
+    "name": "TST900",
+    "from": {
+      "code": "HNL",
+      "name": "Honolulu",
+      "lat": 21.3187,
+      "lon": -157.9225,
+      "tz": "-10:00"
+    },
+    "to": {
+      "code": "MNL",
+      "name": "Manila",
+      "lat": 14.5086,
+      "lon": 121.0194,
+      "tz": "+08:00"
+    },
+    "sched_local": "23:15",
+    "block_min": 720,
+    "plan_fl": 350
+  },
+  "actual": {
+    "takeoff": "sched+95",
+    "air_min": 660,
+    "path": [
+      [
+        0,
+        0
+      ],
+      [
+        0.42,
+        0
+      ],
+      [
+        0.45,
+        30
+      ],
+      [
+        0.47,
+        41
+      ],
+      [
+        0.49,
+        37
+      ],
+      [
+        0.51,
+        43
+      ],
+      [
+        0.53,
+        38
+      ],
+      [
+        0.55,
+        42
+      ],
+      [
+        0.57,
+        30
+      ],
+      [
+        0.6,
+        0
+      ],
+      [
+        0.7,
+        0
+      ],
+      [
+        0.73,
+        120
+      ],
+      [
+        0.8,
+        120
+      ],
+      [
+        0.84,
+        0
+      ],
+      [
+        1,
+        0
+      ]
+    ],
+    "profile": [
+      [
+        0,
+        340
+      ],
+      [
+        240,
+        360
+      ],
+      [
+        480,
+        380
+      ]
+    ]
+  },
+  "network": [
+    [
+      "sched-10h",
+      "sched-30"
+    ]
+  ],
+  "forecast": {
+    "patches": [
+      {
+        "route_f": 0.3,
+        "side_km": 60,
+        "r_km": 260,
+        "fl": [
+          320,
+          390
+        ],
+        "edr": 0.26,
+        "valid": [
+          "sched+1h",
+          "sched+8h"
+        ],
+        "drift": [
+          270,
+          20
+        ]
+      },
+      {
+        "route_f": 0.62,
+        "side_km": -40,
+        "r_km": 130,
+        "fl": [
+          340,
+          410
+        ],
+        "edr": 0.5,
+        "valid": [
+          "sched+5h",
+          "sched+11h"
+        ]
+      },
+      {
+        "route_f": 0.9,
+        "side_km": 30,
+        "r_km": 200,
+        "fl": [
+          300,
+          380
+        ],
+        "edr": 0.18,
+        "valid": [
+          "sched+8h",
+          "sched+14h"
+        ],
+        "drift": [
+          250,
+          15
+        ]
+      }
+    ]
+  },
+  "tracks": {
+    "note": "Past flown paths as tools/tracks.py would store them, but receivers only saw each one within about 350 km of an airport.",
+    "days": [
+      1,
+      3,
+      5
+    ],
+    "seen_km": 350,
+    "late_min": [
+      80,
+      25,
+      40
+    ],
+    "air_min": [
+      655,
+      648,
+      671
+    ]
+  },
+  "events": [
+    {
+      "type": "refresh",
+      "at": "sched-9h30",
+      "id": "prepare"
+    },
+    {
+      "type": "refresh",
+      "at": "sched-4h",
+      "id": "refresh_new_run"
+    },
+    {
+      "type": "refresh",
+      "at": "sched-40",
+      "id": "refresh_cut_off",
+      "interrupted": true
+    },
+    {
+      "type": "gps",
+      "from": "takeoff+8",
+      "to": "takeoff+40",
+      "every_s": 60,
+      "id": "gps_climb"
+    },
+    {
+      "type": "sleep",
+      "from": "takeoff+90",
+      "to": "takeoff+250",
+      "id": "sleep"
+    },
+    {
+      "type": "fix",
+      "at": "takeoff+250",
+      "ts": "takeoff+40",
+      "id": "stale_cached",
+      "tag": "stale"
+    },
+    {
+      "type": "fix",
+      "at": "takeoff+252",
+      "jump_km": 900,
+      "jump_brg": 20,
+      "acc_m": 8000,
+      "alt": false,
+      "id": "implausible",
+      "tag": "implausible"
+    },
+    {
+      "type": "seatback_left",
+      "at": "takeoff+270",
+      "id": "ife_left"
+    },
+    {
+      "type": "gps",
+      "from": "takeoff+285",
+      "to": "takeoff+380",
+      "every_s": 30,
+      "id": "gps_mid"
+    },
+    {
+      "type": "set_alt",
+      "at": "takeoff+300",
+      "ft": 36000,
+      "id": "manual_alt"
+    },
+    {
+      "type": "seatback",
+      "at": "takeoff+400",
+      "id": "seatback_inconsistent",
+      "cities": [
+        {
+          "name": "Synthetic city A",
+          "route_f": 0.66,
+          "side_km": -250
+        },
+        {
+          "name": "Synthetic city B",
+          "route_f": 0.58,
+          "side_km": 300,
+          "err_km": 180
+        },
+        {
+          "name": "Synthetic city C",
+          "route_f": 0.72,
+          "side_km": 200,
+          "err_km": -220
+        }
+      ]
+    },
+    {
+      "type": "gps",
+      "from": "takeoff+470",
+      "to": "takeoff+560",
+      "every_s": 60,
+      "id": "gps_detour"
+    },
+    {
+      "type": "seatback",
+      "at": "takeoff+600",
+      "id": "seatback_late",
+      "cities": [
+        {
+          "name": "Synthetic city D",
+          "route_f": 0.93,
+          "side_km": 150
+        },
+        {
+          "name": "Synthetic city E",
+          "route_f": 0.88,
+          "side_km": -200
+        }
+      ]
+    },
+    {
+      "type": "fix",
+      "at": "takeoff+602",
+      "ts": "takeoff+593",
+      "id": "older_than_correction",
+      "tag": "late"
+    }
+  ],
+  "expect": [
+    {
+      "id": "late_departure_on_ground",
+      "check": "max_err",
+      "window": [
+        "sched+25",
+        "takeoff"
+      ],
+      "min": 10,
+      "why": "while the flight is late at the gate, the page must not show it in the air"
+    },
+    {
+      "id": "gps_tracks",
+      "check": "max_err",
+      "window": [
+        "gps_climb+1",
+        "gps_climb_end"
+      ],
+      "min": 3,
+      "why": "with GPS the progress is right"
+    },
+    {
+      "id": "keeps_last_fix",
+      "check": "max_err",
+      "window": [
+        "gps_climb_end+11",
+        "sleep"
+      ],
+      "min": 10,
+      "why": "after GPS goes quiet, carry on from the last fix, not from the schedule"
+    },
+    {
+      "id": "resume_no_jump",
+      "check": "max_err",
+      "window": [
+        "sleep_end",
+        "stale_cached+1"
+      ],
+      "min": 15,
+      "why": "waking after 3.5 h recalculates from timestamps without a jump back to the schedule"
+    },
+    {
+      "id": "clock_not_gps",
+      "check": "how_not",
+      "window": [
+        "gps_climb_end+11",
+        "implausible-1"
+      ],
+      "contains": "GPS",
+      "why": "never present a clock estimate as GPS"
+    },
+    {
+      "id": "clock_uncertainty",
+      "check": "reports_uncertainty",
+      "window": [
+        "sleep_end",
+        "implausible-1"
+      ],
+      "covers": true,
+      "why": "show how sure the position is, wide enough to cover the real error"
+    },
+    {
+      "id": "clock_source",
+      "check": "source_is",
+      "window": [
+        "gps_climb_end+11",
+        "implausible-1"
+      ],
+      "is": "clock",
+      "why": "a machine-readable source for the UI"
+    },
+    {
+      "id": "implausible_rejected",
+      "check": "max_err",
+      "window": [
+        "implausible",
+        "ife_left-1"
+      ],
+      "min": 15,
+      "why": "a fix 900 km off with 8 km accuracy must not overwrite the estimate"
+    },
+    {
+      "id": "ife_left_corrects",
+      "check": "max_err",
+      "window": [
+        "ife_left",
+        "gps_mid-1"
+      ],
+      "min": 10,
+      "why": "time to destination restores progress (the flight is 30 min faster than planned, so a plain subtraction is off)"
+    },
+    {
+      "id": "weave_no_switching",
+      "check": "bend_switches_at_most",
+      "window": [
+        "gps_mid",
+        "gps_mid_end"
+      ],
+      "n": 2,
+      "why": "weaving around 40 km must not keep switching the route on and off"
+    },
+    {
+      "id": "weave_tracks",
+      "check": "max_err",
+      "window": [
+        "gps_mid+1",
+        "gps_mid_end"
+      ],
+      "min": 3,
+      "why": "progress stays right while weaving"
+    },
+    {
+      "id": "manual_level_kept",
+      "check": "fl_how",
+      "window": [
+        "manual_alt",
+        "land-1"
+      ],
+      "is": "fixed",
+      "why": "a level set by hand is kept even when GPS altitude differs"
+    },
+    {
+      "id": "inconsistent_contained",
+      "check": "max_err",
+      "window": [
+        "seatback_inconsistent",
+        "seatback_inconsistent+10"
+      ],
+      "min": 15,
+      "why": "distances that disagree by 200 km must not move the estimate far"
+    },
+    {
+      "id": "detour_reacquired",
+      "check": "max_err",
+      "window": [
+        "gps_detour+2",
+        "gps_detour_end"
+      ],
+      "min": 4,
+      "why": "a valid new fix restores progress without restarting the journey"
+    },
+    {
+      "id": "detour_bends",
+      "check": "bent",
+      "window": [
+        "gps_detour+20",
+        "gps_detour+60"
+      ],
+      "is": "any",
+      "why": "120 km off track, the forecast is read along a route through the aircraft"
+    },
+    {
+      "id": "older_fix_ignored",
+      "check": "max_err",
+      "window": [
+        "older_than_correction",
+        "older_than_correction+5"
+      ],
+      "min": 5,
+      "why": "a fix older than the latest correction must not overwrite it"
+    }
+  ],
+  "scenarios": {
+    "stale_prep": {
+      "note": "The passenger prepared the flight the day before (32 h ahead) and never refreshed, so the saved forecast ends about 7 h into the flight.",
+      "set": {
+        "network": [
+          [
+            "sched-33h",
+            "sched-31h"
+          ]
+        ]
+      },
+      "drop": [
+        "prepare",
+        "refresh_new_run",
+        "refresh_cut_off"
+      ],
+      "add": [
+        {
+          "type": "refresh",
+          "at": "sched-32h",
+          "id": "prepare_early"
+        }
+      ],
+      "expect": [
+        {
+          "id": "expiry_reported",
+          "check": "coverage_reported",
+          "window": [
+            "takeoff",
+            "land"
+          ],
+          "why": "the page says where the saved forecast ends and never shows the gap as smooth"
+        }
+      ]
+    },
+    "pressed_takeoff": {
+      "note": "The same flight, but the passenger presses Took off now 2 min after takeoff.",
+      "add": [
+        {
+          "type": "took_off_button",
+          "at": "takeoff+2",
+          "id": "pressed_takeoff"
+        }
+      ]
+    }
+  }
+}

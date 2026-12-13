@@ -228,3 +228,5 @@ latest.json
 *.grib2
 *.sub
 !/site/
+
+!replay/lib/
