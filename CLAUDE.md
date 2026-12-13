@@ -62,7 +62,8 @@ A turbulence companion for flights. `gtg_route.py` reads the official WAFS turbu
 
 - **CX138, SYD→HKG, Sat 12 Dec 2026, 22:20 AEDT (+11:00), about 9h.** This is the flight the page starts on (workflow defaults). It only shows from a run on or after Fri 11 Dec; re-run on the day for a fresher forecast.
 - HK Express **UO814**, HKG→KMQ, Tue 15 Dec, 09:30 +08:00, about 3h35.
-- Komatsu→HKG, Sat 19 Dec, 14:50 +09:00, about 4h15. The flight number isn't confirmed.
+- HK Express **UO815**, KMQ→HKG, Sat 19 Dec, 14:50 +09:00 to 18:35 +08:00, about 4h45 (found 13 Dec from public schedules: UO814 and UO815 fly Tue, Thu, Sat).
+- Both legs are in `flights.txt` with `NEXT` takeoff and landing times (UTC), and each run's "Along UO814" / "Along UO815" notices give the forecast along them once the forecast reaches them (`tools/route_report.py`; route as the great circle, FL340, until tracks or LEVELS say otherwise).
 
 ## Conventions
 

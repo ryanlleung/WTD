@@ -354,6 +354,8 @@ def test_mirror_file_round_trip():
 def test_track_list_and_paths():
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
     import tracks as tr
+    r = tr.parse_list("UO814 HKG KMQ NEXT 2026-12-15T01:50/04:55\n")[0]
+    assert r[:4] == ("UO814", "HKG", "KMQ", None)   # NEXT is for the route report, not a callsign
     assert tr.parse_list("# note\ncx138 syd hkg\nUO814 HKG KMQ hke814  # callsign given\nbad line\n") == \
         [("CX138", "SYD", "HKG", None, [], [], None), ("UO814", "HKG", "KMQ", "HKE814", [], [], None)]
     assert tr.parse_list("cx138 syd hkg via -23.5,140.25 -12.4,130.9 junk 99,999") == \
