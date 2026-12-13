@@ -419,7 +419,12 @@ def main(argv):
     for flight, d in files.items():
         d.setdefault("flown", [])
         json.dump(d, open(os.path.join(out_dir, flight + ".json"), "w"), separators=(",", ":"))
-    json.dump({"flights": [f[0] for f in flights]}, open(os.path.join(out_dir, "index.json"), "w"))
+    # pairs: which listed flight flies each pair of airports, so the page can follow its flown paths when only
+    # the airports are typed (the first listed for a pair wins)
+    pairs = {}
+    for f in flights:
+        pairs.setdefault(f"{f[1]}-{f[2]}", f[0])
+    json.dump({"flights": [f[0] for f in flights], "pairs": pairs}, open(os.path.join(out_dir, "index.json"), "w"))
     return 0
 
 

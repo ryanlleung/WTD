@@ -63,6 +63,7 @@ A turbulence companion for flights. `gtg_route.py` reads the official WAFS turbu
 - **CX138, SYD→HKG, Sat 12 Dec 2026, 22:20 AEDT (+11:00), about 9h.** This is the flight the page starts on (workflow defaults). It only shows from a run on or after Fri 11 Dec; re-run on the day for a fresher forecast.
 - HK Express **UO814**, HKG→KMQ, Tue 15 Dec, 09:30 +08:00, about 3h35.
 - HK Express **UO815**, KMQ→HKG, Sat 19 Dec, 14:50 +09:00 to 18:35 +08:00, about 4h45 (found 13 Dec from public schedules: UO814 and UO815 fly Tue, Thu, Sat).
+- Typing only the airports follows the listed flight that flies that pair (13 Dec: the user asked why HKG→KMQ was "still a straight line" although UO814 had five recorded routes; the page only followed routes for a flight number). `tools/tracks.py` writes `pairs` ("HKG-KMQ": "UO814") into `data/tracks/index.json`, and `buildWorld` uses it when there is no flight number (`byPair`); the route note says "Route: as UO814 flew on …". `BUILD` in `worldSig` makes saved flights build again when the page changes what it builds.
 - Both legs are in `flights.txt` with `NEXT` takeoff and landing times (UTC), and each run's "Along UO814" / "Along UO815" notices give the forecast along them once the forecast reaches them (`tools/route_report.py`; route as the great circle, FL340, until tracks or LEVELS say otherwise).
 
 ## Conventions
