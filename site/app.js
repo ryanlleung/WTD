@@ -247,6 +247,12 @@ function edrAt2(P, i, fl) {
   return m;
 }
 function planFl(t) { const P = D.points, [i0, i1, w] = bracket(P, t, "t"); return P[i0].fl * (1 - w) + P[i1].fl * w; }
+// the level used along the flight: the plan, or a level set by hand as the cruise, with the climb and descent kept round it
+function altFl(t) {
+  if (S.alt !== "fixed") return planFl(t);
+  const dur = D.duration_min, climb = (R && R.climb_min) || 25, descent = (R && R.descent_min) || 30;
+  return t <= 0 || t >= dur ? 0 : Math.min(S.fl, S.fl * t / climb, S.fl * (dur - t) / descent);
+}
 function trackAt(t) {
   const P = D.points, [i0, i1, w] = bracket(P, t, "t");
   let dl = P[i1].lon - P[i0].lon; dl = ((dl + 540) % 360) - 180;
@@ -310,13 +316,13 @@ function current() {
   const tc = Math.max(0, Math.min(dur, t));
   let fl, flHow, gpsFl = null;
   if (fresh && pos.alt != null && pos.alt > 1500) gpsFl = pos.alt * 3.28084 / 100;
-  if (S.alt === "fixed") { fl = S.fl; flHow = "fixed"; }
+  if (S.alt === "fixed") { fl = altFl(tc); flHow = "fixed"; }
   else if (S.alt === "auto" && gpsFl != null) { fl = gpsFl; flHow = "GPS altitude"; }
   else { fl = planFl(tc); flHow = "planned"; }
   return { t, tc, dur, how, off, fl, flHow, gpsFl, depMs, tk };
 }
 function futureFl(st, tt) {
-  if (S.alt === "fixed") return S.fl;
+  if (S.alt === "fixed") return altFl(tt);
   const p = planFl(tt);
   if (st.flHow === "GPS altitude" && p >= st.fl - 20) return st.fl;
   return p;
@@ -808,7 +814,7 @@ function drawMap(st, quick) {
   for (const a of D.alts || []) {          // the other flown routes, coloured where they would be rough
     g.lineWidth = 2; g.lineCap = "round";
     for (let i = 0; i < a.points.length - 1; i++) {
-      const p = a.points[i], q = a.points[i + 1], c = cat(edrAt2(a.points, i, S.alt === "fixed" ? S.fl : (p.fl + q.fl) / 2));
+      const p = a.points[i], q = a.points[i + 1], c = cat(edrAt2(a.points, i, S.alt === "fixed" ? altFl((p.t + q.t) / 2) : (p.fl + q.fl) / 2));
       if (c < 1) continue;
       const x0 = X(p.lon), x1 = X(q.lon); if (Math.abs(x1 - x0) > W / 2) continue;
       g.strokeStyle = catColor(c); g.beginPath(); g.moveTo(x0, Y(p.lat)); g.lineTo(x1, Y(q.lat)); g.stroke();
@@ -820,7 +826,7 @@ function drawMap(st, quick) {
   g.lineWidth = 3.5;
   for (let i = 0; i < P.length - 1; i++) {
     const tm = (P[i].t + P[i + 1].t) / 2;
-    g.strokeStyle = catColor(Math.max(0, cat(edrAt(tm, S.alt === "fixed" ? S.fl : planFl(tm)))));
+    g.strokeStyle = catColor(Math.max(0, cat(edrAt(tm, altFl(tm)))));
     g.beginPath(); g.moveTo(Xraw(lonsU[i]), Y(P[i].lat)); g.lineTo(Xraw(lonsU[i + 1]), Y(P[i + 1].lat)); g.stroke();
   }
   { // hour marks: a tick across the line each hour after takeoff, with the hours gone and, where there is room, the clock time
@@ -945,7 +951,7 @@ function listPatches(st) {
   const P = D.points, out = [];
   let cur = null;
   for (const p of P) {
-    const c = cat(edrAt(p.t, S.alt === "fixed" ? S.fl : p.fl));
+    const c = cat(edrAt(p.t, S.alt === "fixed" ? altFl(p.t) : p.fl));
     if (c >= 1 && p.fl > 0) {
       if (cur && cur.c === c && p.t - cur.t1 <= 10) cur.t1 = p.t;
       else { if (cur) out.push(cur); cur = { c, t0: p.t, t1: p.t }; }
@@ -955,7 +961,7 @@ function listPatches(st) {
   const el = $("patches"); el.textContent = "";
   const spread = () => {                   // the same question asked of every route this flight flew recently
     const A = (D.alts || []).filter(a => a.points.some(p => p.edr.some(v => v != null))); if (A.length < 2) return;
-    const worst = A.map(a => { let m = 0, mins = 0; for (let i = 0; i < a.points.length - 1; i++) { const p = a.points[i]; if (p.fl <= 0) continue; const c = cat(edrAt2(a.points, i, S.alt === "fixed" ? S.fl : p.fl)); if (c > m) m = c; if (c >= 2) mins += a.points[i + 1].t - p.t; } return { m, mins }; });
+    const worst = A.map(a => { let m = 0, mins = 0; for (let i = 0; i < a.points.length - 1; i++) { const p = a.points[i]; if (p.fl <= 0) continue; const c = cat(edrAt2(a.points, i, S.alt === "fixed" ? altFl(p.t) : p.fl)); if (c > m) m = c; if (c >= 2) mins += a.points[i + 1].t - p.t; } return { m, mins }; });
     const count = k => worst.filter(w => w.m === k).length, parts = [];
     [[3, "severe at worst"], [2, "moderate at worst"], [1, "light at worst"], [0, "smooth throughout"]].forEach(([k, label]) => { if (count(k)) parts.push(`${label} on ${count(k)}`); });
     const rough = worst.filter(w => w.m >= 2).map(w => w.mins), d = document.createElement("div"); d.style.marginTop = "8px"; d.className = "sub";
@@ -1831,7 +1837,7 @@ function draw3D(st, own) {
   const gap = Math.abs(corner(lu[0], lu[1], zOf(100))[1] - corner(lu[0], lu[1], 0)[1]), every = gap >= 11 ? 100 : gap >= 5.5 ? 200 : 0;   // seen from above the heights close up: fewer labels, then none
   if (every) for (let f = every; f <= top; f += every) { const [x, y] = corner(lu[0], lu[1], zOf(f)); g.beginPath(); g.moveTo(x - 3, y); g.lineTo(x, y); g.stroke(); g.fillText(`${f / 10}k`, x - 5, y); }
   // the route: its shadow on the floor, then the layers below it, the line, and the layers above it
-  const P = D.points, lonU = G.lonsU, plan = t => S.alt === "fixed" ? S.fl : planFl(t), cruise = Math.max(...P.map(p => plan(p.t)));
+  const P = D.points, lonU = G.lonsU, plan = altFl, cruise = Math.max(...P.map(p => plan(p.t)));
   g.strokeStyle = css("--sub"); g.globalAlpha = 0.5; g.lineWidth = 1.5; g.beginPath();
   P.forEach((p, i) => { const [x, y] = at(p.lat, lonU[i], 0); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); g.globalAlpha = 1;
   const layers = (lo, hi) => {
@@ -2226,7 +2232,7 @@ function drawGlobe(g, W, H, st, o) {
     }
   }
   for (const sg of R && R.world && ov("warn") ? sigLive() : []) { g.save(); g.strokeStyle = HAZ[sg.hazard][1]; g.lineWidth = 1.5; g.setLineDash([5, 3]); line([...sg.pts, sg.pts[0]]); g.restore(); }
-  const plan = t => S.alt === "fixed" ? S.fl : planFl(t);
+  const plan = altFl;
   g.lineCap = "round"; g.lineJoin = "round"; g.lineWidth = 6; g.strokeStyle = css("--card"); line(P.map(p => [p.lat, p.lon]));
   g.lineWidth = 3.5;
   for (let i = 0; i < P.length - 1; i++) {
