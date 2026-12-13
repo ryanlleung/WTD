@@ -44,6 +44,9 @@ const look = page => page.evaluate(async () => {
     await ctx.close();
     ({ ctx, page } = await open(true)); await sleep(5000);
     const s = await look(page); console.log("offline after update", JSON.stringify(s));
+    const ok = { "unrelated cache kept": "other-app-v1" in s.caches, "old app cache gone": !(/^wtd-app-v(?!999)/.test(Object.keys(s.caches).join(" "))), "flight reopens offline": s.title === "LHR → FRA" && !/Failed/.test(s.qMsg), "forecast files kept": s.caches["wtd-data"] >= 18 };
+    for (const [n, v] of Object.entries(ok)) console.log((v ? "PASS " : "FAIL ") + n);
+    process.exitCode = Object.values(ok).every(Boolean) ? 0 : 1;
     await page.locator("#map").scrollIntoViewIfNeeded(); await page.locator("#map").screenshot({ path: path.join(OUT, "update-offline-map.png") });
     await ctx.close();
   } finally { fs.writeFileSync(swp, sw0); fs.writeFileSync(ixp, ix0); fs.rmSync(PROFILE, { recursive: true, force: true }); }

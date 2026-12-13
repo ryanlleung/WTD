@@ -15,7 +15,7 @@ node tests/offline/cache_owner.js http://127.0.0.1:8765 /tmp/wtd-offline /tmp/wt
 
 `refresh_interrupt.js` runs four fresh browser starts on one profile: (1) online with run A, load a
 flight and press Download for offline; (2) cold start offline; (3) online with run B published but the
-connection dropped on every B forecast file after the first `KEEP`; (4) cold start offline again. After
+connection dropped on every B forecast file after the first `KEEP`; (4) cold start offline again; (5) online with run B whole. After
 steps 2 and 4 it opens the All times map at its last time and delays the departure by 3 h. It prints the
 page's messages, which caches exist, how many run A and run B files are kept, and writes screenshots.
 

@@ -20,13 +20,14 @@ T0 = datetime(2030, 1, 15, 0, tzinfo=timezone.utc)   # the fixed clock the tests
 
 
 def field(shift):
-    """Made-up EDR at the 8 levels: two round patches, moved east by `shift` pixels."""
+    """Made-up EDR at the 8 levels: round patches, moved east by `shift` pixels."""
     h, w = g.WAFS_SIZE[1], g.WAFS_SIZE[0]
     yy, xx = np.mgrid[0:h, 0:w]
     out = {}
     for k, fl in enumerate(g.WAFS_LEVELS):
         e = np.zeros((h, w), "float32")
-        for cy, cx, r, peak in ((170, 460 + shift, 40, 0.26), (200, 520 + shift, 25, 0.18)):   # over Europe in pixel terms
+        for cy, cx, r, peak in ((170, 460 + shift, 40, 0.26), (200, 520 + shift, 25, 0.18),    # over Europe in pixel terms
+                                (190, 60 + shift, 70, 0.24), (200, 840 + shift, 60, 0.2)):     # and the North Pacific
             d = np.hypot(yy - cy, xx - cx) / r
             e = np.maximum(e, np.where(d < 1, peak * (1 - 0.4 * d) * (0.6 + 0.08 * k), 0))
         out[fl] = np.round(np.where(e >= g.WAFS_MIN, e, 0) / 0.02) * 0.02

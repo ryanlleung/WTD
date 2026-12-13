@@ -1,17 +1,18 @@
 // Keeps the page, the last forecast and the coastline file available offline.
 // The page itself and the data are kept apart, so a new version of the page doesn't throw the saved forecast away.
-const V = 48, APP = "wtd-app-v" + V, DATA = "wtd-data";   // V: bump when the page changes; index.html loads app.js?v=V
+const V = 49, APP = "wtd-app-v" + V, DATA = "wtd-data";   // V: bump when the page changes; index.html loads app.js?v=V
 const CORE = ["./", "./index.html", "./app.js?v=" + V, "./manifest.webmanifest", "./icon.svg"];   // kept at install, so Chrome also keeps app.js compiled
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(APP).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));
 });
 
-// Caches from older versions of the page: their saved data is moved across before they go.
+// Caches from older versions of the page: their saved data is moved across before they go. Only WTD's own
+// (wtd-*): other pages on the same origin (every <user>.github.io/<repo>/ shares it) keep theirs.
 async function tidy() {
   const data = await caches.open(DATA);
   for (const k of await caches.keys()) {
-    if (k === APP || k === DATA) continue;
+    if (k === APP || k === DATA || !/^wtd-/.test(k)) continue;
     const old = await caches.open(k);
     for (const req of await old.keys()) {
       if (!/\/data\/|\/geo\/|cdn\.jsdelivr\.net/.test(req.url) || await data.match(req)) continue;
@@ -22,16 +23,26 @@ async function tidy() {
 }
 self.addEventListener("activate", e => { e.waitUntil(tidy().catch(() => {}).then(() => self.clients.claim())); });
 
-// When a new list of forecast images arrives, images it no longer names are dropped.
-async function prune(url, res) {
-  const j = await res.json(); if (!j || !Array.isArray(j.times) || !j.times.length) return;
-  const dir = url.href.slice(0, url.href.lastIndexOf("/") + 1), keep = new Set(j.times.map(t => dir + t.file));
-  const data = await caches.open(DATA);
+// Forecast and wind files are dropped only when the page says a list is complete: never just because a new
+// list arrived, so a refresh cut off part way leaves the saved flight's files alone. The page sends
+// { prune: "data/wafs/", keep: [files of the list in use], need: [files that must all be here] }; nothing is
+// deleted unless every needed file is in the store.
+async function prune(dir, keep, need) {
+  dir = new URL(dir, self.registration.scope).href;
+  const data = await caches.open(DATA), have = new Set((await data.keys()).map(r => r.url.split("?")[0]));
+  if (!need.every(f => have.has(dir + f))) return false;
+  const k = new Set(keep.map(f => dir + f));
   for (const req of await data.keys()) {
     const u = req.url.split("?")[0];
-    if (u.startsWith(dir) && /\.(png|gz)$/.test(u) && !keep.has(u)) await data.delete(req);
+    if (u.startsWith(dir) && /\.(png|gz)$/.test(u) && !k.has(u)) await data.delete(req);
   }
+  return true;
 }
+self.addEventListener("message", e => {
+  const m = e.data;
+  if (m && typeof m.prune === "string" && /^data\/(wafs|wind)\/$/.test(m.prune) && Array.isArray(m.keep) && m.keep.length && Array.isArray(m.need))
+    e.waitUntil(prune(m.prune, m.keep, m.need).catch(() => false));
+});
 // When a new coastline tile list arrives, tiles from older builds (another ?v=) are dropped.
 async function pruneLand(url, res) {
   const j = await res.json(); if (!j || !j.id) return;
@@ -41,7 +52,6 @@ async function pruneLand(url, res) {
 const keepCopy = (req, res, url) => {
   const copy = res.clone(), isData = url.origin !== self.location.origin || /\/(data|geo)\//.test(url.pathname);   // map files outlive page versions
   const done = caches.open(isData ? DATA : APP).then(c => c.put(req, copy));
-  if (isData && /\/data\/(wafs|wind)\/index\.json$/.test(url.pathname)) { const again = res.clone(); done.then(() => prune(url, again)).catch(() => {}); }
   if (isData && /\/geo\/land\/index\.json$/.test(url.pathname)) { const again = res.clone(); done.then(() => pruneLand(url, again)).catch(() => {}); }
 };
 

@@ -45,6 +45,12 @@ async function state(page, label, errors) {
   return s;
 }
 
+// Share of the map's pixels painted as turbulence (blue for light, orange for moderate), not grey land or sea.
+const shaded = page => page.evaluate(() => {
+  const c = document.getElementById("map"), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i + 2] - d[i] > 40 || d[i] - d[i + 2] > 60) n++;
+  return +(n / (d.length / 4)).toFixed(3);
+});
 // Offline, what still works beyond the first screen: the All times map at its last time, then a delayed departure.
 async function probe(page, label) {
   const out = {};
@@ -53,6 +59,7 @@ async function probe(page, label) {
     await page.$eval("#mapT", el => { el.value = el.max; el.dispatchEvent(new Event("input", { bubbles: true })); }); await sleep(1500);
     await page.locator("#map").scrollIntoViewIfNeeded(); await page.locator("#map").screenshot({ path: path.join(OUT, label + "-alltimes-end.png") });
     out.allTimesLabel = await page.$eval("#mapTOut", e => e.textContent);
+    out.allTimesShaded = await shaded(page);
     await page.click("#tabFlight"); await sleep(300);
   } catch (e) { out.allTimesError = e.message; }
   try {
@@ -60,6 +67,7 @@ async function probe(page, label) {
     await sleep(4000);
     out.afterDelay = await page.evaluate(() => ({ route: document.getElementById("route").textContent.trim().replace(/\s+/g, " "), qMsg: document.getElementById("qMsg").textContent.trim(), nowCat: document.getElementById("nowCat").textContent.trim() }));
     await page.locator("#map").screenshot({ path: path.join(OUT, label + "-delayed-map.png") });
+    out.delayedShaded = await shaded(page);
   } catch (e) { out.delayError = e.message; }
   console.log(label, JSON.stringify(out, null, 1));
   return out;
@@ -98,6 +106,26 @@ async function probe(page, label) {
   res.push(await state(page, "4-offline-after-cut-refresh", errors));
   res.push(await probe(page, "4-offline-after-cut-refresh"));
   await ctx.close();
+  // 5. Online with run B whole: it replaces run A, and run A's files go once B's are in
+  await ctl("phase=B");
+  ({ ctx, page, errors } = await open(false)); await sleep(8000);
+  res.push(await state(page, "5-refresh-complete", errors));
+  await ctx.close();
   fs.writeFileSync(path.join(OUT, "refresh_interrupt.json"), JSON.stringify(res, null, 1));
+  // What must hold (T1): the saved run survives a cut-off refresh and the flight still works offline.
+  const [s1, s2, p2, s3, s4, p4, s5] = res, checks = [
+    ["download says saved and checked", /^Saved and checked/.test(s1.keepMsg)],
+    ["offline before refresh: map shaded at the last time", p2.allTimesShaded > 0.01],
+    ["offline before refresh: delay rebuilds", p2.afterDelay && !/Failed/.test(p2.afterDelay.qMsg) && p2.delayedShaded > 0.01],
+    ["cut-off refresh keeps all run A files", s3.wafsFiles.runA === 17 && s4.wafsFiles.runA === 17],
+    ["cut-off refresh keeps run A in use", s4.savedIndex === "2030-01-15T00:00:00Z"],
+    ["cut-off refresh is reported", /didn't finish/.test(s3.dataMsg + s4.dataMsg)],
+    ["offline after cut: map shaded at the last time", p4.allTimesShaded > 0.01],
+    ["offline after cut: delay rebuilds", p4.afterDelay && !/Failed/.test(p4.afterDelay.qMsg) && p4.delayedShaded > 0.01],
+    ["complete refresh switches to run B", s5.savedIndex === "2030-01-15T06:00:00Z" && /saved for offline/.test(s5.dataMsg)],
+    ["complete refresh drops run A's files", s5.wafsFiles.runA === 0 && s5.wafsFiles.runB > 0],
+  ];
+  for (const [n, ok] of checks) console.log((ok ? "PASS " : "FAIL ") + n);
+  process.exitCode = checks.every(c => c[1]) ? 0 : 1;
   fs.rmSync(PROFILE, { recursive: true, force: true });
 })();

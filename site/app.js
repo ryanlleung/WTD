@@ -2398,8 +2398,13 @@ async function buildWorld(lead = "") {
     if (jumpTop) { jumpTop = false; $("findCard").open = false; scrollTo(0, 0); }
     makeLayer(run).then(() => { if (run === worldRun) mapSoon(); afterLoad(); snapSoon(); });
     addWinds(d, run);                      // the winds follow when they arrive, without reading the turbulence again
-    const sw = "serviceWorker" in navigator && navigator.serviceWorker.controller;
-    $("dataMsg").textContent = `Forecast runs to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}. ` + (sw ? "Saved for offline." : "Press Download for offline below.");
+    const sw = "serviceWorker" in navigator && navigator.serviceWorker.controller, need = flightFiles(WX), wx = WX;
+    $("dataMsg").textContent = `Forecast runs to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}.`;
+    if (sw) setTimeout(async () => {       // "saved" only once this flight's files are really in the store
+      const ok = need.length > 0 && await allInStore("data/wafs/", need); if (run !== worldRun || wx !== WX) return;
+      $("dataMsg").textContent = `Forecast runs to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}. ` + (ok ? "This flight's forecast is saved for offline." : "Press Download for offline below.");
+      if (ok) prunePost();
+    }, 800);
   } catch (e) { jumpTop = false; say(e.message || "Something went wrong.", true); afterLoad(); }
 }
 // A change in the "Your flight" card, when the flight came from the maps.
@@ -2434,14 +2439,55 @@ function quickStart() {
   $("findCard").hidden = false; $("findCard").open = false; fillFind(); showSaved(); if (R.how) qSay(R.how);
   layerNow();
 }
+// The forecast files a flight needs (from a list of forecast or wind files): every time from 3 h before
+// takeoff to 3 h after landing, as buildWorld reads them, and `late` hours more for a delay.
+function flightFiles(list, late = 0) {
+  if (!list || !Array.isArray(list.times) || !WF) return [];
+  const T = list.times.map(x => Date.parse(x.utc)), t1 = T[T.length - 1];
+  const inside = WF.depMs + WF.dur * 60000 > Math.max(T[0], Date.now() - 864e5) && WF.depMs < t1;
+  const dep = inside ? WF.depMs : soon(), arr = dep + WF.dur * 60000;
+  return list.times.filter((x, i) => !(T[i] < dep - 3 * 3600e3 || T[i] > arr + (3 + late) * 3600e3)).map(x => x.file);
+}
+const inStore = async (dir, f) => { try { return !!(window.caches && await caches.match(new URL(dir + f, location.href).href)); } catch (e) { return false; } };
+const allInStore = async (dir, fs) => (await Promise.all(fs.map(f => inStore(dir, f)))).every(Boolean);
+// A new forecast list replaces the saved one only once the files the flight needs are here, unpack and are in the
+// phone's store: fetched to the side first, so a refresh cut off part way leaves the last complete forecast in use.
+async function stageRun(j) {
+  const need = flightFiles(j, LATE), size = j.size[0] * j.size[1] * (j.planes || j.levels_fl.length + 1);
+  for (let i = 0; i < need.length; i += 2) await Promise.all(need.slice(i, i + 2).map(async f => {
+    const r = await fetch("data/wafs/" + f); if (!r.ok) throw new Error("HTTP " + r.status);
+    const b = new Uint8Array(await r.arrayBuffer()); if (/\.png$/.test(f)) return;
+    let out; try { if (pool === false) throw 0; out = await unpackOff(b.slice(0).buffer, size); } catch (e) { out = await unpackRuns(b, size); }   // damaged or cut short: throws
+    if (tiles.size >= 8) tiles.delete(tiles.keys().next().value);
+    tiles.set(f, Promise.resolve(out));      // buildWorld reads it from here
+  }));
+  if ("serviceWorker" in navigator && navigator.serviceWorker.controller) for (let k = 0; ; k++) {   // the store is written just after each answer
+    if (await allInStore("data/wafs/", need)) break;
+    if (k >= 20) throw new Error("not saved"); await new Promise(r => setTimeout(r, 150));
+  }
+}
+// Tells the offline helper which forecast and wind files are in use, so it can drop the rest; it drops
+// nothing unless every file the flight needs is in the store.
+function prunePost() {
+  const c = "serviceWorker" in navigator && navigator.serviceWorker.controller; if (!c || !WX) return;
+  c.postMessage({ prune: "data/wafs/", keep: WX.times.map(x => x.file), need: flightFiles(WX, LATE) });
+  if (WN) c.postMessage({ prune: "data/wind/", keep: WN.times.map(x => x.file), need: flightFiles(WN) });
+}
+let stageFailed = false; const LATE = 6;   // hours of delay a saved forecast covers
 async function startWorld() {
   try {
     const r = await fetch("data/wafs/index.json", { cache: "no-store" }); if (!r.ok) return false;
     const j = await r.json(); if (!j || !Array.isArray(j.times) || !j.times.length) return false;
-    WX = j; save("wtd:wx", j);
+    const old = WX || load("wtd:wx"), was = old && WF ? flightFiles(old) : [];
+    stageFailed = false;
+    if (old && Array.isArray(old.times) && j.generated_utc !== old.generated_utc && was.length && await allInStore("data/wafs/", was)) {
+      try { await stageRun(j); } catch (e) { stageFailed = true; }   // offline (the cached list) or cut off: keep the saved one
+    }
+    if (stageFailed) { WX = old; tiles.clear(); } else { WX = j; save("wtd:wx", j); }
   } catch (e) { return !!WX; }
   $("findCard").hidden = false; fillFind(); showSaved(); loadWinds(); if (loaded) { loadAirportWx(); loadSigmets(); }   // a check for a new forecast: the small lists again too
-  $("dataMsg").textContent = `Forecast runs to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}.`;
+  $("dataMsg").textContent = `Forecast runs to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}.` +
+    (stageFailed ? ` A newer forecast didn't finish downloading; using the saved one, copied ${fromNow(Date.parse(WX.generated_utc))}.` : "");
   $("findCard").open = !(WF && WF.from && WF.to);
   if (WF && WF.from && WF.to) {
     if (R && R.world && R.sig && R.sig === worldSig()) { if (R.how) qSay(R.how); if (layerFor !== WX.generated_utc) layerNow(); }   // nothing new: keep the flight
@@ -2670,7 +2716,7 @@ async function updateNow() {
   if (!ghTok()) {                          // no token: just fetch what the site has (it updates itself)
     if (!navigator.onLine) { updSay("You're offline."); return; }
     updSay("Checking…"); const got = await checkNew(), made = WX && Date.parse(WX.generated_utc);
-    updSay((got ? "New forecast loaded." : "Up to date.") + (made ? ` Copied ${fromNow(made)}; it updates itself every 3 hours.` : ""));
+    updSay((stageFailed ? "A newer forecast didn't finish downloading; still using the saved one." : got ? "New forecast loaded." : "Up to date.") + (made ? ` Copied ${fromNow(made)}; it updates itself every 3 hours.` : ""));
     return;
   }
   if (!navigator.onLine) { updSay("You're offline."); return; }
@@ -2760,6 +2806,7 @@ async function keepOffline() {
       }
       if (ix.world) want.add(`geo/land/${ix.world}?v=${ix.id}`);
     } catch (e) {}
+    const need = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", "airports.json", "data/wafs/index.json", ...flightFiles(WX, LATE).map(f => "data/wafs/" + f)]);
     const urls = [...want]; let done = 0, bytes = 0; const missing = [];
     const one = async u => {
       try { const r = await fetch(u); if (r.ok) bytes += (await r.blob()).size; } catch (e) {}
@@ -2770,9 +2817,14 @@ async function keepOffline() {
     for (const u of urls) if (!await caches.match(new URL(u, location.href).href, { ignoreSearch: true })) missing.push(u);
     let kept = false; try { kept = !!(navigator.storage && navigator.storage.persist && await navigator.storage.persist()); } catch (e) {}
     const flight = D ? `${D.flight || D.from.code + "–" + D.to.code}` : "";
-    if (missing.length) say(`${urls.length - missing.length} of ${urls.length} files saved; ${missing.length} didn't save (${missing.slice(0, 3).join(", ")}${missing.length > 3 ? "…" : ""}). Press again on a better connection.`);
-    else say(`Saved and checked: ${urls.length} files, ${(bytes / 1e6).toFixed(1)} MB, at ${clock(Date.now())}.` + (flight ? ` ${flight} and the forecast maps` : " The forecast maps") + (WX ? ` to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}` : "") + " will open with no connection." +
+    const bad = missing.filter(u => need.has(u)), opt = [...new Set(missing.filter(u => !need.has(u)).map(u =>   // optional layers: the flight opens without them
+      /\/wafs\//.test(u) ? "other forecast times" : /\/wind\//.test(u) ? "winds" : /\/wx\//.test(u) ? "airport weather" : /sigmet/.test(u) ? "warnings" : /\/tracks\//.test(u) ? "past routes" : /runways/.test(u) ? "runways" : "map outlines"))];
+    let used = ""; try { const e = navigator.storage && navigator.storage.estimate && await navigator.storage.estimate(); if (e && e.usage) used = ` WTD uses ${(e.usage / 1e6).toFixed(1)} MB on this phone.`; } catch (e) {}
+    if (bad.length || !need.size) say(`Not ready: ${bad.length} needed file${bad.length === 1 ? "" : "s"} didn't save (${bad.slice(0, 3).join(", ")}${bad.length > 3 ? "…" : ""}). Press again on a better connection.`);
+    else { say(`Saved and checked: ${urls.length - missing.length} files, ${(bytes / 1e6).toFixed(1)} MB, at ${clock(Date.now())}.` + (flight ? ` ${flight} and its forecast` : " The forecast") + (WX ? ` to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}` : "") + " will open with no connection." +
+      (opt.length ? ` Not saved: ${opt.join(", ")}.` : "") + used +
       (kept ? "" : " The phone may clear saved pages if it runs short of space, so open the page once in airplane mode before you board.") + " Press again later for a newer forecast.");
+      prunePost(); }
   } finally { $("keep").disabled = false; }
 }
 $("keep").addEventListener("click", keepOffline);
