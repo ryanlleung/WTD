@@ -1,0 +1,392 @@
+{
+  "id": "short_intl",
+  "synthetic": true,
+  "note": "SYNTHETIC. A made-up evening flight, Singapore to Bangkok (one hour of time difference, no daylight saving at either end), 35 min late off the ground, with a step down from FL360 to FL320, a 35 min GPS outage and an ambiguous seat-back distance. Not a real itinerary.",
+  "seed": 101,
+  "flight": {
+    "name": "TST101",
+    "from": {
+      "code": "SIN",
+      "name": "Singapore",
+      "lat": 1.3644,
+      "lon": 103.9915,
+      "tz": "+08:00"
+    },
+    "to": {
+      "code": "BKK",
+      "name": "Bangkok",
+      "lat": 13.69,
+      "lon": 100.75,
+      "tz": "+07:00"
+    },
+    "sched_local": "22:50",
+    "block_min": 145,
+    "plan_fl": 360
+  },
+  "actual": {
+    "takeoff": "sched+55",
+    "air_min": 120,
+    "path": [
+      [
+        0,
+        0
+      ],
+      [
+        0.3,
+        0
+      ],
+      [
+        0.35,
+        12
+      ],
+      [
+        0.6,
+        12
+      ],
+      [
+        0.7,
+        0
+      ],
+      [
+        1,
+        0
+      ]
+    ],
+    "profile": [
+      [
+        0,
+        360
+      ],
+      [
+        70,
+        320
+      ]
+    ]
+  },
+  "network": [
+    [
+      "sched-14h",
+      "sched-25"
+    ]
+  ],
+  "forecast": {
+    "patches": [
+      {
+        "route_f": 0.5,
+        "side_km": 40,
+        "r_km": 160,
+        "fl": [
+          300,
+          380
+        ],
+        "edr": 0.24,
+        "valid": [
+          "sched",
+          "sched+4h"
+        ],
+        "drift": [
+          270,
+          15
+        ]
+      },
+      {
+        "route_f": 0.92,
+        "side_km": -20,
+        "r_km": 120,
+        "fl": [
+          180,
+          280
+        ],
+        "edr": 0.16,
+        "valid": [
+          "sched",
+          "sched+5h"
+        ]
+      }
+    ]
+  },
+  "events": [
+    {
+      "type": "refresh",
+      "at": "sched-13h",
+      "id": "prepare"
+    },
+    {
+      "type": "refresh",
+      "at": "sched-5h",
+      "id": "refresh_new_run"
+    },
+    {
+      "type": "refresh",
+      "at": "sched-40",
+      "id": "refresh_gate"
+    },
+    {
+      "type": "took_off_button",
+      "at": "takeoff+3",
+      "id": "pressed_takeoff"
+    },
+    {
+      "type": "gps",
+      "from": "takeoff+6",
+      "to": "takeoff+40",
+      "every_s": 60,
+      "id": "gps_a"
+    },
+    {
+      "type": "seatback",
+      "at": "takeoff+55",
+      "id": "seatback_single",
+      "cities": [
+        {
+          "name": "Synthetic city K",
+          "route_f": 0.6,
+          "side_km": 60
+        }
+      ]
+    },
+    {
+      "type": "gps",
+      "from": "takeoff+75",
+      "to": "takeoff+112",
+      "every_s": 60,
+      "id": "gps_b"
+    }
+  ],
+  "expect": [
+    {
+      "id": "late_departure_on_ground",
+      "check": "max_err",
+      "window": [
+        "sched+25",
+        "takeoff"
+      ],
+      "min": 10,
+      "why": "while the flight is late at the gate, the page must not show it in the air"
+    },
+    {
+      "id": "gps_tracks",
+      "check": "max_err",
+      "window": [
+        "gps_a+1",
+        "gps_a_end"
+      ],
+      "min": 3,
+      "why": "with GPS the progress is right"
+    },
+    {
+      "id": "outage_holds",
+      "check": "max_err",
+      "window": [
+        "gps_a_end+1",
+        "gps_b"
+      ],
+      "min": 4,
+      "why": "a 35 min outage after GPS and a takeoff press costs little"
+    },
+    {
+      "id": "outage_not_gps",
+      "check": "how_not",
+      "window": [
+        "gps_a_end+11",
+        "seatback_single-1"
+      ],
+      "contains": "GPS",
+      "why": "never present a clock estimate as GPS"
+    },
+    {
+      "id": "outage_uncertainty",
+      "check": "reports_uncertainty",
+      "window": [
+        "gps_a_end+11",
+        "seatback_single-1"
+      ],
+      "why": "show how sure the position is during the outage"
+    },
+    {
+      "id": "outage_source",
+      "check": "source_is",
+      "window": [
+        "gps_a_end+11",
+        "seatback_single-1"
+      ],
+      "is": "clock",
+      "why": "a machine-readable source for the UI"
+    },
+    {
+      "id": "ambiguous_city_right_side",
+      "check": "max_err",
+      "window": [
+        "seatback_single",
+        "seatback_single+1"
+      ],
+      "min": 5,
+      "why": "one distance fits two places; the clock should pick the right one"
+    },
+    {
+      "id": "no_freeze_after_fix",
+      "check": "max_err",
+      "window": [
+        "seatback_single",
+        "seatback_single+10"
+      ],
+      "min": 3,
+      "why": "after a seat-back fix the position keeps moving"
+    },
+    {
+      "id": "gps_altitude_follows_step",
+      "check": "max_err_fl",
+      "window": [
+        "gps_b+1",
+        "gps_b_end"
+      ],
+      "fl": 15,
+      "why": "GPS altitude shows the step down to FL320"
+    }
+  ],
+  "scenarios": {
+    "no_takeoff_press": {
+      "note": "The passenger never presses Took off now, so the clock runs from the schedule while the flight is 35 min late.",
+      "drop": [
+        "pressed_takeoff"
+      ],
+      "expect": [
+        {
+          "id": "ambiguous_city_wrong_clock",
+          "check": "max_err",
+          "window": [
+            "seatback_single",
+            "seatback_single+1"
+          ],
+          "min": 5,
+          "why": "with the clock 35 min fast, the single distance fits two places and the later one is nearer the clock"
+        }
+      ]
+    },
+    "missing_altitude": {
+      "note": "The phone reports positions without altitude.",
+      "drop_expect": [
+        "gps_altitude_follows_step"
+      ],
+      "expect": [
+        {
+          "id": "no_altitude_says_planned",
+          "check": "fl_how",
+          "window": [
+            "gps_b+1",
+            "gps_b_end"
+          ],
+          "is": "planned",
+          "why": "without GPS altitude, say the level is the plan"
+        }
+      ],
+      "patch": {
+        "gps_a": {
+          "alt": false
+        },
+        "gps_b": {
+          "alt": false
+        }
+      }
+    },
+    "utc_midnight": {
+      "note": "The same flight in the morning (07:30 Singapore, 23:30 UTC the day before), so it crosses midnight UTC.",
+      "set": {
+        "flight.sched_local": "07:30"
+      }
+    },
+    "boundary_40km": {
+      "note": "The aircraft weaves 36 to 44 km off the planned track for 30 min, around the page's 40 km threshold for re-reading the route.",
+      "set": {
+        "actual.path": [
+          [
+            0,
+            0
+          ],
+          [
+            0.3,
+            0
+          ],
+          [
+            0.34,
+            36
+          ],
+          [
+            0.38,
+            44
+          ],
+          [
+            0.42,
+            37
+          ],
+          [
+            0.46,
+            43
+          ],
+          [
+            0.5,
+            36
+          ],
+          [
+            0.54,
+            44
+          ],
+          [
+            0.58,
+            38
+          ],
+          [
+            0.62,
+            0
+          ],
+          [
+            1,
+            0
+          ]
+        ]
+      },
+      "add": [
+        {
+          "type": "gps",
+          "from": "takeoff+41",
+          "to": "takeoff+74",
+          "every_s": 30,
+          "id": "gps_weave"
+        }
+      ],
+      "drop": [
+        "seatback_single"
+      ],
+      "drop_expect": [
+        "outage_holds",
+        "outage_not_gps",
+        "outage_uncertainty",
+        "outage_source",
+        "ambiguous_city_right_side",
+        "no_freeze_after_fix"
+      ],
+      "expect": [
+        {
+          "id": "weave_no_switching",
+          "check": "bend_switches_at_most",
+          "window": [
+            "gps_weave",
+            "gps_weave_end"
+          ],
+          "n": 2,
+          "why": "noise near 40 km must not switch the route more than on and off once"
+        },
+        {
+          "id": "weave_tracks",
+          "check": "max_err",
+          "window": [
+            "gps_weave",
+            "gps_weave_end"
+          ],
+          "min": 3,
+          "why": "progress stays right while weaving"
+        }
+      ]
+    }
+  }
+}
