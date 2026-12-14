@@ -81,3 +81,5 @@ Run `python tests/test_gtg_route.py` for the offline tests. `python gtg_route.py
 ## Status
 
 First run against live NOAA data: 9 Dec 2026, for CX138 on 12 Dec. `--source wafs` keeps the original GTG code for anyone with access to the WAFS files. It has never run against real files.
+
+The map's Terrain layer (Layers menu) shades ground height from the open terrain tiles on AWS (Mapzen/Tilezen: SRTM, GMTED2010, ETOPO1 and others; registry.opendata.aws/terrain-tiles). `tools/terrain.py` turns them into small height tiles on each workflow run (kept in the Actions cache), and the page stretches the heights ×5 to ×40 (tap ×N in the menu) so mountains stand out.

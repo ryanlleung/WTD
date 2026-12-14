@@ -19,7 +19,7 @@ const CSSC = new Map();
 const css = n => { let v = CSSC.get(n); if (v === undefined) { probe.style.color = `var(${n})`; v = getComputedStyle(probe).color; CSSC.set(n, v); } return v; };
 const catColor = c => css(["--c0", "--c1", "--c2", "--c3"][c] || "--na");
 // map overlays the user turns on and off (the layers menu); S.ov holds the choices, these are the defaults
-const OV_DEFAULT = { borders: true, regions: true, cities: true, warn: true, maybe: false };
+const OV_DEFAULT = { terrain: true, borders: true, regions: true, cities: true, warn: true, maybe: false };
 const ov = k => k === "wind" ? !!S.windOn : (S.ov && k in S.ov ? !!S.ov[k] : OV_DEFAULT[k]);
 const pad = n => String(n).padStart(2, "0");
 const setProp = (el, k, v) => { if (el[k] !== v) el[k] = v; };   // only when it changes: every change makes the browser lay the page out again
@@ -653,11 +653,18 @@ function panBy(dx, dy) {
   $("zMe").addEventListener("click", () => { MV.follow = true; if (S.globe && MV.lastMe) { MV.glon = MV.lastMe.lon; MV.glat = MV.lastMe.lat; } mapSoon(); });
   $("layerMine").addEventListener("click", () => { S.layerFl = null; save("wtd:state", S); mapSoon(); });
   // the layers menu: icons that turn map overlays on and off (saved)
-  const ovSync = () => document.querySelectorAll(".ov").forEach(b => b.setAttribute("aria-pressed", String(ov(b.dataset.ov))));
+  const ovSync = () => {
+    document.querySelectorAll(".ov[data-ov]").forEach(b => b.setAttribute("aria-pressed", String(ov(b.dataset.ov))));
+    $("ovReliefV").textContent = "×" + texag(); $("ovRelief").setAttribute("aria-pressed", String(ov("terrain")));
+  };
   const ovShow = open => { $("ovMenu").hidden = !open; $("ovBtn").setAttribute("aria-expanded", String(open)); if (open) ovSync(); };
   $("ovBtn").addEventListener("click", () => ovShow($("ovMenu").hidden));
   $("map").addEventListener("pointerdown", () => { if (!$("ovMenu").hidden) ovShow(false); });
-  document.querySelectorAll(".ov").forEach(b => b.addEventListener("click", () => {
+  $("ovRelief").addEventListener("click", () => {   // steps the terrain's stretch (and turns the terrain on)
+    S.texag = ov("terrain") ? ((S.texag != null ? S.texag : 1) + 1) % TEX.length : (S.texag != null ? S.texag : 1);
+    S.ov = Object.assign({}, S.ov, { terrain: true }); save("wtd:state", S); ovSync(); mapSoon();
+  });
+  document.querySelectorAll(".ov[data-ov]").forEach(b => b.addEventListener("click", () => {
     const k = b.dataset.ov;
     if (k === "wind") { S.windOn = !S.windOn; if (S.windOn && LAYER) layerWind(LAYER, worldRun); }
     else S.ov = Object.assign({}, S.ov, { [k]: !ov(k) });
@@ -733,6 +740,8 @@ function drawMap(st, quick) {
   {                                        // one shape in degrees, drawn scaled for each copy of the world on screen; finer as it zooms in
     g.fillStyle = css("--land");
     landFill(g, 1 / s, lo0 - ox / (k0 * s), lo0 + (W - ox) / (k0 * s), la1 - (H - oy) / s, la1 + oy / s,
+      shift => g.transform(k0 * s, 0, 0, -s, ox + (shift - lo0) * k0 * s, oy + la1 * s));
+    if (ov("terrain")) terrFill(g, 1 / s, lo0 - ox / (k0 * s), lo0 + (W - ox) / (k0 * s), la1 - (H - oy) / s, la1 + oy / s,
       shift => g.transform(k0 * s, 0, 0, -s, ox + (shift - lo0) * k0 * s, oy + la1 * s));
   }
   const snap = !lay && snapFits(st, when) ? SNAP : null, geo = lay || (snap && snap.meta.geo);
@@ -940,8 +949,8 @@ function drawMap(st, quick) {
     g.beginPath(); g.arc(x, y, 8, 0, 7); g.stroke(); g.fill();
   }
   }
-  if (!quick) $("mapNote").textContent = (fresh ? "Blue dot: your GPS position." : "Blue dot: where the schedule puts you.") + " Dashed ring: where you are at the slider's time. Ticks: hours after takeoff. Line colour: turbulence at your planned altitude when you get there. Shading: at the slider's altitude and time; blue light, orange moderate, red severe; paler where the forecast before had it smoother. Layers button: borders, regions, cities, warnings, wind, and Maybe (could be bumpy: rough air within about 100 km, an hour or a level)." +
-    (flown.length ? " Thin lines: recent days' paths. Dashed line: the shortest path." : "") + (R && R.world && R.base ? " Dotted: the plan before it was moved to your position." : "") + " Dashed outlines: official warnings in force now." + (land ? "" : " Coastlines load once you're online.");
+  if (!quick) $("mapNote").textContent = (fresh ? "Blue dot: your GPS position." : "Blue dot: where the schedule puts you.") + " Dashed ring: where you are at the slider's time. Ticks: hours after takeoff. Line colour: turbulence at your planned altitude when you get there. Shading: at the slider's altitude and time; blue light, orange moderate, red severe; paler where the forecast before had it smoother. Layers button: terrain (heights stretched ×" + texag() + "), borders, regions, cities, warnings, wind, and Maybe (could be bumpy: rough air within about 100 km, an hour or a level)." +
+    (flown.length ? " Thin lines: recent days' paths. Dashed line: the shortest path." : "") + (R && R.world && R.base ? " Dotted: the plan before it was moved to your position." : "") + " Dashed outlines: official warnings in force now." + (land ? "" : " Coastlines load once you're online.") + (ov("terrain") ? " Terrain: AWS open terrain tiles (SRTM, GMTED2010, ETOPO1)." : "");
   if (S.globe) drawGlobe(gMap, W, H, st, { then, when, me, fresh, ring: mm.ring });
   showPick(st, when, H);
   MV.when = when; MV.tv = tv; draw3D(st);
@@ -2054,6 +2063,105 @@ function landFill(g, dpp, lonL, lonR, latB, latT, tf) {
     g.save(); tf(shift); g.fill(path, "evenodd"); g.restore();
   }
 }
+// ---------- terrain: ground height shaded on the flat map, its heights stretched upwards (tools/terrain.py, geo/terrain/)
+// Level 1 is 0.2 degree cells in 90 degree tiles, level 2 is 0.025 degrees in 10 degree tiles, drawn below TDPP
+// degrees per screen point once every tile in view is here. Each tile is shaded once per stretch and colour scheme
+// into a small picture (a pixel per cell) that is drawn smoothed, so a pan or zoom only draws pictures.
+const TDPP = 0.05, TEX = [5, 10, 20, 40];  // stretch steps (S.texag), as at level 2; coarser cells are stretched more to look alike
+let TIX;                                   // the tile list (undefined: not asked, null: loading, false: none)
+const TT = new Map();                      // "level/lon_lat" -> { h, n, d, lo, la } once here, { at } while loading or after a failure
+const texag = () => TEX[S.texag != null ? S.texag : 1];
+function terrIx() {
+  if (TIX !== undefined) return TIX;
+  TIX = null;
+  fetch("geo/terrain/index.json").then(r => r.ok ? r.json() : null).then(j => {
+    if (!j || !Array.isArray(j.levels)) throw 0;
+    j.by = {}; for (const L of j.levels) { L.set = new Set(L.t); j.by[L.lv] = L; }
+    TIX = j; mapSoon();
+  }).catch(() => { TIX = false; setTimeout(() => { TIX = undefined; }, 30000); });
+  return null;
+}
+// Heights in metres, (n + 2) x (n + 2), north row first (tools/terrain.py encode: row differences, zigzag, byte planes).
+async function terrDecode(buf, n, q) {
+  let b = new Uint8Array(buf);
+  if (b[0] === 0x1f && b[1] === 0x8b) b = new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+  const m = n + 2, N = m * m, h = new Float32Array(N); if (b.length < 2 * N) throw 0;
+  for (let y = 0; y < m; y++) { let v = 0; for (let x = 0, i = y * m; x < m; x++, i++) { const z = (b[i] << 8) | b[N + i]; v += z & 1 ? -((z + 1) >> 1) : z >> 1; h[i] = v * q; } }
+  return h;
+}
+function terrTile(L, key, ask) {
+  const id = L.lv + "/" + key, t = TT.get(id); if (t && t.h) { TT.delete(id); TT.set(id, t); return t; }
+  if (!ask || (t && Date.now() - t.at < 30000)) return null;
+  TT.set(id, { at: Date.now() });
+  fetch(`geo/terrain/${id}.bin?v=${TIX.id}`).then(r => r.ok ? r.arrayBuffer() : Promise.reject()).then(buf => terrDecode(buf, L.n, L.q)).then(h => {
+    const [lo, la] = key.split("_").map(Number);
+    TT.set(id, { h, n: L.n, d: L.d, lo, la, lv: L.lv });
+    if (TT.size > 48) for (const [k, v] of TT) { if (TT.size <= 40) break; if (v.h) TT.delete(k); }
+    mapSoon();
+  }).catch(() => {});
+  return null;
+}
+function terrKeys(L, a, b, c, e) {         // the tiles of a level with land in longitudes a..b (within ±180), latitudes c..e
+  const d = L.d, out = [];
+  for (let lo = Math.floor((a + 180) / d) * d - 180; lo < b; lo += d) for (let la = Math.floor((c + 90) / d) * d - 90; la < e; la += d) {
+    const k = lo + "_" + la; if (L.set.has(k)) out.push(k);
+    if (out.length > 40) return null;
+  }
+  return out;
+}
+// The shaded picture of a tile: light from the north-west, shadows and lit slopes on a faint tint that deepens with height.
+function terrShade(t) {
+  const dark = darkNow(), E = texag() * Math.sqrt(t.d / t.n / 0.025), sig = E + (dark ? "d" : "l");
+  if (t.img && t.sig === sig) return t.img;
+  const m = t.n + 2, h = t.h, cell = t.d / t.n * 111320, cv = t.img || document.createElement("canvas");
+  cv.width = m; cv.height = m;
+  const g = cv.getContext("2d"), im = g.createImageData(m, m), px = new Uint32Array(im.data.buffer);
+  const az = 315 * rad, alt = 45 * rad, lx = Math.cos(alt) * Math.sin(az), ly = Math.cos(alt) * Math.cos(az), lz = Math.sin(alt);
+  const sh = dark ? [0, 0, 0] : [40, 44, 60], hl = dark ? [255, 250, 235] : [255, 255, 255], tn = dark ? [205, 175, 120] : [120, 85, 40];
+  const aS = dark ? 0.75 : 0.6, aH = dark ? 0.3 : 0.55, aT = dark ? 0.22 : 0.2;
+  for (let y = 0; y < m; y++) {
+    const lat = t.la + t.d - (y - 0.5) / t.n * t.d, dx = 2 * cell * Math.max(0.05, Math.cos(lat * rad)), dy = 2 * cell;
+    const yu = Math.max(0, y - 1) * m, yd = Math.min(m - 1, y + 1) * m;
+    for (let x = 0; x < m; x++) {
+      const i = y * m + x, v = h[i];
+      const xl = Math.max(0, x - 1), xr = Math.min(m - 1, x + 1);
+      if (v <= 0 && h[y * m + xl] <= 0 && h[y * m + xr] <= 0 && h[yu + x] <= 0 && h[yd + x] <= 0) { px[i] = 0; continue; }
+      const gx = (h[y * m + xr] - h[y * m + xl]) / dx * E, gy = (h[yu + x] - h[yd + x]) / dy * E;   // east and north slopes
+      const s = (-gx * lx - gy * ly + lz) / Math.sqrt(gx * gx + gy * gy + 1) - lz;
+      // the tint first, then the shading over it
+      let a1 = Math.min(1, v / 5000) * aT, r = tn[0], gg = tn[1], bb = tn[2];
+      const a2 = s < 0 ? Math.min(1, -s * 1.6) * aS : Math.min(1, s * 2.2) * aH, c = s < 0 ? sh : hl;
+      const a = a2 + a1 * (1 - a2); if (a < 0.004) { px[i] = 0; continue; }
+      r = (c[0] * a2 + r * a1 * (1 - a2)) / a; gg = (c[1] * a2 + gg * a1 * (1 - a2)) / a; bb = (c[2] * a2 + bb * a1 * (1 - a2)) / a;
+      px[i] = (Math.round(a * 255) << 24) | (Math.round(bb) << 16) | (Math.round(gg) << 8) | Math.round(r);
+    }
+  }
+  g.putImageData(im, 0, 0); t.img = cv; t.sig = sig;
+  return cv;
+}
+// Draws the terrain in longitudes lonL..lonR (may run past ±180) and latitudes latB..latT at dpp degrees per
+// screen point; tf(shift) sets the canvas transform (degrees to pixels, y up) for the copy of the world shifted by shift.
+function terrFill(g, dpp, lonL, lonR, latB, latT, tf) {
+  const ix = terrIx(); if (!ix) return;
+  const L1 = ix.by[1], L2 = ix.by[2];
+  for (const shift of [-360, 0, 360]) {
+    const a = Math.max(-180, lonL - shift), b = Math.min(180, lonR - shift); if (b <= a) continue;
+    const c = Math.max(-90, latB), e = Math.min(90, latT);
+    let tiles = null;
+    if (L2 && dpp < TDPP) {                // the fine level once all its tiles in view are here
+      const keys = terrKeys(L2, a, b, c, e);
+      if (keys) { const got = keys.map(k => terrTile(L2, k, true)); if (got.every(Boolean)) tiles = got; }
+    }
+    if (!tiles && L1) { const keys = terrKeys(L1, a, b, c, e) || []; tiles = keys.map(k => terrTile(L1, k, true)).filter(Boolean); }
+    if (!tiles || !tiles.length) continue;
+    g.save(); tf(shift); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+    for (const t of tiles) {               // rows run north first, so the picture is turned the right way up here
+      const img = terrShade(t); g.save(); g.translate(t.lo, t.la + t.d); g.scale(1, -1);
+      g.drawImage(img, 1, 1, t.n, t.n, 0, 0, t.d, t.d); g.restore();
+    }
+    g.restore();
+  }
+}
 // ---------- tap the map: what is going on at that spot, at the slider's altitude and time
 let PICK = null;                           // { lat, lon } tapped, or null
 const pickMark = (g, x, y) => { g.save(); g.lineWidth = 4; g.strokeStyle = "#fff"; g.beginPath(); g.arc(x, y, 9, 0, 7); g.stroke(); g.lineWidth = 2; g.strokeStyle = css("--ink"); g.stroke(); g.beginPath(); g.arc(x, y, 2, 0, 7); g.fillStyle = css("--ink"); g.fill(); g.restore(); };
@@ -2812,6 +2920,18 @@ async function keepOffline() {
       }
       if (ix.world) want.add(`geo/land/${ix.world}?v=${ix.id}`);
     } catch (e) {}
+    try {   // terrain: all of level 1 (about 0.3 MB), and the fine tiles along the route
+      const ix = await (await fetch("geo/terrain/index.json")).json(); want.add("geo/terrain/index.json");
+      for (const L of ix.levels) {
+        const has = new Set(L.t), d = L.d, pick = new Set();
+        if (L.lv === 1) L.t.forEach(k => pick.add(k));
+        else if (D) for (const p of D.points) {
+          const k = (Math.floor((((p.lon + 180) % 360 + 360) % 360) / d) * d - 180) + "_" + (Math.floor((p.lat + 90) / d) * d - 90);
+          if (has.has(k)) pick.add(k);
+        }
+        pick.forEach(k => want.add(`geo/terrain/${L.lv}/${k}.bin?v=${ix.id}`));
+      }
+    } catch (e) {}
     const need = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", "airports.json", "data/wafs/index.json", ...flightFiles(WX, LATE).map(f => "data/wafs/" + f)]);
     const urls = [...want]; let done = 0, bytes = 0; const missing = [];
     const one = async u => {
@@ -2824,7 +2944,7 @@ async function keepOffline() {
     let kept = false; try { kept = !!(navigator.storage && navigator.storage.persist && await navigator.storage.persist()); } catch (e) {}
     const flight = D ? `${D.flight || D.from.code + "–" + D.to.code}` : "";
     const bad = missing.filter(u => need.has(u)), opt = [...new Set(missing.filter(u => !need.has(u)).map(u =>   // optional layers: the flight opens without them
-      /\/wafs\//.test(u) ? "other forecast times" : /\/wind\//.test(u) ? "winds" : /\/wx\//.test(u) ? "airport weather" : /sigmet/.test(u) ? "warnings" : /\/tracks\//.test(u) ? "past routes" : /runways/.test(u) ? "runways" : "map outlines"))];
+      /\/wafs\//.test(u) ? "other forecast times" : /\/wind\//.test(u) ? "winds" : /\/wx\//.test(u) ? "airport weather" : /sigmet/.test(u) ? "warnings" : /\/tracks\//.test(u) ? "past routes" : /runways/.test(u) ? "runways" : /terrain/.test(u) ? "terrain" : "map outlines"))];
     let used = ""; try { const e = navigator.storage && navigator.storage.estimate && await navigator.storage.estimate(); if (e && e.usage) used = ` WTD uses ${(e.usage / 1e6).toFixed(1)} MB on this phone.`; } catch (e) {}
     if (bad.length || !need.size) say(`Not ready: ${bad.length} needed file${bad.length === 1 ? "" : "s"} didn't save (${bad.slice(0, 3).join(", ")}${bad.length > 3 ? "…" : ""}). Press again on a better connection.`);
     else { say(`Saved and checked: ${urls.length - missing.length} files, ${(bytes / 1e6).toFixed(1)} MB, at ${clock(Date.now())}.` + (flight ? ` ${flight} and its forecast` : " The forecast") + (WX ? ` to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}` : "") + " will open with no connection." +

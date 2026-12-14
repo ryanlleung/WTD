@@ -1,6 +1,6 @@
 // Keeps the page, the last forecast and the coastline file available offline.
 // The page itself and the data are kept apart, so a new version of the page doesn't throw the saved forecast away.
-const V = 50, APP = "wtd-app-v" + V, DATA = "wtd-data";   // V: bump when the page changes; index.html loads app.js?v=V
+const V = 51, APP = "wtd-app-v" + V, DATA = "wtd-data";   // V: bump when the page changes; index.html loads app.js?v=V
 const CORE = ["./", "./index.html", "./app.js?v=" + V, "./manifest.webmanifest", "./icon.svg"];   // kept at install, so Chrome also keeps app.js compiled
 
 self.addEventListener("install", e => {
@@ -43,24 +43,24 @@ self.addEventListener("message", e => {
   if (m && typeof m.prune === "string" && /^data\/(wafs|wind)\/$/.test(m.prune) && Array.isArray(m.keep) && m.keep.length && Array.isArray(m.need))
     e.waitUntil(prune(m.prune, m.keep, m.need).catch(() => false));
 });
-// When a new coastline tile list arrives, tiles from older builds (another ?v=) are dropped.
+// When a new coastline or terrain tile list arrives, tiles from older builds (another ?v=) are dropped.
 async function pruneLand(url, res) {
   const j = await res.json(); if (!j || !j.id) return;
   const dir = url.href.slice(0, url.href.lastIndexOf("/") + 1), data = await caches.open(DATA);
-  for (const req of await data.keys()) if (req.url.startsWith(dir) && /\.json\?v=/.test(req.url) && !req.url.endsWith("?v=" + j.id)) await data.delete(req);
+  for (const req of await data.keys()) if (req.url.startsWith(dir) && /\.(json|bin)\?v=/.test(req.url) && !req.url.endsWith("?v=" + j.id)) await data.delete(req);
 }
 const keepCopy = (req, res, url) => {
   const copy = res.clone(), isData = url.origin !== self.location.origin || /\/(data|geo)\//.test(url.pathname);   // map files outlive page versions
   const done = caches.open(isData ? DATA : APP).then(c => c.put(req, copy));
-  if (isData && /\/geo\/land\/index\.json$/.test(url.pathname)) { const again = res.clone(); done.then(() => pruneLand(url, again)).catch(() => {}); }
+  if (isData && /\/geo\/(land|terrain)\/index\.json$/.test(url.pathname)) { const again = res.clone(); done.then(() => pruneLand(url, again)).catch(() => {}); }
 };
 
 self.addEventListener("fetch", e => {
   const req = e.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
-  if (url.origin === self.location.origin && (/\/data\/wafs\/[^/]+\.gz$/.test(url.pathname) || (/\/(app\.js|geo\/land\/.+\.json)$/.test(url.pathname) && url.search && !/index\.json$/.test(url.pathname)))) {
-    // Forecast files are named by run, app.js by version and coastline tiles by build, so they never change: from the phone when it has them.
+  if (url.origin === self.location.origin && (/\/data\/wafs\/[^/]+\.gz$/.test(url.pathname) || (/\/(app\.js|geo\/land\/.+\.json|geo\/terrain\/.+\.bin)$/.test(url.pathname) && url.search && !/index\.json$/.test(url.pathname)))) {
+    // Forecast files are named by run, app.js by version and coastline and terrain tiles by build, so they never change: from the phone when it has them.
     e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(res => {
       if (res.ok) keepCopy(req, res, url);
       return res;
