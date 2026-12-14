@@ -2439,8 +2439,18 @@ function drawGlobe(g, W, H, st, o) {
   g.clearRect(0, 0, W, H);
   g.save(); g.beginPath(); g.arc(cx, cy, r, 0, 2 * Math.PI); g.fillStyle = css("--card"); g.fill(); g.clip();
   const gReach = Math.hypot(W, H) / 2 / r, gRho = gReach >= 1 ? Math.PI / 2 : Math.asin(gReach);   // how far from the centre the screen reaches (radians)
-  const gW = 1 / (r * rad) < LDPP[1] ? landWorld() : null;   // finer coastlines once zoomed in (whole polygons: see tools/geo.py)
-  if (land || gW) {                        // land, cut where it goes round the back and closed along the rim
+  const lay = R && R.world && LAYER ? LAYER : null, kL = layerLevel(st), snap = !lay && snapFits(st, o.when) ? SNAP : null;
+  // terrain and the layer as pictures: each screen pixel looked up through the projection
+  // zoomed in on the graphics chip, only the cells in view (and a margin) are worked out when the time or level moves
+  const gwin = lay && !GG.failed && gRho < 1.2 ? (() => { const rd = gRho / rad + 2, half = Math.min(180, rd / Math.max(0.1, Math.cos(Math.min(85, Math.abs(MV.glat) + rd) * rad)));
+    let c0 = Math.floor((MV.glon - half - lay.lo0) / lay.step), c1 = Math.ceil((MV.glon + half - lay.lo0) / lay.step); const sh = Math.floor(c0 / lay.nx) * lay.nx; c0 -= sh; c1 -= sh;
+    if (c1 > lay.nx) return null; return [c0, c1, Math.max(0, Math.floor((lay.la1 - MV.glat - rd) / lay.step)), Math.min(lay.ny, Math.ceil((lay.la1 - MV.glat + rd) / lay.step))]; })() : null;
+  const geo = lay || (snap && snap.meta.geo), src = lay ? (gwin ? layerImage(lay, kL, o.when, gwin) : layerImage(lay, kL, o.when) && LIMG.px) : snap ? snap.px : null;
+  // on the graphics chip when it can: every screen pixel blends the four nearest cells, as the flat map does (the
+  // first version took the nearest cell, so the globe looked blocky next to the flat map, 14 Dec), and turning only redraws
+  const glImg = globeGL(W, H, { cx, cy, r, l0, sp0, cp0, gRho, geo, src, gz: MV.gz || 1, key: lay ? LIMG.key + LIMG.win : snap ? "snap" + snapKey : "" });
+  const gW = !glImg && 1 / (r * rad) < LDPP[1] ? landWorld() : null;   // finer coastlines once zoomed in (whole polygons: see tools/geo.py)
+  if (!glImg && (land || gW)) {            // without the graphics chip: land, cut where it goes round the back and closed along the rim
     g.fillStyle = css("--land"); g.beginPath();   // all of it as one shape: tiles meet without a seam
     const cl0 = Math.cos(l0), sl0 = Math.sin(l0), LV = gW ? gW.vecs : landVecs();   // sines and cosines of every coast point, worked out once
     const v3 = (a, i) => { const cp = a[i], sp = a[i + 1], cd = a[i + 2] * cl0 + a[i + 3] * sl0, sd = a[i + 3] * cl0 - a[i + 2] * sl0;
@@ -2492,13 +2502,10 @@ function drawGlobe(g, W, H, st, o) {
     }
     g.fill("evenodd");
   }
-  const lay = R && R.world && LAYER ? LAYER : null, kL = layerLevel(st), snap = !lay && snapFits(st, o.when) ? SNAP : null;
-  // terrain and the layer as pictures: each screen pixel looked up through the projection
-  const geo = lay || (snap && snap.meta.geo), src = lay ? (layerImage(lay, kL, o.when) && LIMG.px) : snap ? snap.px : null;
-  const TG = ov("terrain") ? terrGrid(1 / (r * rad), MV.glat, MV.glon, gRho) : null;
+  const TG = !glImg && ov("terrain") ? terrGrid(1 / (r * rad), MV.glat, MV.glon, gRho) : null;
   if (TG) for (const t of TG.g) if (t) terrShade(t);   // shaded once per stretch and colour scheme (kept on the tile)
   let laid = false;
-  if ((geo && src) || TG) {
+  if (!glImg && ((geo && src && !src.getContext) || TG)) {
     // whole pixels: the map is often a fraction of a pixel wide (a 1080-pixel phone is 411.43 wide), and a
     // fractional row length put every pixel at a fractional place in the buffer, where it was dropped
     const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(Math.ceil(W), Math.ceil(cx + r)), y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(Math.ceil(H), Math.ceil(cy + r));
@@ -2507,7 +2514,7 @@ function drawGlobe(g, W, H, st, o) {
       const bw = nw, bh = nh;                // one sample per screen pixel, moving or not: a coarser picture while turning made the shading jump (the user saw "pixel shifts", 12 Dec)
       const tw = Math.ceil(bw / 2), th = Math.ceil(bh / 2);
       const mk = (B, bw, bh) => { if (B && B.w === bw && B.h === bh) return B; const c = document.createElement("canvas"); c.width = bw; c.height = bh; const x = c.getContext("2d"), im = x.createImageData(bw, bh); return { w: bw, h: bh, c, x, im, d: new Uint32Array(im.data.buffer) }; };
-      const doL = !!(geo && src), doT = !!TG;
+      const doL = !!(geo && src && !src.getContext), doT = !!TG;
       if (doL) { GBUF = mk(GBUF, bw, bh); GBUF.d.fill(0); }
       if (doT) { TBUF = mk(TBUF, tw, th); TBUF.d.fill(0); }
       const d = doL ? GBUF.d : null, td = doT ? TBUF.d : null;
@@ -2559,13 +2566,15 @@ function drawGlobe(g, W, H, st, o) {
       if (doL) { GBUF.x.putImageData(GBUF.im, 0, 0); laid = [x0, y0, bw, bh]; }
     }
   }
+  if (glImg) g.drawImage(glImg, 0, 0, W, H);   // land, terrain and shading, worked out on the graphics chip
   g.strokeStyle = css("--line"); g.lineWidth = 1;
   for (let lo = -180; lo < 180; lo += 30) line(Array.from({ length: 41 }, (_, i) => [-80 + i * 4, lo]));
   for (let la = -60; la <= 60; la += 30) line(Array.from({ length: 91 }, (_, i) => [la, -180 + i * 4]));
+  { const m = $("map"), v = glImg ? "1" : "0"; if (m.dataset.gl !== v) m.dataset.gl = v; }   // which way it was drawn (for checks)
   if (laid) g.drawImage(GBUF.c, ...laid);    // smoothed up to the screen's finer pixels, so edges glide as it turns rather than step
-  { // borders, and regions once zoomed in, cut where they go round the back
+  { // borders, and regions once zoomed in, cut where they go round the back (on the graphics chip they are in its picture)
     const c0 = Math.cos(l0), s0 = Math.sin(l0), gz = MV.gz || 1;
-    for (const [name, on, alpha, width] of [["regions", ov("regions") && gz >= 3, 0.4, 0.7], ["borders", ov("borders"), 0.75, 1]]) {
+    for (const [name, on, alpha, width] of glImg ? [] : [["regions", ov("regions") && gz >= 3, 0.4, 0.7], ["borders", ov("borders"), 0.75, 1]]) {
       if (!on) continue; geoGet(name); const LV = geoVecs(name); if (!LV) continue;
       g.save(); g.strokeStyle = css("--sub"); g.globalAlpha = alpha; g.lineWidth = width; g.beginPath();
       for (const a of LV) { let on2 = false;
@@ -2660,6 +2669,113 @@ function drawGlobe(g, W, H, st, o) {
   g.restore();
   g.beginPath(); g.arc(cx, cy, r, 0, 2 * Math.PI); g.strokeStyle = css("--line"); g.lineWidth = 1; g.stroke();
   $("zFit").hidden = false; $("zWorld").hidden = true; $("zMe").hidden = MV.follow;
+}
+// ---------- the globe's terrain and shading on the graphics chip (WebGL1): one quad, each pixel projected back to a
+// place and looked up, with linear blending, in the world's shading picture and a terrain picture of the area in view.
+const GG = { gl: null, failed: false };
+function globeGL(W, H, o) {
+  if (GG.failed) return null;
+  let gl = GG.gl;
+  if (!gl) try {
+    const cv = document.createElement("canvas"); gl = cv.getContext("webgl", { premultipliedAlpha: true, alpha: true, antialias: false });
+    if (!gl) throw 0;
+    const comp = (t, src) => { const x = gl.createShader(t); gl.shaderSource(x, src); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; };
+    const pr = gl.createProgram();
+    gl.attachShader(pr, comp(gl.VERTEX_SHADER, "attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }"));
+    gl.attachShader(pr, comp(gl.FRAGMENT_SHADER, `#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+      uniform vec3 C; uniform vec3 V; uniform float Hh; uniform vec4 L; uniform vec2 LS; uniform vec4 T; uniform vec2 on;
+      uniform sampler2D lay; uniform sampler2D ter;
+      const float D = 57.29577951;
+      void main() {
+        vec2 f = vec2(gl_FragCoord.x, Hh - gl_FragCoord.y);
+        float X = (f.x - C.x) / C.z, Y = -(f.y - C.y) / C.z, q = X * X + Y * Y;
+        if (q >= 1.0) discard;
+        float Z = sqrt(1.0 - q), lat = asin(clamp(V.z * Y + V.y * Z, -1.0, 1.0)) * D, lon = (V.x + atan(X, V.z * Z - V.y * Y)) * D;
+        vec4 c = vec4(0.0);
+        if (on.x > 0.5) {               // L: lo0, la1, step, rows; LS: columns, rows. Across the picture's edge the two edge columns are blended by hand
+          float x = mod(lon - L.x, 360.0) / L.z, v = (L.y - lat) / (L.z * L.w), n = LS.x;
+          if (v >= 0.0 && v <= 1.0) {
+            if (x < 0.5 || x > n - 0.5) { float t = x < 0.5 ? x + 0.5 : x - n + 0.5; c = mix(texture2D(lay, vec2((n - 0.5) / n, v)), texture2D(lay, vec2(0.5 / n, v)), t); }
+            else c = texture2D(lay, vec2(x / n, v));
+          }
+        }
+        if (on.y > 0.5) {               // T: west edge, north edge, degrees across, degrees down of the land and terrain picture
+          float u = mod(lon - T.x, 360.0) / T.z, v = (T.y - lat) / T.w;
+          if (u >= 0.0 && u <= 1.0 && v >= 0.0 && v <= 1.0) c = c + texture2D(ter, vec2(u, v)) * (1.0 - c.a);
+        }
+        if (c.a < 0.004) discard;
+        gl_FragColor = c;
+      }`));
+    gl.linkProgram(pr); if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw 0;
+    gl.useProgram(pr);
+    const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
+    const ap = gl.getAttribLocation(pr, "p"); gl.enableVertexAttribArray(ap); gl.vertexAttribPointer(ap, 2, gl.FLOAT, false, 0, 0);
+    const tex = () => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v); return t; };
+    const U = n => gl.getUniformLocation(pr, n);
+    GG.gl = gl; GG.cv = cv; GG.pr = pr; GG.tl = tex(); GG.tt = tex(); GG.U = { C: U("C"), V: U("V"), Hh: U("Hh"), L: U("L"), LS: U("LS"), T: U("T"), on: U("on"), lay: U("lay"), ter: U("ter") };
+    gl.uniform1i(GG.U.lay, 0); gl.uniform1i(GG.U.ter, 1);
+    cv.addEventListener("webglcontextlost", e => { e.preventDefault(); GG.gl = null; GG.failed = true; mapSoon(); });
+  } catch (e) { GG.failed = true; return null; }
+  const dpr = Math.min(2, devicePixelRatio || 1), w = Math.max(1, Math.round(W * dpr)), h = Math.max(1, Math.round(H * dpr)), cv = GG.cv, Uf = GG.U;
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  // the shading: uploaded only when its picture changes (a new time, level or colours), premultiplied, padded for the wrap
+  const doL = !!(o.geo && o.src);
+  if (doL && GG.lk !== o.key + "|" + o.geo.nx) {   // the browser premultiplies it on the way in
+    const nx = o.geo.nx, ny = o.geo.ny;
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, GG.tl); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    if (o.src.getContext) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, o.src);   // the picture itself (only part of it worked out)
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, nx, ny, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(o.src.buffer, o.src.byteOffset, nx * ny * 4));
+    GG.lk = o.key + "|" + nx; GG.ls = [nx, ny];
+  }
+  // the terrain: a picture of the area in view (the whole world when zoomed out), drawn from the tiles, redrawn when the
+  // view leaves it, a tile arrives, or the stretch or colours change
+  const tOn = !!(ov("terrain") && terrIx()), lOn = !!land || !!LIX;
+  let T = null;
+  if (tOn || lOn) {
+    const rd = o.gRho / rad, glat = MV.glat, glon = MV.glon;
+    let box;
+    if (rd > 50 || Math.abs(glat) + rd * 1.5 > 85) box = [-180, 90, 360, 180, 2048, 1024];
+    else {
+      const sLat = Math.min(170, rd * 4), sLon = Math.min(360, sLat / Math.max(0.2, Math.cos(Math.min(80, Math.abs(glat) + rd) * rad))), qa = sLat / 4, qo = sLon / 4;
+      const la = Math.round(glat / qa) * qa, lo = Math.round(glon / qo) * qo, pw = Math.min(2048, Math.max(256, Math.round(w * sLon / (2 * rd)))), ph = Math.min(2048, Math.max(256, Math.round(pw * sLat / sLon)));
+      box = [lo - sLon / 2, Math.min(90, la + sLat / 2), sLon, sLat, pw, ph];
+    }
+    const lines = [["regions", ov("regions") && o.gz >= 3, 0.4, 0.7], ["borders", ov("borders"), 0.75, 1]].filter(x => x[1] && (geoGet(x[0]), geoPath(x[0])));
+    const tk = box.map(v => Math.round(v * 1000)).join() + "|" + (tOn && [TGEN, texag()]) + "|" + darkNow() + "|" + LANDGEN + "|" + !!land + "|" + css("--land") + "|" + lines.map(x => x[0]) + css("--sub");
+    if (GG.tk !== tk) {
+      const c2 = GG.tc || (GG.tc = document.createElement("canvas")); c2.width = box[4]; c2.height = box[5];
+      const g2 = c2.getContext("2d"); g2.clearRect(0, 0, box[4], box[5]);
+      const sx = box[4] / box[2], sy = box[5] / box[3];
+      g2.fillStyle = css("--land");      // the land, as the flat map draws it (finer tiles as the area shrinks), then the terrain over it
+      landFill(g2, 1 / sx, box[0], box[0] + box[2], box[1] - box[3], box[1], shift => g2.setTransform(sx, 0, 0, -sy, (shift - box[0]) * sx, box[1] * sy));
+      g2.setTransform(1, 0, 0, 1, 0, 0);
+      if (tOn) terrFill(g2, 1 / sx, box[0], box[0] + box[2], box[1] - box[3], box[1], shift => g2.setTransform(sx, 0, 0, -sy, (shift - box[0]) * sx, box[1] * sy));
+      g2.setTransform(1, 0, 0, 1, 0, 0);
+      for (const [name, , alpha, width] of lines) {   // borders, and regions once zoomed in, as lines in the same picture
+        g2.save(); g2.strokeStyle = css("--sub"); g2.globalAlpha = alpha;
+        for (const sh of [-360, 0, 360]) { if (box[0] > 180 + sh || box[0] + box[2] < -180 + sh) continue;
+          g2.setTransform(sx, 0, 0, -sy, (sh - box[0]) * sx, box[1] * sy); g2.lineWidth = width * 1.6 / sx; g2.stroke(geoPath(name)); }
+        g2.restore();
+      }
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, GG.tt); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c2);
+      GG.tk = tk; GG.tb = box;
+    }
+    T = GG.tb;
+  }
+  if (!doL && !T) return null;
+  gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, GG.tl); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, GG.tt);
+  gl.uniform3f(Uf.C, o.cx * dpr, o.cy * dpr, o.r * dpr); gl.uniform3f(Uf.V, o.l0, o.sp0, o.cp0); gl.uniform1f(Uf.Hh, h);
+  if (doL) { gl.uniform4f(Uf.L, o.geo.lo0, o.geo.la1, o.geo.step, o.geo.ny); gl.uniform2f(Uf.LS, GG.ls[0], GG.ls[1]); }
+  if (T) gl.uniform4f(Uf.T, T[0], T[1], T[2], T[3]);
+  gl.uniform2f(Uf.on, doL ? 1 : 0, T ? 1 : 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 6);
+  return cv;
 }
 const layerLevel = st => {                 // which flight level the layer shows: the slider's, else the one nearest your altitude
   const L = D.levels_fl, clip = v => Math.max(L[0], Math.min(L[L.length - 1], Math.round(v / 10) * 10)); if (S.layerFl != null) return clip(S.layerFl);
