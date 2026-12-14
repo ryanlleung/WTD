@@ -49,7 +49,7 @@ def check(browser, width, theme):
     assert "moderate" in page.inner_text("#nextHour").lower()
     page.click("#patchCard summary")
     assert "Moderate" in page.inner_text("#patches")
-    for view in ["map", "profile", "space", "settings", "flight"] * 2:
+    for view in ["profile", "map", "space", "settings", "flight"] * 2:
         page.click(f"[data-page={view}]")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         if view in ("map", "profile", "flight"):
@@ -62,6 +62,11 @@ def check(browser, width, theme):
             page.press("#inspect", "ArrowRight")
             page.wait_for_function("document.querySelector('#inspectLabel').textContent.includes('1 min')")
             page.click("#followTime")
+            page.click("#returnFlight")
+            page.wait_for_selector("#flightView")
+        if view == "map":
+            page.click("#mapView .full")
+            page.keyboard.press("Escape")
     page.go_back()
     assert page.locator("main").get_attribute("data-view") == "settings"
     page.click("[data-page=flight]")
