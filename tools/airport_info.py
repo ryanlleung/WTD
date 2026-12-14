@@ -64,15 +64,17 @@ def build(folder=None):
             continue
         width = int(float(r["width_ft"])) if r.get("width_ft") else 150
         by.setdefault(code, []).append([r["le_ident"], r["he_ident"], la1, lo1, la2, lo2, width])
-    geo = {}
+    geo, origin = {}, {}
     for code, rs in by.items():
         lat0 = sum(x[2] + x[4] for x in rs) / (2 * len(rs)); lon0 = sum(x[3] + x[5] for x in rs) / (2 * len(rs))
         k = math.cos(math.radians(lat0)) * 111320
         m = lambda la, lo: [round((lo - lon0) * k), round((la - lat0) * 110574)]
         geo[code] = [[x[0], x[1], *m(x[2], x[3]), *m(x[4], x[5]), x[6]] for x in rs]
+        origin[code] = [round(lat0, 4), round(lon0, 4)]
     doc = {"source": "OurAirports runways.csv (public domain), open runways of 3,000 ft or longer with both ends placed",
-           "note": "IATA code: [[low end, high end, x1, y1, x2, y2 (metres east and north of the middle of all ends), width ft]]",
-           "runways": dict(sorted(geo.items()))}
+           "note": "runways: IATA code: [[low end, high end, x1, y1, x2, y2 (metres east and north of the middle of all ends), width ft]]; origin: that middle [lat, lon]",
+           "runways": dict(sorted(geo.items())),
+           "origin": dict(sorted(origin.items()))}
     with open(os.path.join(HERE, "site", "rwgeo.json"), "w", encoding="utf-8") as f:
         json.dump(doc, f, ensure_ascii=False, separators=(",", ":"))
     return len(out), len(geo)
