@@ -497,7 +497,7 @@ function drawSection(st) {
   }
   // the ground along the route, in a strip of its own under the chart, stretched to fill it (the forecast starts
   // far above most ground, so at the chart's scale it would be a hairline)
-  { const G = groundAlong(), y1 = pb + 5, y2 = H - b - 1;
+  { const G = ov("terrain") ? groundAlong() : null, y1 = pb + 5, y2 = H - b - 1;
     g.strokeStyle = line; g.beginPath(); g.moveTo(l, y2 + .5); g.lineTo(W - r, y2 + .5); g.stroke();
     if (G && G.max > 0) {
       const top = Math.max(1500, G.max), gy = m => y2 - m / top * (y2 - y1), n = G.h.length, dark = darkNow();
@@ -675,12 +675,31 @@ function panBy(dx, dy) {
     if (S.globe) { const c = trackAt(D.duration_min / 2); MV.gz = 1; MV.glon = c.lon; MV.glat = c.lat; MV.follow = false; mapSoon(); return; }
     MV.z = 1; MV.lon = null; MV.lat = null; MV.follow = true; mapSoon();
   });
-  $("zGlobe").addEventListener("click", () => { S.globe = !S.globe; save("wtd:state", S); MV.glon = null; MV.gz = 1; render(); });
+  $("zGlobe").addEventListener("click", () => { S.globe = !S.globe; save("wtd:state", S); MV.glon = null; MV.gz = 1; if (!$("ovMenu").hidden) ovSync(); render(); });
   $("zWorld").addEventListener("click", () => { MV.z = MV.zMin || 1; MV.lon = null; MV.lat = null; MV.follow = true; mapSoon(); });
   $("zMe").addEventListener("click", () => { MV.follow = true; if (S.globe && MV.lastMe) { MV.glon = MV.lastMe.lon; MV.glat = MV.lastMe.lat; } mapSoon(); });
   $("layerMine").addEventListener("click", () => { S.layerFl = null; save("wtd:state", S); mapSoon(); });
   // the layers menu: icons that turn map overlays on and off (saved)
+  // which views each layer reaches (data-v in index.html: f flat map, g globe, c altitude chart, d 3D view),
+  // shown as four small view icons under each layer; a layer the map's current view can't show is greyed
+  const VIEWS = { f: ["Flat", '<rect x="2" y="4" width="20" height="16" rx="2"/>'],
+    g: ["Globe", '<circle cx="12" cy="12" r="9.5"/><path d="M12 2.5c-5 5-5 14 0 19M12 2.5c5 5 5 14 0 19M2.5 12h19"/>'],
+    c: ["Chart", '<path d="M3 3v18h18"/><path d="M6 15l4-5 4 3 6-7"/>'],
+    d: ["3D", '<path d="M12 2 21 7v10l-9 5-9-5V7z"/><path d="M3 7l9 5 9-5M12 12v10"/>'] };
+  const vIco = (k, cls) => '<svg viewBox="0 0 24 24" class="' + cls + '" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round">' + VIEWS[k][1] + "</svg>";
+  const vName = { f: "flat map", g: "globe", c: "altitude chart", d: "3D view" };
+  document.querySelectorAll(".ov[data-v]").forEach(b => {
+    const v = b.dataset.v, row = document.createElement("span"); row.className = "ovv"; row.setAttribute("aria-hidden", "true");
+    row.innerHTML = Object.keys(VIEWS).map(k => vIco(k, v.includes(k) ? "" : "off")).join(""); b.appendChild(row);
+    const on = [...v].map(k => vName[k]).join(", "); b.setAttribute("aria-label", b.getAttribute("aria-label") + ". Shows on: " + on); b.title = "Shows on: " + on;
+  });
   const ovSync = () => {
+    const cur = S.globe ? "g" : "f";
+    $("ovKey").innerHTML = Object.keys(VIEWS).map(k => "<span>" + vIco(k, k === cur ? "cur" : "") + VIEWS[k][0] + "</span>").join("");
+    document.querySelectorAll(".ov[data-v]").forEach(b => {
+      b.classList.toggle("na", !b.dataset.v.includes(cur));
+      b.querySelectorAll(".ovv svg").forEach((x, i) => x.classList.toggle("cur", Object.keys(VIEWS)[i] === cur && b.dataset.v.includes(cur)));
+    });
     document.querySelectorAll(".ov[data-ov]").forEach(b => b.setAttribute("aria-pressed", String(ov(b.dataset.ov))));
     $("ovReliefV").textContent = "×" + texag(); $("ovRelief").setAttribute("aria-pressed", String(ov("terrain")));
   };
@@ -689,13 +708,13 @@ function panBy(dx, dy) {
   $("map").addEventListener("pointerdown", () => { if (!$("ovMenu").hidden) ovShow(false); });
   $("ovRelief").addEventListener("click", () => {   // steps the terrain's stretch (and turns the terrain on)
     S.texag = ov("terrain") ? ((S.texag != null ? S.texag : 1) + 1) % TEX.length : (S.texag != null ? S.texag : 1);
-    S.ov = Object.assign({}, S.ov, { terrain: true }); save("wtd:state", S); ovSync(); mapSoon();
+    S.ov = Object.assign({}, S.ov, { terrain: true }); save("wtd:state", S); ovSync(); render();
   });
   document.querySelectorAll(".ov[data-ov]").forEach(b => b.addEventListener("click", () => {
     const k = b.dataset.ov;
     if (k === "wind") { S.windOn = !S.windOn; if (S.windOn && LAYER) layerWind(LAYER, worldRun); }
     else S.ov = Object.assign({}, S.ov, { [k]: !ov(k) });
-    save("wtd:state", S); ovSync(); if (k === "maybe") render(); else mapSoon();
+    save("wtd:state", S); ovSync(); if (k === "maybe" || k === "terrain") render(); else mapSoon();
   }));
   $("mapT").addEventListener("input", () => {
     if (allTab()) { playStop(); MAPA = Date.parse(WX.times[0].utc) + Number($("mapT").value) * 60000; }
