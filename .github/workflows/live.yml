@@ -1,0 +1,33 @@
+name: Live aircraft near an airport
+
+# Started by the page's Live button (with the token from Settings), only when tapped: the free
+# ADS-B feeds can't be read from a phone's browser, so this fetches them once and prints the
+# low aircraft near the airport as a notice that the page reads back. Nothing is committed or deployed.
+run-name: live ${{ inputs.req || github.event.client_payload.req }}
+on:
+  workflow_dispatch:
+    inputs:
+      lat: { description: "Latitude", required: true }
+      lon: { description: "Longitude", required: true }
+      req: { description: "Request id the page waits for", required: true }
+  repository_dispatch:
+    types: [live]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-${{ inputs.req || github.event.client_payload.req }}
+
+jobs:
+  near:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: tools/live_near.py, sparse-checkout-cone-mode: false }
+      - run: python3 tools/live_near.py "$LAT" "$LON" "$REQ"
+        env:
+          LAT: ${{ inputs.lat || github.event.client_payload.lat }}
+          LON: ${{ inputs.lon || github.event.client_payload.lon }}
+          REQ: ${{ inputs.req || github.event.client_payload.req }}

@@ -449,7 +449,7 @@ function drawSection(st) {
     // rows that look the same are drawn as one bar
     const Pi = P[i], E = Pi.edr, Hh = Pi.hi, Q = Pi.pc;
     const bar = (st, a, z) => { const c = (st >> 10) - 1, mode = (st >> 8) & 3, sh = st & 255; if (c === 0) return;
-      g.globalAlpha = c < 0 ? .5 : mode === 1 ? .5 : mode === 2 ? .22 : 1; g.fillStyle = c < 0 || mode === 2 ? catColor(c) : edrRgb(sh);
+      g.globalAlpha = c < 0 ? .5 : mode === 1 ? .3 : mode === 2 ? .22 : 1; g.fillStyle = c < 0 || mode === 2 ? catColor(c) : edrRgb(sh);
       const bw = Math.max(x1 - x0 + .6, c >= 2 && mode < 2 ? 3 : 0); g.fillRect(x0, Y(z), bw, Y(a) - Y(z) + .6);
       if (c >= 3 && mode < 2) { g.strokeStyle = ink; g.lineWidth = 1; g.strokeRect(x0 + .5, Y(z) + .5, bw - 1, Y(a) - Y(z) - .4); } };   // severe has a dark edge too, so it isn't told by colour alone
     let from = f0, last = -1;
@@ -624,7 +624,28 @@ const AP_ICO = {
   now: '<path d="M7 18h10a4 4 0 0 0 0-8 6 6 0 0 0-11.5 1.5A3.3 3.3 0 0 0 7 18z"/>',
   fc: '<path d="M7 16h9a3.5 3.5 0 0 0 0-7 5.5 5.5 0 0 0-10.5 1.4A3 3 0 0 0 7 16z"/><path d="M8 20h8M14 18l2 2-2 2"/>',
   bump: '<path d="M2 12c2-4 4-4 6 0s4 4 6 0 4-4 6 0 2 2 2 2"/>',
-  warn: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17v.5"/>' };
+  warn: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17v.5"/>',
+  wind: '<path d="M3 8h11a3 3 0 1 0-3-3M3 12h16a3 3 0 1 1-3 3M3 16h8"/>',
+  vis: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  cloud: '<path d="M7 18h10a4 4 0 0 0 0-8 6 6 0 0 0-11.5 1.5A3.3 3.3 0 0 0 7 18z"/>',
+  rain: '<path d="M7 14h10a4 4 0 0 0 0-8 6 6 0 0 0-11.5 1.5A3.3 3.3 0 0 0 7 14z"/><path d="M8 17l-1 3M12 17l-1 3M16 17l-1 3"/>',
+  temp: '<path d="M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0z"/><path d="M12 10v6"/>',
+  qnh: '<circle cx="12" cy="13" r="8"/><path d="M12 13l4-4M8 5.5 7 4M16 5.5l1-1.5"/>',
+  head: '<path d="M12 3v13M7 11l5 5 5-5M5 21h14"/>',
+  cross: '<path d="M3 12h13M12 7l5 5-5 5M20 4v16"/>' };
+// One forecast period or observation as icon + value chips: wind, visibility, weather, cloud, temperature/dew point, QNH
+function wxChips(f) {
+  const c = (k, v, t) => `<span class="apk" title="${t}">${apIco(k)}${v}</span>`, out = [];
+  if (f.wspd != null) out.push(c("wind", !f.wspd ? "calm" : (f.wdir === "VRB" || f.wdir == null ? "VRB" : String(f.wdir).padStart(3, "0") + "°") + " " + f.wspd + (f.wgst ? "G" + f.wgst : "") + " kt", "Wind"));
+  if (f.visib != null && f.visib !== "6+" && Number(f.visib) < 6) out.push(c("vis", (Number(f.visib) * 1.609).toFixed(Number(f.visib) < 2 ? 1 : 0) + " km", "Visibility"));
+  const ww = wxWords(f.wxString); if (ww) out.push(c("rain", esc(ww), "Weather"));
+  const low = (f.clouds || []).filter(q => (q[0] === "BKN" || q[0] === "OVC") && q[1] != null).sort((a, b) => a[1] - b[1])[0];
+  if (low) out.push(c("cloud", Number(low[1]).toLocaleString() + " ft", "Cloud base"));
+  else if ((f.clouds || []).length || f.visib === "6+") out.push(c("cloud", (f.clouds || []).some(q => q[0] === "FEW" || q[0] === "SCT") ? "few" : "clear", "Cloud"));
+  if (f.temp != null) out.push(c("temp", Math.round(f.temp) + "°" + (f.dewp != null ? `<span class="sub">/${Math.round(f.dewp)}°</span>` : ""), "Temperature / dew point"));
+  if (f.altim != null) out.push(c("qnh", Math.round(f.altim), "QNH hPa"));
+  return out.join("");
+}
 const apIco = k => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + AP_ICO[k] + "</svg>";
 const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const tzClock = (ms, tz) => { try { return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZone: tz }); } catch (e) { return clock(ms); } };
@@ -700,13 +721,40 @@ async function liveRunway(code) {
         list = parse(await r.json()); L.src = nm; break;
       } catch (e) { why.push(nm + (e.name === "AbortError" ? " timed out" : " blocked")); }
     }
-    if (!list) throw new Error(navigator.onLine ? "Live aircraft unavailable (" + why.join(", ") + ")" : "Offline");
+    if (!list && navigator.onLine && ghTok()) {   // the browser can't read them: GitHub fetches them for us (about 30 s)
+      L.wait = Date.now(); drawAirportsSoon();
+      const got = await liveViaGitHub(o[0], o[1], () => drawAirportsSoon());
+      if (got.err) why.push(got.err); else { list = got.ac.map(a => ({ id: a[0], lat: a[1], lon: a[2], ft: a[3], gnd: !!a[4], kt: a[5], trk: a[6], fpm: a[7], age: a[8] })); L.src = got.src + " via GitHub"; }
+      L.wait = 0;
+    }
+    if (!list) throw new Error(!navigator.onLine ? "Offline" : ghTok() ? "Live aircraft unavailable (" + why.join(", ") + ")" : "Your phone can't read live aircraft directly. Add the GitHub token in Settings and Live fetches them through GitHub (about 30 s).");
     const now = Date.now();
     for (const [id, v] of L.seen) if (now - v.t > 30 * 60000) L.seen.delete(id);   // keep the last 30 min of taps
     for (const h of liveMatch(code, list)) L.seen.set(h.id + h.end, { ...h, t: now });
     L.n = list.length; L.t = now;
   } catch (e) { L.err = e.message; }
   L.busy = false; drawAirportsSoon();
+}
+// Run .github/workflows/live.yml (tools/live_near.py) and read its answer back from the run's notice.
+async function liveViaGitHub(lat, lon, tick) {
+  const req = Math.random().toString(36).slice(2, 10), asked = Date.now(), api = async p => {   // the token first; the repository is public, so without it if the token may not read checks
+    for (const h of [{ Authorization: "Bearer " + ghTok() }, {}]) { const r = await fetch("https://api.github.com/repos/" + REPO + p, { cache: "no-store", headers: { Accept: "application/vnd.github+json", ...h } }); if (r.ok) return r.json(); }
+    throw new Error("GitHub refused the answer"); };
+  try {
+    await gh("/workflows/live.yml/dispatches", { method: "POST", body: JSON.stringify({ ref: "main", inputs: { lat: lat.toFixed(4), lon: lon.toFixed(4), req } }) });
+    let run = null;
+    while (Date.now() - asked < 180000) {
+      await new Promise(r => setTimeout(r, run ? 3000 : 4000)); tick();
+      const j = await gh(`/workflows/live.yml/runs?event=workflow_dispatch&per_page=10`);
+      run = (j.workflow_runs || []).find(x => (x.display_title || "").endsWith(req)) || null;
+      if (run && run.status === "completed") break;
+    }
+    if (!run || run.status !== "completed") return { err: "GitHub took too long" };
+    const jobs = await gh(`/runs/${run.id}/jobs`), job = jobs.jobs && jobs.jobs[0]; if (!job) return { err: "no job" };
+    const an = await api(`/check-runs/${job.id}/annotations`), a = an.find(x => (x.title || "").endsWith(req));
+    if (!a) return { err: "GitHub run " + run.conclusion };
+    const doc = JSON.parse(a.message); return doc.err ? { err: doc.err } : doc;
+  } catch (e) { return { err: e.message }; }
 }
 let APSOON = 0;
 function drawAirportsSoon() { if (APSOON) return; APSOON = requestAnimationFrame(() => { APSOON = 0; if (D) drawAirports(current()); }); }
@@ -756,16 +804,16 @@ function drawAirports(st) {
     if (!AP) airports().then(renderSoon).catch(() => {});
     const info = apInfo(a.code), ap = AP && AP.get(a.code), tz = ap && ap.tz, row = (k, t) => `<div class="apr">${apIco(k)}<div>${t}</div></div>`, out = [];
     out.push(`<div class="aph">${esc(a.code)}<small>${esc(ap ? ap.name : a.name || "")}${info && info[1] && (!ap || info[1] !== ap.name) ? " · " + esc(info[1]) : ""}${info && info[2] !== info[1] && !(ap && ap.name.startsWith(info[2])) ? ", " + esc(info[2]) : ""}${ap && ap.icao ? " · " + esc(ap.icao) : ""}</small></div>`);
-    if (tz) out.push(row("clock", `<b>${tzClock(now, tz)}</b> now · ${what.toLowerCase()} <b>${tzClock(when, tz)}</b> <span class="sub">${tzOff(when, tz)}</span>`));
-    if (info && info[0] != null) out.push(row("elev", `${info[0].toLocaleString()} ft`));
-    { const s = sunTimes(a.lat, a.lon, when), f = ms => tz ? tzClock(ms, tz) : clock(ms);
-      out.push(row("sun", s.rise == null && s.set == null ? (s.up ? "Daylight all day" : "Dark all day") : [s.rise != null ? "↑ " + f(s.rise) : "", s.set != null ? "↓ " + f(s.set) : ""].filter(Boolean).join(" · "))); }
+    const tag = t => `<span class="tag">${t}</span>`, chips = h => `<div class="apc">${h}</div>`;
+    if (tz) out.push(row("clock", `<b>${tzClock(when, tz)}</b> <span class="sub">${tzOff(when, tz)} · now ${tzClock(now, tz)}</span>`));
+    { const s = sunTimes(a.lat, a.lon, when), f = ms => tz ? tzClock(ms, tz) : clock(ms), c = [];
+      if (info && info[0] != null) c.push(`<span class="apk" title="Elevation">${apIco("elev")}${info[0].toLocaleString()} ft</span>`);
+      c.push(`<span class="apk" title="Sunrise and sunset">${apIco("sun")}${s.rise == null && s.set == null ? (s.up ? "all day" : "dark") : [s.rise != null ? "↑" + f(s.rise) : "", s.set != null ? "↓" + f(s.set) : ""].filter(Boolean).join(" ")}</span>`);
+      out.push(chips(c.join(""))); }
     const w = wx && wx[a.code], fc = w && tafAt(w.taf, when / 1000), obs = w && w.obs;
-    if (obs && obs.obsTime) {
-      const bits = [wxLine(obs)]; if (obs.dewp != null) bits.push(`dew point ${Math.round(obs.dewp)}°C`); if (obs.altim != null) bits.push(`QNH ${Math.round(obs.altim)}`);
-      out.push(row("now", `${esc(bits.filter(Boolean).join(", "))} <span class="sub">${fromNow(obs.obsTime * 1000)}</span>`));
-    }
-    if (fc) out.push(row("fc", `<b>${what}:</b> ${esc(wxLine(fc.base))}` + (fc.temp.length ? `; at times ${esc(fc.temp.map(t => (t.probability ? t.probability + "% " : "") + wxLine(t)).join("; "))}` : "")));
+    if (obs && obs.obsTime) out.push(chips(tag("Now") + wxChips(obs) + `<span class="sub">${fromNow(obs.obsTime * 1000).replace(" ago", "")}</span>`));
+    if (fc) { out.push(chips(tag(tz ? tzClock(when, tz) : clock(when)) + wxChips(fc.base)));
+      for (const t of fc.temp) out.push(chips(tag((t.probability ? t.probability + "%" : "Tempo")) + wxChips(t))); }
     const rl = RW && RW[a.code], gg = rwGeo(a.code), wf = fc ? fc.base : obs;
     if (gg && gg.length) {
       const lv = liveSum(a.code), d = rwDiagram(gg, wf, lv && lv.ends.length ? lv : null), groups = [];
@@ -776,20 +824,20 @@ function drawAirports(st) {
       });
       groups.sort((p, q) => q.w.head - p.w.head);
       const lines = groups.map((g, j) => { const w = g.w, c = Math.abs(w.cross), cl = c > 25 ? "x3" : c > 15 ? "x2" : "";
-        return `<b class="${j ? "" : "rwb"}">${g.ends.map(esc).join(" ")}</b> ` + (w.head <= -0.5 ? `tail ${Math.round(-w.head)}` : `head ${Math.round(Math.max(0, w.head))}`) + `, <span class="${cl}">cross ${Math.round(c)}${w.gust > c + 2 ? "G" + Math.round(w.gust) : ""}</span>`; });
+        return `<div class="apc"><b class="${j ? "" : "rwb"}">${g.ends.map(esc).join(" ")}</b><span class="apk" title="${w.head <= -0.5 ? "Tailwind" : "Headwind"}">${apIco("head").replace("<svg", w.head <= -0.5 ? '<svg style="transform:rotate(180deg)"' : "<svg")}${Math.round(Math.abs(w.head))}</span><span class="apk ${cl}" title="Crosswind">${apIco("cross")}${Math.round(c)}${w.gust > c + 2 ? "G" + Math.round(w.gust) : ""} kt</span></div>`; });
       const lens = gg.map(r => [r, Math.round(Math.hypot(r[4] - r[2], r[5] - r[3]) / 0.3048)]).sort((p, q) => q[1] - p[1]);
       let live = "";
-      if (lv && lv.L.busy) live = "Looking for aircraft…";
+      if (lv && lv.L.busy) live = lv.L.wait ? `Asking GitHub… ${Math.round((Date.now() - lv.L.wait) / 1000)} s` : "…";
       else if (lv && lv.L.err) live = esc(lv.L.err);
-      else if (lv && lv.L.t) live = lv.ends.length ? "In use: " + lv.ends.map(([e, c]) => `<b>${esc(e)}</b>` + [c.arr ? ` ↓${c.arr}` : "", c.dep ? ` ↑${c.dep}` : "", c.roll ? ` →${c.roll}` : ""].join("")).join(" · ") + ` <span class="sub">${fromNow(lv.L.t)}${lv.since < lv.L.t - 60000 ? ", since " + span((lv.L.t - lv.since) / 60000) : ""} · ${esc(lv.L.src)}</span>`
-        : `No aircraft landing or taking off <span class="sub">${fromNow(lv.L.t)} · ${lv.L.n} nearby · ${esc(lv.L.src)}</span>`;
+      else if (lv && lv.L.t) live = lv.ends.length ? lv.ends.map(([e, c]) => `<b>${esc(e)}</b>` + [c.arr ? ` ↓${c.arr}` : "", c.dep ? ` ↑${c.dep}` : "", c.roll ? ` →${c.roll}` : ""].join("")).join(" · ") + ` <span class="sub">${fromNow(lv.L.t)}${lv.since < lv.L.t - 60000 ? ", since " + span((lv.L.t - lv.since) / 60000) : ""} · ${esc(lv.L.src)}</span>`
+        : `No landings or takeoffs <span class="sub">${fromNow(lv.L.t)} · ${lv.L.n} nearby · ${esc(lv.L.src)}</span>`;
       const btn = `<button type="button" class="rwlive" data-live="${esc(a.code)}" aria-label="Which runway is in use now, from live aircraft" title="Runway in use now (live aircraft)"${lv && lv.L.busy ? " disabled" : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19a10 10 0 0 1 0-14M19 5a10 10 0 0 1 0 14M8.5 15.5a5 5 0 0 1 0-7M15.5 8.5a5 5 0 0 1 0 7"/><circle cx="12" cy="12" r="1.6"/></svg>Live</button>`;
-      out.push(`<div class="rwbox">${btn}${d.svg}${live ? `<div class="rwlvt">${live}</div>` : ""}${wf && wf.wspd ? `<div class="sub">${esc(d.lab)} · ${fc ? what.toLowerCase() : "now"}</div>` : ""}${lines.join("<br>")}</div>`);
-      out.push(row("rwy", lens.slice(0, 4).map(([r, l]) => `${esc(r[0])}/${esc(r[1])} <span class="sub">${l.toLocaleString()} ft</span>`).join(" · ") + (lens.length > 4 ? ` +${lens.length - 4}` : "")));
+      out.push(`<div class="rwbox">${btn}${d.svg}${live ? `<div class="rwlvt">${live}</div>` : ""}${lines.join("")}</div>`);
+      out.push(row("rwy", lens.slice(0, 4).map(([r, l]) => `${esc(r[0])}/${esc(r[1])} <span class="sub">${l.toLocaleString()}</span>`).join(" · ") + (lens.length > 4 ? ` +${lens.length - 4}` : "") + ` <span class="sub">ft</span>`));
     } else if (rl && rl.length) out.push(row("rwy", rl.slice(0, 4).map(r => `${esc(r[0])}/${esc(r[1])} <span class="sub">${(r[3] || 0).toLocaleString()} ft</span>`).join(" · ") + (rl.length > 4 ? ` +${rl.length - 4}` : "") + (() => { const t = runwayLine(a.code, fc ? fc.base : obs).trim(); return t ? "<br>" + esc(t) : ""; })()));
-    if (bump >= 0) out.push(row("bump", `${phase}: <b>${CATS[bump].toLowerCase()}</b>`));
+    if (bump >= 0) out.push(row("bump", `<b>${CATS[bump]}</b> <span class="sub">${phase.toLowerCase()}</span>`));
     const sg = sigLive().filter(x => x.pts && inRing(x.pts, a.lat, a.lon));
-    if (sg.length) out.push(row("warn", "Warning here: " + esc([...new Set(sg.map(x => HAZ[x.hazard][0].toLowerCase()))].join(", "))));
+    if (sg.length) out.push(row("warn", esc([...new Set(sg.map(x => HAZ[x.hazard][0].toLowerCase()))].join(", "))));
     return "<div>" + out.join("") + "</div>";
   }).join("");
   if (card.dataset.h !== html) { card.dataset.h = html; $("apBox").innerHTML = html; }
@@ -977,7 +1025,8 @@ function drawMap(st, quick) {
   setProp($("layerBox"), "hidden", !lay);
   if (lay) {
     const k = layerLevel(st), LL = D.levels_fl, f = $("layerFl"); setProp(f, "min", String(LL[0])); setProp(f, "max", String(LL[LL.length - 1])); setProp(f, "value", String(k));
-    setProp($("layerOut"), "textContent", `${feet(k)}` + (S.layerFl == null ? (!mm.set ? " · you" : mm.ring ? " · you then" : " · cruise") : ""));
+    const yf = S.layerFl == null ? layerYou(st) : null, low = yf != null && yf < LL[0] - 5;   // under the lowest forecast level: say where you are
+    setProp($("layerOut"), "textContent", `${feet(k)}` + (S.layerFl == null ? (!mm.set ? " · you" : mm.ring ? " · you then" : " · cruise") + (low ? ` (${yf > 5 ? feet(Math.round(yf / 5) * 5) : "ground"})` : "") : ""));
     setProp($("layerMine"), "hidden", S.layerFl == null);
   }
   if (!S.globe) {
@@ -1656,7 +1705,7 @@ function edrLut() {
   }
   const pack = (a, al) => ((al << 24) | (a[2] << 16) | (a[1] << 8) | a[0]) >>> 0;
   // stronger on a dark map, where see-through colours turn muddy
-  LUT = { key, rgb, sure: Uint32Array.from(rgb, a => pack(a, dk ? 205 : 170)), less: Uint32Array.from(rgb, a => pack(a, dk ? 105 : 85)),
+  LUT = { key, rgb, sure: Uint32Array.from(rgb, a => pack(a, dk ? 205 : 170)), less: Uint32Array.from(rgb, a => pack(a, dk ? 72 : 56)),
           halo: Uint32Array.from([[0, 0, 0], ...c], (a, k) => k ? pack(a, dk ? 60 : 45) : 0) };
   return LUT;
 }
@@ -2909,11 +2958,17 @@ precision mediump float;
   gl.drawArrays(gl.TRIANGLES, 0, 6);
   return cv;
 }
-const layerLevel = st => {                 // which flight level the layer shows: the slider's, else the one nearest your altitude
-  const L = D.levels_fl, clip = v => Math.max(L[0], Math.min(L[L.length - 1], Math.round(v / 10) * 10)); if (S.layerFl != null) return clip(S.layerFl);
-  const cruise = t => S.alt === "fixed" ? S.fl : planFl(t) > 100 ? planFl(t) : planFl(st.dur / 2);
+// Your altitude (flight level) at the map's moment: through the climb and descent too, not only the cruise.
+// Before takeoff or after landing, with the map at now, the cruise in the middle of the flight.
+const layerYou = st => {
   const mm = mapMoment(st);
-  return clip(mm.set && mm.ring ? cruise(mm.tv) : st.t >= 0 && st.t <= st.dur && st.fl > 100 ? st.fl : cruise(st.dur / 2));
+  if (mm.set && mm.ring) return altFl(mm.tv);
+  if (st.t >= 0 && st.t <= st.dur) return st.fl;
+  return altFl(st.dur / 2);
+};
+const layerLevel = st => {                 // which flight level the layer shows: the slider's, else the one nearest your altitude
+  const L = D.levels_fl, clip = v => Math.max(L[0], Math.min(L[L.length - 1], Math.round(v / 10) * 10));
+  return clip(S.layerFl != null ? S.layerFl : layerYou(st));
 };
 // Paths this flight flew on recent days. The site's workflow collects them from the
 // OpenSky Network (free, built from volunteers' receivers, so there are gaps over oceans
