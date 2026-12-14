@@ -114,7 +114,7 @@ function readFlight(changed) {
   if (isFinite(ms)) F.depMs = ms;
   if (dur >= 20 && dur <= 1440) F.dur = dur;
   if (cr >= 100 && cr <= 500) F.cruise = cr;
-  F.name = $("fName").value.trim().slice(0, 12); delete F.guess;
+  F.name = flightNo($("fName").value).slice(0, 12); delete F.guess;
   swapped = null;
   S.takeoff = null; S.takeoffHow = null; S.manualT = 0; save("wtd:state", S); save(routeKey(), F);
   if (changed === "fDir") showFlight();
@@ -343,7 +343,7 @@ function render() {
   const st = current(), T = D.thresholds;
   const ex = R && swapped ? swapped : null;   // your flight is beyond the forecast: what shows is an example leaving now
   $("title").textContent = ((ex && ex.name) || D.flight ? ((ex && ex.name) || D.flight) + " " : "") + `${D.from.code} → ${D.to.code}`;
-  $("route").textContent = `${ex ? "Example leaving" : D.sched_utc ? "Takeoff" : "Departs"} ${day(st.depMs)} · ${span(D.duration_min)} · phone time`;
+  $("route").textContent = `${ex ? "Example leaving" : D.sched_utc ? "Takeoff" : "Departs"} ${day(st.depMs)} · ${span(D.duration_min)} · phone time` + (R && R.world ? (R.route_kind === "track" ? " · flown route" : " · straight line") : "");
   const runMs = Date.parse(D.source.run_utc.replace(/Z$/, ":00Z")), ageH = (Date.now() - runMs) / 3.6e6;
   $("fresh").textContent = (navigator.onLine ? "" : "Offline · ") + (isFinite(ageH) && ageH >= 0 ? `${Math.round(ageH)} h old` : "Forecast");
   $("fresh").className = "badge" + (ageH > 24 ? " warn" : ""); $("fresh").hidden = false;
@@ -2465,8 +2465,9 @@ const layerLevel = st => {                 // which flight level the layer shows
 // OpenSky Network (free, built from volunteers' receivers, so there are gaps over oceans
 // and remote land) for the flights listed in flights.txt, because OpenSky needs a
 // login that a public page can't hold. null if this flight isn't collected.
+const flightNo = n => String(n || "").replace(/\s+/g, "").toUpperCase();
 async function trackFile(name) {
-  const r = await fetch(`data/tracks/${encodeURIComponent(name)}.json`, { cache: "no-store" });
+  const r = await fetch(`data/tracks/${encodeURIComponent(flightNo(name))}.json`, { cache: "no-store" });
   if (r.status === 404) return null;
   if (!r.ok) throw new Error("HTTP " + r.status);
   const j = await r.json();
@@ -2522,7 +2523,7 @@ function showSaved() {
 }
 function fillFind() {
   $("qNo").value = WF ? WF.name || "" : ""; $("qFrom").value = WF ? WF.from.code : ""; $("qTo").value = WF ? WF.to.code : "";
-  $("qTrack").checked = WF ? !!WF.follow : true;
+  $("qTrack").checked = WF ? WF.follow !== false : true;
 }
 let jumpTop = false;                       // after Look up or Show, go back to the top where the answer is
 const qSay = (t, bad) => { const m = $("qMsg"); m.textContent = t; m.classList.toggle("err", !!bad); m.setAttribute("role", bad ? "alert" : "status"); };
@@ -2571,18 +2572,22 @@ async function buildWorld(lead = "") {
     let path = [WF.from, WF.to], tracks = [], flown = [], file = null, kind = "direct", how = "Shortest path.";
     const whole = t => [WF.from, ...t.pts.map(([lat, lon]) => ({ lat, lon })), WF.to];
     // only the airports typed: follow the listed flight that flies this pair, if there is one (tools/tracks.py's index)
-    let byPair = null;
-    if (!WF.name && WF.follow) try { const ix = await (await fetch("data/tracks/index.json")).json(); byPair = ix && ix.pairs && ix.pairs[WF.from.code + "-" + WF.to.code] || null; } catch (e) {}
-    const nm = WF.name || byPair;
+    // (also when the number typed has no paths on this pair: a typo, or a number the public list knows another way)
+    const follow = WF.follow !== false;
+    let byPair = null, pairFile = null;
+    if (follow) try { const ix = await (await fetch("data/tracks/index.json", { cache: "no-store" })).json(); byPair = ix && ix.pairs && ix.pairs[WF.from.code + "-" + WF.to.code] || null; } catch (e) {}
+    let nm = flightNo(WF.name) || byPair;
     // a flight looked up before the site's own list won (WF.src unset): if the site flies this number on
     // another route from the same airport, that is the flight meant (UO814 was taken as Hong Kong to Miyako)
-    if (WF.name && !WF.src && WF.follow) try {
+    if (WF.name && !WF.src && follow) try {
       const f = await trackFile(WF.name);
       if (f && f.from === WF.from.code && f.to !== WF.to.code) { const g = WF.dur === guessDur(WF.from, WF.to); WF.to = await place(f.to); WF.src = "listed"; if (g) WF.dur = guessDur(WF.from, WF.to); fillFind(); saveWF(); }
     } catch (e) {}
-    if (nm) try { file = await recentTracks(nm, WF.from.code, WF.to.code); if (file && Array.isArray(file.flown)) flown = file.flown; } catch (e) { file = undefined; }
-    if (WF.follow && !nm) how = "No flight number: shortest path.";
-    if (WF.follow && nm) {
+    if (nm) try { file = await recentTracks(nm, WF.from.code, WF.to.code); } catch (e) { file = undefined; }
+    if (file === null && byPair && byPair !== nm) try { pairFile = await recentTracks(byPair, WF.from.code, WF.to.code); if (pairFile) { file = pairFile; nm = byPair; } } catch (e) {}
+    if (file && Array.isArray(file.flown)) flown = file.flown;
+    if (follow && !nm) how = "No flight number: shortest path.";
+    if (follow && nm) {
       say("Looking for this flight's recent paths…");
       try {
         if (file === undefined) throw new Error("no answer");
@@ -2608,7 +2613,7 @@ async function buildWorld(lead = "") {
     }
     // every route this flight is known to have flown, for the spread between them
     const alts = tracks.filter(t => t.hand || trackCover(whole(t)) >= 0.6).slice(0, 7).map(t => ({ day: t.day, hand: !!t.hand, route: densify(whole(t)), edr: [] }));
-    const prof = !WF.follow ? null : file && Array.isArray(file.levels) && file.levels.length ? file.levels
+    const prof = !follow ? null : file && Array.isArray(file.levels) && file.levels.length ? file.levels
       : ((tracks.find(t => Array.isArray(t.prof) && t.prof.length > 3 && trackCover(whole(t)) >= 0.6) || {}).prof || null);
     say("Loading the official forecast…");
     for (let i = 0; i < T.length; i++) {
@@ -2629,7 +2634,7 @@ async function buildWorld(lead = "") {
       alts: alts.map(a => ({ day: a.day, hand: a.hand, route: r3(a.route), edr: a.edr })), profile: WF.own ? null : prof,
       source: { kind: "wafs-maps", note: WX.note + " " + how, official_from_utc: WX.times[0].utc, official_to_utc: WX.times[WX.times.length - 1].utc,
                 wafs_runs: [...new Set(WX.times.map(x => x.run))], run_utc: WX.times[WX.times.length - 1].run },
-      generated_utc: WX.generated_utc, how, win: [dep, arr], sig: inside && !bent ? worldSig() : null
+      generated_utc: WX.generated_utc, how, win: [dep, arr], sig: inside && !bent && file !== undefined ? worldSig() : null   // paths that failed to load: build again next time
     };
     try { localStorage.removeItem("wtd:flight:" + [d.from.code, d.to.code].sort().join("-")); } catch (e) {}
     setData(d); say(how);
@@ -2657,7 +2662,7 @@ function worldEdited(id) {
 }
 // What a built flight depends on: the forecast files and the flight. The same again means
 // the saved flight is still right and only the map layer needs reading.
-const BUILD = 3;                           // bump when buildWorld changes what it makes, so saved flights are built again
+const BUILD = 4;                           // bump when buildWorld changes what it makes, so saved flights are built again
 const worldSig = () => JSON.stringify([BUILD, WX && WX.generated_utc, WX && WX.times.map(x => x.file).join(), WF]);
 let layerFor = null, loaded = false;
 function layerNow() {                      // the map layer for the saved flight, without building it again
