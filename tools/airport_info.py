@@ -1,13 +1,15 @@
-"""Builds site/apinfo.json: elevation, town, country and size for the page's airports.
+"""Builds site/apinfo.json (elevation, town, country and size) and site/rwgeo.json (where each
+runway lies, for the airports card's diagram) for the page's airports.
 
 From OurAirports (public domain), github.com/davidmegginson/ourairports-data:
-airports.csv and countries.csv. Only airports in site/airports.json are kept.
+airports.csv, countries.csv and runways.csv. Only airports in site/airports.json are kept.
 
     python tools/airport_info.py [folder with the two csv files]   # downloads them when no folder is given
 """
 import csv
 import io
 import json
+import math
 import os
 import sys
 import urllib.request
@@ -42,8 +44,39 @@ def build(folder=None):
            "note": "IATA code: [elevation ft, town, country, size L/M/S]", "airports": dict(sorted(out.items()))}
     with open(os.path.join(HERE, "site", "apinfo.json"), "w", encoding="utf-8") as f:
         json.dump(doc, f, ensure_ascii=False, separators=(",", ":"))
-    return len(out)
+    # runways with both ends placed, 3,000 ft or longer, open: ends in metres east and north of the middle of them all
+    ident = {}
+    for a in rows("airports.csv", folder):
+        code = (a.get("iata_code") or "").strip()
+        if code in out and a["type"] in SIZE:
+            ident[a["ident"]] = code
+    by = {}
+    for r in rows("runways.csv", folder):
+        code = ident.get(r["airport_ident"])
+        if not code or r.get("closed") == "1":
+            continue
+        try:
+            la1, lo1, la2, lo2 = (float(r[k]) for k in ("le_latitude_deg", "le_longitude_deg", "he_latitude_deg", "he_longitude_deg"))
+            length = float(r["length_ft"] or 0)
+        except ValueError:
+            continue
+        if length < 3000:
+            continue
+        width = int(float(r["width_ft"])) if r.get("width_ft") else 150
+        by.setdefault(code, []).append([r["le_ident"], r["he_ident"], la1, lo1, la2, lo2, width])
+    geo = {}
+    for code, rs in by.items():
+        lat0 = sum(x[2] + x[4] for x in rs) / (2 * len(rs)); lon0 = sum(x[3] + x[5] for x in rs) / (2 * len(rs))
+        k = math.cos(math.radians(lat0)) * 111320
+        m = lambda la, lo: [round((lo - lon0) * k), round((la - lat0) * 110574)]
+        geo[code] = [[x[0], x[1], *m(x[2], x[3]), *m(x[4], x[5]), x[6]] for x in rs]
+    doc = {"source": "OurAirports runways.csv (public domain), open runways of 3,000 ft or longer with both ends placed",
+           "note": "IATA code: [[low end, high end, x1, y1, x2, y2 (metres east and north of the middle of all ends), width ft]]",
+           "runways": dict(sorted(geo.items()))}
+    with open(os.path.join(HERE, "site", "rwgeo.json"), "w", encoding="utf-8") as f:
+        json.dump(doc, f, ensure_ascii=False, separators=(",", ":"))
+    return len(out), len(geo)
 
 
 if __name__ == "__main__":
-    print(build(sys.argv[1] if len(sys.argv) > 1 else None), "airports")
+    print("airports, with placed runways:", *build(sys.argv[1] if len(sys.argv) > 1 else None))

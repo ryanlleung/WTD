@@ -636,6 +636,41 @@ function sunTimes(lat, lon, ms) {          // sunrise and sunset within 12 h of 
   }
   return { rise, set, up: sunElev(lat, lon, ms) > -0.833 };
 }
+let RWG = null, RWGQ = false;              // site/rwgeo.json: where each runway lies (metres east and north of the airport's middle)
+function rwGeo(code) {
+  if (!RWG && !RWGQ) { RWGQ = true; fetch("rwgeo.json").then(r => r.ok ? r.json() : null).then(j => { if (j && j.runways) { RWG = j.runways; renderSoon(); } }).catch(() => { RWGQ = false; }); }
+  return RWG && RWG[code];
+}
+// Head- and crosswind on the end of a runway that faces the wind. Heading of the low end from its two ends (true).
+function rwWind(r, f) {
+  const h = (Math.atan2(r[4] - r[2], r[5] - r[3]) / rad + 360) % 360;
+  if (!f || f.wdir == null || f.wdir === "VRB" || !f.wspd) return { h };
+  const d0 = ((f.wdir - h + 540) % 360) - 180, into = Math.abs(d0) <= 90, hdg = into ? h : (h + 180) % 360, d = (((f.wdir - hdg) + 540) % 360 - 180) * rad;
+  return { h, end: into ? r[0] : r[1], head: f.wspd * Math.cos(d), cross: f.wspd * Math.sin(d), gust: f.wgst ? Math.abs(f.wgst * Math.sin(d)) : 0 };
+}
+// The airport drawn from above, north up, runways to scale at their true headings, with the wind blowing across it.
+function rwDiagram(g, f) {
+  let R = 1; for (const r of g) R = Math.max(R, Math.hypot(r[2], r[3]), Math.hypot(r[4], r[5]));
+  const s = 34 / R, X = x => (50 + x * s).toFixed(1), Y = y => (50 - y * s).toFixed(1), W = g.map(r => rwWind(r, f));
+  const best = W[0] && W[0].end ? W.reduce((a, b) => b.head > a.head ? b : a) : null, out = [];
+  out.push('<circle cx="50" cy="50" r="47" class="rwo"/>');
+  if (f && f.wdir != null && f.wdir !== "VRB" && f.wspd) {   // the wind blowing right across the airport, under the runways
+    const a = f.wdir * rad, sx = Math.sin(a), sy = -Math.cos(a), x0 = 50 + sx * 44, y0 = 50 + sy * 44, x1 = 50 - sx * 44, y1 = 50 - sy * 44;
+    const px = -sy, py = sx, hx = x1 + sx * 11, hy = y1 + sy * 11, F = v => v.toFixed(1);
+    out.push(`<path d="M${F(x0)} ${F(y0)}L${F(hx)} ${F(hy)}" class="rww"/><path d="M${F(x1)} ${F(y1)}L${F(hx + px * 6)} ${F(hy + py * 6)}L${F(hx - px * 6)} ${F(hy - py * 6)}z" class="rwh"/>`);
+  }
+  g.forEach((r, i) => {
+    const w = Math.max(2.2, r[6] * 0.3048 * s), on = best && Math.abs(((W[i].h - best.h + 540) % 360) - 180) <= 8 ? " on" : "";
+    out.push(`<line x1="${X(r[2])}" y1="${Y(r[3])}" x2="${X(r[4])}" y2="${Y(r[5])}" stroke-width="${w.toFixed(1)}" class="rwl${on}"/>`);
+    const L = Math.hypot(r[4] - r[2], r[5] - r[3]) || 1, ux = (r[4] - r[2]) / L, uy = (r[5] - r[3]) / L;
+    for (const [nm, x, y, k] of [[r[0], r[2], r[3], -1], [r[1], r[4], r[5], 1]])
+      out.push(`<text x="${(50 + x * s + k * ux * 6).toFixed(1)}" y="${(50 - y * s - k * uy * 6 + 2).toFixed(1)}" class="rwt${W[i].end === nm ? " on" : ""}">${esc(nm)}</text>`);
+  });
+  const km = [100, 200, 500, 1000, 2000, 5000].filter(m => m * s <= 26).pop() || 100;   // a scale bar and north
+  out.push(`<path d="M4 95h${(km * s).toFixed(1)}" class="rws"/><text x="4" y="92" class="rwk">${km >= 1000 ? km / 1000 + " km" : km + " m"}</text><path d="M93 3l3 7h-6z" class="rwn"/><text x="93" y="16" class="rwk" text-anchor="middle">N</text>`);
+  const lab = f && f.wspd ? "Wind " + (f.wdir === "VRB" ? "variable " : String(f.wdir).padStart(3, "0") + "° ") + f.wspd + (f.wgst ? "G" + f.wgst : "") + " kt" : "calm or no wind given";
+  return { svg: `<svg viewBox="0 0 100 100" class="rwd" role="img" aria-label="Runways from above, north up; wind ${esc(lab)}">${out.join("")}</svg>`, W, best, lab };
+}
 function drawAirports(st) {
   const card = $("apCard"); if (!D || !D.from || !D.to) { card.hidden = true; return; }
   const off = st.tk, land = st.tk + D.duration_min * 60000, now = Date.now(), wx = AWX && AWX.airports;
@@ -654,8 +689,21 @@ function drawAirports(st) {
       out.push(row("now", `${esc(bits.filter(Boolean).join(", "))} <span class="sub">${fromNow(obs.obsTime * 1000)}</span>`));
     }
     if (fc) out.push(row("fc", `<b>${what}:</b> ${esc(wxLine(fc.base))}` + (fc.temp.length ? `; at times ${esc(fc.temp.map(t => (t.probability ? t.probability + "% " : "") + wxLine(t)).join("; "))}` : "")));
-    const rl = RW && RW[a.code];
-    if (rl && rl.length) out.push(row("rwy", rl.slice(0, 4).map(r => `${esc(r[0])}/${esc(r[1])} <span class="sub">${(r[3] || 0).toLocaleString()} ft</span>`).join(" · ") + (rl.length > 4 ? ` +${rl.length - 4}` : "") + (() => { const t = runwayLine(a.code, fc ? fc.base : obs).trim(); return t ? "<br>" + esc(t) : ""; })()));
+    const rl = RW && RW[a.code], gg = rwGeo(a.code), wf = fc ? fc.base : obs;
+    if (gg && gg.length) {
+      const d = rwDiagram(gg, wf), groups = [];
+      gg.forEach((r, i) => {                 // parallel runways together, the end facing the wind
+        const w = d.W[i]; if (w.end == null) return;
+        const hdg = w.end === r[0] ? w.h : (w.h + 180) % 360, g = groups.find(q => Math.abs(((q.hdg - hdg + 540) % 360) - 180) <= 8);
+        if (g) g.ends.push(w.end); else groups.push({ hdg, ends: [w.end], w });
+      });
+      groups.sort((p, q) => q.w.head - p.w.head);
+      const lines = groups.map((g, j) => { const w = g.w, c = Math.abs(w.cross), cl = c > 25 ? "x3" : c > 15 ? "x2" : "";
+        return `<b class="${j ? "" : "rwb"}">${g.ends.map(esc).join(" ")}</b> ` + (w.head <= -0.5 ? `tail ${Math.round(-w.head)}` : `head ${Math.round(Math.max(0, w.head))}`) + `, <span class="${cl}">cross ${Math.round(c)}${w.gust > c + 2 ? "G" + Math.round(w.gust) : ""}</span>`; });
+      const lens = gg.map(r => [r, Math.round(Math.hypot(r[4] - r[2], r[5] - r[3]) / 0.3048)]).sort((p, q) => q[1] - p[1]);
+      out.push(`<div class="rwbox">${d.svg}${wf && wf.wspd ? `<div class="sub">${esc(d.lab)} · ${fc ? what.toLowerCase() : "now"}</div>` : ""}${lines.join("<br>")}</div>`);
+      out.push(row("rwy", lens.slice(0, 4).map(([r, l]) => `${esc(r[0])}/${esc(r[1])} <span class="sub">${l.toLocaleString()} ft</span>`).join(" · ") + (lens.length > 4 ? ` +${lens.length - 4}` : "")));
+    } else if (rl && rl.length) out.push(row("rwy", rl.slice(0, 4).map(r => `${esc(r[0])}/${esc(r[1])} <span class="sub">${(r[3] || 0).toLocaleString()} ft</span>`).join(" · ") + (rl.length > 4 ? ` +${rl.length - 4}` : "") + (() => { const t = runwayLine(a.code, fc ? fc.base : obs).trim(); return t ? "<br>" + esc(t) : ""; })()));
     if (bump >= 0) out.push(row("bump", `${phase}: <b>${CATS[bump].toLowerCase()}</b>`));
     const sg = sigLive().filter(x => x.pts && inRing(x.pts, a.lat, a.lon));
     if (sg.length) out.push(row("warn", "Warning here: " + esc([...new Set(sg.map(x => HAZ[x.hazard][0].toLowerCase()))].join(", "))));
@@ -3358,7 +3406,7 @@ async function keepOffline() {
   if (!navigator.serviceWorker.controller) return say("The offline helper isn't running yet. Reload the page once and press this again.");
   $("keep").disabled = true;
   try {
-    const want = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", "airports.json", "runways.json", "apinfo.json", "data/wx/airports.json", "data/sigmet/latest.json", LAND_URL, "geo/borders.json", "geo/regions.json", "geo/cities.json"]);
+    const want = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", "airports.json", "runways.json", "apinfo.json", "rwgeo.json", "data/wx/airports.json", "data/sigmet/latest.json", LAND_URL, "geo/borders.json", "geo/regions.json", "geo/cities.json"]);
     for (const [dir, list] of [["data/wafs/", WX], ["data/wind/", WN]]) if (list) { want.add(dir + "index.json"); list.times.forEach(t => want.add(dir + t.file)); }
     for (const r of performance.getEntriesByType("resource")) if (r.name.startsWith(location.origin) && /\/data\/tracks\//.test(r.name)) want.add(r.name.split("?")[0]);
     try {   // finer coastlines: all of the 1:50m level, and the 1:10m tiles along the route and next to it
