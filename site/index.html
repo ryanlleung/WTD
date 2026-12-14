@@ -181,13 +181,13 @@ label{font-size:14px;color:var(--sub)}
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2.5 8 12 13l9.5-5z"/><path d="m2.5 12 9.5 5 9.5-5"/><path d="m2.5 16 9.5 5 9.5-5"/></svg></button>
     <div id="ovMenu" role="group" aria-label="Map layers" hidden style="position:absolute;left:56px;top:56px;display:grid;grid-template-columns:repeat(3,58px);gap:6px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px;box-shadow:0 2px 10px rgba(0,0,0,.18)">
       <div id="ovKey" class="ovv" aria-hidden="true" style="grid-column:1/-1"></div>
-      <button type="button" class="ov" data-ov="terrain" data-v="fcd" aria-label="Terrain (shaded relief)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 20 9 7l4 7 2-3 7 9z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 7l-1.5 5 2.5-1.5 1 2" fill="none" stroke="currentColor" stroke-width="1.1"/></svg><span>Terrain</span></button>
-      <button type="button" class="ov" id="ovRelief" data-v="fd" aria-label="How much the terrain's heights are stretched (tap to change)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 20 9 9l4 6 2-2 7 7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M19 3v8M16.5 5.5 19 3l2.5 2.5M16.5 8.5 19 11l2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="ovReliefV">×10</span></button>
+      <button type="button" class="ov" data-ov="terrain" data-v="fgcd" aria-label="Terrain (shaded relief)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 20 9 7l4 7 2-3 7 9z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 7l-1.5 5 2.5-1.5 1 2" fill="none" stroke="currentColor" stroke-width="1.1"/></svg><span>Terrain</span></button>
+      <button type="button" class="ov" id="ovRelief" data-v="fgd" aria-label="How much the terrain's heights are stretched (tap to change)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 20 9 9l4 6 2-2 7 7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M19 3v8M16.5 5.5 19 3l2.5 2.5M16.5 8.5 19 11l2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="ovReliefV">×10</span></button>
       <button type="button" class="ov" data-ov="borders" data-v="fg" aria-label="Country borders"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7l5-3 6 2 5-2v13l-5 2-6-2-5 3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span>Borders</span></button>
       <button type="button" class="ov" data-ov="regions" data-v="fg" aria-label="States, provinces and prefectures"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7l5-3 6 2 5-2v13l-5 2-6-2-5 3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 4v16M15 6v15M4 12h16" stroke="currentColor" stroke-width="1.1" stroke-dasharray="2 2"/></svg><span>Regions</span></button>
       <button type="button" class="ov" data-ov="cities" data-v="fg" aria-label="Cities"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21V10h5v11M8 21V4h8v17M16 21v-8h5v8M2 21h20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span>Cities</span></button>
       <button type="button" class="ov" data-ov="warn" data-v="fg" aria-label="Official warnings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 20h20z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 10v4.5M12 17v.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Warnings</span></button>
-      <button type="button" class="ov" data-ov="wind" data-v="f" aria-label="Wind arrows"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h11a3 3 0 1 0-3-3M3 12h16a3 3 0 1 1-3 3M3 16h8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><span>Wind</span></button>
+      <button type="button" class="ov" data-ov="wind" data-v="fg" aria-label="Wind arrows"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h11a3 3 0 1 0-3-3M3 12h16a3 3 0 1 1-3 3M3 16h8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><span>Wind</span></button>
       <button type="button" class="ov" data-ov="maybe" data-v="fgc" aria-label="Where it could be bumpy"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor"/><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.5 2.5"/></svg><span>Maybe</span></button>
     </div>
     <div id="zoomBox" style="position:absolute;right:6px;top:6px;display:flex;flex-direction:column;gap:8px">
@@ -229,9 +229,10 @@ label{font-size:14px;color:var(--sub)}
     <span><i style="background:var(--c2);opacity:.5"></i>Less sure</span>
     <span><i style="background:var(--c1);opacity:.25"></i>Maybe</span>
     <span><i style="background:#8b5cf6"></i>Storm cloud</span>
+    <span><i style="background:none;border-top:2px dotted var(--sub);border-radius:0;height:0;vertical-align:3px"></i>Tropopause</span>
     <span><i style="background:var(--you)"></i>You</span>
   </div>
-  <details class="sub"><summary>Key</summary>Light: drinks ripple. Moderate: hard to walk. Severe: stay strapped in. Darker: stronger. Less sure: the previous forecast had it smoother. Maybe: rough air nearby. Dashed: planned altitude. Purple: storm cloud. Dark strip: night. Altitude in thousands of ft.</details>
+  <details class="sub"><summary>Key</summary>Light: drinks ripple. Moderate: hard to walk. Severe: stay strapped in. Darker: stronger. Less sure: the previous forecast had it smoother. Maybe: rough air nearby. Dashed: planned altitude. Purple: storm cloud. Dotted: tropopause, where the air above turns stable; bumps likelier near it, and jet-stream turbulence can reach above it. Arrows at the top: tropopause higher than the chart (its height in thousands of ft). Dark strip: night. Altitude in thousands of ft.</details>
 </section>
 
 <section class="card needs-flight" id="v3Card">
@@ -339,6 +340,6 @@ label{font-size:14px;color:var(--sub)}
 </main>
 
 <div id="sug"></div>
-<script id="appjs" src="app.js?v=58"></script>
+<script id="appjs" src="app.js?v=59"></script>
 </body>
 </html>

@@ -495,6 +495,18 @@ function drawSection(st) {
     P.forEach(p => { if (p.trop == null || p.trop >= f1) { pen = false; return; } const y = Y(Math.max(f0, p.trop)); pen ? g.lineTo(X(p.t), y) : g.moveTo(X(p.t), y); pen = true; });
     g.stroke(); g.setLineDash([]);
   }
+  { // where the tropopause is above the chart's top: small up-arrows along the top edge, with its height once per stretch
+    const runs = []; let cur = null;
+    P.forEach(p => { if (p.trop != null && p.trop >= f1) { if (!cur) runs.push(cur = { a: p.t, b: p.t, hi: p.trop }); cur.b = p.t; cur.hi = Math.max(cur.hi, p.trop); } else cur = null; });
+    const yt = Y(f1);
+    g.save(); g.strokeStyle = sub; g.fillStyle = sub; g.lineWidth = 1.5; g.lineJoin = "round"; g.font = "10px system-ui,sans-serif"; g.textAlign = "center"; g.textBaseline = "top";
+    for (const u of runs) {
+      const xa = X(u.a), xb = X(u.b), w = xb - xa, n = Math.max(1, Math.floor(w / 36));
+      for (let k = 0; k < n; k++) { const x = n === 1 ? (xa + xb) / 2 : xa + 8 + (w - 16) * k / (n - 1); g.beginPath(); g.moveTo(x - 4, yt + 8); g.lineTo(x, yt + 4); g.lineTo(x + 4, yt + 8); g.stroke(); }
+      if (w >= 60) { const t = Math.round(u.hi / 10) + "k", x = (xa + xb) / 2 + (n % 2 ? 18 : 0); g.lineWidth = 3; g.strokeStyle = css("--card"); g.strokeText(t, x, yt + 3); g.fillText(t, x, yt + 3); g.strokeStyle = sub; g.lineWidth = 1.5; }
+    }
+    g.restore();
+  }
   // the ground along the route, in a strip of its own under the chart, stretched to fill it (the forecast starts
   // far above most ground, so at the chart's scale it would be a hairline)
   { const G = ov("terrain") ? groundAlong() : null, y1 = pb + 5, y2 = H - b - 1;
@@ -997,7 +1009,7 @@ function drawMap(st, quick) {
   }
   if (!quick) $("mapNote").textContent = (fresh ? "Blue dot: you (GPS)." : "Blue dot: you (schedule).") + " Ring: you at the slider's time. Shading: blue light, orange moderate, red severe; paler is less sure. Line: your altitude." +
     (flown.length ? " Thin: recent paths. Dashed: shortest path." : "") + (R && R.world && R.base ? " Dotted: the plan before your fix." : "") + " Dashed outlines: warnings." + (land ? "" : " Coastlines load online.") + (ov("terrain") ? " Terrain ×" + texag() + ": AWS open terrain tiles." : "");
-  if (S.globe) drawGlobe(gMap, W, H, st, { then, when, me, fresh, ring: mm.ring });
+  if (S.globe) drawGlobe(gMap, W, H, st, { then, when, me, fresh, ring: mm.ring, flown });
   showPick(st, when, H);
   MV.when = when; MV.tv = tv; draw3D(st);
 }
@@ -1430,7 +1442,7 @@ function layerWind(lay, run) {
 // The layer at one flight level and moment as a small image (a pixel per cell, north up),
 // blended between the maps before and after and between the levels either side.
 // Built again only when the level, the minute or the colours change.
-let LIMG = { key: "", cv: null }, GBUF = null;
+let LIMG = { key: "", cv: null }, GBUF = null, TBUF = null;
 const rgbOf = c => { const n = (String(c).match(/-?\d*\.?\d+/g) || [0, 0, 0]).slice(0, 3).map(Number); return /^color\(/.test(c) ? n.map(v => Math.round(v * 255)) : n; };
 // win: [c0, c1, r0, r1], the cells wanted (columns, and rows from the north), or none for the whole
 // world (the globe needs it all). Only those cells, plus a quarter as much again round them so small
@@ -2249,7 +2261,7 @@ function terrShade(t) {
       px[i] = (Math.round(a * 255) << 24) | (Math.round(bb) << 16) | (Math.round(gg) << 8) | Math.round(r);
     }
   }
-  g.putImageData(im, 0, 0); t.img = cv; t.sig = sig;
+  g.putImageData(im, 0, 0); t.img = cv; t.sig = sig; t.px = px;   // the pixels too: the globe samples them
   return cv;
 }
 // Draws the terrain in longitudes lonL..lonR (may run past ±180) and latitudes latB..latT at dpp degrees per
@@ -2274,6 +2286,24 @@ function terrFill(g, dpp, lonL, lonR, latB, latT, tf) {
     }
     g.restore();
   }
+}
+// The tiles the globe samples terrain from, as a grid by tile (null where there is no land or it isn't here yet):
+// the fine level once zoomed in and every tile in view is here, else the coarse one. rho: radians the screen reaches.
+function terrGrid(dpp, glat, glon, rho) {
+  const ix = terrIx(); if (!ix) return null;
+  const L1 = ix.by[1], L2 = ix.by[2], rd = rho / rad, c = Math.max(-90, glat - rd), e = Math.min(90, glat + rd);
+  const wide = c <= -89 || e >= 89 || rd > 60, dl = wide ? 180 : Math.min(180, rd / Math.max(0.05, Math.cos(Math.max(Math.abs(c), Math.abs(e)) * rad)));
+  const pick = (L, keys) => { const nx = 360 / L.d, g = new Array(nx * (180 / L.d)).fill(null); let any = false;
+    for (const k of keys) { const t = terrTile(L, k, true); if (!t) return null; const [lo, la] = k.split("_").map(Number); g[((la + 90) / L.d) * nx + (lo + 180) / L.d] = t; any = true; }
+    return { L, nx, g, any }; };
+  const keysIn = L => { if (dl >= 180) return terrKeys(L, -180, 180, c, e); const a = glon - dl, b = glon + dl, out = [];
+    for (const [x, y] of [[a, b], [a + 360, b + 360], [a - 360, b - 360]]) { const lo = Math.max(-180, x), hi = Math.min(180, y); if (hi <= lo) continue; const k = terrKeys(L, lo, hi, c, e); if (!k) return null; out.push(...k); if (out.length > 40) return null; }
+    return out; };
+  if (L2 && dpp < TDPP) { const k = keysIn(L2); if (k) { const G = pick(L2, k); if (G) return G; } }
+  if (!L1) return null;
+  const nx = 360 / L1.d, g = new Array(nx * (180 / L1.d)).fill(null);   // the coarse level: whatever is here
+  for (const k of L1.t) { const t = terrTile(L1, k, true); if (!t) continue; const [lo, la] = k.split("_").map(Number); g[((la + 90) / L1.d) * nx + (lo + 180) / L1.d] = t; }
+  return { L: L1, nx, g };
 }
 // ---------- tap the map: what is going on at that spot, at the slider's altitude and time
 let PICK = null;                           // { lat, lon } tapped, or null
@@ -2405,35 +2435,77 @@ function drawGlobe(g, W, H, st, o) {
     }
     g.fill("evenodd");
   }
-  g.strokeStyle = css("--line"); g.lineWidth = 1;
-  for (let lo = -180; lo < 180; lo += 30) line(Array.from({ length: 41 }, (_, i) => [-80 + i * 4, lo]));
-  for (let la = -60; la <= 60; la += 30) line(Array.from({ length: 91 }, (_, i) => [la, -180 + i * 4]));
   const lay = R && R.world && LAYER ? LAYER : null, kL = layerLevel(st), snap = !lay && snapFits(st, o.when) ? SNAP : null;
-  // the layer as one picture: each screen pixel looked up through the projection in the world picture
+  // terrain and the layer as pictures: each screen pixel looked up through the projection
   const geo = lay || (snap && snap.meta.geo), src = lay ? (layerImage(lay, kL, o.when) && LIMG.px) : snap ? snap.px : null;
-  if (geo && src) {
+  const TG = ov("terrain") ? terrGrid(1 / (r * rad), MV.glat, MV.glon, gRho) : null;
+  if (TG) for (const t of TG.g) if (t) terrShade(t);   // shaded once per stretch and colour scheme (kept on the tile)
+  let laid = false;
+  if ((geo && src) || TG) {
     // whole pixels: the map is often a fraction of a pixel wide (a 1080-pixel phone is 411.43 wide), and a
     // fractional row length put every pixel at a fractional place in the buffer, where it was dropped
     const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(Math.ceil(W), Math.ceil(cx + r)), y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(Math.ceil(H), Math.ceil(cy + r));
     const nw = x1 - x0, nh = y1 - y0;
     if (nw > 0 && nh > 0) {
-      const f = 1, bw = nw, bh = nh;          // one sample per screen pixel, moving or not: a coarser picture while turning made the shading jump (the user saw "pixel shifts", 12 Dec)
-      if (!GBUF || GBUF.w !== bw || GBUF.h !== bh) { const c = document.createElement("canvas"); c.width = bw; c.height = bh; const x = c.getContext("2d"), im = x.createImageData(bw, bh); GBUF = { w: bw, h: bh, c, x, im, d: new Uint32Array(im.data.buffer) }; }
-      const d = GBUF.d, nx = geo.nx, ny = geo.ny, stp = geo.step, la0 = geo.la0, lo0 = geo.lo0; d.fill(0);
-      const pick = (yy, xx) => src[(ny - 1 - yy) * nx + xx];
-      for (let j = 0; j < bh; j++) {
-        const Y = -(y0 + (j + 0.5) * f - cy) / r, Y2 = Y * Y; if (Y2 >= 1) continue;
+      const bw = nw, bh = nh;                // one sample per screen pixel, moving or not: a coarser picture while turning made the shading jump (the user saw "pixel shifts", 12 Dec)
+      const tw = Math.ceil(bw / 2), th = Math.ceil(bh / 2);
+      const mk = (B, bw, bh) => { if (B && B.w === bw && B.h === bh) return B; const c = document.createElement("canvas"); c.width = bw; c.height = bh; const x = c.getContext("2d"), im = x.createImageData(bw, bh); return { w: bw, h: bh, c, x, im, d: new Uint32Array(im.data.buffer) }; };
+      const doL = !!(geo && src), doT = !!TG;
+      if (doL) { GBUF = mk(GBUF, bw, bh); GBUF.d.fill(0); }
+      if (doT) { TBUF = mk(TBUF, tw, th); TBUF.d.fill(0); }
+      const d = doL ? GBUF.d : null, td = doT ? TBUF.d : null;
+      const nx = doL ? geo.nx : 0, ny = doL ? geo.ny : 0, stp = doL ? geo.step : 1, la0 = doL ? geo.la0 : 0, lo0 = doL ? geo.lo0 : 0;
+      const tg = doT ? TG.g : null, tnx = doT ? TG.nx : 0, tdd = doT ? TG.L.d : 1;
+      if (doL) for (let j = 0; j < bh; j++) {
+        const Y = -(y0 + j + 0.5 - cy) / r, Y2 = Y * Y; if (Y2 >= 1) continue;
         const a1 = cp0 * Y, a2 = sp0 * Y;
         for (let i = 0; i < bw; i++) {
-          const X = (x0 + (i + 0.5) * f - cx) / r, q = X * X + Y2; if (q >= 1) continue;
-          const Z = Math.sqrt(1 - q), yy = Math.floor((Math.asin(a1 + sp0 * Z) / rad - la0) / stp); if (yy < 0 || yy >= ny) continue;
-          let lo = (l0 + Math.atan2(X, cp0 * Z - a2)) / rad - lo0; lo -= 360 * Math.floor(lo / 360);
-          const v = pick(yy, Math.min(nx - 1, (lo / stp) | 0)); if (v) d[j * bw + i] = v;
+          const X = (x0 + i + 0.5 - cx) / r, q = X * X + Y2; if (q >= 1) continue;
+          const Z = Math.sqrt(1 - q), lat = Math.asin(a1 + sp0 * Z) / rad;
+          const lon = (l0 + Math.atan2(X, cp0 * Z - a2)) / rad;
+          {
+            const yy = Math.floor((lat - la0) / stp);
+            if (yy >= 0 && yy < ny) { let lo = lon - lo0; lo -= 360 * Math.floor(lo / 360); const v = src[(ny - 1 - yy) * nx + Math.min(nx - 1, (lo / stp) | 0)]; if (v) d[j * bw + i] = v; }
+          }
         }
       }
-      GBUF.x.putImageData(GBUF.im, 0, 0); g.drawImage(GBUF.c, x0, y0, bw * f, bh * f);   // smoothed up to the screen's finer pixels, so edges glide as it turns rather than step
+      if (doT) {                             // terrain at one sample per two screen points each way: soft shading, a quarter of the work
+        for (let j = 0; j < th; j++) {
+          const Y = -(y0 + 2 * j + 1 - cy) / r, Y2 = Y * Y; if (Y2 >= 1) continue;
+          const a1 = cp0 * Y, a2 = sp0 * Y;
+          for (let i = 0; i < tw; i++) {
+            const X = (x0 + 2 * i + 1 - cx) / r, q = X * X + Y2; if (q >= 1) continue;
+            const Z = Math.sqrt(1 - q), lat = Math.asin(a1 + sp0 * Z) / rad;
+            let lon = (l0 + Math.atan2(X, cp0 * Z - a2)) / rad; lon -= 360 * Math.floor((lon + 180) / 360);
+            {                                    // the tile's shaded picture, blended between its four nearest cells
+              const t = tg[Math.min(180 / tdd - 1, Math.floor((lat + 90) / tdd)) * tnx + Math.min(tnx - 1, Math.floor((lon + 180) / tdd))];
+              if (t && t.px) {
+                const m = t.n + 2, c = t.d / t.n, fxx = Math.max(0, Math.min(m - 1.001, 0.5 + (lon - t.lo) / c)), fyy = Math.max(0, Math.min(m - 1.001, 0.5 + (t.la + t.d - lat) / c));
+                const xa = fxx | 0, ya = fyy | 0, fx = fxx - xa, fy = fyy - ya, k = ya * m + xa, px = t.px;
+                const p00 = px[k], p01 = px[k + 1], p10 = px[k + m], p11 = px[k + m + 1];
+                if (p00 | p01 | p10 | p11) {
+                  const w00 = (1 - fx) * (1 - fy), w01 = fx * (1 - fy), w10 = (1 - fx) * fy, w11 = fx * fy;
+                  const A00 = (p00 >>> 24) * w00, A01 = (p01 >>> 24) * w01, A10 = (p10 >>> 24) * w10, A11 = (p11 >>> 24) * w11, A = A00 + A01 + A10 + A11;
+                  if (A >= 1) {
+                    const cb = ((p00 >>> 16 & 255) * A00 + (p01 >>> 16 & 255) * A01 + (p10 >>> 16 & 255) * A10 + (p11 >>> 16 & 255) * A11) / A;
+                    const cg = ((p00 >>> 8 & 255) * A00 + (p01 >>> 8 & 255) * A01 + (p10 >>> 8 & 255) * A10 + (p11 >>> 8 & 255) * A11) / A;
+                    const cr = ((p00 & 255) * A00 + (p01 & 255) * A01 + (p10 & 255) * A10 + (p11 & 255) * A11) / A;
+                    td[j * tw + i] = ((A + 0.5) << 24) | (cb << 16) | (cg << 8) | cr;
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      if (doT) { TBUF.x.putImageData(TBUF.im, 0, 0); g.imageSmoothingEnabled = true; g.drawImage(TBUF.c, x0, y0, tw * 2, th * 2); }
+      if (doL) { GBUF.x.putImageData(GBUF.im, 0, 0); laid = [x0, y0, bw, bh]; }
     }
   }
+  g.strokeStyle = css("--line"); g.lineWidth = 1;
+  for (let lo = -180; lo < 180; lo += 30) line(Array.from({ length: 41 }, (_, i) => [-80 + i * 4, lo]));
+  for (let la = -60; la <= 60; la += 30) line(Array.from({ length: 91 }, (_, i) => [la, -180 + i * 4]));
+  if (laid) g.drawImage(GBUF.c, ...laid);    // smoothed up to the screen's finer pixels, so edges glide as it turns rather than step
   { // borders, and regions once zoomed in, cut where they go round the back
     const c0 = Math.cos(l0), s0 = Math.sin(l0), gz = MV.gz || 1;
     for (const [name, on, alpha, width] of [["regions", ov("regions") && gz >= 3, 0.4, 0.7], ["borders", ov("borders"), 0.75, 1]]) {
@@ -2452,7 +2524,48 @@ function drawGlobe(g, W, H, st, o) {
         (la, lo) => { const q = pj(la, lo); return q[2] > 0.05 ? [q[0], q[1]] : null; });
     }
   }
-  for (const sg of R && R.world && ov("warn") ? sigLive() : []) { g.save(); g.strokeStyle = HAZ[sg.hazard][1]; g.lineWidth = 1.5; g.setLineDash([5, 3]); line([...sg.pts, sg.pts[0]]); g.restore(); }
+  if (lay && lay.wind && R.wind_levels_fl && S.windOn) {    // wind arrows at the slider's level, along the sphere
+    const wd = lay.wind, WL = R.wind_levels_fl, fl = Math.max(WL[0], Math.min(WL[WL.length - 1], kL)), [j0, j1, wj] = bracket(WL, fl);
+    const ppd = r * rad, stride = Math.max(1, Math.ceil(30 / (wd.ws * ppd))), cell = wd.ws * ppd * stride, rd = gRho / rad;
+    g.save(); g.strokeStyle = css("--sub"); g.fillStyle = css("--sub"); g.globalAlpha = 0.65; g.lineWidth = 1.2;
+    for (let y = 0; y < wd.wy; y += stride) {
+      const la = wd.la0 + (y + 0.5) * wd.ws; if (Math.abs(la - MV.glat) > rd + wd.ws * stride) continue;
+      for (let x = 0; x < wd.wx; x += stride) {
+        const lo = wd.lo0 + (x + 0.5) * wd.ws, q = pj(la, lo); if (q[2] < 0.12 || q[0] < -20 || q[0] > W + 20 || q[1] < -20 || q[1] > H + 20) continue;
+        const i = y * wd.wx + x, u = wd.u[j0][i] * (1 - wj) + wd.u[j1][i] * wj, v = wd.v[j0][i] * (1 - wj) + wd.v[j1][i] * wj, sp = Math.hypot(u, v);
+        if (sp < 30) continue;
+        const e = 0.5, b = pj(la + v / sp * e, lo + u / sp * e / Math.max(0.1, Math.cos(la * rad))), dx = b[0] - q[0], dy = b[1] - q[1], dn = Math.hypot(dx, dy) || 1;
+        const ux = dx / dn, uy = dy / dn, len = Math.min(cell * 0.95, cell * 0.95 * sp / 150 + 5) * Math.min(1, dn / (e * ppd)), ex = q[0] + ux * len / 2, ey = q[1] + uy * len / 2;
+        g.beginPath(); g.moveTo(q[0] - ux * len / 2, q[1] - uy * len / 2); g.lineTo(ex, ey); g.stroke();
+        g.beginPath(); g.moveTo(ex, ey); g.lineTo(ex - ux * 5 - uy * 2.5, ey - uy * 5 + ux * 2.5); g.lineTo(ex - ux * 5 + uy * 2.5, ey - uy * 5 - ux * 2.5); g.closePath(); g.fill();
+      }
+    }
+    g.restore();
+  }
+  { const seen = new Set();                 // warnings in force now: outlines, a faint fill and an icon, as on the flat map
+    for (const sg of R && R.world && ov("warn") ? sigLive() : []) {
+      const hz = HAZ[sg.hazard]; g.save(); g.strokeStyle = hz[1]; g.fillStyle = hz[1]; g.lineWidth = 1.5; g.setLineDash([5, 3]); line([...sg.pts, sg.pts[0]]);
+      const vis = sg.pts.map(([la, lo]) => pj(la, lo)).filter(q => q[2] > 0);
+      if (vis.length === sg.pts.length) { g.beginPath(); vis.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); g.closePath(); g.globalAlpha = 0.08; g.fill(); g.globalAlpha = 1; }
+      if (vis.length) {
+        const x = vis.reduce((a, q) => a + q[0], 0) / vis.length, y = vis.reduce((a, q) => a + q[1], 0) / vis.length, key = sg.hazard + ":" + Math.round(x / 70) + ":" + Math.round(y / 30);
+        if (x > 0 && x < W && y > 0 && y < H && !seen.has(key)) { seen.add(key); g.setLineDash([]); hazIcon(g, sg.hazard, x, y, hz[1]); }
+      }
+      g.restore();
+    } }
+  { const thin = (pts, dash) => { g.save(); g.strokeStyle = css("--sub"); g.lineWidth = 1.5; g.globalAlpha = 0.7; g.setLineDash(dash); line(pts); g.restore(); };
+    const flown = o.flown || [];
+    flown.forEach(t => thin(t.pts, []));     // recent paths, the plan before a fix, and the shortest path
+    if (R && R.world && R.base) thin(R.base.map(p => [p.lat, p.lon]), [2, 4]);
+    for (const a of D.alts || []) {          // the other flown routes, coloured where they would be rough
+      g.lineWidth = 2; g.lineCap = "round";
+      for (let i = 0; i < a.points.length - 1; i++) {
+        const p = a.points[i], q = a.points[i + 1], c = cat(edrAt2(a.points, i, S.alt === "fixed" ? altFl((p.t + q.t) / 2) : (p.fl + q.fl) / 2)); if (c < 1) continue;
+        const u = pj(p.lat, p.lon), w = pj(q.lat, q.lon); if (u[2] <= 0 || w[2] <= 0) continue;
+        g.strokeStyle = catColor(c); g.beginPath(); g.moveTo(u[0], u[1]); g.lineTo(w[0], w[1]); g.stroke();
+      }
+    }
+    if (flown.length) thin(Array.from({ length: 41 }, (_, i) => { const p = gcPoint(D.from, D.to, i / 40); return [p.lat, p.lon]; }), [4, 5]); }
   const plan = altFl;
   g.lineCap = "round"; g.lineJoin = "round"; g.lineWidth = 6; g.strokeStyle = css("--card"); line(P.map(p => [p.lat, p.lon]));
   g.lineWidth = 3.5;
@@ -2462,14 +2575,31 @@ function drawGlobe(g, W, H, st, o) {
     g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
   }
   g.fillStyle = css("--ink");
-  for (let h = 1; h * 60 < st.dur; h++) { const t = trackAt(h * 60), q = pj(t.lat, t.lon); if (q[2] > 0) { g.beginPath(); g.arc(q[0], q[1], 2.5, 0, 7); g.fill(); } }   // a dot each hour
+  { // a dot each hour, labelled +Nh where there is room
+    const ends = [P[0], P[P.length - 1]].map(p => pj(p.lat, p.lon)); let last = null;
+    g.save(); g.font = "10px system-ui,sans-serif"; g.textBaseline = "middle";
+    for (let h = 1; h * 60 < st.dur; h++) {
+      const t = trackAt(h * 60), q = pj(t.lat, t.lon); if (q[2] <= 0) continue;
+      g.beginPath(); g.arc(q[0], q[1], 2.5, 0, 7); g.fill();
+      const lx = q[0] + 7, ly = q[1] - 7;
+      if ((last && Math.hypot(last[0] - q[0], last[1] - q[1]) < 24) || ends.some(e => e[2] > 0 && lx > e[0] - 30 && lx < e[0] + 50 && ly > e[1] - 14 && ly < e[1] + 14)) continue;
+      g.fillText(`+${h}h`, lx, ly); last = q;
+    }
+    g.restore(); }
   g.font = "600 13px system-ui,sans-serif";
   for (const [p, name] of [[P[0], D.from.code], [P[P.length - 1], D.to.code]]) {
     const q = pj(p.lat, p.lon); if (q[2] <= 0) continue; g.beginPath(); g.arc(q[0], q[1], 4, 0, 7); g.fill(); g.fillText(name, q[0] + 8, q[1] + 4);
   }
   if (o.ring) { const q = pj(o.then.lat, o.then.lon); if (q[2] > 0) { g.save(); g.strokeStyle = css("--ink"); g.lineWidth = 2; g.setLineDash([3, 3]); g.beginPath(); g.arc(q[0], q[1], 8, 0, 7); g.stroke(); g.restore(); } }
   MV.pxy = null; if (PICK) { const q = pj(PICK.lat, PICK.lon); if (q[2] > 0) { MV.pxy = [q[0], q[1]]; pickMark(g, q[0], q[1]); } }
-  { const q = pj(o.me.lat, o.me.lon); if (q[2] > 0) { g.fillStyle = css("--you"); g.strokeStyle = "#fff"; g.lineWidth = 3; g.beginPath(); g.arc(q[0], q[1], 8, 0, 7); g.stroke(); g.fill(); } }
+  { const q = pj(o.me.lat, o.me.lon);       // you, with a pointer the way the flight is heading
+    if (q[2] > 0) {
+      g.fillStyle = css("--you"); g.strokeStyle = "#fff"; g.lineWidth = 3; g.lineJoin = "round";
+      const a = trackAt(Math.max(0, st.tc - 3)), b = trackAt(Math.min(st.dur, st.tc + 3)), qa = pj(a.lat, a.lon), qb = pj(b.lat, b.lon), hx = qb[0] - qa[0], hy = qb[1] - qa[1], hn = Math.hypot(hx, hy);
+      if (hn > 0.01 && st.t >= 0 && st.t <= st.dur) { const ux = hx / hn, uy = hy / hn, x = q[0], y = q[1];
+        g.beginPath(); g.moveTo(x + ux * 17, y + uy * 17); g.lineTo(x - uy * 7 + ux * 5, y + ux * 7 + uy * 5); g.lineTo(x + uy * 7 + ux * 5, y - ux * 7 + uy * 5); g.closePath(); g.stroke(); g.fill(); }
+      g.beginPath(); g.arc(q[0], q[1], 8, 0, 7); g.stroke(); g.fill();
+    } }
   g.restore();
   g.beginPath(); g.arc(cx, cy, r, 0, 2 * Math.PI); g.strokeStyle = css("--line"); g.lineWidth = 1; g.stroke();
   $("zFit").hidden = false; $("zWorld").hidden = true; $("zMe").hidden = MV.follow;
