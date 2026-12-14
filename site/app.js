@@ -636,9 +636,9 @@ function sunTimes(lat, lon, ms) {          // sunrise and sunset within 12 h of 
   }
   return { rise, set, up: sunElev(lat, lon, ms) > -0.833 };
 }
-let RWG = null, RWGQ = false;              // site/rwgeo.json: where each runway lies (metres east and north of the airport's middle)
+let RWG = null, RWGQ = false, RWO = {};              // site/rwgeo.json: where each runway lies (metres east and north of the airport's middle)
 function rwGeo(code) {
-  if (!RWG && !RWGQ) { RWGQ = true; fetch("rwgeo.json").then(r => r.ok ? r.json() : null).then(j => { if (j && j.runways) { RWG = j.runways; renderSoon(); } }).catch(() => { RWGQ = false; }); }
+  if (!RWG && !RWGQ) { RWGQ = true; fetch("rwgeo.json").then(r => r.ok ? r.json() : null).then(j => { if (j && j.runways) { RWG = j.runways; RWO = j.origin || {}; renderSoon(); } }).catch(() => { RWGQ = false; }); }
   return RWG && RWG[code];
 }
 // Head- and crosswind on the end of a runway that faces the wind. Heading of the low end from its two ends (true).
@@ -648,8 +648,77 @@ function rwWind(r, f) {
   const d0 = ((f.wdir - h + 540) % 360) - 180, into = Math.abs(d0) <= 90, hdg = into ? h : (h + 180) % 360, d = (((f.wdir - hdg) + 540) % 360 - 180) * rad;
   return { h, end: into ? r[0] : r[1], head: f.wspd * Math.cos(d), cross: f.wspd * Math.sin(d), gust: f.wgst ? Math.abs(f.wgst * Math.sin(d)) : 0 };
 }
+// ---------- which runway is in use now, from live aircraft positions, only when asked (a tap; never in the background)
+// Free feeds without keys, tried in order. OpenSky's anonymous API answers browsers from any site; adsb.lol and
+// airplanes.live send no CORS header (Dec 2026), so a browser usually refuses them, but they cost nothing to try.
+const LIVE = {};                           // IATA code: { busy, t, err, src, seen: Map(id -> {end, ph, t, x, y, trk}) }
+const LIVE_SRC = [
+  ["OpenSky", (la, lo) => `https://opensky-network.org/api/states/all?lamin=${(la - 0.11).toFixed(3)}&lamax=${(la + 0.11).toFixed(3)}&lomin=${(lo - 0.14).toFixed(3)}&lomax=${(lo + 0.14).toFixed(3)}`,
+    j => (j.states || []).map(v => ({ id: v[0], lat: v[6], lon: v[5], ft: v[8] ? null : v[7] != null ? v[7] / 0.3048 : v[13] != null ? v[13] / 0.3048 : null, gnd: !!v[8], kt: v[9] != null ? v[9] * 1.944 : null, trk: v[10], fpm: v[11] != null ? v[11] * 196.85 : null, age: j.time && v[3] ? j.time - v[3] : 0 }))],
+  ["adsb.lol", (la, lo) => `https://api.adsb.lol/v2/point/${la.toFixed(3)}/${lo.toFixed(3)}/7`, adsbxAc],
+  ["airplanes.live", (la, lo) => `https://api.airplanes.live/v2/point/${la.toFixed(3)}/${lo.toFixed(3)}/7`, adsbxAc]];
+function adsbxAc(j) {
+  return (j.ac || j.aircraft || []).map(a => ({ id: a.hex, lat: a.lat, lon: a.lon, gnd: a.alt_baro === "ground", ft: typeof a.alt_baro === "number" ? a.alt_baro : null, kt: a.gs, trk: a.track ?? a.true_heading, fpm: a.baro_rate ?? a.geom_rate, age: a.seen_pos || 0 }));
+}
+// Each aircraft lined up with a runway end, near the ground: on approach to it, rolling on it, or climbing out from it.
+function liveMatch(code, list) {
+  const g = RWG && RWG[code], o = RWO[code], info = apInfo(code), elev = info && info[0] != null ? info[0] : 0, hits = [];
+  if (!g || !o) return hits;
+  const kx = Math.cos(o[0] * rad) * 111320;
+  for (const a of list) {
+    if (a.lat == null || a.lon == null || a.trk == null || a.age > 60) continue;
+    const x = (a.lon - o[1]) * kx, y = (a.lat - o[0]) * 110574, h = a.gnd ? 0 : a.ft != null ? a.ft - elev : null;
+    if (h == null || h > 3000 || (a.gnd && !(a.kt > 40))) continue;   // taxiing aircraft say nothing
+    let best = null;
+    for (const r of g) {
+      const L = Math.hypot(r[4] - r[2], r[5] - r[3]) || 1, ux = (r[4] - r[2]) / L, uy = (r[5] - r[3]) / L, hd = (Math.atan2(ux, uy) / rad + 360) % 360;
+      const dt = ((a.trk - hd + 540) % 360) - 180, fwd = Math.abs(dt) <= 15, back = Math.abs(dt) >= 165; if (!fwd && !back) continue;
+      const al = (x - r[2]) * ux + (y - r[3]) * uy, off = Math.abs(-(x - r[2]) * uy + (y - r[3]) * ux);   // along from the low end, off the centreline
+      const out = al < 0 ? -al : al > L ? al - L : 0; if (out > 14000 || off > 150 + out * 0.06) continue;
+      // moving low end -> high end means the low end is the one in use (landing on it or taking off from it)
+      const end = fwd ? r[0] : r[1], before = fwd ? al < 0 : al > L, after = fwd ? al > L : al < 0;
+      const ph = a.gnd ? "roll" : before || (a.fpm != null && a.fpm < -250) ? "arr" : after || (a.fpm != null && a.fpm > 250) ? "dep" : "roll";
+      if (!best || off < best.off) best = { id: a.id, end, ph, off, x, y, trk: a.trk };
+    }
+    if (best) hits.push(best);
+  }
+  return hits;
+}
+async function liveRunway(code) {
+  const L = LIVE[code] || (LIVE[code] = { seen: new Map() }); if (L.busy) return;
+  rwGeo(code); apInfo(code);
+  L.busy = true; L.err = ""; drawAirportsSoon();
+  try {
+    for (let i = 0; i < 40 && !(RWG && API); i++) await new Promise(r => setTimeout(r, 100));
+    const o = RWO[code]; if (!o) throw new Error("no runway positions for " + code);
+    let list = null, why = [];
+    for (const [nm, url, parse] of LIVE_SRC) {
+      try {
+        const c = new AbortController(), tm = setTimeout(() => c.abort(), 9000);
+        const r = await fetch(url(o[0], o[1]), { signal: c.signal, cache: "no-store" }); clearTimeout(tm);
+        if (!r.ok) { why.push(nm + " " + r.status); continue; }
+        list = parse(await r.json()); L.src = nm; break;
+      } catch (e) { why.push(nm + (e.name === "AbortError" ? " timed out" : " blocked")); }
+    }
+    if (!list) throw new Error(navigator.onLine ? "Live aircraft unavailable (" + why.join(", ") + ")" : "Offline");
+    const now = Date.now();
+    for (const [id, v] of L.seen) if (now - v.t > 30 * 60000) L.seen.delete(id);   // keep the last 30 min of taps
+    for (const h of liveMatch(code, list)) L.seen.set(h.id + h.end, { ...h, t: now });
+    L.n = list.length; L.t = now;
+  } catch (e) { L.err = e.message; }
+  L.busy = false; drawAirportsSoon();
+}
+let APSOON = 0;
+function drawAirportsSoon() { if (APSOON) return; APSOON = requestAnimationFrame(() => { APSOON = 0; if (D) drawAirports(current()); }); }
+// { ends: [[end, {arr, dep, roll}]] most first, planes, since } from what the taps have seen
+function liveSum(code) {
+  const L = LIVE[code]; if (!L) return null;
+  const by = new Map(); let t0 = Infinity;
+  for (const v of L.seen.values()) { const e = by.get(v.end) || { arr: 0, dep: 0, roll: 0 }; e[v.ph]++; by.set(v.end, e); t0 = Math.min(t0, v.t); }
+  return { L, ends: [...by].sort((a, b) => (b[1].arr + b[1].dep + b[1].roll) - (a[1].arr + a[1].dep + a[1].roll)), since: t0 };
+}
 // The airport drawn from above, north up, runways to scale at their true headings, with the wind blowing across it.
-function rwDiagram(g, f) {
+function rwDiagram(g, f, lv) {
   let R = 1; for (const r of g) R = Math.max(R, Math.hypot(r[2], r[3]), Math.hypot(r[4], r[5]));
   const s = 34 / R, X = x => (50 + x * s).toFixed(1), Y = y => (50 - y * s).toFixed(1), W = g.map(r => rwWind(r, f));
   const best = W[0] && W[0].end ? W.reduce((a, b) => b.head > a.head ? b : a) : null, out = [];
@@ -664,8 +733,16 @@ function rwDiagram(g, f) {
     out.push(`<line x1="${X(r[2])}" y1="${Y(r[3])}" x2="${X(r[4])}" y2="${Y(r[5])}" stroke-width="${w.toFixed(1)}" class="rwl${on}"/>`);
     const L = Math.hypot(r[4] - r[2], r[5] - r[3]) || 1, ux = (r[4] - r[2]) / L, uy = (r[5] - r[3]) / L;
     for (const [nm, x, y, k] of [[r[0], r[2], r[3], -1], [r[1], r[4], r[5], 1]])
-      out.push(`<text x="${(50 + x * s + k * ux * 6).toFixed(1)}" y="${(50 - y * s - k * uy * 6 + 2).toFixed(1)}" class="rwt${W[i].end === nm ? " on" : ""}">${esc(nm)}</text>`);
+      out.push(`<text x="${(50 + x * s + k * ux * 6).toFixed(1)}" y="${(50 - y * s - k * uy * 6 + 2).toFixed(1)}" class="rwt${W[i].end === nm ? " on" : ""}${lv && lv.ends.some(e => e[0] === nm) ? " lv" : ""}">${esc(nm)}</text>`);
+    if (lv) for (const [nm, k] of [[r[0], 1], [r[1], -1]]) if (lv.ends.some(e => e[0] === nm)) {   // seen in use: a green arrow along it
+      const [x, y] = k > 0 ? [r[2], r[3]] : [r[4], r[5]], tx = 50 + x * s + k * ux * L * s * 0.5, ty = 50 - y * s - k * uy * L * s * 0.5, F = v => v.toFixed(1);
+      out.push(`<path d="M${F(50 + x * s)} ${F(50 - y * s)}L${F(tx)} ${F(ty)}" class="rwlv"/><path d="M${F(tx + k * ux * 5)} ${F(ty - k * uy * 5)}L${F(tx - uy * 3.5)} ${F(ty - ux * 3.5)}L${F(tx + uy * 3.5)} ${F(ty + ux * 3.5)}z" class="rwlh"/>`);
+    }
   });
+  if (lv) for (const v of lv.L.seen.values()) {   // the aircraft seen, where they were, pointing where they were going
+    const px = 50 + v.x * s, py = 50 - v.y * s; if (Math.hypot(px - 50, py - 50) > 46) continue;
+    out.push(`<path d="M0 -3.4L2.2 2.6L0 1.4L-2.2 2.6z" transform="translate(${px.toFixed(1)} ${py.toFixed(1)}) rotate(${Math.round(v.trk)})" class="rwp"/>`);
+  }
   const km = [100, 200, 500, 1000, 2000, 5000].filter(m => m * s <= 26).pop() || 100;   // a scale bar and north
   out.push(`<path d="M4 95h${(km * s).toFixed(1)}" class="rws"/><text x="4" y="92" class="rwk">${km >= 1000 ? km / 1000 + " km" : km + " m"}</text><path d="M93 3l3 7h-6z" class="rwn"/><text x="93" y="16" class="rwk" text-anchor="middle">N</text>`);
   const lab = f && f.wspd ? "Wind " + (f.wdir === "VRB" ? "variable " : String(f.wdir).padStart(3, "0") + "° ") + f.wspd + (f.wgst ? "G" + f.wgst : "") + " kt" : "calm or no wind given";
@@ -691,7 +768,7 @@ function drawAirports(st) {
     if (fc) out.push(row("fc", `<b>${what}:</b> ${esc(wxLine(fc.base))}` + (fc.temp.length ? `; at times ${esc(fc.temp.map(t => (t.probability ? t.probability + "% " : "") + wxLine(t)).join("; "))}` : "")));
     const rl = RW && RW[a.code], gg = rwGeo(a.code), wf = fc ? fc.base : obs;
     if (gg && gg.length) {
-      const d = rwDiagram(gg, wf), groups = [];
+      const lv = liveSum(a.code), d = rwDiagram(gg, wf, lv && lv.ends.length ? lv : null), groups = [];
       gg.forEach((r, i) => {                 // parallel runways together, the end facing the wind
         const w = d.W[i]; if (w.end == null) return;
         const hdg = w.end === r[0] ? w.h : (w.h + 180) % 360, g = groups.find(q => Math.abs(((q.hdg - hdg + 540) % 360) - 180) <= 8);
@@ -701,7 +778,13 @@ function drawAirports(st) {
       const lines = groups.map((g, j) => { const w = g.w, c = Math.abs(w.cross), cl = c > 25 ? "x3" : c > 15 ? "x2" : "";
         return `<b class="${j ? "" : "rwb"}">${g.ends.map(esc).join(" ")}</b> ` + (w.head <= -0.5 ? `tail ${Math.round(-w.head)}` : `head ${Math.round(Math.max(0, w.head))}`) + `, <span class="${cl}">cross ${Math.round(c)}${w.gust > c + 2 ? "G" + Math.round(w.gust) : ""}</span>`; });
       const lens = gg.map(r => [r, Math.round(Math.hypot(r[4] - r[2], r[5] - r[3]) / 0.3048)]).sort((p, q) => q[1] - p[1]);
-      out.push(`<div class="rwbox">${d.svg}${wf && wf.wspd ? `<div class="sub">${esc(d.lab)} · ${fc ? what.toLowerCase() : "now"}</div>` : ""}${lines.join("<br>")}</div>`);
+      let live = "";
+      if (lv && lv.L.busy) live = "Looking for aircraft…";
+      else if (lv && lv.L.err) live = esc(lv.L.err);
+      else if (lv && lv.L.t) live = lv.ends.length ? "In use: " + lv.ends.map(([e, c]) => `<b>${esc(e)}</b>` + [c.arr ? ` ↓${c.arr}` : "", c.dep ? ` ↑${c.dep}` : "", c.roll ? ` →${c.roll}` : ""].join("")).join(" · ") + ` <span class="sub">${fromNow(lv.L.t)}${lv.since < lv.L.t - 60000 ? ", since " + span((lv.L.t - lv.since) / 60000) : ""} · ${esc(lv.L.src)}</span>`
+        : `No aircraft landing or taking off <span class="sub">${fromNow(lv.L.t)} · ${lv.L.n} nearby · ${esc(lv.L.src)}</span>`;
+      const btn = `<button type="button" class="rwlive" data-live="${esc(a.code)}" aria-label="Which runway is in use now, from live aircraft" title="Runway in use now (live aircraft)"${lv && lv.L.busy ? " disabled" : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19a10 10 0 0 1 0-14M19 5a10 10 0 0 1 0 14M8.5 15.5a5 5 0 0 1 0-7M15.5 8.5a5 5 0 0 1 0 7"/><circle cx="12" cy="12" r="1.6"/></svg>Live</button>`;
+      out.push(`<div class="rwbox">${btn}${d.svg}${live ? `<div class="rwlvt">${live}</div>` : ""}${wf && wf.wspd ? `<div class="sub">${esc(d.lab)} · ${fc ? what.toLowerCase() : "now"}</div>` : ""}${lines.join("<br>")}</div>`);
       out.push(row("rwy", lens.slice(0, 4).map(([r, l]) => `${esc(r[0])}/${esc(r[1])} <span class="sub">${l.toLocaleString()} ft</span>`).join(" · ") + (lens.length > 4 ? ` +${lens.length - 4}` : "")));
     } else if (rl && rl.length) out.push(row("rwy", rl.slice(0, 4).map(r => `${esc(r[0])}/${esc(r[1])} <span class="sub">${(r[3] || 0).toLocaleString()} ft</span>`).join(" · ") + (rl.length > 4 ? ` +${rl.length - 4}` : "") + (() => { const t = runwayLine(a.code, fc ? fc.base : obs).trim(); return t ? "<br>" + esc(t) : ""; })()));
     if (bump >= 0) out.push(row("bump", `${phase}: <b>${CATS[bump].toLowerCase()}</b>`));
@@ -710,6 +793,7 @@ function drawAirports(st) {
     return "<div>" + out.join("") + "</div>";
   }).join("");
   if (card.dataset.h !== html) { card.dataset.h = html; $("apBox").innerHTML = html; }
+  if (!card.dataset.live) { card.dataset.live = 1; $("apBox").addEventListener("click", e => { const b = e.target.closest("[data-live]"); if (b) liveRunway(b.dataset.live); }); }
   card.hidden = false;
 }
 // ---------- map zoom: the buttons, a two-finger pinch, and dragging once zoomed in
