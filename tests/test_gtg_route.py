@@ -580,6 +580,18 @@ def test_terrain_tiles():
         tr.fetch = real
 
 
+def test_flight_number_with_several_routes():
+    """The page follows the route the site keeps flown paths for, not the public list's (tests/route_pick.mjs)."""
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        print("  skipped: no node")
+        return
+    here = os.path.dirname(os.path.abspath(__file__))
+    r = subprocess.run(["node", os.path.join(here, "route_pick.mjs")], capture_output=True, text=True)
+    assert r.returncode == 0 and "FAIL" not in r.stdout, r.stdout + r.stderr
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

@@ -11,6 +11,7 @@ python tests/offline/make_fixture.py /tmp/wtd-offline    # site copy + synthetic
 python tests/offline/serve.py /tmp/wtd-offline 8765 &    # http://127.0.0.1:8765/WTD/
 node tests/offline/refresh_interrupt.js http://127.0.0.1:8765 /tmp/wtd-out      # KEEP=1 or 3, PAIR=LHR-FRA or LAX-NRT
 node tests/offline/cache_owner.js http://127.0.0.1:8765 /tmp/wtd-offline /tmp/wtd-out
+node tests/offline/route_pick.js http://127.0.0.1:8765 /tmp/wtd-offline   # a flight number listed for two routes (adds a synthetic TST123 track file)
 ```
 
 `refresh_interrupt.js` runs four fresh browser starts on one profile: (1) online with run A, load a
