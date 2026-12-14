@@ -610,6 +610,60 @@ function airportWx(st) {
     return { head: `${a.code}`, text, short };
   });
 }
+// ---------- the airports card: both ends, from the site's own lists (no keys, all cached for offline)
+let API = null, APIQ = false;              // site/apinfo.json: elevation, town, country (OurAirports)
+function apInfo(code) {
+  if (!API && !APIQ) { APIQ = true; fetch("apinfo.json").then(r => r.ok ? r.json() : null).then(j => { if (j && j.airports) { API = j.airports; renderSoon(); } }).catch(() => { APIQ = false; }); }
+  return API && API[code];
+}
+const AP_ICO = {
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  elev: '<path d="M2 20 9 8l4 6 2-3 7 9z"/>',
+  sun: '<circle cx="12" cy="14" r="4"/><path d="M12 4v3M4.9 7.9l2 2M19.1 7.9l-2 2M2 20h20M2 14h3M19 14h3"/>',
+  rwy: '<path d="M8 2 6 22M16 2l2 20M12 4v3M12 10v3M12 16v3"/>',
+  now: '<path d="M7 18h10a4 4 0 0 0 0-8 6 6 0 0 0-11.5 1.5A3.3 3.3 0 0 0 7 18z"/>',
+  fc: '<path d="M7 16h9a3.5 3.5 0 0 0 0-7 5.5 5.5 0 0 0-10.5 1.4A3 3 0 0 0 7 16z"/><path d="M8 20h8M14 18l2 2-2 2"/>',
+  bump: '<path d="M2 12c2-4 4-4 6 0s4 4 6 0 4-4 6 0 2 2 2 2"/>',
+  warn: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17v.5"/>' };
+const apIco = k => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + AP_ICO[k] + "</svg>";
+const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const tzClock = (ms, tz) => { try { return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZone: tz }); } catch (e) { return clock(ms); } };
+const tzOff = (ms, tz) => { try { return new Intl.DateTimeFormat("en-GB", { timeZone: tz, timeZoneName: "shortOffset" }).formatToParts(new Date(ms)).find(p => p.type === "timeZoneName").value.replace("GMT", "UTC"); } catch (e) { return ""; } };
+function sunTimes(lat, lon, ms) {          // sunrise and sunset within 12 h of a moment (ms; null where none)
+  let rise = null, set = null, prev = sunElev(lat, lon, ms - 12 * 3600e3) > -0.833;
+  for (let t = ms - 12 * 3600e3 + 6e5; t <= ms + 12 * 3600e3; t += 6e5) {
+    const up = sunElev(lat, lon, t) > -0.833; if (up !== prev) { if (up && rise == null) rise = t - 3e5; if (!up && set == null) set = t - 3e5; } prev = up;
+  }
+  return { rise, set, up: sunElev(lat, lon, ms) > -0.833 };
+}
+function drawAirports(st) {
+  const card = $("apCard"); if (!D || !D.from || !D.to) { card.hidden = true; return; }
+  const off = st.tk, land = st.tk + D.duration_min * 60000, now = Date.now(), wx = AWX && AWX.airports;
+  const worst = (a, b) => { let c = -1; for (let t = a; t <= b; t += 2) c = Math.max(c, cat(edrAt(t, altFl(t)))); return c; };
+  const html = [[D.from, off, "Takeoff", worst(0, 30), "Climb"], [D.to, land, "Landing", worst(Math.max(0, D.duration_min - 30), D.duration_min), "Descent"]].map(([a, when, what, bump, phase]) => {
+    if (!AP) airports().then(renderSoon).catch(() => {});
+    const info = apInfo(a.code), ap = AP && AP.get(a.code), tz = ap && ap.tz, row = (k, t) => `<div class="apr">${apIco(k)}<div>${t}</div></div>`, out = [];
+    out.push(`<div class="aph">${esc(a.code)}<small>${esc(ap ? ap.name : a.name || "")}${info && info[1] && (!ap || info[1] !== ap.name) ? " · " + esc(info[1]) : ""}${info && info[2] !== info[1] && !(ap && ap.name.startsWith(info[2])) ? ", " + esc(info[2]) : ""}${ap && ap.icao ? " · " + esc(ap.icao) : ""}</small></div>`);
+    if (tz) out.push(row("clock", `<b>${tzClock(now, tz)}</b> now · ${what.toLowerCase()} <b>${tzClock(when, tz)}</b> <span class="sub">${tzOff(when, tz)}</span>`));
+    if (info && info[0] != null) out.push(row("elev", `${info[0].toLocaleString()} ft`));
+    { const s = sunTimes(a.lat, a.lon, when), f = ms => tz ? tzClock(ms, tz) : clock(ms);
+      out.push(row("sun", s.rise == null && s.set == null ? (s.up ? "Daylight all day" : "Dark all day") : [s.rise != null ? "↑ " + f(s.rise) : "", s.set != null ? "↓ " + f(s.set) : ""].filter(Boolean).join(" · "))); }
+    const w = wx && wx[a.code], fc = w && tafAt(w.taf, when / 1000), obs = w && w.obs;
+    if (obs && obs.obsTime) {
+      const bits = [wxLine(obs)]; if (obs.dewp != null) bits.push(`dew point ${Math.round(obs.dewp)}°C`); if (obs.altim != null) bits.push(`QNH ${Math.round(obs.altim)}`);
+      out.push(row("now", `${esc(bits.filter(Boolean).join(", "))} <span class="sub">${fromNow(obs.obsTime * 1000)}</span>`));
+    }
+    if (fc) out.push(row("fc", `<b>${what}:</b> ${esc(wxLine(fc.base))}` + (fc.temp.length ? `; at times ${esc(fc.temp.map(t => (t.probability ? t.probability + "% " : "") + wxLine(t)).join("; "))}` : "")));
+    const rl = RW && RW[a.code];
+    if (rl && rl.length) out.push(row("rwy", rl.slice(0, 4).map(r => `${esc(r[0])}/${esc(r[1])} <span class="sub">${(r[3] || 0).toLocaleString()} ft</span>`).join(" · ") + (rl.length > 4 ? ` +${rl.length - 4}` : "") + (() => { const t = runwayLine(a.code, fc ? fc.base : obs).trim(); return t ? "<br>" + esc(t) : ""; })()));
+    if (bump >= 0) out.push(row("bump", `${phase}: <b>${CATS[bump].toLowerCase()}</b>`));
+    const sg = sigLive().filter(x => x.pts && inRing(x.pts, a.lat, a.lon));
+    if (sg.length) out.push(row("warn", "Warning here: " + esc([...new Set(sg.map(x => HAZ[x.hazard][0].toLowerCase()))].join(", "))));
+    return "<div>" + out.join("") + "</div>";
+  }).join("");
+  if (card.dataset.h !== html) { card.dataset.h = html; $("apBox").innerHTML = html; }
+  card.hidden = false;
+}
 // ---------- map zoom: the buttons, a two-finger pinch, and dragging once zoomed in
 let MAPT = null;                           // the minute of the flight the map's time slider is set to; null = now
 let MAPA = null, PLAY = null;              // the All times tab: the moment shown (ms; null = now), and the timer while it plays
@@ -919,9 +973,10 @@ function drawMap(st, quick) {
   }
   }
   if (!quick) {
-  const wx = airportWx(st);                // wind at each airport, under its code
-  const box = $("apWx"); box.textContent = ""; box.hidden = !wx.some(x => x);
-  wx.forEach(x => { if (!x) return; const d = document.createElement("div"); d.style.marginTop = "4px"; const b = document.createElement("b"); b.textContent = x.head; d.append(b, " " + x.text); box.appendChild(d); });
+  drawAirports(st);
+  const wx = airportWx(st);                // wind at each airport, under its code (now in the airports card; kept if the box comes back)
+  const box = $("apWx"); if (box) { box.textContent = ""; box.hidden = !wx.some(x => x); }
+  if (box) wx.forEach(x => { if (!x) return; const d = document.createElement("div"); d.style.marginTop = "4px"; const b = document.createElement("b"); b.textContent = x.head; d.append(b, " " + x.text); box.appendChild(d); });
   // warnings on the route, and the wind along it
   const sm = $("sigMsg"), hits = R && R.world ? sigOnRoute() : []; sm.textContent = ""; sm.hidden = !(R && R.world && SG);
   if (R && R.world && SG) {
@@ -990,7 +1045,7 @@ function drawMap(st, quick) {
       " A few flights can't prove much.";
     ab.appendChild(v);
   }
-  setProp($("moreCard"), "hidden", ["windMsg", "skyMsg", "apWx", "avoidWrap"].every(k => $(k).hidden));   // the extras' card only when it has something
+  setProp($("moreCard"), "hidden", ["windMsg", "skyMsg", "avoidWrap"].every(k => $(k).hidden));   // the extras' card only when it has something
   }
   if (!S.globe) {
   if (mm.ring) {                            // where the flight is at the slider's time
@@ -3187,7 +3242,7 @@ async function keepOffline() {
   if (!navigator.serviceWorker.controller) return say("The offline helper isn't running yet. Reload the page once and press this again.");
   $("keep").disabled = true;
   try {
-    const want = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", "airports.json", "runways.json", "data/wx/airports.json", "data/sigmet/latest.json", LAND_URL, "geo/borders.json", "geo/regions.json", "geo/cities.json"]);
+    const want = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", "airports.json", "runways.json", "apinfo.json", "data/wx/airports.json", "data/sigmet/latest.json", LAND_URL, "geo/borders.json", "geo/regions.json", "geo/cities.json"]);
     for (const [dir, list] of [["data/wafs/", WX], ["data/wind/", WN]]) if (list) { want.add(dir + "index.json"); list.times.forEach(t => want.add(dir + t.file)); }
     for (const r of performance.getEntriesByType("resource")) if (r.name.startsWith(location.origin) && /\/data\/tracks\//.test(r.name)) want.add(r.name.split("?")[0]);
     try {   // finer coastlines: all of the 1:50m level, and the 1:10m tiles along the route and next to it
