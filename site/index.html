@@ -252,7 +252,7 @@ label{font-size:14px;color:var(--sub)}
   <div id="apBox" class="apg"></div>
 </section>
 <style>
-.apg{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px}
+.apg{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 12px}.apg>*{min-width:0;overflow-wrap:anywhere}
 @media (max-width:359px){.apg{grid-template-columns:1fr}}
 .aph{font-size:20px;font-weight:700;line-height:1.1}
 .aph small{display:block;font-size:12px;font-weight:400;color:var(--sub);line-height:1.3}
@@ -260,7 +260,7 @@ label{font-size:14px;color:var(--sub)}
 .apr svg{flex:none;width:15px;height:15px;margin-top:1px;color:var(--sub)}
 .apr b{font-weight:600}
 .apc{display:flex;flex-wrap:wrap;align-items:center;gap:3px 10px;font-size:13px;line-height:1.3;margin-top:5px}
-.apk{display:inline-flex;align-items:center;gap:3px;white-space:nowrap}.apk svg{width:14px;height:14px;flex:none;color:var(--sub)}
+.apk{display:inline-flex;align-items:flex-start;gap:3px;min-width:0;max-width:100%}.apk svg{width:14px;height:14px;flex:none;color:var(--sub);margin-top:2px}
 .tag{font-size:11px;font-weight:600;color:var(--sub);background:light-dark(#eef0f3,#24272b);border-radius:6px;padding:1px 5px}
 .rwbox{margin-top:6px;font-size:13px;line-height:1.4;position:relative}
 .rwlive{position:absolute;left:0;top:0;z-index:1;display:inline-flex;align-items:center;gap:3px;font-size:12px;padding:3px 7px;min-height:28px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
@@ -379,6 +379,6 @@ label{font-size:14px;color:var(--sub)}
 </main>
 
 <div id="sug"></div>
-<script id="appjs" src="app.js?v=71"></script>
+<script id="appjs" src="app.js?v=72"></script>
 </body>
 </html>

@@ -557,7 +557,7 @@ let AWX = load("wtd:awx");
 async function loadAirportWx() {
   try { const r = await fetch("data/wx/airports.json", { cache: "no-store" }); if (!r.ok) return; const j = await r.json(); if (j && j.airports) { AWX = j; save("wtd:awx", j); renderSoon(); } } catch (e) {}
 }
-const WXWORDS = { RA: "rain", DZ: "drizzle", SN: "snow", SG: "snow grains", GR: "hail", GS: "small hail", PL: "ice pellets", FG: "fog", BR: "mist", HZ: "haze", FU: "smoke", DU: "dust", SA: "sand", VA: "volcanic ash", SQ: "squalls", TS: "thunderstorm", FC: "funnel cloud" };
+const WXWORDS = { SH: "showers", RA: "rain", DZ: "drizzle", SN: "snow", SG: "snow grains", GR: "hail", GS: "small hail", PL: "ice pellets", FG: "fog", BR: "mist", HZ: "haze", FU: "smoke", DU: "dust", SA: "sand", VA: "volcanic ash", SQ: "squalls", TS: "thunderstorm", FC: "funnel cloud" };
 function wxWords(str) {
   if (!str || str === "NSW") return "";
   return str.split(/\s+/).map(tok => {
