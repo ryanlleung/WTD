@@ -339,8 +339,9 @@ function futureFl(st, tt) {
 
 // View selection is independent of each panel's data-dependent hidden state.
 let view = "flight", inspectMinute = null;
-const pages = [...document.querySelectorAll("nav [data-page]")];
+const pages = [...document.querySelectorAll("[data-page]")];
 function showView(name, focus = true) {
+  closeWide();
   view = name;
   document.querySelector("main").dataset.view = name;
   for (const panel of document.querySelectorAll("[data-views]"))
@@ -353,10 +354,50 @@ function showView(name, focus = true) {
   if (name === "settings") $("setCard").open = true;
   if (focus) {
     scrollTo(0, 0);
-    pages.find(b => b.dataset.page === name).focus({preventScroll:true});
+    (name === "profile" ? $("returnFlight") : pages.find(b => b.dataset.page === name)).focus({preventScroll:true});
   }
   renderSoon();
 }
+function closeWide() {
+  for (const panel of document.querySelectorAll(".wide")) {
+    panel.classList.remove("wide");
+    panel.querySelector(".full").textContent = "Full screen";
+    renderSoon();
+  }
+}
+document.querySelectorAll(".full").forEach(b => b.onclick = () => {
+  const panel = b.closest("section");
+  if (panel.classList.contains("wide")) return closeWide();
+  panel.classList.add("wide");
+  b.textContent = "Exit";
+  renderSoon();
+});
+addEventListener("keydown", e => { if (e.key === "Escape") closeWide(); });
+$("returnFlight").onclick = () => history.back();
+$("xs").onclick = () => { if (view === "flight") $("expand").click(); };
+$("title").disabled = true;
+function editor(id) {
+  if (view !== "flight") $("flightView").click();
+  const panel = $(id);
+  $(id === "flightCard" ? "findCard" : "flightCard").open = false;
+  panel.open = !panel.open;
+  if (panel.open) panel.querySelector("input").focus();
+}
+$("title").onclick = () => editor("findCard");
+$("edit").onclick = () => editor("flightCard");
+$("positionStatus").onclick = () => $("gpsBtn").scrollIntoView({block:"center"});
+$("saveStatus").onclick = () => $("keep").scrollIntoView({block:"center"});
+function statusLine() {
+  const fresh = pos && Date.now() - pos.ts < 600000;
+  $("positionStatus").textContent = S.mode === "manual" ? "Manual position" :
+    fresh && S.mode === "auto" ? (pos.ife ? "Seat-back fix" : "GPS active") :
+    watchId != null ? "GPS searching" : "GPS off";
+  const label = $("keep").querySelector("span").textContent;
+  $("saveStatus").textContent = label === "Save offline" ?
+    ($("dataMsg").textContent.includes("Saved offline.") ? "Route saved" : "Check offline access") : label;
+}
+new MutationObserver(statusLine).observe($("keep"), {childList:true,subtree:true});
+new MutationObserver(statusLine).observe($("dataMsg"), {childList:true,subtree:true});
 pages.forEach(b => b.addEventListener("click", () => {
   if (view === b.dataset.page) return;
   history.pushState({wtdView:b.dataset.page}, "");
@@ -434,21 +475,21 @@ function listPatches(st, example) {
   let message = "";
   if (!ahead.some(r => r.c >= 0)) message = "No forecast coverage";
   else if (!next) message = gaps ? "Smooth where covered" : flying ? "Smooth for the rest of the flight" : "Smooth throughout";
-  else {
-    const active = flying && next.start <= st.tc;
-    const when = active ? "now" : flying ? "in " + span(next.start - st.tc) :
-      next.start === 0 ? "at takeoff" : span(next.start) + " after takeoff";
-    message = CATS[next.c] + " " + when + " · about " + span(next.end - (active ? st.tc : next.start)) + (active ? " left" : "");
-  }
-  // If the first patch intensifies, don't leave the reader with just its mild onset.
+  const headline = $("nextHour");
+  headline.textContent = message;
   if (next) {
-    let peak = next;
-    for (let i = ahead.indexOf(next) + 1; i < ahead.length && ahead[i].c > 0; i++) {
-      if (ahead[i].c > peak.c) peak = ahead[i];
+    const active = flying && next.start <= st.tc;
+    const timing = r => flying ? "in " + span(r.start - st.tc) : r.start ? "+" + span(r.start) : "at takeoff";
+    const line = r => CATS[r.c] + " " + timing(r) + " · ~" + span(r.end - r.start);
+    headline.textContent = active ? CATS[next.c] + " now · ~" + span(next.end - st.tc) + " left" : line(next);
+    const later = ahead.find(r => r.start >= next.end && r.c > next.c);
+    if (later) {
+      const detail = document.createElement("small");
+      detail.textContent = line(later);
+      headline.append(detail);
     }
-    if (peak !== next) message += (ahead.indexOf(peak) === ahead.indexOf(next) + 1 ? ", then " : ", later ") + CATS[peak.c].toLowerCase() + " for about " + span(peak.end - peak.start);
   }
-  $("nextHour").textContent = message + (gaps && ahead.some(r => r.c >= 0) ? " · partial coverage" : "");
+  if (gaps && ahead.some(r => r.c >= 0)) headline.append(" · partial coverage");
 }
 
 function routeSpread(el) {
@@ -475,7 +516,10 @@ function render() {
   const st = current(), T = D.thresholds;
   const ex = R && swapped ? swapped : null;   // your flight is beyond the forecast: what shows is an example leaving now
   $("title").textContent = ((ex && ex.name) || D.flight ? ((ex && ex.name) || D.flight) + " " : "") + `${D.from.code} → ${D.to.code}`;
-  $("route").textContent = `${ex ? "Example leaving" : D.sched_utc ? "Takeoff" : "Departs"} ${day(st.depMs)} · ${span(D.duration_min)} · phone time` + (R && R.world ? (R.route_kind === "track" ? " · flown route" : " · straight line") : "");
+  $("title").disabled = $("findCard").hidden;
+  $("edit").hidden = $("flightCard").hidden;
+  statusLine();
+  $("route").textContent = "Takeoff " + day(st.depMs) + " " + new Intl.DateTimeFormat("en",{timeZoneName:"shortOffset"}).formatToParts(st.depMs).find(p=>p.type==="timeZoneName").value + " · " + span(st.dur);
   const runMs = Date.parse(D.source.run_utc.replace(/(T\d\d)Z$/, "$1:00Z")), ageH = (Date.now() - runMs) / 3.6e6;
   $("fresh").textContent = (navigator.onLine ? "" : "Offline · ") + (isFinite(ageH) && ageH >= 0 ? `Model run ${Math.round(ageH)} h ago` : "Forecast");
   $("fresh").className = "badge" + (ageH > 24 ? " warn" : ""); $("fresh").hidden = false;
@@ -492,7 +536,7 @@ function render() {
     exB.textContent = `Example: a flight leaving now. ${ex.name || "Yours"} is covered from about ${day(from)}.`;
   } else if (example) exB.textContent = "Example departure · Set your time →";
   if (example) $("route").textContent = "Example · " + span(st.dur) + " airborne";
-  $("nowCat").hidden = $("nowDetail").hidden = example;
+  $("nowDetail").hidden = example;
   $("nowCat").textContent = st.t < 0 ? "Before takeoff" : st.t > st.dur ? "Flight over" : (c >= 0 ? CATS[c] : "No data here");
   const src = st.how.startsWith("GPS") || st.how.startsWith("seat-back") ? (st.how.startsWith("GPS") ? "from GPS" : "from the seat-back map") : st.how === "set by hand" ? "set by hand" : S.takeoff ? "from your takeoff time" : "guess from the schedule";
   $("nowDetail").textContent = st.t < 0 ? `Takes off in ${span(-st.t)}` : st.t > st.dur ? `Landed ${span(st.t - st.dur)} ago` : `${span(st.t)} after takeoff · ${feet(st.fl)}`;
@@ -501,6 +545,7 @@ function render() {
     (bent ? " · off the planned route, forecast re-read" : st.off != null && st.off > 150 ? " · well off the planned route" : "");
   $("tookOff2").hidden = !(st.t < 0 && st.t > -180 && !example);
 
+  $("nowCat").hidden = example || flying;
   listPatches(st, example);
   if (view === "profile") inspectProfile(st);
 
@@ -615,7 +660,7 @@ function drawSection(st) {
     const runs = []; let cur = null;
     P.forEach(p => { if (p.trop != null && p.trop >= f1) { if (!cur) runs.push(cur = { a: p.t, b: p.t, hi: p.trop }); cur.b = p.t; cur.hi = Math.max(cur.hi, p.trop); } else cur = null; });
     const yt = Y(f1);
-    g.save(); g.strokeStyle = sub; g.fillStyle = sub; g.lineWidth = 1.5; g.lineJoin = "round"; g.font = "10px system-ui,sans-serif"; g.textAlign = "center"; g.textBaseline = "top";
+    g.save(); g.strokeStyle = sub; g.fillStyle = sub; g.lineWidth = 1.5; g.lineJoin = "round"; g.font = "12px system-ui,sans-serif"; g.textAlign = "center"; g.textBaseline = "top";
     for (const u of runs) {
       const xa = X(u.a), xb = X(u.b), w = xb - xa, n = Math.max(1, Math.floor(w / 36));
       for (let k = 0; k < n; k++) { const x = n === 1 ? (xa + xb) / 2 : xa + 8 + (w - 16) * k / (n - 1); g.beginPath(); g.moveTo(x - 4, yt + 8); g.lineTo(x, yt + 4); g.lineTo(x + 4, yt + 8); g.stroke(); }
@@ -632,7 +677,7 @@ function drawSection(st) {
       g.beginPath(); g.moveTo(l, y2); for (let i = 0; i < n; i++) g.lineTo(X(i / (n - 1) * dur), gy(G.h[i])); g.lineTo(W - r, y2); g.closePath();
       g.fillStyle = dark ? "#9c8462" : "#a08058"; g.globalAlpha = .85; g.fill(); g.globalAlpha = 1;
       const im = G.im, xm = X(im / (n - 1) * dur), lab = (Math.round(G.max * 3.28084 / 100) * 100).toLocaleString() + " ft";
-      g.font = "11px system-ui,sans-serif"; g.fillStyle = sub; g.textBaseline = "middle";
+      g.font = "12px system-ui,sans-serif"; g.fillStyle = sub; g.textBaseline = "middle";
       g.textAlign = xm > W - 90 ? "right" : "left"; const lx = xm + (xm > W - 90 ? -6 : 6), ly = y1 + 4;
       g.lineJoin = "round"; g.lineWidth = 3; g.strokeStyle = css("--card"); g.strokeText(lab, lx, ly); g.fillText(lab, lx, ly); g.lineWidth = 1;
     }
@@ -1306,7 +1351,7 @@ function drawMap(st, quick) {
     }
     g.restore();
   }
-  g.strokeStyle = css("--line"); g.lineWidth = 1; g.font = "11px system-ui,sans-serif"; g.fillStyle = css("--sub");
+  g.strokeStyle = css("--line"); g.lineWidth = 1; g.font = "12px system-ui,sans-serif"; g.fillStyle = css("--sub");
   { // gridlines across whatever is on screen, sparser when zoomed out to the world
     const vL = cLon - W / 2 / (k0 * s), vR = cLon + W / 2 / (k0 * s), vB = Math.max(-80, cLat - H / 2 / s), vT = Math.min(80, cLat + H / 2 / s), gs = MV.z < 0.6 ? 30 : 10;
     for (let la = Math.ceil(vB / gs) * gs; la <= vT; la += gs) { g.beginPath(); g.moveTo(0, Y(la)); g.lineTo(W, Y(la)); g.stroke(); g.fillText(`${Math.abs(la)}°${la < 0 ? "S" : la > 0 ? "N" : ""}`, 4, Y(la) - 3); }
@@ -1341,7 +1386,7 @@ function drawMap(st, quick) {
   { // hour marks: a tick across the line each hour after takeoff, with the hours gone and, where there is room, the clock time
     const at = m => { const [i0, i1, w] = bracket(P, m, "t"); return [Xraw(lonsU[i0] + (lonsU[i1] - lonsU[i0]) * w), Y(P[i0].lat + (P[i1].lat - P[i0].lat) * w)]; };
     const ends = [at(0), at(st.dur)]; let last = null;
-    g.save(); g.strokeStyle = css("--ink"); g.fillStyle = css("--ink"); g.lineWidth = 1.5; g.lineCap = "butt"; g.font = "10px system-ui,sans-serif"; g.textBaseline = "middle";
+    g.save(); g.strokeStyle = css("--ink"); g.fillStyle = css("--ink"); g.lineWidth = 1.5; g.lineCap = "butt"; g.font = "12px system-ui,sans-serif"; g.textBaseline = "middle";
     for (let h = 1; h * 60 < st.dur; h++) {
       const [x, y] = at(h * 60), [xa, ya] = at(h * 60 - 5), [xb, yb] = at(Math.min(st.dur, h * 60 + 5));
       if (ends.some(e => Math.hypot(e[0] - x, e[1] - y) < 22)) continue;
@@ -1387,13 +1432,13 @@ function drawMap(st, quick) {
 function gpsStart() {
   if (!("geolocation" in navigator)) { $("gpsMsg").textContent = "This browser has no GPS access."; return; }
   if (!isSecureContext) { $("gpsMsg").textContent = "GPS needs the https:// version of this page."; return; }
-  $("gpsMsg").textContent = "Waiting for GPS… (a window helps)";
+  renderSoon(); $("gpsMsg").textContent = "Waiting for GPS… (a window helps)";
   watchId = navigator.geolocation.watchPosition(p => {
     pos = { lat: p.coords.latitude, lon: p.coords.longitude, alt: p.coords.altitude, acc: p.coords.accuracy, ts: p.timestamp || Date.now() };
     $("gpsMsg").textContent = `GPS ${clock(pos.ts)}` + (pos.alt != null ? ` · ${(Math.round(pos.alt * 3.28084 / 100) * 100).toLocaleString()} ft` : "");
     follow(); render();
   }, e => {
-    $("gpsMsg").textContent = e.code === 1 ? "Location blocked: allow it in Chrome's site settings." :
+    renderSoon(); $("gpsMsg").textContent = e.code === 1 ? "Location blocked: allow it in Chrome's site settings." :
       e.code === 3 ? "No fix yet: try a window." : "No GPS fix yet.";
     if (e.code === 1) { navigator.geolocation.clearWatch(watchId); watchId = null; S.gps = false; save("wtd:state", S); ico($("gpsBtn"), "gps", "GPS", "Start GPS"); }
   }, { enableHighAccuracy: true, maximumAge: 30000, timeout: 120000 });
@@ -1964,7 +2009,7 @@ function citySel(maxRank, wx, wy, key, avoid) {
 function drawCities(g, W, H, list, place) {
   if (!list) return;
   const ink = css("--ink"), halo = css("--card");
-  g.save(); g.font = "10px system-ui,sans-serif"; g.textBaseline = "middle"; g.lineWidth = 3; g.lineJoin = "round";
+  g.save(); g.font = "12px system-ui,sans-serif"; g.textBaseline = "middle"; g.lineWidth = 3; g.lineJoin = "round";
   for (const [name, la, lo] of list) {
     const pt = place(la, lo); if (!pt) continue;
     const [px, py] = pt; if (px < -120 || px > W + 4 || py < -8 || py > H + 8) continue;   // partly off the edge is fine: it slides off
@@ -2228,9 +2273,11 @@ function draw3D(st, own) {
   const minute = Math.round(MV.when / 60000) * 60000;   // always every 2,000 ft: fewer layers while the time moved, then more, made the shapes jump
   const G = v3Region(lay), stp = lay.step, latC = lay.la0 + (G.y0 + G.y1) / 2 * stp, lonC = lay.lo0 + (G.x0 + G.x1) / 2 * stp, k = Math.cos(latC * rad);
   const sU = (G.x1 - G.x0) * stp * k, sV = (G.y1 - G.y0) * stp, Hs = V3H[S.v3h != null ? S.v3h : 1] * Math.max(sU, sV), LL = D.levels_fl, top = LL[LL.length - 1], zOf = fl => Math.max(0, fl) / top * Hs;
-  const L0 = 34, R0 = 60, D2 = Math.hypot(sU, sV), dropM = (D2 / 2) ** 2 * V3CUR, Hb = Hs + dropM;   // dropM: how far the corners curve down   // room for the height labels on the left and the buttons on the right
+  const L0 = 32, R0 = 14, D2 = Math.hypot(sU, sV), dropM = (D2 / 2) ** 2 * V3CUR, Hb = Hs + dropM;   // dropM: how far the corners curve down   // room for the height labels on the left and the buttons on the right
   // the card is as tall as the block needs at its widest turn and tilt (D2 across, D2 by Hs up), so the width sets the scale and no angle cuts it off
-  const fig = $("v3").parentNode, hNeed = Math.round(Math.max(220, Math.min(400, 16 + Math.hypot(D2, Hb) * (fig.clientWidth - L0 - R0) / D2)));
+  const fig = $("v3").parentNode, hNeed = $("v3Card").classList.contains("wide")
+    ? Math.max(210, innerHeight - (innerHeight <= 540 && innerWidth > innerHeight ? 12 : 202))
+    : Math.max(285, Math.min(innerHeight * .52, fig.clientWidth * 1.15));
   if (Math.abs(fig.offsetHeight - hNeed) > 1) fig.style.height = hNeed + "px";
   const [g, W, H] = sizeCanvas($("v3")), dpr = devicePixelRatio || 1;
   if (V3.key !== D.from.code + D.to.code) { V3.key = D.from.code + D.to.code; V3.az = null; }
@@ -2243,7 +2290,7 @@ function draw3D(st, own) {
   // one scale and centre for every angle, from the block's size, so turning it only turns it (fitting its outline at
   // each angle made it grow and shrink as it turned, which the user found weird, 12 Dec)
   const [mx, my] = prj(0, 0, (Hs - dropM) / 2);
-  const sc = Math.min((W - L0 - R0) / D2, (H - 16) / Math.hypot(D2, Hb)) * V3.z, ox = L0 + (W - L0 - R0) / 2 - sc * mx + V3.px, oy = H / 2 - sc * my + V3.py;
+  const sc = Math.min((W - L0 - R0) / D2, (H - 16) / Math.hypot(D2, Hb)) * V3.z * 1.08, ox = L0 + (W - L0 - R0) / 2 - sc * mx + V3.px, oy = H / 2 - sc * my + V3.py;
   const at = (lat, lon, fl) => { const [x, y] = prj((lon - lonC) * k, lat - latC, zOf(fl)); return [ox + sc * x, oy + sc * y]; };
   const corner = (u, v, z) => { const [x, y] = prj(u, v, z); return [ox + sc * x, oy + sc * y]; };
   const fl4 = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [a * sU / 2, b * sV / 2]);
@@ -2263,7 +2310,7 @@ function draw3D(st, own) {
   g.restore();
   }
   // no box (the user asked on 14 Dec to remove it): only an altitude scale up the corner nearest the left
-  g.strokeStyle = css("--line"); g.lineWidth = 1; g.fillStyle = css("--sub"); g.font = "10px system-ui,sans-serif";
+  g.strokeStyle = css("--line"); g.lineWidth = 1; g.fillStyle = css("--sub"); g.font = "12px system-ui,sans-serif";
   const ups = fl4.map(([u, v]) => [corner(u, v, 0), corner(u, v, Hs)]);
   const left = ups.reduce((m, c) => c[0][0] < m[0][0] ? c : m), lu = fl4[ups.indexOf(left)];
   g.beginPath(); g.moveTo(left[0][0], left[0][1]); g.lineTo(left[1][0], left[1][1]); g.stroke();
@@ -2914,7 +2961,7 @@ function drawGlobe(g, W, H, st, o) {
   g.fillStyle = css("--ink");
   { // a dot each hour, labelled +Nh where there is room
     const ends = [P[0], P[P.length - 1]].map(p => pj(p.lat, p.lon)); let last = null;
-    g.save(); g.font = "10px system-ui,sans-serif"; g.textBaseline = "middle";
+    g.save(); g.font = "12px system-ui,sans-serif"; g.textBaseline = "middle";
     for (let h = 1; h * 60 < st.dur; h++) {
       const t = trackAt(h * 60), q = pj(t.lat, t.lon); if (q[2] <= 0) continue;
       g.beginPath(); g.arc(q[0], q[1], 2.5, 0, 7); g.fill();
@@ -3278,7 +3325,7 @@ function quickStart() {
   const wx = load("wtd:wx"); if (!wx || !R || !R.world || !R.sig || !WF) return;
   try { if (pool === null) warmPool(); } catch (e) { pool = false; }
   WX = wx; if (R.sig !== worldSig()) { WX = null; return; }
-  $("findCard").hidden = false; $("findCard").open = false; fillFind(); showSaved(); if (R.how) qSay(R.how);
+  $("title").disabled = false; $("findCard").hidden = false; $("findCard").open = false; fillFind(); showSaved(); if (R.how) qSay(R.how);
   layerNow();
 }
 // The forecast files a flight needs (from a list of forecast or wind files): every time from 3 h before
@@ -3328,7 +3375,7 @@ async function startWorld() {
     if (stageFailed) { WX = old; tiles.clear(); } else { WX = j; save("wtd:wx", j); }
   } catch (e) { return !!WX; }
   $("launch").hidden = true;
-  $("findCard").hidden = false; fillFind(); showSaved(); loadWinds(); if (loaded) { loadAirportWx(); loadSigmets(); }   // a check for a new forecast: the small lists again too
+  $("title").disabled = false; $("findCard").hidden = false; fillFind(); showSaved(); loadWinds(); if (loaded) { loadAirportWx(); loadSigmets(); }   // a check for a new forecast: the small lists again too
   $("dataMsg").textContent = `Forecast to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}.` +
     (stageFailed ? ` A newer forecast didn't finish downloading; using the saved one, copied ${fromNow(Date.parse(WX.generated_utc))}.` : "");
   $("findCard").open = !(WF && WF.from && WF.to);
