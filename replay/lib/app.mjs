@@ -7,7 +7,7 @@ import vm from "node:vm";
 import { extractFunction, extractConst, readApp } from "./extract.mjs";
 import { fakeDate } from "./clock.mjs";
 
-const FUNCS = ["bracket", "planFl", "gcPoint", "densify", "timing", "locate", "nearestOn", "follow", "current", "ifeSolve"];
+const FUNCS = ["bracket", "planFl", "altFl", "gcPoint", "densify", "timing", "locate", "nearestOn", "follow", "current", "ifeSolve"];
 const CONSTS = ["xyz", "angle", "gcKm", "ptKm", "TAXI_OUT", "median"];
 
 export function loadApp(appPath, clock) {
