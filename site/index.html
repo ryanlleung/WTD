@@ -62,11 +62,34 @@ main.empty .top{order:-2}
 .bars b{width:9px;border-radius:2px;background:var(--na)}
 label{font-size:14px;color:var(--sub)}
 .fig{position:relative}
+.i{width:20px;height:20px;flex:none}
+.ib{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.chip.ib{min-width:36px;padding:0 9px}
 .fig canvas{display:block;width:100%}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-sun" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M4 3v5h5M20 21v-5h-5"/></g></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></g></symbol>
+<symbol id="i-go" viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+<symbol id="i-gps" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 1.5V5M12 19v3.5M1.5 12H5M19 12h3.5"/></g></symbol>
+<symbol id="i-pin" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 22s7-6.6 7-12a7 7 0 0 0-14 0c0 5.4 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/></g></symbol>
+<symbol id="i-takeoff" viewBox="0 0 24 24"><path d="M2.5 19h19M3 13.5l2.6-.8 2.4 2 4.4-1.4-4.6-6.6 2.6-.8 7 5.6 3-.9a1.6 1.6 0 0 1 .9 3.1L7.7 17.3 3 13.5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+<symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 20h16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-install" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M12 7v7M9 11l3 3 3-3"/></g></symbol>
+<symbol id="i-globe" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18M5 7h14M5 17h14"/></g></symbol>
+<symbol id="i-flat" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="1.5"/><path d="M2.5 12h19M9 5v14M15 5v14"/></g></symbol>
+<symbol id="i-world" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><circle cx="12" cy="12" r="3.5"/></g></symbol>
+<symbol id="i-fit" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 15v5h-5"/><circle cx="7" cy="17" r="1.8"/><circle cx="17" cy="7" r="1.8"/><path d="M8.5 15.5 15.5 8.5" stroke-dasharray="2 2"/></g></symbol>
+<symbol id="i-me" viewBox="0 0 24 24"><path d="M21 3 3 10.5l7.5 3 3 7.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+<symbol id="i-reset" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5"/><path d="M4 3.5v5h5"/></g></symbol>
+<symbol id="i-height" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M8 6.5 12 3l4 3.5M8 17.5l4 3.5 4-3.5"/><path d="M3 21h4M17 21h4"/></g></symbol>
+</defs></svg>
 <main class="empty">
 <style>
 .top{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;margin:4px 2px 12px}
@@ -75,10 +98,10 @@ label{font-size:14px;color:var(--sub)}
 .badge.warn{color:var(--c3);border-color:var(--c3)}
 </style>
 <div class="top">
-  <div><h1 id="title">WTD turbulence</h1><div class="sub" id="route">Pick your flight</div></div>
-  <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:none">
-    <div style="display:flex;gap:6px;align-items:center"><span class="badge" id="fresh" hidden>—</span><button type="button" id="themeBtn" class="chip" aria-label="Switch to dark colours">Dark</button></div>
-    <button type="button" id="updNow" class="chip">Update forecast</button>
+  <div><h1 id="title">WTD turbulence</h1><div class="sub" id="route"></div></div>
+  <div style="display:flex;align-items:center;gap:6px;flex:none">
+    <div style="display:flex;gap:6px;align-items:center"><span class="badge" id="fresh" hidden title="Forecast age">—</span><button type="button" id="themeBtn" class="chip ib" aria-label="Switch to dark colours" title="Dark colours"><svg class="i" aria-hidden="true"><use href="#i-moon"/></svg></button></div>
+    <button type="button" id="updNow" class="chip ib" aria-label="Update forecast" title="Update forecast"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
   </div>
 </div>
 <div class="sub" id="updMsg" hidden style="margin:-6px 2px 12px"></div>
@@ -93,35 +116,32 @@ label{font-size:14px;color:var(--sub)}
 <!-- the flight first (the user asked on 11 Dec for the flight info at the top) -->
 <details class="card" id="findCard" hidden open><summary><h2>Find a flight</h2></summary><div class="set">
   <div class="row" style="align-items:flex-end">
-    <div style="flex:1"><label for="qNo">Flight number</label><input type="text" id="qNo" placeholder="CX138" autocapitalize="characters" autocomplete="off" style="width:100%"></div>
-    <button id="qLook" type="button" class="primary">Look up</button>
+    <div style="flex:1"><input type="text" id="qNo" aria-label="Flight number" placeholder="Flight no. (CX138)" autocapitalize="characters" autocomplete="off" style="width:100%"></div>
+    <button id="qLook" type="button" class="primary ib" aria-label="Look up flight" title="Look up"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg></button>
   </div>
   <div class="row" style="align-items:flex-end">
-    <div style="flex:1"><label for="qFrom">From</label><input type="text" id="qFrom" placeholder="SYD or Sydney" autocomplete="off" style="width:100%"></div>
-    <div style="flex:1"><label for="qTo">To</label><input type="text" id="qTo" placeholder="HKG or Hong Kong" autocomplete="off" style="width:100%"></div>
-    <button id="qGo" type="button">Show</button>
+    <div style="flex:1"><input type="text" id="qFrom" aria-label="From" placeholder="From" autocomplete="off" style="width:100%"></div>
+    <div style="flex:1"><input type="text" id="qTo" aria-label="To" placeholder="To" autocomplete="off" style="width:100%"></div>
+    <button id="qGo" type="button" class="ib" aria-label="Show this route" title="Show"><svg class="i" aria-hidden="true"><use href="#i-go"/></svg></button>
   </div>
-  <label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" id="qTrack" checked> Use past flights' paths</label>
+  <label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" id="qTrack" checked> Follow past routes</label>
   <div class="sub" id="qMsg" role="status"></div>
   <div class="row" id="qSaved" style="flex-wrap:wrap"></div>
 </div></details>
 
-<details class="card needs-flight" id="flightCard" hidden><summary><h2>Your flight: date and time</h2></summary><div class="set">
+<details class="card needs-flight" id="flightCard" hidden><summary><h2>Your flight</h2></summary><div class="set">
+  <div class="row"><select id="fDir" aria-label="Direction"></select></div>
   <div>
-    <label for="fDir">Direction</label>
-    <div class="row"><select id="fDir"></select></div>
-  </div>
-  <div>
-    <label for="fDep" id="fDepLabel">Scheduled departure</label>
+    <label for="fDep" id="fDepLabel">Departs</label>
     <div class="row"><input type="datetime-local" id="fDep" style="flex:1"></div>
   </div>
   <div class="row" style="align-items:flex-end">
     <div style="flex:1"><label for="fDur">Gate to gate</label><input type="text" id="fDur" inputmode="text" placeholder="9h00" style="width:100%"></div>
-    <div style="flex:1"><label for="fCruise">Cruise level (FL)</label><input type="number" id="fCruise" min="200" max="450" step="10" style="width:100%"></div>
+    <div style="flex:1"><label for="fCruise">Cruise FL</label><input type="number" id="fCruise" min="200" max="450" step="10" style="width:100%"></div>
     <div style="flex:1"><label for="fName">Flight no.</label><input type="text" id="fName" placeholder="optional" style="width:100%"></div>
   </div>
   <div class="sub" id="fMsg"></div>
-  <details class="sub"><summary>How this was worked out</summary><span id="fMore"></span></details>
+  <details class="sub"><summary>Details</summary><span id="fMore"></span></details>
 </div></details>
 
 <section class="card needs-flight">
@@ -137,13 +157,13 @@ label{font-size:14px;color:var(--sub)}
   <div class="next" id="warnTop" hidden></div>
   <div class="next" id="nextHour"></div>
   <div class="row" style="margin-top:12px">
-    <button id="gpsBtn" type="button">Start GPS</button>
-    <button id="ifeOpen" type="button">Set position</button>
-    <button id="tookOff2" type="button" hidden>Took off now</button>
-    <button id="keep" type="button" class="primary">Download for offline</button>
-    <button id="install" type="button" hidden>Add to home screen</button>
+    <button id="gpsBtn" type="button" class="ib" aria-label="Start GPS"><svg class="i" aria-hidden="true"><use href="#i-gps"/></svg><span>GPS</span></button>
+    <button id="ifeOpen" type="button" class="ib" aria-label="Set position from the seat-back screen"><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg><span>Position</span></button>
+    <button id="tookOff2" type="button" hidden class="ib" aria-label="Took off now"><svg class="i" aria-hidden="true"><use href="#i-takeoff"/></svg><span>Took off</span></button>
+    <button id="keep" type="button" class="ib primary" aria-label="Download for offline"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg><span>Offline</span></button>
+    <button id="install" type="button" hidden class="ib" aria-label="Add to home screen"><svg class="i" aria-hidden="true"><use href="#i-install"/></svg><span>Install</span></button>
   </div>
-  <div class="sub" id="gpsMsg" style="margin-top:6px">GPS off</div>
+  <div class="sub" id="gpsMsg" style="margin-top:6px"></div>
   <div class="sub" id="keepMsg"></div>
 </section>
 
@@ -156,7 +176,7 @@ label{font-size:14px;color:var(--sub)}
   <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><h2 style="flex:1;margin:0">Map</h2>
     <div class="seg" id="mapTabs" role="tablist" aria-label="Map time"><button type="button" role="tab" id="tabFlight" aria-selected="true">Flight</button><button type="button" role="tab" id="tabAll" aria-selected="false">All times</button></div></div>
   <div class="fig" style="height:320px"><canvas id="map" role="img" aria-label="Map of the route coloured by turbulence at the planned altitude"></canvas>
-    <button type="button" id="zGlobe" aria-label="Show the map as a globe" style="position:absolute;left:6px;top:6px;min-width:56px;min-height:44px;padding:0 10px;font-size:13px">Globe</button>
+    <button type="button" id="zGlobe" class="ib" aria-label="Show the map as a globe" style="position:absolute;left:6px;top:6px;min-width:44px;min-height:44px;padding:0"><svg class="i" aria-hidden="true" style="width:22px;height:22px"><use href="#i-globe"/></svg></button>
     <button type="button" id="ovBtn" aria-label="Map layers" aria-expanded="false" style="position:absolute;left:6px;top:56px;min-width:44px;min-height:44px;padding:0;display:grid;place-items:center">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2.5 8 12 13l9.5-5z"/><path d="m2.5 12 9.5 5 9.5-5"/><path d="m2.5 16 9.5 5 9.5-5"/></svg></button>
     <div id="ovMenu" role="group" aria-label="Map layers" hidden style="position:absolute;left:56px;top:56px;display:grid;grid-template-columns:repeat(3,58px);gap:6px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px;box-shadow:0 2px 10px rgba(0,0,0,.18)">
@@ -172,19 +192,19 @@ label{font-size:14px;color:var(--sub)}
     <div id="zoomBox" style="position:absolute;right:6px;top:6px;display:flex;flex-direction:column;gap:8px">
       <button type="button" id="zIn" aria-label="Zoom in" style="min-width:48px;min-height:48px;padding:0">+</button>
       <button type="button" id="zOut" aria-label="Zoom out" style="min-width:48px;min-height:48px;padding:0">−</button>
-      <button type="button" id="zFit" aria-label="Show the whole route" style="min-width:48px;min-height:48px;padding:0;font-size:13px" hidden>All</button>
-      <button type="button" id="zWorld" aria-label="Show the whole world" style="min-width:48px;min-height:48px;padding:0;font-size:13px">World</button>
-      <button type="button" id="zMe" aria-label="Centre the map on your position and keep it there" style="min-width:48px;min-height:48px;padding:0;font-size:13px" hidden>Me</button>
+      <button type="button" id="zFit" class="ib" aria-label="Show the whole route" title="Show the whole route" style="min-width:48px;min-height:48px;padding:0" hidden><svg class="i" aria-hidden="true"><use href="#i-fit"/></svg></button>
+      <button type="button" id="zWorld" class="ib" aria-label="Show the whole world" title="Show the whole world" style="min-width:48px;min-height:48px;padding:0"><svg class="i" aria-hidden="true"><use href="#i-world"/></svg></button>
+      <button type="button" id="zMe" class="ib" aria-label="Follow my position" title="Follow my position" style="min-width:48px;min-height:48px;padding:0" hidden><svg class="i" aria-hidden="true"><use href="#i-me"/></svg></button>
     </div>
     <div id="pickBox" role="status" hidden style="position:absolute;left:6px;max-width:calc(100% - 66px);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px 36px 6px 9px;font-size:13px;line-height:1.35;box-shadow:0 2px 10px rgba(0,0,0,.18)">
       <button type="button" id="pickX" aria-label="Close" style="position:absolute;right:0;top:0;min-width:40px;min-height:40px;padding:0;border:0;background:none;font-size:20px">×</button>
       <div id="pickBody"></div></div></div>
   <div style="margin-top:8px">
-    <div style="display:flex;gap:8px;align-items:center;min-height:44px"><span id="mapTOut" style="flex:1">Time</span><button type="button" id="mapPlay" aria-label="Play through the forecast" hidden style="min-width:48px;padding:0">▶</button><button type="button" id="mapNow">Where I am now</button></div>
+    <div style="display:flex;gap:8px;align-items:center;min-height:44px"><span id="mapTOut" style="flex:1">Time</span><button type="button" id="mapPlay" aria-label="Play through the forecast" hidden style="min-width:48px;padding:0">▶</button><button type="button" id="mapNow" class="ib" aria-label="Back to now and my position"><svg class="i" aria-hidden="true"><use href="#i-me"/></svg><span>Now</span></button></div>
     <input type="range" id="mapT" min="0" max="540" step="5" aria-label="Time shown on the map">
   </div>
   <div id="layerBox" hidden style="margin-top:10px">
-    <div style="display:flex;gap:8px;align-items:center;min-height:44px"><span id="layerOut" style="flex:1;font-size:16px">Turbulence areas</span><button type="button" id="layerMine" class="chip" hidden>My altitude</button></div>
+    <div style="display:flex;gap:8px;align-items:center;min-height:44px"><span id="layerOut" style="flex:1;font-size:16px"></span><button type="button" id="layerMine" class="chip ib" aria-label="Back to my altitude" hidden><svg class="i" aria-hidden="true"><use href="#i-me"/></svg><span>Mine</span></button></div>
     <input type="range" id="layerFl" min="140" max="450" step="10" aria-label="Altitude of the turbulence areas on the map">
   </div>
   <details class="sub"><summary>Key</summary><span id="mapNote"></span></details>
@@ -194,11 +214,11 @@ label{font-size:14px;color:var(--sub)}
     <div id="skyMsg" style="margin-top:8px" hidden></div>
     <div id="apWx" style="margin-top:8px" hidden></div>
   </details>
-  <details id="avoidWrap" class="sub" hidden><summary>Did earlier flights go round rough air?</summary><div id="avoidBox" hidden></div></details>
+  <details id="avoidWrap" class="sub" hidden><summary>Past flights vs rough air</summary><div id="avoidBox" hidden></div></details>
 </section>
 
 <section class="card needs-flight">
-  <h2>Every altitude, whole flight</h2>
+  <h2>All altitudes</h2>
   <div class="fig" style="height:330px"><canvas id="xs" role="img" aria-label="Turbulence by flight time and altitude"></canvas></div>
   <div class="legend">
     <span><i style="background:var(--c0);opacity:.35"></i>Smooth</span>
@@ -206,25 +226,25 @@ label{font-size:14px;color:var(--sub)}
     <span><i style="background:var(--c2)"></i>Moderate</span>
     <span><i style="background:var(--c3)"></i>Severe</span>
     <span><i style="background:var(--c2);opacity:.5"></i>Less sure</span>
-    <span><i style="background:var(--c1);opacity:.25"></i>Maybe (layers menu)</span>
+    <span><i style="background:var(--c1);opacity:.25"></i>Maybe</span>
     <span><i style="background:#8b5cf6"></i>Storm cloud</span>
     <span><i style="background:var(--you)"></i>You</span>
   </div>
-  <details class="sub"><summary>Key</summary>Light: drinks ripple. Moderate: hard to walk, drinks spill. Severe: stay strapped in. Darker: stronger. Less sure: the forecast before this one (NOAA's run 6 h older) had it smoother. Could be bumpy: rough air within about 100 km or 2,000 ft, or in the forecast before. Dashed line: planned altitude. Blue: you now. Purple strip at the top: storm cloud. Purple marks: storm-cloud tops. Dark strip at the bottom: night. Altitude in thousands of feet.</details>
+  <details class="sub"><summary>Key</summary>Light: drinks ripple. Moderate: hard to walk. Severe: stay strapped in. Darker: stronger. Less sure: the previous forecast had it smoother. Maybe: rough air nearby. Dashed: planned altitude. Purple: storm cloud. Dark strip: night. Altitude in thousands of ft.</details>
 </section>
 
 <section class="card needs-flight" id="v3Card">
   <h2>3D</h2>
-  <div class="fig" style="height:360px"><canvas id="v3gl" aria-hidden="true" style="position:absolute;left:0;top:0;width:100%;height:100%"></canvas><canvas id="v3" role="img" aria-label="Turbulence round the route in 3D, every altitude" style="position:relative"></canvas>
+  <div class="fig" style="height:360px"><canvas id="v3gl" aria-hidden="true" style="position:absolute;left:0;top:0;width:100%;height:100%"></canvas><canvas id="v3" role="img" aria-label="Turbulence round the route in 3D, every altitude. Drag to turn, two fingers to zoom and move." style="position:relative"></canvas>
     <div style="position:absolute;right:6px;top:6px;display:flex;flex-direction:column;gap:8px">
       <button type="button" id="v3In" aria-label="Zoom in" style="min-width:48px;min-height:48px;padding:0">+</button>
       <button type="button" id="v3Out" aria-label="Zoom out" style="min-width:48px;min-height:48px;padding:0">−</button>
-      <button type="button" id="v3Reset" aria-label="Back to the first view" style="min-width:48px;min-height:48px;padding:0;font-size:13px">Reset</button>
-      <button type="button" id="v3H" aria-label="Make the heights taller or flatter" style="min-width:48px;min-height:48px;padding:0;font-size:13px">Height</button>
+      <button type="button" id="v3Reset" class="ib" aria-label="Back to the first view" title="Back to the first view" style="min-width:48px;min-height:48px;padding:0"><svg class="i" aria-hidden="true"><use href="#i-reset"/></svg></button>
+      <button type="button" id="v3H" class="ib" aria-label="Make the heights taller or flatter" title="Make the heights taller or flatter" style="min-width:48px;min-height:48px;padding:0"><svg class="i" aria-hidden="true"><use href="#i-height"/></svg></button>
     </div></div>
   <div style="display:flex;gap:8px;align-items:center;min-height:44px;margin-top:8px"><span id="v3TopOut" style="flex:1">All heights</span><button type="button" id="v3Near" class="chip" style="min-height:40px" aria-pressed="true" aria-label="Show only rough air near the route">Near route</button></div>
   <input type="range" id="v3Top" min="140" max="450" step="10" aria-label="Hide the turbulence above this altitude in the 3D view">
-  <div class="sub" id="v3Note" style="margin-top:6px">Drag to turn, two fingers to zoom and move. Same time as the map.</div>
+  <div class="sub" id="v3Note" style="margin-top:6px"></div>
 </section>
 
 <style>
@@ -245,13 +265,12 @@ label{font-size:14px;color:var(--sub)}
 .set .row>select{flex:1}
 </style>
 
-<details class="card needs-flight" id="ifeCard"><summary><h2>Set my position and altitude</h2></summary><div class="set">
-  <div class="sub">From the seat-back screen. Fill in any of these; the cities are already your two airports.</div>
+<details class="card needs-flight" id="ifeCard"><summary><h2>Seat-back position</h2></summary><div class="set">
   <div>
     <label for="ifeD1">Distance to <select id="ifeUnit" aria-label="Distance unit" style="min-height:32px;font-size:14px;padding:0 6px"><option value="1">km</option><option value="1.609344">miles</option><option value="1.852">nautical miles</option></select></label>
     <div class="row" style="margin-top:4px"><input type="text" id="ifeP1" aria-label="First city or airport" placeholder="City or airport" autocomplete="off" style="flex:3;min-width:0"><input type="number" id="ifeD1" aria-label="Distance to the first city" placeholder="Distance" min="0" inputmode="decimal" enterkeyhint="next" style="flex:2;min-width:0"></div>
     <div class="row" style="margin-top:8px"><input type="text" id="ifeP2" aria-label="Second city or airport" placeholder="City or airport" autocomplete="off" style="flex:3;min-width:0"><input type="number" id="ifeD2" aria-label="Distance to the second city" placeholder="Distance" min="0" inputmode="decimal" enterkeyhint="next" style="flex:2;min-width:0"></div>
-    <div class="row" style="margin-top:8px"><input type="text" id="ifeP3" aria-label="Third city or airport" placeholder="Another city (optional)" autocomplete="off" style="flex:3;min-width:0"><input type="number" id="ifeD3" aria-label="Distance to the third city" placeholder="Distance" min="0" inputmode="decimal" enterkeyhint="next" style="flex:2;min-width:0"></div>
+    <div class="row" style="margin-top:8px"><input type="text" id="ifeP3" aria-label="Third city or airport" placeholder="City (optional)" autocomplete="off" style="flex:3;min-width:0"><input type="number" id="ifeD3" aria-label="Distance to the third city" placeholder="Distance" min="0" inputmode="decimal" enterkeyhint="next" style="flex:2;min-width:0"></div>
   </div>
   <div class="row" style="align-items:flex-end">
     <div style="flex:1"><label for="ifeLeft">Time left</label><input type="text" id="ifeLeft" placeholder="5:40" inputmode="text" autocomplete="off" enterkeyhint="next" style="width:100%"></div>
@@ -264,54 +283,54 @@ label{font-size:14px;color:var(--sub)}
 
 <details class="card needs-flight" id="setCard"><summary><h2>Settings</h2></summary><div class="set">
   <div>
-    <label for="mode">Where am I on the route?</label>
+    <label for="mode">Position</label>
     <div class="row"><select id="mode">
-      <option value="auto">GPS, else time since takeoff</option>
-      <option value="clock">Time since takeoff only</option>
-      <option value="manual">Set by hand</option>
+      <option value="auto">GPS, else clock</option>
+      <option value="clock">Clock only</option>
+      <option value="manual">By hand</option>
     </select></div>
     <input type="range" id="manualT" min="0" max="600" step="5" value="0" aria-label="Minutes into flight">
     <div class="sub" id="manualOut"></div>
   </div>
   <div>
-    <label>Takeoff time</label>
-    <div class="row"><button id="tookOff" type="button">Took off now</button><button id="resetTk" type="button">Use schedule</button></div>
+    <label>Takeoff</label>
+    <div class="row"><button id="tookOff" type="button">Took off now</button><button id="resetTk" type="button">Schedule</button></div>
     <div class="sub" id="tkOut"></div>
   </div>
   <div>
-    <label for="alt">Which altitude?</label>
+    <label for="alt">Altitude</label>
     <div class="row"><select id="alt">
-      <option value="auto">GPS altitude, else planned</option>
-      <option value="plan">Planned profile</option>
-      <option value="fixed">Fixed flight level</option>
+      <option value="auto">GPS, else plan</option>
+      <option value="plan">Plan</option>
+      <option value="fixed">Fixed level</option>
     </select></div>
     <input type="range" id="fl" min="100" max="450" step="10" value="370" aria-label="Flight level">
     <div class="sub" id="flOut"></div>
   </div>
   <div>
-    <label for="theme">Colours</label>
+    <label for="theme">Theme</label>
     <div class="row"><select id="theme"><option value="auto">Match phone</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
   </div>
   <div>
-    <label>Forecast data</label>
-    <div class="row"><button id="refresh" type="button">Check for new forecast</button></div>
+    <label>Forecast</label>
+    <div class="row"><button id="refresh" type="button" class="ib"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg><span>Check now</span></button></div>
     <div class="sub" id="dataMsg"></div>
-    <details class="sub"><summary>Run a fresh copy now (optional)</summary>
-      <p style="margin:6px 0">The forecast updates itself every 3 hours. To make Update also run a new copy straight away, paste a GitHub fine-grained token for this repository only, with Actions: read and write. It stays on this phone.</p>
+    <details class="sub"><summary>GitHub token (optional)</summary>
+      <p style="margin:6px 0">Lets Update fetch a fresh forecast at once. Fine-grained, this repository only, Actions: read and write. Stays on this phone.</p>
       <div class="row"><input type="password" id="tok" autocomplete="off" placeholder="github_pat_…" aria-label="GitHub token" style="flex:1;min-height:44px"><button type="button" id="tokSave">Save</button><button type="button" id="tokForget">Forget</button></div>
       <div id="tokMsg"></div>
     </details>
-    <details class="sub"><summary>Advanced: load a forecast file</summary><input type="file" id="file" aria-label="Forecast file" accept=".json,.zip,application/json,application/zip"></details>
+    <details class="sub"><summary>Load a file</summary><input type="file" id="file" aria-label="Forecast file" accept=".json,.zip,application/json,application/zip"></details>
   </div>
 </div></details>
 
 <footer class="sub" style="padding:0 4px">
-  <p>A forecast, not a measurement. The crew and the seatbelt sign know better.</p>
+  <p>A forecast only. Follow the seatbelt sign. <span id="build" title="When this version of the page was published"></span></p>
   <details><summary>About the forecast</summary><p id="source"></p><p id="thr"></p><p>Big jets like the 777 and A350 usually feel less than the category suggests.</p></details>
 </footer>
 </main>
 
 <div id="sug"></div>
-<script id="appjs" src="app.js?v=53"></script>
+<script id="appjs" src="app.js?v=54"></script>
 </body>
 </html>

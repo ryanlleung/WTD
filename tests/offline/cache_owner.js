@@ -27,9 +27,9 @@ const look = page => page.evaluate(async () => {
   await page.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 15000 }).catch(() => {});
   await page.reload(); await sleep(1500);
   await page.fill("#qFrom", "LHR"); await page.fill("#qTo", "FRA"); await page.click("#qGo");
-  await page.waitForFunction(() => /Route/.test(document.getElementById("qMsg").textContent), null, { timeout: 20000 }).catch(() => {});
+  await page.waitForFunction(() => /Route|path/.test(document.getElementById("qMsg").textContent), null, { timeout: 20000 }).catch(() => {});
   await page.click("#keep");
-  await page.waitForFunction(() => /Saved and checked|didn't save/.test(document.getElementById("keepMsg").textContent), null, { timeout: 60000 }).catch(() => {});
+  await page.waitForFunction(() => /Saved offline|didn't save/.test(document.getElementById("keepMsg").textContent), null, { timeout: 60000 }).catch(() => {});
   // another app on the same origin (e.g. https://<user>.github.io/OtherRepo/) keeps its own cache
   await page.evaluate(async () => { const c = await caches.open("other-app-v1"); await c.put(new URL("/OtherRepo/data.json", location.origin).href, new Response("{}")); });
   console.log("before update", JSON.stringify(await look(page)));
