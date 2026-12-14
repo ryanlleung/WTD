@@ -64,6 +64,30 @@ def check(browser, width, theme):
             page.click("#followTime")
     page.go_back()
     assert page.locator("main").get_attribute("data-view") == "settings"
+    page.click("[data-page=flight]")
+    page.evaluate("""() => Object.defineProperty(navigator, 'geolocation', {
+        value: {
+            watchPosition: (_, fail) => {queueMicrotask(() => fail({code: 1})); return 1},
+            clearWatch: () => {}
+        }
+    })""")
+    page.click("#gpsBtn")
+    assert "blocked" in page.inner_text("#gpsMsg")
+    page.click("[data-page=settings]")
+    page.select_option("#mode", "manual")
+    page.press("#manualT", "ArrowRight")
+    page.click("[data-page=flight]")
+    assert "set by hand" in page.inner_text("#nowWhere")
+    page.set_viewport_size({"width": 844, "height": 390})
+    page.wait_for_function("document.querySelector('#xs').width > 600")
+    long_route = flight()
+    long_route["default_flight"]["duration_min"] = 780
+    for grid in long_route["edr"]:
+        for row in grid[12:]:
+            row[:] = [None] * len(row)
+    page.evaluate("d => localStorage.setItem('wtd:data', JSON.stringify(d))", long_route)
+    page.reload()
+    assert "partial coverage" in page.inner_text("#nextHour")
     assert not errors, errors
     page.close()
 
