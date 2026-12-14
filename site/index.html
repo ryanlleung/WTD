@@ -93,6 +93,9 @@ label{font-size:14px;color:var(--sub)}
 <symbol id="i-fit" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 15v5h-5"/><circle cx="7" cy="17" r="1.8"/><circle cx="17" cy="7" r="1.8"/><path d="M8.5 15.5 15.5 8.5" stroke-dasharray="2 2"/></g></symbol>
 <symbol id="i-me" viewBox="0 0 24 24"><path d="M21 3 3 10.5l7.5 3 3 7.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
 <symbol id="i-reset" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5"/><path d="M4 3.5v5h5"/></g></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M4.5 12.5 9.5 17.5 19.5 6.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-unfull" viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="i-height" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M8 6.5 12 3l4 3.5M8 17.5l4 3.5 4-3.5"/><path d="M3 21h4M17 21h4"/></g></symbol>
 </defs></svg>
 <main class="empty">
@@ -184,6 +187,7 @@ label{font-size:14px;color:var(--sub)}
     <button type="button" id="zGlobe" class="ib" aria-label="Show the map as a globe" style="position:absolute;left:6px;top:6px;min-width:44px;min-height:44px;padding:0"><svg class="i" aria-hidden="true" style="width:22px;height:22px"><use href="#i-globe"/></svg></button>
     <button type="button" id="ovBtn" aria-label="Map layers" aria-expanded="false" style="position:absolute;left:6px;top:56px;min-width:44px;min-height:44px;padding:0;display:grid;place-items:center">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2.5 8 12 13l9.5-5z"/><path d="m2.5 12 9.5 5 9.5-5"/><path d="m2.5 16 9.5 5 9.5-5"/></svg></button>
+    <button type="button" id="mapFull" class="ib fsb" aria-label="Full screen" title="Full screen" hidden style="position:absolute;left:6px;top:106px;min-width:44px;min-height:44px;padding:0"><svg class="i" aria-hidden="true"><use href="#i-full"/></svg></button>
     <div id="ovMenu" role="group" aria-label="Map layers" hidden style="position:absolute;left:56px;top:56px;display:grid;grid-template-columns:repeat(3,58px);gap:6px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px;box-shadow:0 2px 10px rgba(0,0,0,.18)">
       <div id="ovKey" class="ovv" aria-hidden="true" style="grid-column:1/-1"></div>
       <button type="button" class="ov" data-ov="terrain" data-v="fgcd" aria-label="Terrain (shaded relief)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 20 9 7l4 7 2-3 7 9z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 7l-1.5 5 2.5-1.5 1 2" fill="none" stroke="currentColor" stroke-width="1.1"/></svg><span>Terrain</span></button>
@@ -214,15 +218,15 @@ label{font-size:14px;color:var(--sub)}
   <h2>All altitudes</h2>
   <div class="fig" style="height:330px"><canvas id="xs" role="img" aria-label="Turbulence by flight time and altitude"></canvas></div>
   <div class="legend">
-    <span><i style="background:var(--c1)"></i>Light</span>
-    <span><i style="background:var(--c2)"></i>Moderate</span>
-    <span><i style="background:var(--c3)"></i>Severe</span>
-    <span><i style="background:var(--c2);opacity:.3"></i>Less sure</span>
+    <span title="Drinks ripple"><i style="background:var(--c1)"></i>Light</span>
+    <span title="Hard to walk"><i style="background:var(--c2)"></i>Moderate</span>
+    <span title="Stay strapped in"><i style="background:var(--c3)"></i>Severe</span>
+    <span title="The forecast before had it smoother"><i style="background:var(--c2);opacity:.3"></i>Less sure</span>
     <span><i style="background:var(--c1);opacity:.25"></i>Maybe</span>
     <span><i style="background:#8b5cf6"></i>Storm cloud</span>
+    <span id="lgNone" hidden title="No forecast for this time"><i class="hatch"></i>No data</span>
     <span><i style="background:none;border-top:2px dotted var(--sub);border-radius:0;height:0;vertical-align:3px"></i>Tropopause</span>
   </div>
-  <details class="sub"><summary>Key <span class="hint">what the colours mean</span></summary>Light: drinks ripple. Moderate: hard to walk. Severe: stay strapped in. Less sure: the previous forecast had it smoother. Dashed: planned altitude. Tropopause: bumps likelier near it; arrows mean it is above the chart. Dark strip: night.</details>
 </section>
 
 <section class="card needs-flight" id="v3Card">
@@ -233,6 +237,7 @@ label{font-size:14px;color:var(--sub)}
       <button type="button" id="v3Out" aria-label="Zoom out" style="min-width:48px;min-height:48px;padding:0">−</button>
       <button type="button" id="v3Reset" class="ib" aria-label="Back to the first view" title="Back to the first view" style="min-width:48px;min-height:48px;padding:0"><svg class="i" aria-hidden="true"><use href="#i-reset"/></svg></button>
       <button type="button" id="v3H" class="ib" aria-label="Make the heights taller or flatter" title="Make the heights taller or flatter" style="min-width:48px;min-height:48px;padding:0"><svg class="i" aria-hidden="true"><use href="#i-height"/></svg></button>
+      <button type="button" id="v3Full" class="ib fsb" aria-label="Full screen" title="Full screen" hidden style="min-width:48px;min-height:48px;padding:0"><svg class="i" aria-hidden="true"><use href="#i-full"/></svg></button>
     </div></div>
   <div class="srow"><span id="v3TopOut" style="flex:none;min-width:5.5em;font-size:14px">All heights</span><input type="range" id="v3Top" min="140" max="450" step="10" style="flex:1;min-width:0" aria-label="Hide the turbulence above this altitude in the 3D view"><button type="button" id="v3Near" class="chip" style="min-height:40px" aria-pressed="true" aria-label="Show only rough air near the route">Near route</button></div>
   <div class="sub" id="v3Note" style="margin-top:6px"></div>
@@ -288,6 +293,11 @@ label{font-size:14px;color:var(--sub)}
 #ovKey span{display:inline-flex;align-items:center;gap:3px}
 .legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--sub);margin:6px 0 0}
 .legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-2px}
+.legend i.hatch{background:repeating-linear-gradient(135deg,var(--sub) 0 1.5px,transparent 1.5px 4px);opacity:.7}
+.ib.on{background:var(--good,#16a34a);border-color:var(--good,#16a34a);color:#fff}
+.card:fullscreen{margin:0;border-radius:0;display:flex;flex-direction:column;overflow:auto;padding-top:max(10px,env(safe-area-inset-top))}
+.card:fullscreen>.fig{flex:1 1 auto;height:auto!important;min-height:200px}
+.card:fullscreen>.fig>canvas{height:100%!important}
 </style>
 
 
@@ -366,6 +376,6 @@ label{font-size:14px;color:var(--sub)}
 </main>
 
 <div id="sug"></div>
-<script id="appjs" src="app.js?v=66"></script>
+<script id="appjs" src="app.js?v=69"></script>
 </body>
 </html>
