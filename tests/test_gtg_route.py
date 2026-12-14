@@ -540,6 +540,46 @@ def test_parsers():
     assert g.parse_place("1.5,103.9")["lat"] == 1.5
 
 
+def test_terrain_tiles():
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+    import gzip
+    import terrain as tr
+
+    def decode(b, n, q):                      # as terrDecode in site/app.js
+        b = gzip.decompress(b); m = n + 2; N = m * m
+        z = (np.frombuffer(b[:N], np.uint8).astype(np.int32) << 8) | np.frombuffer(b[N:2 * N], np.uint8)
+        d = np.where(z & 1, -((z + 1) >> 1), z >> 1).reshape(m, m)
+        return np.cumsum(d, axis=1) * q
+    h = np.array([[0, 5, 3000, 8848], [-20, 12, 11, 0], [1, 2, 3, 4], [400, 300, 200, 100]], np.float32)
+    back = decode(tr.encode(h, 5), 2, 5)
+    assert np.abs(back - np.maximum(h, 0)).max() <= 2.5, "within half a step; sea is 0"
+    # a tiny build over 10 x 10 degrees with made-up source tiles: a cone of land near 115E 25N (synthetic)
+    real = tr.fetch
+    def fake(z, x, y):
+        W = 256 * 2 ** z
+        yy, xx = np.mgrid[0:256, 0:256]
+        lon = (x * 256 + xx + 0.5) / W * 360 - 180
+        lat = np.degrees(np.arctan(np.sinh(math.pi * (1 - 2 * (y * 256 + yy + 0.5) / W))))
+        return (3000 - 1000 * np.hypot(lon - 115, lat - 25)).astype(np.float32)
+    tr.fetch = fake
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            note = tr.build(d, (110, 120, 20, 30))
+            ix = json.load(open(os.path.join(d, "index.json")))
+            L1, L2 = ix["levels"]
+            assert (L1["lv"], L1["d"], L1["n"]) == (1, 90, 450) and L1["t"] == ["90_0"], L1["t"]
+            assert (L2["lv"], L2["d"], L2["n"]) == (2, 10, 400) and L2["t"] == ["110_20"], L2["t"]
+            g2 = decode(open(os.path.join(d, "2", "110_20.bin"), "rb").read(), 400, L2["q"])
+            r, c = 1 + 200, 1 + 200                # 115E 25N is the middle of the tile
+            assert abs(g2[r, c] - 3000) < 40 and g2[1, 1] == 0, (g2[r, c], g2[1, 1])
+            g1 = decode(open(os.path.join(d, "1", "90_0.bin"), "rb").read(), 450, L1["q"])
+            # 115E 25N in the 90E 0N tile: column 125, row 65 * 5 from the top, plus the border
+            assert 2000 < g1[1 + (90 - 25) * 5, 1 + 25 * 5] < 3100
+            assert "level 2" in note
+    finally:
+        tr.fetch = real
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

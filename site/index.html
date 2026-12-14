@@ -159,6 +159,8 @@ label{font-size:14px;color:var(--sub)}
     <button type="button" id="ovBtn" aria-label="Map layers" aria-expanded="false" style="position:absolute;left:6px;top:56px;min-width:44px;min-height:44px;padding:0;display:grid;place-items:center">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2.5 8 12 13l9.5-5z"/><path d="m2.5 12 9.5 5 9.5-5"/><path d="m2.5 16 9.5 5 9.5-5"/></svg></button>
     <div id="ovMenu" role="group" aria-label="Map layers" hidden style="position:absolute;left:56px;top:56px;display:grid;grid-template-columns:repeat(3,58px);gap:6px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px;box-shadow:0 2px 10px rgba(0,0,0,.18)">
+      <button type="button" class="ov" data-ov="terrain" aria-label="Terrain (shaded relief)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 20 9 7l4 7 2-3 7 9z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 7l-1.5 5 2.5-1.5 1 2" fill="none" stroke="currentColor" stroke-width="1.1"/></svg><span>Terrain</span></button>
+      <button type="button" class="ov" id="ovRelief" aria-label="How much the terrain's heights are stretched (tap to change)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 20 9 9l4 6 2-2 7 7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M19 3v8M16.5 5.5 19 3l2.5 2.5M16.5 8.5 19 11l2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="ovReliefV">×10</span></button>
       <button type="button" class="ov" data-ov="borders" aria-label="Country borders"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7l5-3 6 2 5-2v13l-5 2-6-2-5 3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span>Borders</span></button>
       <button type="button" class="ov" data-ov="regions" aria-label="States, provinces and prefectures"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7l5-3 6 2 5-2v13l-5 2-6-2-5 3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 4v16M15 6v15M4 12h16" stroke="currentColor" stroke-width="1.1" stroke-dasharray="2 2"/></svg><span>Regions</span></button>
       <button type="button" class="ov" data-ov="cities" aria-label="Cities"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21V10h5v11M8 21V4h8v17M16 21v-8h5v8M2 21h20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span>Cities</span></button>
@@ -307,6 +309,6 @@ label{font-size:14px;color:var(--sub)}
 </main>
 
 <div id="sug"></div>
-<script id="appjs" src="app.js?v=50"></script>
+<script id="appjs" src="app.js?v=51"></script>
 </body>
 </html>

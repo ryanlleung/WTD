@@ -98,6 +98,17 @@ jobs:
         continue-on-error: true
         run: python tools/geo.py _site/geo .geo
 
+      - name: Keep the terrain heights between runs
+        uses: actions/cache@v4
+        with:
+          path: .terrain
+          key: terrain-${{ hashFiles('tools/terrain.py') }}
+
+      - name: Terrain heights for the map (AWS open terrain tiles)
+        continue-on-error: true
+        timeout-minutes: 15
+        run: python tools/terrain.py _site/geo/terrain .terrain
+
       - name: Mirror current SIGMETs
         continue-on-error: true
         timeout-minutes: 5
