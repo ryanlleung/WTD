@@ -239,12 +239,26 @@ label{font-size:14px;color:var(--sub)}
   <div class="sub" id="v3Note" style="margin-top:6px"></div>
 </section>
 
+<!-- both airports in one card (asked for on 14 Dec: "Add another card for airport and display as much info as you can") -->
+<section class="card needs-flight" id="apCard" hidden>
+  <h2>Airports</h2>
+  <div id="apBox" class="apg"></div>
+</section>
+<style>
+.apg{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px}
+@media (max-width:359px){.apg{grid-template-columns:1fr}}
+.aph{font-size:20px;font-weight:700;line-height:1.1}
+.aph small{display:block;font-size:12px;font-weight:400;color:var(--sub);line-height:1.3}
+.apr{display:flex;gap:6px;align-items:flex-start;font-size:13px;line-height:1.3;margin-top:5px}
+.apr svg{flex:none;width:15px;height:15px;margin-top:1px;color:var(--sub)}
+.apr b{font-weight:600}
+</style>
+
 <!-- the extras, out of the map card (the user asked on 14 Dec for past flights "and those stuff in another card below") -->
 <section class="card needs-flight" id="moreCard">
   <h2>Weather and past flights</h2>
   <div id="windMsg" class="sub" hidden></div>
   <div id="skyMsg" class="sub" style="margin-top:4px" hidden></div>
-  <div id="apWx" class="sub" style="margin-top:4px" hidden></div>
   <details id="avoidWrap" class="sub" hidden><summary>Past flights vs rough air</summary><div id="avoidBox" hidden></div></details>
 </section>
 
@@ -339,6 +353,6 @@ label{font-size:14px;color:var(--sub)}
 </main>
 
 <div id="sug"></div>
-<script id="appjs" src="app.js?v=60"></script>
+<script id="appjs" src="app.js?v=61"></script>
 </body>
 </html>
