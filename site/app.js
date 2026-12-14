@@ -1091,19 +1091,15 @@ function drawMap(st, quick) {
     g.restore();
   }
   const sigs = R && R.world && ov("warn") ? sigLive() : [];   // warnings in force now, as outlines with an icon
-  const sigSeen = new Set();               // so labels of warnings sharing an area don't sit on each other
   for (const sg of sigs) {
     const hz = HAZ[sg.hazard]; g.save(); g.strokeStyle = hz[1]; g.fillStyle = hz[1]; g.lineWidth = 1.5; g.setLineDash([5, 3]); g.beginPath();
-    const x0 = X(sg.pts[0][1]); let cx = 0, cy = 0;
-    sg.pts.forEach(([la, lo], i) => { const x = x0 + ((((lo - sg.pts[0][1]) + 540) % 360) - 180) * k0 * s, y = Y(la); cx += x; cy += y; i ? g.lineTo(x, y) : g.moveTo(x, y); });
+    const x0 = X(sg.pts[0][1]);
+    sg.pts.forEach(([la, lo], i) => { const x = x0 + ((((lo - sg.pts[0][1]) + 540) % 360) - 180) * k0 * s, y = Y(la); i ? g.lineTo(x, y) : g.moveTo(x, y); });
     g.closePath(); g.stroke(); g.globalAlpha = 0.08; g.fill(); g.globalAlpha = 1;
-    cx /= sg.pts.length; cy /= sg.pts.length;
-    if (cx > 0 && cx < W && cy > 0 && cy < H) {
-      const key = sg.hazard + ":" + Math.round(cx / 70) + ":" + Math.round(cy / 30);   // one label for warnings of a kind that sit together
-      if (!sigSeen.has(key)) { sigSeen.add(key); g.setLineDash([]); hazIcon(g, sg.hazard, cx, cy, hz[1]); }
-    }
     g.restore();
   }
+  for (const [sg, x, y] of sigMarks(sigs, (la, lo) => [X(lo), Y(la)]))   // icons chosen the same way wherever the map is moved
+    if (x > -20 && x < W + 20 && y > -20 && y < H + 20) hazIcon(g, sg.hazard, x, y, HAZ[sg.hazard][1]);
   if (ov("cities")) {                       // chosen at a zoom a quarter-step below this one, so a pinch only spreads them
     const sb = Math.pow(2, Math.floor(Math.log2(s) * 4) / 4), sp = W / (k0 * sb), rk = sp > 140 ? 1 : sp > 70 ? 2 : sp > 30 ? 3 : sp > 12 ? 4 : 5;
     drawCities(g, W, H, citySel(rk, (la, lo) => lo * k0 * sb, la => -la * sb, "f" + k0.toFixed(4) + ":" + sb, [[P[0].lat, P[0].lon], [P[P.length - 1].lat, P[P.length - 1].lon]]), (la, lo) => [X(lo), Y(la)]);
@@ -1909,8 +1905,24 @@ function drawCities(g, W, H, list, place) {
   g.restore();
 }
 // A warning's kind as a small icon (no words): storm, icing, turbulence, mountain waves, ash, cyclone.
+// Where the warning icons go: one per warning at its middle on the sphere (fixed, not the middle of what is on screen),
+// skipping one that would sit on an icon of the same kind already placed. All warnings are placed in a fixed order,
+// on screen or not, so moving the map never swaps which icon shows (the screen-grid way did: icons flickered, 14 Dec).
+function sigCentre(pts) {
+  let x = 0, y = 0, z = 0; for (const [la, lo] of pts) { const c = Math.cos(la * rad); x += c * Math.cos(lo * rad); y += c * Math.sin(lo * rad); z += Math.sin(la * rad); }
+  return [Math.atan2(z, Math.hypot(x, y)) / rad, Math.atan2(y, x) / rad];
+}
+function sigMarks(sigs, at) {
+  const placed = [], out = [];
+  for (const sg of sigs) {
+    const c = sg._c || (sg._c = sigCentre(sg.pts)), q = at(c[0], c[1]); if (!q) continue;
+    if (placed.some(p => p.h === sg.hazard && Math.abs(p.x - q[0]) < 60 && Math.abs(p.y - q[1]) < 26)) continue;
+    placed.push({ h: sg.hazard, x: q[0], y: q[1] }); out.push([sg, q[0], q[1]]);
+  }
+  return out;
+}
 function hazIcon(g, kind, x, y, col) {
-  g.save(); g.translate(x, y); g.fillStyle = col; g.strokeStyle = css("--card"); g.lineWidth = 1.5;
+  g.save(); g.setLineDash([]); g.translate(x, y); g.fillStyle = col; g.strokeStyle = css("--card"); g.lineWidth = 1.5;
   g.beginPath(); g.arc(0, 0, 9, 0, 7); g.fill(); g.stroke();
   g.strokeStyle = "#fff"; g.fillStyle = "#fff"; g.lineWidth = 1.6; g.lineCap = "round"; g.lineJoin = "round"; g.beginPath();
   if (kind === "TS") { g.moveTo(1.5, -6); g.lineTo(-3, 1); g.lineTo(0, 1); g.lineTo(-1.5, 6); g.lineTo(3, -1); g.lineTo(0, -1); g.closePath(); g.fill(); }
@@ -2813,17 +2825,15 @@ function drawGlobe(g, W, H, st, o) {
     }
     g.restore();
   }
-  { const seen = new Set();                 // warnings in force now: outlines, a faint fill and an icon, as on the flat map
-    for (const sg of R && R.world && ov("warn") ? sigLive() : []) {
+  { const sigs = R && R.world && ov("warn") ? sigLive() : [];   // warnings in force now: outlines, a faint fill and an icon, as on the flat map
+    for (const sg of sigs) {
       const hz = HAZ[sg.hazard]; g.save(); g.strokeStyle = hz[1]; g.fillStyle = hz[1]; g.lineWidth = 1.5; g.setLineDash([5, 3]); line([...sg.pts, sg.pts[0]]);
       const vis = sg.pts.map(([la, lo]) => pj(la, lo)).filter(q => q[2] > 0);
       if (vis.length === sg.pts.length) { g.beginPath(); vis.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); g.closePath(); g.globalAlpha = 0.08; g.fill(); g.globalAlpha = 1; }
-      if (vis.length) {
-        const x = vis.reduce((a, q) => a + q[0], 0) / vis.length, y = vis.reduce((a, q) => a + q[1], 0) / vis.length, key = sg.hazard + ":" + Math.round(x / 70) + ":" + Math.round(y / 30);
-        if (x > 0 && x < W && y > 0 && y < H && !seen.has(key)) { seen.add(key); g.setLineDash([]); hazIcon(g, sg.hazard, x, y, hz[1]); }
-      }
       g.restore();
-    } }
+    }
+    for (const [sg, x, y] of sigMarks(sigs, (la, lo) => { const q = pj(la, lo); return q[2] > 0.05 ? q : null; }))
+      if (x > -20 && x < W + 20 && y > -20 && y < H + 20) hazIcon(g, sg.hazard, x, y, HAZ[sg.hazard][1]); }
   { const thin = (pts, dash) => { g.save(); g.strokeStyle = css("--sub"); g.lineWidth = 1.5; g.globalAlpha = 0.7; g.setLineDash(dash); line(pts); g.restore(); };
     const flown = o.flown || [];
     flown.forEach(t => thin(t.pts, []));     // recent paths, the plan before a fix, and the shortest path
