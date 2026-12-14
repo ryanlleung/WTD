@@ -2465,12 +2465,31 @@ const layerLevel = st => {                 // which flight level the layer shows
 // OpenSky Network (free, built from volunteers' receivers, so there are gaps over oceans
 // and remote land) for the flights listed in flights.txt, because OpenSky needs a
 // login that a public page can't hold. null if this flight isn't collected.
-async function recentTracks(name, from, to) {
+async function trackFile(name) {
   const r = await fetch(`data/tracks/${encodeURIComponent(name)}.json`, { cache: "no-store" });
   if (r.status === 404) return null;
   if (!r.ok) throw new Error("HTTP " + r.status);
   const j = await r.json();
-  return j && j.from === from && j.to === to && Array.isArray(j.tracks) ? j : null;
+  return j && j.from && j.to && Array.isArray(j.tracks) ? j : null;
+}
+async function recentTracks(name, from, to) {
+  const j = await trackFile(name);
+  return j && j.from === from && j.to === to ? j : null;
+}
+// Which airports a flight number means. One number can be listed for several routes (the
+// public route list has UO814 as Hong Kong to Miyako; it flies Hong Kong to Komatsu), so a
+// flight in flights.txt, whose flown paths the site keeps, wins over the public list.
+// listed: the site's track file or null; looked: the public list's {from, to} or null (codes).
+function chooseEnds(listed, looked) {
+  if (listed && listed.from && listed.to) return { from: listed.from, to: listed.to, src: "listed", other: looked && (looked.from !== listed.from || looked.to !== listed.to) ? looked : null };
+  return looked ? { from: looked.from, to: looked.to, src: "public", other: null } : null;
+}
+// A flown path that starts and ends at the right airports (within km), so a day the number
+// flew somewhere else is never followed.
+function fitsEnds(t, from, to, km = 150) {
+  const p = t && t.pts; if (!Array.isArray(p) || !p.length || t.hand) return !!(p && p.length);
+  const a = { lat: p[0][0], lon: p[0][1] }, b = { lat: p[p.length - 1][0], lon: p[p.length - 1][1] };
+  return gcKm(a, from) <= km && gcKm(b, to) <= km;
 }
 // How much of a flown path OpenSky actually saw: legs shorter than 400 km, as a share of the whole.
 function trackCover(path) {
@@ -2514,16 +2533,21 @@ async function lookUp() {
   if (!/^[A-Z0-9]{3,8}$/.test(no)) { qSay("Type a flight number such as CX138.", true); return; }
   qSay("Looking up " + no + "…");
   try {
-    const r = await fetch("https://api.adsbdb.com/v0/callsign/" + no), j = await r.json(), fr = j && j.response && j.response.flightroute;
-    if (!fr) throw new Error(`I couldn't find ${no}. Type the two airports instead.`);
+    const [fr, listed] = await Promise.all([
+      fetch("https://api.adsbdb.com/v0/callsign/" + no).then(r => r.json()).then(j => j && j.response && j.response.flightroute || null).catch(() => null),
+      trackFile(no).catch(() => null)]);
     const ap = await airports(), end = o => ap.get(o.iata_code) || ap.get(o.icao_code) ||
       { code: o.iata_code || o.icao_code, icao: o.icao_code, name: o.municipality || o.name, lat: o.latitude, lon: o.longitude, tz: null };
-    const from = end(fr.origin), to = end(fr.destination), name = fr.callsign_iata || no, same = WF && WF.name === name && WF.from.code === from.code;
-    WF = { name, callsign: fr.callsign_icao || null, from, to, depMs: same ? WF.depMs : soon(), dur: same ? WF.dur : guessDur(from, to),
-           cruise: same ? WF.cruise : 370, follow: $("qTrack").checked, guess: same ? !!WF.guess : true };
+    const pub = fr && { from: end(fr.origin), to: end(fr.destination) };
+    const ch = chooseEnds(listed, pub && { from: pub.from.code, to: pub.to.code });
+    if (!ch) throw new Error(navigator.onLine ? `I couldn't find ${no}. Type the two airports instead.` : "You're offline, so I can't look that up.");
+    const from = ch.src === "public" ? pub.from : await place(ch.from), to = ch.src === "public" ? pub.to : await place(ch.to);
+    const name = (fr && fr.callsign_iata) || no, same = WF && WF.name === name && WF.from.code === from.code && WF.to.code === to.code;
+    WF = { name, callsign: (fr && fr.callsign_icao) || (listed && listed.callsign) || null, from, to, depMs: same ? WF.depMs : soon(), dur: same ? WF.dur : guessDur(from, to),
+           cruise: same ? WF.cruise : 370, follow: $("qTrack").checked, guess: same ? !!WF.guess : true, src: ch.src };
     jumpTop = true; fillFind(); saveWF();
-    await buildWorld(`${name} is listed as ${from.name} → ${to.name}. `);
-  } catch (e) { jumpTop = false; qSay(navigator.onLine ? e.message : "You're offline, so I can't look that up.", true); }
+    await buildWorld(`${name}: ${from.code} → ${to.code}` + (ch.other ? ` (as flown; also listed ${ch.other.from} → ${ch.other.to}). ` : ". "));
+  } catch (e) { jumpTop = false; qSay(e.message, true); }
 }
 async function showPair() {
   try {
@@ -2550,6 +2574,12 @@ async function buildWorld(lead = "") {
     let byPair = null;
     if (!WF.name && WF.follow) try { const ix = await (await fetch("data/tracks/index.json")).json(); byPair = ix && ix.pairs && ix.pairs[WF.from.code + "-" + WF.to.code] || null; } catch (e) {}
     const nm = WF.name || byPair;
+    // a flight looked up before the site's own list won (WF.src unset): if the site flies this number on
+    // another route from the same airport, that is the flight meant (UO814 was taken as Hong Kong to Miyako)
+    if (WF.name && !WF.src && WF.follow) try {
+      const f = await trackFile(WF.name);
+      if (f && f.from === WF.from.code && f.to !== WF.to.code) { const g = WF.dur === guessDur(WF.from, WF.to); WF.to = await place(f.to); WF.src = "listed"; if (g) WF.dur = guessDur(WF.from, WF.to); fillFind(); saveWF(); }
+    } catch (e) {}
     if (nm) try { file = await recentTracks(nm, WF.from.code, WF.to.code); if (file && Array.isArray(file.flown)) flown = file.flown; } catch (e) { file = undefined; }
     if (WF.follow && !nm) how = "No flight number: shortest path.";
     if (WF.follow && nm) {
@@ -2557,7 +2587,7 @@ async function buildWorld(lead = "") {
       try {
         if (file === undefined) throw new Error("no answer");
         const got = file;
-        tracks = got ? got.tracks.filter(t => t && Array.isArray(t.pts) && t.pts.length) : [];
+        tracks = got ? got.tracks.filter(t => t && Array.isArray(t.pts) && t.pts.length && fitsEnds(t, WF.from, WF.to)) : [];
         tracks = [...tracks.filter(t => t.hand), ...tracks.filter(t => !t.hand).map(t => [Math.round(trackCover(whole(t)) * 4), t]).sort((a, b) => b[0] - a[0] || b[1].day - a[1].day).map(x => x[1])];   // the fullest first, then the newest
         if (tracks.length) {
           const flown = whole(tracks[0]), cover = trackCover(flown);
@@ -2627,7 +2657,7 @@ function worldEdited(id) {
 }
 // What a built flight depends on: the forecast files and the flight. The same again means
 // the saved flight is still right and only the map layer needs reading.
-const BUILD = 2;                           // bump when buildWorld changes what it makes, so saved flights are built again
+const BUILD = 3;                           // bump when buildWorld changes what it makes, so saved flights are built again
 const worldSig = () => JSON.stringify([BUILD, WX && WX.generated_utc, WX && WX.times.map(x => x.file).join(), WF]);
 let layerFor = null, loaded = false;
 function layerNow() {                      // the map layer for the saved flight, without building it again
