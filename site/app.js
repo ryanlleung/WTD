@@ -877,7 +877,7 @@ function mapMoment(st) {
   return { all: false, when: st.tk + tv * 60000, tv, ring: MAPT != null, set: MAPT != null };
 }
 const fromNow = ms => { const d = (ms - Date.now()) / 60000; return Math.abs(d) < 1 ? "now" : d > 0 ? `in ${span(d)}` : `${span(-d)} ago`; };
-function playStop() { clearTimeout(PLAY); PLAY = null; setProp($("mapPlay"), "textContent", "▶"); $("mapPlay").setAttribute("aria-label", "Play"); }
+function playStop() { clearTimeout(PLAY); PLAY = null; }
 function playStep() {                      // half an hour a step, waiting for each map to come in
   if (PLAY && !allTab() && D) {            // Flight tab: 10 min of the flight a step
     const st = current(), t = Math.min(st.dur, (MAPT != null ? MAPT : st.tc) + 10); MAPT = t; mapSoon();
@@ -991,13 +991,6 @@ function panBy(dx, dy) {
   const tab = all => { S.mapAll = all; save("wtd:state", S); playStop(); MAPA = null; render(); };
   $("tabFlight").addEventListener("click", () => tab(false));
   $("tabAll").addEventListener("click", () => tab(true));
-  $("mapPlay").addEventListener("click", () => {
-    if (PLAY) return playStop();
-    const st = current(), mm = mapMoment(st);
-    if (!mm.all) { if (mm.tv >= st.dur) MAPT = 0; }
-    else if (mm.when >= mm.T1) MAPA = mm.T0; else if (MAPA == null) MAPA = mm.when;
-    $("mapPlay").textContent = "❚❚"; $("mapPlay").setAttribute("aria-label", "Pause"); PLAY = setTimeout(playStep, 0);
-  });
   // back to the present: the slider returns to now and the map goes to where the clock (or GPS) puts you
   $("mapNow").addEventListener("click", () => {
     if (allTab()) { playStop(); MAPA = null; mapSoon(); return; }
