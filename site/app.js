@@ -415,14 +415,24 @@ function sectionIfSeen(st) {
   XS_STALE = false; drawSection(st);
 }
 if ("IntersectionObserver" in window) new IntersectionObserver(es => { if (XS_STALE && D && es.some(x => x.isIntersecting)) { XS_STALE = false; drawSection(current()); } }).observe($("xs"));
+// Ground height (m) along the route at 240 points from takeoff to landing, once the tiles under it are here.
+let GALONG = null;
+function groundAlong() {
+  const key = D.from.code + D.to.code + "|" + D.points.length + "|" + D.points[0].lon + "|" + D.points[D.points.length - 1].lat + "|" + TGEN;
+  if (GALONG && GALONG.key === key) return GALONG.v;
+  const n = 240, h = new Float32Array(n); let ok = true, max = 0, im = 0;
+  for (let i = 0; i < n; i++) { const p = trackAt(i / (n - 1) * D.duration_min), v = terrAt(p.lat, p.lon, true); if (v == null) { ok = false; continue; } h[i] = v; if (v > max) { max = v; im = i; } }
+  const v = TIX === false ? null : { h, max, im, ok };
+  GALONG = { key, v }; return v;
+}
 function drawSection(st) {
   const [g, W, H] = sizeCanvas($("xs")), P = D.points, L = D.levels_fl, dur = D.duration_min;
-  const l = 50, r = 8, t = 20, b = 24, ink = css("--ink"), sub = css("--sub"), line = css("--line");
+  const l = 50, r = 8, t = 20, b = 24, gs = 30, pb = H - b - gs, ink = css("--ink"), sub = css("--sub"), line = css("--line");   // gs: the ground strip under the chart
   const step = L.length > 1 ? (L[L.length - 1] - L[0]) / (L.length - 1) : 50;
   const f0 = L[0] - step / 2, f1 = L[L.length - 1] + step / 2;
-  const X = m => l + (m / dur) * (W - l - r), Y = f => t + (1 - (f - f0) / (f1 - f0)) * (H - t - b);
+  const X = m => l + (m / dur) * (W - l - r), Y = f => t + (1 - (f - f0) / (f1 - f0)) * (pb - t);
   g.clearRect(0, 0, W, H);
-  g.globalAlpha = .28; g.fillStyle = catColor(0); g.fillRect(l, t, W - l - r, H - t - b);
+  g.globalAlpha = .28; g.fillStyle = catColor(0); g.fillRect(l, t, W - l - r, pb - t);
   // every 500 ft: the forecast levels either side (and 2,000 ft below and above, for "could be"), worked out once
   const ROWS = [], ovMaybe = ov("maybe");
   for (let f = f0; f < f1; f += 5) { const z = f + 2.5; let jn = 0; for (let n = 1; n < L.length; n++) if (Math.abs(L[n] - z) < Math.abs(L[jn] - z)) jn = n;
@@ -476,12 +486,27 @@ function drawSection(st) {
   for (let i = 0; i < P.length; i++) {
     const x0 = X(i ? (P[i - 1].t + P[i].t) / 2 : 0), x1 = X(i < P.length - 1 ? (P[i].t + P[i + 1].t) / 2 : dur);
     if (P[i].top >= 250) { g.fillStyle = "#8b5cf6"; g.fillRect(x0, Y(Math.min(f1, P[i].top)) - 1.5, x1 - x0 + .6, 3); }
-    if (!sunUp(P[i], depMs + P[i].t * 60000)) { g.fillStyle = ink; g.globalAlpha = .55; g.fillRect(x0, H - b, x1 - x0 + .6, 3); g.globalAlpha = 1; }
+    if (!sunUp(P[i], depMs + P[i].t * 60000)) { g.fillStyle = ink; g.globalAlpha = .55; g.fillRect(x0, pb, x1 - x0 + .6, 3); g.globalAlpha = 1; }
   }
   if (P.some(p => p.trop != null && p.trop < f1)) {
     g.setLineDash([1, 4]); g.strokeStyle = sub; g.lineWidth = 2; g.beginPath(); let pen = false;
     P.forEach(p => { if (p.trop == null || p.trop >= f1) { pen = false; return; } const y = Y(Math.max(f0, p.trop)); pen ? g.lineTo(X(p.t), y) : g.moveTo(X(p.t), y); pen = true; });
     g.stroke(); g.setLineDash([]);
+  }
+  // the ground along the route, in a strip of its own under the chart, stretched to fill it (the forecast starts
+  // far above most ground, so at the chart's scale it would be a hairline)
+  { const G = groundAlong(), y1 = pb + 5, y2 = H - b - 1;
+    g.strokeStyle = line; g.beginPath(); g.moveTo(l, y2 + .5); g.lineTo(W - r, y2 + .5); g.stroke();
+    if (G && G.max > 0) {
+      const top = Math.max(1500, G.max), gy = m => y2 - m / top * (y2 - y1), n = G.h.length, dark = darkNow();
+      g.beginPath(); g.moveTo(l, y2); for (let i = 0; i < n; i++) g.lineTo(X(i / (n - 1) * dur), gy(G.h[i])); g.lineTo(W - r, y2); g.closePath();
+      g.fillStyle = dark ? "#9c8462" : "#a08058"; g.globalAlpha = .85; g.fill(); g.globalAlpha = 1;
+      const im = G.im, xm = X(im / (n - 1) * dur), lab = (Math.round(G.max * 3.28084 / 100) * 100).toLocaleString() + " ft";
+      g.font = "11px system-ui,sans-serif"; g.fillStyle = sub; g.textBaseline = "middle";
+      g.textAlign = xm > W - 90 ? "right" : "left"; const lx = xm + (xm > W - 90 ? -6 : 6), ly = y1 + 4;
+      g.lineJoin = "round"; g.lineWidth = 3; g.strokeStyle = css("--card"); g.strokeText(lab, lx, ly); g.fillText(lab, lx, ly); g.lineWidth = 1;
+    }
+    g.font = "12px system-ui,sans-serif"; g.fillStyle = sub; g.textAlign = "right"; g.textBaseline = "middle"; g.fillText("Ground", l - 5, (y1 + y2) / 2);
   }
   // planned profile
   g.setLineDash([5, 4]); g.strokeStyle = ink; g.lineWidth = 1.5; g.beginPath();
@@ -1779,18 +1804,32 @@ function v3glDraw(o) {
     [T.light, T.moderate, T.severe].forEach((th, i) => { const a = v3Nets(F, th * 100); gl.bindBuffer(gl.ARRAY_BUFFER, V3GL.buf.s[i]); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW); m.n[i] = a.length / 6; });
     V3GL.mesh = m;
   }
-  const fk = [G.x0, G.x1, G.y0, G.y1, css("--bg"), css("--land"), !!land, LANDGEN].join("|");
-  if (!V3GL.floor || V3GL.floor.key !== fk) {   // the floor: the area's land as a picture
+  const tOn = ov("terrain"), fk = [G.x0, G.x1, G.y0, G.y1, css("--bg"), css("--land"), !!land, LANDGEN, tOn, tOn && TGEN, tOn && texag(), darkNow(), Hs].join("|");
+  if (!V3GL.floor || V3GL.floor.key !== fk) {   // the floor: the area's land as a picture, on the ground's shape when Terrain is on
     const pw = 512, ph = Math.max(64, Math.min(1024, Math.round(512 * sV / sU))), c2 = document.createElement("canvas"); c2.width = pw; c2.height = ph;
     const g2 = c2.getContext("2d"); g2.fillStyle = css("--bg"); g2.fillRect(0, 0, pw, ph);
-    { g2.fillStyle = css("--land"); const lon0 = lonC - sU / 2 / k, lat1 = latC + sV / 2, sx = pw / (sU / k), sy = ph / sV;
+    const lon0 = lonC - sU / 2 / k, lat1 = latC + sV / 2, sx = pw / (sU / k), sy = ph / sV;
+    { g2.fillStyle = css("--land");
       landFill(g2, 1 / sx, lon0, lon0 + sU / k, lat1 - sV, lat1, shift => g2.setTransform(sx, 0, 0, -sy, (shift - lon0) * sx, lat1 * sy)); }
+    if (tOn) { g2.setTransform(1, 0, 0, 1, 0, 0); terrFill(g2, 1 / sx, lon0, lon0 + sU / k, lat1 - sV, lat1, shift => g2.setTransform(sx, 0, 0, -sy, (shift - lon0) * sx, lat1 * sy)); }
     const tex = (V3GL.floor && V3GL.floor.tex) || gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c2);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     const u = sU / 2, v = sV / 2; gl.bindBuffer(gl.ARRAY_BUFFER, V3GL.buf.floor);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-u, -v, 0, 0, 1, u, -v, 0, 1, 1, u, v, 0, 1, 0, -u, -v, 0, 0, 1, u, v, 0, 1, 0, -u, v, 0, 0, 0]), gl.STATIC_DRAW);
-    V3GL.floor = { key: fk, tex };
+    // the ground as a mesh: heights stretched so the highest ground reaches about 10,000 ft (at most 4 times, never less than real)
+    const nx = tOn ? Math.max(2, Math.min(160, Math.round(sU / k / 0.1))) : 2, ny = tOn ? Math.max(2, Math.min(160, Math.round(sV / 0.1))) : 2;
+    const hg = new Float32Array(nx * ny); let hmax = 0;
+    if (tOn && TIX) for (const lv of sU / k < 30 && sV < 30 ? [1, 2] : [1]) {   // ask for the tiles under the block (the fine ones for a small block)
+      const L = TIX.by[lv]; if (!L) continue;
+      for (const sh of [0, -360, 360]) { const a = Math.max(-180, lon0 + sh), b = Math.min(180, lon0 + sU / k + sh); if (b > a) (terrKeys(L, a, b, lat1 - sV, lat1) || []).forEach(key => terrTile(L, key, true)); }
+    }
+    if (tOn) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const z = terrAt(lat1 - j / (ny - 1) * sV, lon0 + i / (nx - 1) * sU / k, false) || 0; hg[j * nx + i] = z; if (z > hmax) hmax = z; }
+    const gx = hmax > 0 ? Math.max(1, Math.min(4, 3048 / hmax)) : 1, zm = m => zOf(m * 3.28084 / 100 * gx);
+    const vs = new Float32Array((nx - 1) * (ny - 1) * 30); let q = 0;
+    const put = (i, j) => { vs[q++] = -u + i / (nx - 1) * sU; vs[q++] = v - j / (ny - 1) * sV; vs[q++] = zm(hg[j * nx + i]); vs[q++] = i / (nx - 1); vs[q++] = j / (ny - 1); };
+    for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) { put(i, j + 1); put(i + 1, j + 1); put(i + 1, j); put(i, j + 1); put(i + 1, j); put(i, j); }
+    gl.bufferData(gl.ARRAY_BUFFER, vs, gl.STATIC_DRAW);
+    V3GL.floor = { key: fk, tex, n: vs.length / 5, gx, hmax };
   }
   gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -1802,7 +1841,7 @@ function v3glDraw(o) {
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, V3GL.floor.tex); gl.bindBuffer(gl.ARRAY_BUFFER, V3GL.buf.floor);
   const ap = gl.getAttribLocation(V3GL.flat, "p"), at = gl.getAttribLocation(V3GL.flat, "t");
   gl.enableVertexAttribArray(ap); gl.vertexAttribPointer(ap, 3, gl.FLOAT, false, 20, 0); gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 20, 12);
-  gl.depthMask(true); gl.drawArrays(gl.TRIANGLES, 0, 6); gl.disableVertexAttribArray(at);
+  gl.depthMask(true); gl.drawArrays(gl.TRIANGLES, 0, V3GL.floor.n); gl.disableVertexAttribArray(at);
   // shapes: grid node (I, J, K) sits at column G.x0 + 2I - 1 (0.5° cells), row G.y0 + 2J - 1, level fl0 + K * dfl
   const F = V3GL.mesh.F, stp = lay.step;
   U = uni(V3GL.surf);
@@ -1910,7 +1949,7 @@ function draw3D(st, own) {
   { const f = $("v3Top"); setProp(f, "min", String(LL[0])); setProp(f, "max", String(top)); setProp(f, "value", String(cutFl));
     const o = cut ? `Up to ${feet(cutFl)}` : "All heights"; if ($("v3TopOut").textContent !== o) $("v3TopOut").textContent = o;
     { const b = $("v3Near"), on = String(v3Near()); if (b.getAttribute("aria-pressed") !== on) b.setAttribute("aria-pressed", on); } }
-  const note = `Drag to turn, two fingers to zoom and move. Shown for ${(allTab() ? day : clock)(MV.when)}, the map's time.`; if ($("v3Note").textContent !== note) $("v3Note").textContent = note;
+  const fl = V3GL.floor, note = `Drag to turn, two fingers to zoom and move. Shown for ${(allTab() ? day : clock)(MV.when)}, the map's time.` + (fl && fl.hmax > 0 && fl.gx > 1.05 ? ` Ground ×${Math.round(fl.gx * 10) / 10} taller.` : ""); if ($("v3Note").textContent !== note) $("v3Note").textContent = note;
 }
 {
   const cv = $("v3"), pts = new Map(); let gap = 0, mid = null;
@@ -2131,9 +2170,27 @@ function terrTile(L, key, ask) {
   fetch(`geo/terrain/${id}.bin?v=${TIX.id}`).then(r => r.ok ? r.arrayBuffer() : Promise.reject()).then(buf => terrDecode(buf, L.n, L.q)).then(h => {
     const [lo, la] = key.split("_").map(Number);
     TT.set(id, { h, n: L.n, d: L.d, lo, la, lv: L.lv });
-    if (TT.size > 48) for (const [k, v] of TT) { if (TT.size <= 40) break; if (v.h) TT.delete(k); }
-    mapSoon();
+    if (TT.size > 64) for (const [k, v] of TT) { if (TT.size <= 56) break; if (v.h) TT.delete(k); }
+    TGEN++; mapSoon(); v3Soon(); xsSoon();
   }).catch(() => {});
+  return null;
+}
+let TGEN = 0, XSQ = 0;                     // TGEN: bumped when a terrain tile arrives
+const xsSoon = () => { if (!XSQ && D) XSQ = requestAnimationFrame(() => { XSQ = 0; if (D) sectionIfSeen(current()); }); };
+// Ground height (m) from the tiles that are here, the fine level first; null if none is here yet. With ask, the
+// fine tile is fetched (and the coarse one, while nothing is here). A place in no listed tile is sea: 0.
+function terrAt(lat, lon, ask) {
+  const ix = terrIx(); if (!ix) return null;
+  lon = ((lon + 180) % 360 + 360) % 360 - 180;
+  for (const lv of [2, 1]) {
+    const L = ix.by[lv]; if (!L) continue;
+    const lo = Math.floor((lon + 180) / L.d) * L.d - 180, la = Math.floor((lat + 90) / L.d) * L.d - 90, key = lo + "_" + la;
+    if (!L.set.has(key)) return 0;
+    const t = terrTile(L, key, ask); if (!t) continue;
+    const m = t.n + 2, c = t.d / t.n, x = Math.max(0, Math.min(m - 1.001, 0.5 + (lon - lo) / c)), y = Math.max(0, Math.min(m - 1.001, 0.5 + (la + t.d - lat) / c));
+    const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0, i = y0 * m + x0, h = t.h;
+    return (h[i] * (1 - fx) + h[i + 1] * fx) * (1 - fy) + (h[i + m] * (1 - fx) + h[i + m + 1] * fx) * fy;
+  }
   return null;
 }
 function terrKeys(L, a, b, c, e) {         // the tiles of a level with land in longitudes a..b (within ±180), latitudes c..e

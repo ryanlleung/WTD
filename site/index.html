@@ -197,6 +197,22 @@ label{font-size:14px;color:var(--sub)}
   <details id="avoidWrap" class="sub" hidden><summary>Did earlier flights go round rough air?</summary><div id="avoidBox" hidden></div></details>
 </section>
 
+<section class="card needs-flight">
+  <h2>Every altitude, whole flight</h2>
+  <div class="fig" style="height:330px"><canvas id="xs" role="img" aria-label="Turbulence by flight time and altitude"></canvas></div>
+  <div class="legend">
+    <span><i style="background:var(--c0);opacity:.35"></i>Smooth</span>
+    <span><i style="background:var(--c1)"></i>Light</span>
+    <span><i style="background:var(--c2)"></i>Moderate</span>
+    <span><i style="background:var(--c3)"></i>Severe</span>
+    <span><i style="background:var(--c2);opacity:.5"></i>Less sure</span>
+    <span><i style="background:var(--c1);opacity:.25"></i>Maybe (layers menu)</span>
+    <span><i style="background:#8b5cf6"></i>Storm cloud</span>
+    <span><i style="background:var(--you)"></i>You</span>
+  </div>
+  <details class="sub"><summary>Key</summary>Light: drinks ripple. Moderate: hard to walk, drinks spill. Severe: stay strapped in. Darker: stronger. Less sure: the forecast before this one (NOAA's run 6 h older) had it smoother. Could be bumpy: rough air within about 100 km or 2,000 ft, or in the forecast before. Dashed line: planned altitude. Blue: you now. Purple strip at the top: storm cloud. Purple marks: storm-cloud tops. Dark strip at the bottom: night. Altitude in thousands of feet.</details>
+</section>
+
 <section class="card needs-flight" id="v3Card">
   <h2>3D</h2>
   <div class="fig" style="height:360px"><canvas id="v3gl" aria-hidden="true" style="position:absolute;left:0;top:0;width:100%;height:100%"></canvas><canvas id="v3" role="img" aria-label="Turbulence round the route in 3D, every altitude" style="position:relative"></canvas>
@@ -209,22 +225,6 @@ label{font-size:14px;color:var(--sub)}
   <div style="display:flex;gap:8px;align-items:center;min-height:44px;margin-top:8px"><span id="v3TopOut" style="flex:1">All heights</span><button type="button" id="v3Near" class="chip" style="min-height:40px" aria-pressed="true" aria-label="Show only rough air near the route">Near route</button></div>
   <input type="range" id="v3Top" min="140" max="450" step="10" aria-label="Hide the turbulence above this altitude in the 3D view">
   <div class="sub" id="v3Note" style="margin-top:6px">Drag to turn, two fingers to zoom and move. Same time as the map.</div>
-</section>
-
-<section class="card needs-flight">
-  <h2>Every altitude, whole flight</h2>
-  <div class="fig" style="height:300px"><canvas id="xs" role="img" aria-label="Turbulence by flight time and altitude"></canvas></div>
-  <div class="legend">
-    <span><i style="background:var(--c0);opacity:.35"></i>Smooth</span>
-    <span><i style="background:var(--c1)"></i>Light</span>
-    <span><i style="background:var(--c2)"></i>Moderate</span>
-    <span><i style="background:var(--c3)"></i>Severe</span>
-    <span><i style="background:var(--c2);opacity:.5"></i>Less sure</span>
-    <span><i style="background:var(--c1);opacity:.25"></i>Maybe (layers menu)</span>
-    <span><i style="background:#8b5cf6"></i>Storm cloud</span>
-    <span><i style="background:var(--you)"></i>You</span>
-  </div>
-  <details class="sub"><summary>Key</summary>Light: drinks ripple. Moderate: hard to walk, drinks spill. Severe: stay strapped in. Darker: stronger. Less sure: the forecast before this one (NOAA's run 6 h older) had it smoother. Could be bumpy: rough air within about 100 km or 2,000 ft, or in the forecast before. Dashed line: planned altitude. Blue: you now. Purple strip at the top: storm cloud. Purple marks: storm-cloud tops. Dark strip at the bottom: night. Altitude in thousands of feet.</details>
 </section>
 
 <style>
@@ -312,6 +312,6 @@ label{font-size:14px;color:var(--sub)}
 </main>
 
 <div id="sug"></div>
-<script id="appjs" src="app.js?v=52"></script>
+<script id="appjs" src="app.js?v=53"></script>
 </body>
 </html>
