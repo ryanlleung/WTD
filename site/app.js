@@ -347,6 +347,8 @@ function render() {
   const runMs = Date.parse(D.source.run_utc.replace(/Z$/, ":00Z")), ageH = (Date.now() - runMs) / 3.6e6;
   $("fresh").textContent = (navigator.onLine ? "" : "Offline · ") + (isFinite(ageH) && ageH >= 0 ? `${Math.round(ageH)} h old` : "Forecast");
   $("fresh").className = "badge" + (ageH > 24 ? " warn" : ""); $("fresh").hidden = false;
+  { const ok = load("wtd:offok") === offKey(), k = $("keep");   // this flight saved for offline: a green tick instead of the blue button
+    ico(k, ok ? "check" : "download", "Offline", ok ? "Saved for offline (tap to save again)" : "Download for offline"); k.classList.toggle("on", ok); k.classList.toggle("primary", !ok); }
   $("thr").textContent = `Categories by EDR: light from ${T.light}, moderate from ${T.moderate}, severe from ${T.severe}. ` +
     `Values are the highest within ${D.corridor_km} km of the track. Model run ${D.source.run_utc}, made ${D.generated_utc.replace("T", " ").replace("Z", " UTC")}.`;
 
@@ -384,11 +386,15 @@ function render() {
     if (first == null && cc >= 1) first = { tt, cc };
   }
   const lead = st.t < 0 ? "First hour" : "Next hour";
+  function roughFor(st, t0) {              // how long the stretch lasts, to its end even past the hour (5 min steps)
+    let t = t0; while (t + 5 <= st.dur && cat(edrAt(t + 5, futureFl(st, t + 5))) >= 1) t += 5;
+    return `, ${t + 5 > st.dur ? "to landing" : "for " + span(t - t0 + 5)}`;
+  }
   $("nextHour").hidden = !!ex || st.t > st.dur;
   $("nextHour").textContent = st.t > st.dur ? "" :
     peak < 0 ? `${lead}: no forecast for this time.` :
     first == null ? `${lead}: smooth.` :
-    `${lead}: ${CATS[first.cc].toLowerCase()} ${rel(st, first.tt)}` + (peak > first.cc ? `, rising to ${CATS[peak].toLowerCase()}` : "") + ".";
+    `${lead}: ${CATS[first.cc].toLowerCase()} ${rel(st, first.tt)}` + (peak > first.cc ? `, rising to ${CATS[peak].toLowerCase()}` : "") + roughFor(st, first.tt) + ".";
 
   $("manualOut").textContent = `${span(S.manualT)} after takeoff`;
   $("flOut").textContent = `${feet(S.fl)} (FL${S.fl})`;
@@ -427,6 +433,15 @@ function groundAlong() {
   const v = TIX === false ? null : { h, max, im, ok };
   GALONG = { key, v }; return v;
 }
+let XSH = null;
+function xsHatch(g, col) {                 // diagonal lines, one tile repeated, made once per colour
+  if (XSH && XSH.col === col) return XSH.p;
+  const c = document.createElement("canvas"), dpr = window.devicePixelRatio || 1, n = Math.round(6 * dpr); c.width = c.height = n;
+  const x = c.getContext("2d"); x.strokeStyle = col; x.globalAlpha = .7; x.lineWidth = 1.2 * dpr;
+  x.beginPath(); for (const o of [-n, 0, n]) { x.moveTo(o, n); x.lineTo(o + n, 0); } x.stroke();
+  const p = g.createPattern(c, "repeat"); p.setTransform && p.setTransform(new DOMMatrix([1 / dpr, 0, 0, 1 / dpr, 0, 0]));
+  XSH = { col, p }; return p;
+}
 function drawSection(st) {
   const [g, W, H] = sizeCanvas($("xs")), P = D.points, L = D.levels_fl, dur = D.duration_min;
   const l = 50, r = 8, t = 20, b = 24, gs = 30, pb = H - b - gs, ink = css("--ink"), sub = css("--sub"), line = css("--line");   // gs: the ground strip under the chart
@@ -434,7 +449,8 @@ function drawSection(st) {
   const f0 = L[0] - step / 2, f1 = L[L.length - 1] + step / 2;
   const X = m => l + (m / dur) * (W - l - r), Y = f => t + (1 - (f - f0) / (f1 - f0)) * (pb - t);
   g.clearRect(0, 0, W, H);
-  g.globalAlpha = .28; g.fillStyle = catColor(0); g.fillRect(l, t, W - l - r, pb - t);
+  g.globalAlpha = .28; g.fillStyle = catColor(0); g.fillRect(l, t, W - l - r, pb - t); g.globalAlpha = 1;
+  let none = false; const hatch = xsHatch(g, sub);   // no forecast for that time: hatched, not a colour
   // every 500 ft: the forecast levels either side (and 2,000 ft below and above, for "could be"), worked out once
   const ROWS = [], ovMaybe = ov("maybe");
   for (let f = f0; f < f1; f += 5) { const z = f + 2.5; let jn = 0; for (let n = 1; n < L.length; n++) if (Math.abs(L[n] - z) < Math.abs(L[jn] - z)) jn = n;
@@ -449,7 +465,8 @@ function drawSection(st) {
     // rows that look the same are drawn as one bar
     const Pi = P[i], E = Pi.edr, Hh = Pi.hi, Q = Pi.pc;
     const bar = (st, a, z) => { const c = (st >> 10) - 1, mode = (st >> 8) & 3, sh = st & 255; if (c === 0) return;
-      g.globalAlpha = c < 0 ? .5 : mode === 1 ? .3 : mode === 2 ? .22 : 1; g.fillStyle = c < 0 || mode === 2 ? catColor(c) : edrRgb(sh);
+      if (c < 0) none = true;
+      g.globalAlpha = c < 0 ? 1 : mode === 1 ? .3 : mode === 2 ? .22 : 1; g.fillStyle = c < 0 ? hatch : mode === 2 ? catColor(c) : edrRgb(sh);
       const bw = Math.max(x1 - x0 + .6, c >= 2 && mode < 2 ? 3 : 0); g.fillRect(x0, Y(z), bw, Y(a) - Y(z) + .6);
       if (c >= 3 && mode < 2) { g.strokeStyle = ink; g.lineWidth = 1; g.strokeRect(x0 + .5, Y(z) + .5, bw - 1, Y(a) - Y(z) - .4); } };   // severe has a dark edge too, so it isn't told by colour alone
     let from = f0, last = -1;
@@ -467,7 +484,7 @@ function drawSection(st) {
     }
     bar(last, from, f1);
   }
-  g.globalAlpha = 1;
+  g.globalAlpha = 1; setProp($("lgNone"), "hidden", !none);
   // storm-cloud strip
   const cbMax = Math.max(0, ...P.map(p => p.cb || 0)), cbScale = cbMax > 1.5 ? 100 : 1;
   for (let i = 0; i < P.length; i++) {
@@ -991,7 +1008,7 @@ function drawMap(st, quick) {
   const lonsU = [P[0].lon]; for (let i = 1; i < P.length; i++) { const d = ((P[i].lon - lonsU[i - 1] + 540) % 360) - 180; lonsU.push(lonsU[i - 1] + d); }
   const lats = P.map(p => p.lat), m = 3;
   const la0 = Math.min(...lats) - m, la1 = Math.max(...lats) + m, lo0 = Math.min(...lonsU) - m, lo1 = Math.max(...lonsU) + m;
-  const k0 = Math.cos(((la0 + la1) / 2) * Math.PI / 180), sx = (W - 16) / ((lo1 - lo0) * k0), sy = (H - 16) / (la1 - la0), s1 = Math.min(sx, sy);
+  const k0 = Math.cos(((la0 + la1) / 2) * Math.PI / 180), sx = (W - 112) / ((lo1 - lo0) * k0), sy = (H - 16) / (la1 - la0), s1 = Math.min(sx, sy);
   const key = D.from.code + D.to.code; if (MV.key !== key) { MV.key = key; PICK = null; MV.z = 1; MV.lon = null; MV.lat = null; MV.follow = true; MV.auto = false; }
   if (!MV.auto && st.t >= 0 && st.t <= st.dur) { MV.auto = true; MV.z = Math.max(1, Math.min(6, st.dur / 150)); MV.follow = true; }   // in flight the map opens on you, about two and a half hours wide
   const fresh = pos && Date.now() - pos.ts < 10 * 60000, me = fresh ? { lat: pos.lat, lon: pos.lon } : trackAt(st.tc);
@@ -1302,18 +1319,19 @@ function gpsStart() {
   watchId = navigator.geolocation.watchPosition(p => {
     pos = { lat: p.coords.latitude, lon: p.coords.longitude, alt: p.coords.altitude, acc: p.coords.accuracy, ts: p.timestamp || Date.now() };
     $("gpsMsg").textContent = `GPS ${clock(pos.ts)}` + (pos.alt != null ? ` · ${(Math.round(pos.alt * 3.28084 / 100) * 100).toLocaleString()} ft` : "");
+    ico($("gpsBtn"), "gps", "GPS", "Stop GPS"); $("gpsBtn").classList.add("on");   // green while fixes come in
     follow(); render();
   }, e => {
     $("gpsMsg").textContent = e.code === 1 ? "Location blocked: allow it in Chrome's site settings." :
       e.code === 3 ? "No fix yet: try a window." : "No GPS fix yet.";
-    if (e.code === 1) { navigator.geolocation.clearWatch(watchId); watchId = null; S.gps = false; save("wtd:state", S); ico($("gpsBtn"), "gps", "GPS", "Start GPS"); }
+    if (e.code === 1) { navigator.geolocation.clearWatch(watchId); watchId = null; S.gps = false; save("wtd:state", S); ico($("gpsBtn"), "gps", "GPS", "Start GPS"); $("gpsBtn").classList.remove("on"); }
   }, { enableHighAccuracy: true, maximumAge: 30000, timeout: 120000 });
   S.gps = true; save("wtd:state", S); ico($("gpsBtn"), "x", "GPS", "Stop GPS");
 }
 function gpsStop() {
   if (watchId != null) navigator.geolocation.clearWatch(watchId);
   watchId = null; S.gps = false; save("wtd:state", S);
-  ico($("gpsBtn"), "gps", "GPS", "Start GPS"); $("gpsMsg").textContent = "";
+  ico($("gpsBtn"), "gps", "GPS", "Start GPS"); $("gpsBtn").classList.remove("on"); $("gpsMsg").textContent = "";
 }
 $("gpsBtn").addEventListener("click", () => watchId == null ? gpsStart() : gpsStop());
 
@@ -3591,10 +3609,19 @@ async function keepOffline() {
     else { say(`Saved offline at ${clock(Date.now())}: ${(bytes / 1e6).toFixed(1)} MB` + (WX ? `, forecast to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}` : "") + "." +
       (opt.length ? ` Not saved: ${opt.join(", ")}.` : "") + used +
       (kept ? "" : " Test it once in airplane mode before you board."));
-      prunePost(); }
+      prunePost(); save("wtd:offok", offKey()); render(); }
   } finally { $("keep").disabled = false; }
 }
 $("keep").addEventListener("click", keepOffline);
+function offKey() { return D ? `${D.from.code}-${D.to.code}-${D.sched_utc || D.dep_utc}` : ""; }
+{ // full screen for the map and 3D cards, sliders included (Android Chrome); hidden where the browser can't
+  const pairs = [[$("mapFull"), $("map").closest(".card")], [$("v3Full"), $("v3Card")]];
+  if (document.fullscreenEnabled) for (const [b, c] of pairs) { b.hidden = false;
+    b.addEventListener("click", () => document.fullscreenElement ? document.exitFullscreen().catch(() => {}) : c.requestFullscreen({ navigationUI: "hide" }).catch(() => {})); }
+  document.addEventListener("fullscreenchange", () => { const el = document.fullscreenElement;
+    for (const [b, c] of pairs) ico(b, el === c ? "unfull" : "full", "", el === c ? "Leave full screen" : "Full screen");
+    requestAnimationFrame(render); });
+}
 { // Chrome on Android offers to add the page to the home screen; the button shows only when it does
   let ask = null;
   window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); ask = e; $("install").hidden = false; });
