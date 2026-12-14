@@ -2594,7 +2594,7 @@ async function buildWorld(lead = "") {
           if (tracks[0].hand) { path = flown; kind = "track"; throw { sparse: "Route: traced from a recent flight, good to about 100 km. ", done: true }; }
           if (cover < 0.3) throw { sparse: `Receivers on the ground saw only ${Math.round(cover * 100)}% of this flight's latest path, mostly near the airports, which is too little to follow. ` };
           path = flown; kind = "track";
-          how = `Route: as ${byPair ? byPair + " " : ""}flew on ${new Date(tracks[0].day).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}.`;
+          how = `Route: as ${nm} flew on ${new Date(tracks[0].day).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}.`;
         } else how = (got ? "OpenSky has no recent path for this flight yet. " : `Flown paths are only collected for flights listed in the repository's flights.txt, and ${nm} ${WF.from.code}→${WF.to.code} isn't there. `) + how;
       } catch (e) { how = e.done ? e.sparse : (e.sparse || `Couldn't load flown paths (${e.message || "no answer"}). `) + how; }
     }
