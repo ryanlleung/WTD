@@ -46,6 +46,7 @@ jobs:
         run: |
           mkdir -p _site
           cp -r site/* _site/
+          sed -i "s/__BUILD_UTC__/$(git log -1 --format=%cI)/" _site/app.js   # the page shows when this version was published
           python gtg_route.py --mirror _site/data/wafs
 
       - name: Say which NOAA runs the copy used

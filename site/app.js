@@ -26,6 +26,8 @@ const setProp = (el, k, v) => { if (el[k] !== v) el[k] = v; };   // only when it
 const fmtT = m => { const s = m < 0 ? "−" : "+"; m = Math.abs(Math.round(m)); return `${s}${Math.floor(m / 60)}h${pad(m % 60)}`; };
 const clock = ms => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const day = ms => new Date(ms).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+// When this version of the page was published: the workflow writes the commit time over the placeholder when it deploys
+{ const b = "__BUILD_UTC__", t = Date.parse(b); if (isFinite(t)) $("build").textContent = "Build " + day(t); }
 // One way of writing each kind of number, in words a passenger uses.
 const span = m => { m = Math.max(0, Math.round(m)); const h = Math.floor(m / 60), r = m % 60; return h ? (r ? `${h} h ${r} min` : `${h} h`) : `${r} min`; };
 const feet = fl => `${(Math.round(fl / 10) * 1000).toLocaleString()} ft`;
@@ -101,7 +103,7 @@ function showFlight() {
   [[R.from, R.to], [R.to, R.from]].forEach(([a, b], i) => { const o = document.createElement("option"); o.value = String(i); o.textContent = `${a.name} → ${b.name}`; sel.appendChild(o); });
   const f = swapped || F;                   // while your flight is too far ahead, the form keeps showing it, not the example
   sel.value = f.rev ? "1" : "0";
-  $("fDepLabel").textContent = `Scheduled departure (${depTz() ? depPlace().name + " time" : "UTC"})`;
+  $("fDepLabel").textContent = `Departs (${depTz() ? depPlace().name + " time" : "UTC"})`;
   $("fDep").value = utcToWall(f.depMs, depTz());
   $("fDur").value = fmtDur(f.dur); $("fCruise").value = f.cruise; $("fName").value = f.name || "";
 }
@@ -343,7 +345,7 @@ function render() {
   $("title").textContent = ((ex && ex.name) || D.flight ? ((ex && ex.name) || D.flight) + " " : "") + `${D.from.code} → ${D.to.code}`;
   $("route").textContent = `${ex ? "Example leaving" : D.sched_utc ? "Takeoff" : "Departs"} ${day(st.depMs)} · ${span(D.duration_min)} · phone time`;
   const runMs = Date.parse(D.source.run_utc.replace(/Z$/, ":00Z")), ageH = (Date.now() - runMs) / 3.6e6;
-  $("fresh").textContent = (navigator.onLine ? "" : "Offline · ") + (isFinite(ageH) && ageH >= 0 ? `Forecast ${Math.round(ageH)} h old` : "Forecast");
+  $("fresh").textContent = (navigator.onLine ? "" : "Offline · ") + (isFinite(ageH) && ageH >= 0 ? `${Math.round(ageH)} h old` : "Forecast");
   $("fresh").className = "badge" + (ageH > 24 ? " warn" : ""); $("fresh").hidden = false;
   $("thr").textContent = `Categories by EDR: light from ${T.light}, moderate from ${T.moderate}, severe from ${T.severe}. ` +
     `Values are the highest within ${D.corridor_km} km of the track. Model run ${D.source.run_utc}, made ${D.generated_utc.replace("T", " ").replace("Z", " UTC")}.`;
@@ -353,7 +355,7 @@ function render() {
   const v = edrAt(st.tc, st.fl), c = cat(v), flying = st.t >= 0 && st.t <= st.dur;
   const dial = $("dial"); dial.textContent = "";
   dial.style.borderColor = flying && c >= 0 && !ex ? catColor(c) : css("--na");
-  if (!flying || ex) dial.textContent = ex ? "Too early" : st.t < 0 ? "Not yet" : "Done";
+  if (!flying || ex) dial.textContent = "—";
   else if (c < 0) dial.textContent = "n/a";
   else {                                    // three bars: none lit when smooth, all three when severe
     const bars = document.createElement("div"); bars.className = "bars"; bars.setAttribute("aria-hidden", "true");
@@ -363,8 +365,8 @@ function render() {
   const exB = $("exBanner"); exB.hidden = !(ex || (R && F && F.guess));
   if (ex) {
     const from = ex.depMs + (ex.dur || 0) * 60000 - 42 * 3600e3;   // the maps reach about two days ahead
-    exB.textContent = `Not your flight yet. The forecast reaches ${ex.name || "your flight"} (${day(ex.depMs)}) from about ${day(from)}. Until then this shows a flight leaving now.`;
-  } else if (R && F && F.guess) exB.textContent = "Showing a flight leaving now. Set your date and time under “Your flight”.";
+    exB.textContent = `Example: a flight leaving now. ${ex.name || "Yours"} is covered from about ${day(from)}.`;
+  } else if (R && F && F.guess) exB.textContent = "Example: a flight leaving now. Set your time in “Your flight”.";
   if (exB.hidden === false && $("flightCard").dataset.nudged !== "1") { $("flightCard").open = true; $("flightCard").dataset.nudged = "1"; }
   $("nowCat").textContent = ex ? "Example only" : st.t < 0 ? "Before takeoff" : st.t > st.dur ? "Flight over" : (c >= 0 ? CATS[c] : "No data here");
   const src = st.how.startsWith("GPS") || st.how.startsWith("seat-back") ? (st.how.startsWith("GPS") ? "from GPS" : "from the seat-back map") : st.how === "set by hand" ? "set by hand" : S.takeoff ? "from your takeoff time" : "guess from the schedule";
@@ -391,7 +393,7 @@ function render() {
   $("manualOut").textContent = `${span(S.manualT)} after takeoff`;
   $("flOut").textContent = `${feet(S.fl)} (FL${S.fl})`;
   $("tkOut").textContent = S.takeoff ? `Took off ${clock(S.takeoff)}${S.takeoffHow ? " (worked out from the " + S.takeoffHow + ")" : ""}`
-    : `Expected takeoff ${clock(st.depMs)}${D.sched_utc ? ", scheduled departure " + clock(Date.parse(D.sched_utc)) : ""}`;
+    : `${clock(st.depMs)}${D.sched_utc ? " (scheduled " + clock(Date.parse(D.sched_utc)) + ")" : ""}`;
   $("manualT").hidden = S.mode !== "manual"; $("manualOut").hidden = S.mode !== "manual";
   $("fl").hidden = S.alt !== "fixed"; $("flOut").hidden = S.alt !== "fixed";
 
@@ -731,7 +733,7 @@ function drawMap(st, quick) {
   if (MAPT != null && MAPT > st.dur) MAPT = null;
   const mm = mapMoment(st), tv = mm.tv, then = mm.ring ? trackAt(tv) : me, when = mm.when;   // the moment the map shows
   { const t = $("mapTabs"); setProp(t, "hidden", !(R && R.world && WX)); setProp($("tabFlight"), "ariaSelected", String(!mm.all)); setProp($("tabAll"), "ariaSelected", String(mm.all));
-    setProp($("mapPlay"), "hidden", !mm.all); setProp($("mapNow"), "textContent", mm.all ? "Now" : "Where I am now"); }
+    setProp($("mapPlay"), "hidden", !mm.all); }
   if (mm.all) { setProp($("mapT"), "step", "30"); setProp($("mapT"), "max", String(Math.round((mm.T1 - mm.T0) / 60000))); setProp($("mapT"), "value", String(Math.round((when - mm.T0) / 60000))); }
   else { setProp($("mapT"), "step", "5"); setProp($("mapT"), "max", String(Math.ceil(st.dur))); setProp($("mapT"), "value", String(Math.round(tv))); }
   layerWant(LAYER, when);
@@ -749,7 +751,7 @@ function drawMap(st, quick) {
   const ox = W / 2 - (cLon - lo0) * k0 * s, oy = H / 2 - (la1 - cLat) * s, mid = cLon;
   setProp($("zFit"), "hidden", MV.z === 1 && MV.lon == null); setProp($("zWorld"), "hidden", MV.z <= MV.zMin + 1e-6); setProp($("zMe"), "hidden", MV.z <= 1 || MV.follow);
   if ($("map").style.touchAction !== "none") $("map").style.touchAction = "none";   // one finger always moves the map
-  setProp($("zGlobe"), "textContent", S.globe ? "Flat" : "Globe"); if ($("zGlobe").getAttribute("aria-label") !== (S.globe ? "Show the flat map" : "Show the map as a globe")) $("zGlobe").setAttribute("aria-label", S.globe ? "Show the flat map" : "Show the map as a globe");
+  ico($("zGlobe"), S.globe ? "flat" : "globe", "", S.globe ? "Show the flat map" : "Show the map as a globe");
   const X = lo => ox + (lo + 360 * Math.round((mid - lo) / 360) - lo0) * k0 * s, Y = la => oy + (la1 - la) * s;
   const Xraw = lo => ox + (lo - lo0) * k0 * s;
   MV.inv = { ox, oy, lo0, la1, k0, s }; MV.W = W; MV.H = H; MV.pxy = PICK && [X(PICK.lon), Y(PICK.lat)];   // for taps: screen back to a place
@@ -758,7 +760,7 @@ function drawMap(st, quick) {
   setProp($("layerBox"), "hidden", !lay);
   if (lay) {
     const k = layerLevel(st), LL = D.levels_fl, f = $("layerFl"); setProp(f, "min", String(LL[0])); setProp(f, "max", String(LL[LL.length - 1])); setProp(f, "value", String(k));
-    setProp($("layerOut"), "textContent", `Turbulence at ${feet(k)}` + (S.layerFl == null ? (!mm.set ? " (your altitude)" : mm.ring ? " (your altitude then)" : " (your cruise)") : ""));
+    setProp($("layerOut"), "textContent", `${feet(k)}` + (S.layerFl == null ? (!mm.set ? " · you" : mm.ring ? " · you then" : " · cruise") : ""));
     setProp($("layerMine"), "hidden", S.layerFl == null);
   }
   if (!S.globe) {
@@ -974,8 +976,8 @@ function drawMap(st, quick) {
     g.beginPath(); g.arc(x, y, 8, 0, 7); g.stroke(); g.fill();
   }
   }
-  if (!quick) $("mapNote").textContent = (fresh ? "Blue dot: your GPS position." : "Blue dot: where the schedule puts you.") + " Dashed ring: where you are at the slider's time. Ticks: hours after takeoff. Line colour: turbulence at your planned altitude when you get there. Shading: at the slider's altitude and time; blue light, orange moderate, red severe; paler where the forecast before had it smoother. Layers button: terrain (heights stretched ×" + texag() + "), borders, regions, cities, warnings, wind, and Maybe (could be bumpy: rough air within about 100 km, an hour or a level)." +
-    (flown.length ? " Thin lines: recent days' paths. Dashed line: the shortest path." : "") + (R && R.world && R.base ? " Dotted: the plan before it was moved to your position." : "") + " Dashed outlines: official warnings in force now." + (land ? "" : " Coastlines load once you're online.") + (ov("terrain") ? " Terrain: AWS open terrain tiles (SRTM, GMTED2010, ETOPO1)." : "");
+  if (!quick) $("mapNote").textContent = (fresh ? "Blue dot: you (GPS)." : "Blue dot: you (schedule).") + " Ring: you at the slider's time. Shading: blue light, orange moderate, red severe; paler is less sure. Line: your altitude." +
+    (flown.length ? " Thin: recent paths. Dashed: shortest path." : "") + (R && R.world && R.base ? " Dotted: the plan before your fix." : "") + " Dashed outlines: warnings." + (land ? "" : " Coastlines load online.") + (ov("terrain") ? " Terrain ×" + texag() + ": AWS open terrain tiles." : "");
   if (S.globe) drawGlobe(gMap, W, H, st, { then, when, me, fresh, ring: mm.ring });
   showPick(st, when, H);
   MV.when = when; MV.tv = tv; draw3D(st);
@@ -1028,22 +1030,22 @@ function listPatches(st) {
 function gpsStart() {
   if (!("geolocation" in navigator)) { $("gpsMsg").textContent = "This browser has no GPS access."; return; }
   if (!isSecureContext) { $("gpsMsg").textContent = "GPS needs the https:// version of this page."; return; }
-  $("gpsMsg").textContent = "Waiting for GPS… works in airplane mode; a window helps.";
+  $("gpsMsg").textContent = "Waiting for GPS… (a window helps)";
   watchId = navigator.geolocation.watchPosition(p => {
     pos = { lat: p.coords.latitude, lon: p.coords.longitude, alt: p.coords.altitude, acc: p.coords.accuracy, ts: p.timestamp || Date.now() };
-    $("gpsMsg").textContent = `GPS fix at ${clock(pos.ts)}` + (pos.alt != null ? ` · ${(Math.round(pos.alt * 3.28084 / 100) * 100).toLocaleString()} ft` : "");
+    $("gpsMsg").textContent = `GPS ${clock(pos.ts)}` + (pos.alt != null ? ` · ${(Math.round(pos.alt * 3.28084 / 100) * 100).toLocaleString()} ft` : "");
     follow(); render();
   }, e => {
-    $("gpsMsg").textContent = e.code === 1 ? "Location permission is off for this site. Allow it in Chrome's site settings." :
-      e.code === 3 ? "Still no fix. Keep the phone near a window." : "No GPS fix yet.";
-    if (e.code === 1) { navigator.geolocation.clearWatch(watchId); watchId = null; S.gps = false; save("wtd:state", S); $("gpsBtn").textContent = "Start GPS"; }
+    $("gpsMsg").textContent = e.code === 1 ? "Location blocked: allow it in Chrome's site settings." :
+      e.code === 3 ? "No fix yet: try a window." : "No GPS fix yet.";
+    if (e.code === 1) { navigator.geolocation.clearWatch(watchId); watchId = null; S.gps = false; save("wtd:state", S); ico($("gpsBtn"), "gps", "GPS", "Start GPS"); }
   }, { enableHighAccuracy: true, maximumAge: 30000, timeout: 120000 });
-  S.gps = true; save("wtd:state", S); $("gpsBtn").textContent = "Stop GPS";
+  S.gps = true; save("wtd:state", S); ico($("gpsBtn"), "x", "GPS", "Stop GPS");
 }
 function gpsStop() {
   if (watchId != null) navigator.geolocation.clearWatch(watchId);
   watchId = null; S.gps = false; save("wtd:state", S);
-  $("gpsBtn").textContent = "Start GPS"; $("gpsMsg").textContent = "GPS off";
+  ico($("gpsBtn"), "gps", "GPS", "Start GPS"); $("gpsMsg").textContent = "";
 }
 $("gpsBtn").addEventListener("click", () => watchId == null ? gpsStart() : gpsStop());
 
@@ -1949,7 +1951,7 @@ function draw3D(st, own) {
   { const f = $("v3Top"); setProp(f, "min", String(LL[0])); setProp(f, "max", String(top)); setProp(f, "value", String(cutFl));
     const o = cut ? `Up to ${feet(cutFl)}` : "All heights"; if ($("v3TopOut").textContent !== o) $("v3TopOut").textContent = o;
     { const b = $("v3Near"), on = String(v3Near()); if (b.getAttribute("aria-pressed") !== on) b.setAttribute("aria-pressed", on); } }
-  const fl = V3GL.floor, note = `Drag to turn, two fingers to zoom and move. Shown for ${(allTab() ? day : clock)(MV.when)}, the map's time.` + (fl && fl.hmax > 0 && fl.gx > 1.05 ? ` Ground ×${Math.round(fl.gx * 10) / 10} taller.` : ""); if ($("v3Note").textContent !== note) $("v3Note").textContent = note;
+  const fl = V3GL.floor, note = (allTab() ? day : clock)(MV.when) + (fl && fl.hmax > 0 && fl.gx > 1.05 ? ` · ground ×${Math.round(fl.gx * 10) / 10}` : ""); if ($("v3Note").textContent !== note) $("v3Note").textContent = note;
 }
 {
   const cv = $("v3"), pts = new Map(); let gap = 0, mid = null;
@@ -2490,11 +2492,11 @@ function showSaved() {
     box.appendChild(b);
   }
   if (WF && list.length) {
-    const b = document.createElement("button"); b.type = "button"; b.textContent = "Forget this one";
+    const b = document.createElement("button"); b.type = "button"; b.className = "ib"; ico(b, "x", "", "Forget this flight");
     b.addEventListener("click", () => {
       const key = f => f.name || f.from.code + "-" + f.to.code;
       save("wtd:flights", list.filter(f => key(f) !== key(WF))); WF = null; save("wtd:wf", null); fillFind(); showSaved();
-      $("qMsg").textContent = "Forgotten. Type a flight number, or two airports.";
+      $("qMsg").textContent = "Forgotten.";
     });
     box.appendChild(b);
   }
@@ -2542,14 +2544,14 @@ async function buildWorld(lead = "") {
     const dep = inside ? WF.depMs : soon(), arr = dep + WF.dur * 60000;
     const want = i => !(T[i] < dep - 3 * 3600e3 || T[i] > arr + 3 * 3600e3);
     WX.times.forEach((x, i) => { if (want(i)) loadTile(x.file).catch(() => {}); });   // all at once, while the paths are looked up
-    let path = [WF.from, WF.to], tracks = [], flown = [], file = null, kind = "direct", how = "Route: the shortest path.";
+    let path = [WF.from, WF.to], tracks = [], flown = [], file = null, kind = "direct", how = "Shortest path.";
     const whole = t => [WF.from, ...t.pts.map(([lat, lon]) => ({ lat, lon })), WF.to];
     // only the airports typed: follow the listed flight that flies this pair, if there is one (tools/tracks.py's index)
     let byPair = null;
     if (!WF.name && WF.follow) try { const ix = await (await fetch("data/tracks/index.json")).json(); byPair = ix && ix.pairs && ix.pairs[WF.from.code + "-" + WF.to.code] || null; } catch (e) {}
     const nm = WF.name || byPair;
     if (nm) try { file = await recentTracks(nm, WF.from.code, WF.to.code); if (file && Array.isArray(file.flown)) flown = file.flown; } catch (e) { file = undefined; }
-    if (WF.follow && !nm) how = "I can only look for flown paths when the flight has a flight number. " + how;
+    if (WF.follow && !nm) how = "No flight number: shortest path.";
     if (WF.follow && nm) {
       say("Looking for this flight's recent paths…");
       try {
@@ -2605,10 +2607,10 @@ async function buildWorld(lead = "") {
     makeLayer(run).then(() => { if (run === worldRun) mapSoon(); afterLoad(); snapSoon(); });
     addWinds(d, run);                      // the winds follow when they arrive, without reading the turbulence again
     const sw = "serviceWorker" in navigator && navigator.serviceWorker.controller, need = flightFiles(WX), wx = WX;
-    $("dataMsg").textContent = `Forecast runs to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}.`;
+    $("dataMsg").textContent = `Forecast to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}.`;
     if (sw) setTimeout(async () => {       // "saved" only once this flight's files are really in the store
       const ok = need.length > 0 && await allInStore("data/wafs/", need); if (run !== worldRun || wx !== WX) return;
-      $("dataMsg").textContent = `Forecast runs to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}. ` + (ok ? "This flight's forecast is saved for offline." : "Press Download for offline below.");
+      $("dataMsg").textContent = `Forecast to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}. ` + (ok ? "Saved offline." : "Not saved offline yet.");
       if (ok) prunePost();
     }, 800);
   } catch (e) { jumpTop = false; say(e.message || "Something went wrong.", true); afterLoad(); }
@@ -2692,13 +2694,13 @@ async function startWorld() {
     if (stageFailed) { WX = old; tiles.clear(); } else { WX = j; save("wtd:wx", j); }
   } catch (e) { return !!WX; }
   $("findCard").hidden = false; fillFind(); showSaved(); loadWinds(); if (loaded) { loadAirportWx(); loadSigmets(); }   // a check for a new forecast: the small lists again too
-  $("dataMsg").textContent = `Forecast runs to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}.` +
+  $("dataMsg").textContent = `Forecast to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}.` +
     (stageFailed ? ` A newer forecast didn't finish downloading; using the saved one, copied ${fromNow(Date.parse(WX.generated_utc))}.` : "");
   $("findCard").open = !(WF && WF.from && WF.to);
   if (WF && WF.from && WF.to) {
     if (R && R.world && R.sig && R.sig === worldSig()) { if (R.how) qSay(R.how); if (layerFor !== WX.generated_utc) layerNow(); }   // nothing new: keep the flight
     else buildWorld();
-  } else { airports().catch(() => {}); qSay("Type a flight number and press Look up, or two airports and press Show."); }   // for the suggestions; runways once a flight is up
+  } else { airports().catch(() => {}); qSay(""); }   // for the suggestions; runways once a flight is up
   return true;
 }
 $("qLook").addEventListener("click", lookUp);
@@ -2814,7 +2816,7 @@ $("ifeClear").addEventListener("click", () => {
   if (S.takeoffHow) { S.takeoff = null; S.takeoffHow = null; }
   if (S.alt === "fixed") { S.alt = "auto"; $("alt").value = "auto"; }
   save("wtd:state", S);
-  $("ifeMsg").textContent = "Cleared. Back to the schedule and the planned altitude."; $("gpsMsg").textContent = "GPS off"; render();
+  $("ifeMsg").textContent = "Cleared."; $("gpsMsg").textContent = ""; render();
 });
 if (S.ife) { [1, 2, 3].forEach(k => { $("ifeP" + k).value = (S.ife.p || [])[k - 1] || ""; }); $("ifeUnit").value = S.ife.unit || "1"; $("ifeAltUnit").value = S.ife.altUnit || "ft"; }
 // The first two cities start as the flight's own airports (destination first: seat-back screens show the distance to go).
@@ -2873,12 +2875,15 @@ $("refresh").addEventListener("click", async () => { tiles.clear(); if (!await s
 
 // ---------- settings
 const bind = (id, key, num) => { const el = $(id); el.value = S[key]; el.addEventListener("input", () => { S[key] = num ? Number(el.value) : el.value; save("wtd:state", S); render(); }); };
+// A button drawn as an icon from the sprite in index.html, with an optional short word; aria-label carries the meaning
+function ico(b, name, text, aria) { const k = name + "|" + (text || ""); if (b.dataset.ico !== k) { b.dataset.ico = k; b.innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-${name}"/></svg>` + (text ? `<span>${text}</span>` : ""); }
+  if (aria && b.getAttribute("aria-label") !== aria) { b.setAttribute("aria-label", aria); b.title = aria; } }
 // Light or dark: the phone's choice unless one is picked here (S.theme; the head applies it before anything is drawn)
 function darkNow() { return S.theme === "dark" || (S.theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches); }   // hoisted: the colours need it before this line runs
 function applyTheme() {
   const t = S.theme === "light" || S.theme === "dark" ? S.theme : null, dark = darkNow(), b = $("themeBtn");
   if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
-  b.textContent = dark ? "Light" : "Dark"; b.setAttribute("aria-label", dark ? "Switch to light colours" : "Switch to dark colours");
+  ico(b, dark ? "sun" : "moon", "", dark ? "Light colours" : "Dark colours");
   $("theme").value = t || "auto";
   const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = dark ? "#141517" : "#eceef1";
 }
@@ -3039,9 +3044,9 @@ async function keepOffline() {
       /\/wafs\//.test(u) ? "other forecast times" : /\/wind\//.test(u) ? "winds" : /\/wx\//.test(u) ? "airport weather" : /sigmet/.test(u) ? "warnings" : /\/tracks\//.test(u) ? "past routes" : /runways/.test(u) ? "runways" : /terrain/.test(u) ? "terrain" : "map outlines"))];
     let used = ""; try { const e = navigator.storage && navigator.storage.estimate && await navigator.storage.estimate(); if (e && e.usage) used = ` WTD uses ${(e.usage / 1e6).toFixed(1)} MB on this phone.`; } catch (e) {}
     if (bad.length || !need.size) say(`Not ready: ${bad.length} needed file${bad.length === 1 ? "" : "s"} didn't save (${bad.slice(0, 3).join(", ")}${bad.length > 3 ? "…" : ""}). Press again on a better connection.`);
-    else { say(`Saved and checked: ${urls.length - missing.length} files, ${(bytes / 1e6).toFixed(1)} MB, at ${clock(Date.now())}.` + (flight ? ` ${flight} and its forecast` : " The forecast") + (WX ? ` to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}` : "") + " will open with no connection." +
+    else { say(`Saved offline at ${clock(Date.now())}: ${(bytes / 1e6).toFixed(1)} MB` + (WX ? `, forecast to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}` : "") + "." +
       (opt.length ? ` Not saved: ${opt.join(", ")}.` : "") + used +
-      (kept ? "" : " The phone may clear saved pages if it runs short of space, so open the page once in airplane mode before you board.") + " Press again later for a newer forecast.");
+      (kept ? "" : " Test it once in airplane mode before you board."));
       prunePost(); }
   } finally { $("keep").disabled = false; }
 }

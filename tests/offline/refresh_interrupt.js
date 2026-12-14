@@ -81,10 +81,10 @@ async function probe(page, label) {
   await page.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 15000 }).catch(() => {});
   await page.reload(); await sleep(1500);
   await page.fill("#qFrom", FROM); await page.fill("#qTo", TO); await page.click("#qGo");
-  await page.waitForFunction(() => /Route/.test(document.getElementById("qMsg").textContent), null, { timeout: 20000 }).catch(() => {});
+  await page.waitForFunction(() => /Route|path/.test(document.getElementById("qMsg").textContent), null, { timeout: 20000 }).catch(() => {});
   await sleep(2500);
   await page.click("#keep");
-  await page.waitForFunction(() => /Saved and checked|didn't save|can't|isn't running/.test(document.getElementById("keepMsg").textContent), null, { timeout: 60000 }).catch(() => {});
+  await page.waitForFunction(() => /Saved offline|didn't save|can't|isn't running/.test(document.getElementById("keepMsg").textContent), null, { timeout: 60000 }).catch(() => {});
   res.push(await state(page, "1-online-run-A-saved", errors));
   await ctx.close();
 
@@ -114,7 +114,7 @@ async function probe(page, label) {
   fs.writeFileSync(path.join(OUT, "refresh_interrupt.json"), JSON.stringify(res, null, 1));
   // What must hold (T1): the saved run survives a cut-off refresh and the flight still works offline.
   const [s1, s2, p2, s3, s4, p4, s5] = res, checks = [
-    ["download says saved and checked", /^Saved and checked/.test(s1.keepMsg)],
+    ["download says saved offline", /^Saved offline/.test(s1.keepMsg)],
     ["offline before refresh: map shaded at the last time", p2.allTimesShaded > 0.01],
     ["offline before refresh: delay rebuilds", p2.afterDelay && !/Failed/.test(p2.afterDelay.qMsg) && p2.delayedShaded > 0.01],
     ["cut-off refresh keeps all run A files", s3.wafsFiles.runA === 17 && s4.wafsFiles.runA === 17],
@@ -122,7 +122,7 @@ async function probe(page, label) {
     ["cut-off refresh is reported", /didn't finish/.test(s3.dataMsg + s4.dataMsg)],
     ["offline after cut: map shaded at the last time", p4.allTimesShaded > 0.01],
     ["offline after cut: delay rebuilds", p4.afterDelay && !/Failed/.test(p4.afterDelay.qMsg) && p4.delayedShaded > 0.01],
-    ["complete refresh switches to run B", s5.savedIndex === "2030-01-15T06:00:00Z" && /saved for offline/.test(s5.dataMsg)],
+    ["complete refresh switches to run B", s5.savedIndex === "2030-01-15T06:00:00Z" && /Saved offline/.test(s5.dataMsg)],
     ["complete refresh drops run A's files", s5.wafsFiles.runA === 0 && s5.wafsFiles.runB > 0],
   ];
   for (const [n, ok] of checks) console.log((ok ? "PASS " : "FAIL ") + n);
