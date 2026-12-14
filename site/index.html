@@ -37,11 +37,16 @@ select{padding:0 10px}
 [hidden]{display:none!important}
 input[type=text],input[type=number],input[type=datetime-local]{font:inherit;font-size:15px;min-height:44px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);box-sizing:border-box;min-width:0}
 input[type=range]{width:100%;min-height:44px;accent-color:var(--you)}
+.srow{display:flex;gap:6px;align-items:center;min-height:38px;margin-top:2px}.srow>input[type=range]{flex:1;min-width:0;min-height:36px;margin:0}
+.srow .sl{flex:none;width:7.6em;font-size:12px;line-height:1.25}.srow button{min-height:36px}
 input[type=checkbox]{width:24px;height:24px;flex:none;accent-color:var(--you)}
 summary{min-height:40px;display:flex;align-items:center;gap:8px;cursor:pointer;list-style:none}
 summary::-webkit-details-marker{display:none}
-summary::before{content:"▸";color:var(--sub)}
-details[open]>summary::before{content:"▾"}
+summary::after{content:"";flex:none;margin:0 6px 0 auto;width:9px;height:9px;border-right:2.2px solid var(--sub);border-bottom:2.2px solid var(--sub);transform:translateY(-3px) rotate(45deg);transition:transform .15s}
+details[open]>summary::after{transform:translateY(2px) rotate(-135deg)}
+details.sub>summary,footer details>summary{background:light-dark(#f0f2f5,#1e2125);border-radius:10px;padding:0 10px;margin-top:6px;font-weight:600;font-size:14px;color:var(--ink)}
+details.sub[open]>summary,footer details[open]>summary{margin-bottom:6px}
+summary .hint{font-weight:400;font-size:12px;color:var(--sub)}
 summary h2{margin:0}
 main{display:flex;flex-direction:column}
 main.empty .needs-flight{display:none}
@@ -141,7 +146,7 @@ label{font-size:14px;color:var(--sub)}
     <div style="flex:1"><label for="fName">Flight no.</label><input type="text" id="fName" placeholder="optional" style="width:100%"></div>
   </div>
   <div class="sub" id="fMsg"></div>
-  <details class="sub"><summary>Details</summary><span id="fMore"></span></details>
+  <details class="sub"><summary>Details <span class="hint">timing, levels</span></summary><span id="fMore"></span></details>
 </div></details>
 
 <section class="card needs-flight">
@@ -200,14 +205,8 @@ label{font-size:14px;color:var(--sub)}
     <div id="pickBox" role="status" hidden style="position:absolute;left:6px;max-width:calc(100% - 66px);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px 36px 6px 9px;font-size:13px;line-height:1.35;box-shadow:0 2px 10px rgba(0,0,0,.18)">
       <button type="button" id="pickX" aria-label="Close" style="position:absolute;right:0;top:0;min-width:40px;min-height:40px;padding:0;border:0;background:none;font-size:20px">×</button>
       <div id="pickBody"></div></div></div>
-  <div style="margin-top:4px">
-    <div style="display:flex;gap:8px;align-items:center;min-height:40px"><span id="mapTOut" style="flex:1">Time</span><button type="button" id="mapPlay" aria-label="Play through the forecast" hidden style="min-width:48px;padding:0">▶</button><button type="button" id="mapNow" class="ib" aria-label="Back to now and my position"><svg class="i" aria-hidden="true"><use href="#i-me"/></svg><span>Now</span></button></div>
-    <input type="range" id="mapT" min="0" max="540" step="5" aria-label="Time shown on the map">
-  </div>
-  <div id="layerBox" hidden style="margin-top:2px">
-    <div style="display:flex;gap:8px;align-items:center;min-height:40px"><span id="layerOut" style="flex:1;font-size:16px"></span><button type="button" id="layerMine" class="chip ib" aria-label="Back to my altitude" hidden><svg class="i" aria-hidden="true"><use href="#i-me"/></svg><span>Mine</span></button></div>
-    <input type="range" id="layerFl" min="140" max="450" step="10" aria-label="Altitude of the turbulence areas on the map">
-  </div>
+  <div class="srow"><span id="mapTOut" class="sl">Time</span><input type="range" id="mapT" min="0" max="540" step="5" aria-label="Time shown on the map"><button type="button" id="mapPlay" aria-label="Play through the forecast" hidden style="min-width:40px;padding:0">▶</button><button type="button" id="mapNow" class="ib" aria-label="Back to now and my position"><svg class="i" aria-hidden="true"><use href="#i-me"/></svg><span>Now</span></button></div>
+  <div id="layerBox" class="srow" hidden><span id="layerOut" class="sl"></span><input type="range" id="layerFl" min="140" max="450" step="10" aria-label="Altitude of the turbulence areas on the map"><button type="button" id="layerMine" class="chip ib" aria-label="Back to my altitude" hidden><svg class="i" aria-hidden="true"><use href="#i-me"/></svg><span>Mine</span></button></div>
   <div id="sigMsg" style="margin-top:8px;font-size:14px" hidden></div>
 </section>
 
@@ -218,12 +217,12 @@ label{font-size:14px;color:var(--sub)}
     <span><i style="background:var(--c1)"></i>Light</span>
     <span><i style="background:var(--c2)"></i>Moderate</span>
     <span><i style="background:var(--c3)"></i>Severe</span>
-    <span><i style="background:var(--c2);opacity:.5"></i>Less sure</span>
+    <span><i style="background:var(--c2);opacity:.3"></i>Less sure</span>
     <span><i style="background:var(--c1);opacity:.25"></i>Maybe</span>
     <span><i style="background:#8b5cf6"></i>Storm cloud</span>
     <span><i style="background:none;border-top:2px dotted var(--sub);border-radius:0;height:0;vertical-align:3px"></i>Tropopause</span>
   </div>
-  <details class="sub"><summary>Key</summary>Light: drinks ripple. Moderate: hard to walk. Severe: stay strapped in. Less sure: the previous forecast had it smoother. Dashed: planned altitude. Tropopause: bumps likelier near it; arrows mean it is above the chart. Dark strip: night.</details>
+  <details class="sub"><summary>Key <span class="hint">what the colours mean</span></summary>Light: drinks ripple. Moderate: hard to walk. Severe: stay strapped in. Less sure: the previous forecast had it smoother. Dashed: planned altitude. Tropopause: bumps likelier near it; arrows mean it is above the chart. Dark strip: night.</details>
 </section>
 
 <section class="card needs-flight" id="v3Card">
@@ -235,7 +234,7 @@ label{font-size:14px;color:var(--sub)}
       <button type="button" id="v3Reset" class="ib" aria-label="Back to the first view" title="Back to the first view" style="min-width:48px;min-height:48px;padding:0"><svg class="i" aria-hidden="true"><use href="#i-reset"/></svg></button>
       <button type="button" id="v3H" class="ib" aria-label="Make the heights taller or flatter" title="Make the heights taller or flatter" style="min-width:48px;min-height:48px;padding:0"><svg class="i" aria-hidden="true"><use href="#i-height"/></svg></button>
     </div></div>
-  <div style="display:flex;gap:8px;align-items:center;min-height:40px;margin-top:4px"><span id="v3TopOut" style="flex:none;min-width:5.5em;font-size:14px">All heights</span><input type="range" id="v3Top" min="140" max="450" step="10" style="flex:1;min-width:0" aria-label="Hide the turbulence above this altitude in the 3D view"><button type="button" id="v3Near" class="chip" style="min-height:40px" aria-pressed="true" aria-label="Show only rough air near the route">Near route</button></div>
+  <div class="srow"><span id="v3TopOut" style="flex:none;min-width:5.5em;font-size:14px">All heights</span><input type="range" id="v3Top" min="140" max="450" step="10" style="flex:1;min-width:0" aria-label="Hide the turbulence above this altitude in the 3D view"><button type="button" id="v3Near" class="chip" style="min-height:40px" aria-pressed="true" aria-label="Show only rough air near the route">Near route</button></div>
   <div class="sub" id="v3Note" style="margin-top:6px"></div>
 </section>
 
@@ -252,6 +251,9 @@ label{font-size:14px;color:var(--sub)}
 .apr{display:flex;gap:6px;align-items:flex-start;font-size:13px;line-height:1.3;margin-top:5px}
 .apr svg{flex:none;width:15px;height:15px;margin-top:1px;color:var(--sub)}
 .apr b{font-weight:600}
+.apc{display:flex;flex-wrap:wrap;align-items:center;gap:3px 10px;font-size:13px;line-height:1.3;margin-top:5px}
+.apk{display:inline-flex;align-items:center;gap:3px;white-space:nowrap}.apk svg{width:14px;height:14px;flex:none;color:var(--sub)}
+.tag{font-size:11px;font-weight:600;color:var(--sub);background:light-dark(#eef0f3,#24272b);border-radius:6px;padding:1px 5px}
 .rwbox{margin-top:6px;font-size:13px;line-height:1.4;position:relative}
 .rwlive{position:absolute;left:0;top:0;z-index:1;display:inline-flex;align-items:center;gap:3px;font-size:12px;padding:3px 7px;min-height:28px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
 .rwlive svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}.rwlive[disabled]{opacity:.5}
@@ -270,7 +272,7 @@ label{font-size:14px;color:var(--sub)}
   <h2>Weather and past flights</h2>
   <div id="windMsg" class="sub" hidden></div>
   <div id="skyMsg" class="sub" style="margin-top:4px" hidden></div>
-  <details id="avoidWrap" class="sub" hidden><summary>Past flights vs rough air</summary><div id="avoidBox" hidden></div></details>
+  <details id="avoidWrap" class="sub" hidden><summary>Past flights <span class="hint">did they dodge bumps?</span></summary><div id="avoidBox" hidden></div></details>
 </section>
 
 <style>
@@ -359,11 +361,11 @@ label{font-size:14px;color:var(--sub)}
 
 <footer class="sub" style="padding:0 4px">
   <p>A forecast only. Follow the seatbelt sign. <span id="build" title="When this version of the page was published"></span></p>
-  <details><summary>About the forecast</summary><p id="source"></p><p id="thr"></p><p>Big jets like the 777 and A350 usually feel less than the category suggests.</p></details>
+  <details><summary>About the forecast <span class="hint">sources</span></summary><p id="source"></p><p id="thr"></p><p>Big jets like the 777 and A350 usually feel less than the category suggests.</p></details>
 </footer>
 </main>
 
 <div id="sug"></div>
-<script id="appjs" src="app.js?v=64"></script>
+<script id="appjs" src="app.js?v=66"></script>
 </body>
 </html>
