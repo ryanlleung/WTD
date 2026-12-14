@@ -877,8 +877,12 @@ function mapMoment(st) {
   return { all: false, when: st.tk + tv * 60000, tv, ring: MAPT != null, set: MAPT != null };
 }
 const fromNow = ms => { const d = (ms - Date.now()) / 60000; return Math.abs(d) < 1 ? "now" : d > 0 ? `in ${span(d)}` : `${span(-d)} ago`; };
-function playStop() { clearTimeout(PLAY); PLAY = null; setProp($("mapPlay"), "textContent", "▶"); $("mapPlay").setAttribute("aria-label", "Play through the forecast"); }
+function playStop() { clearTimeout(PLAY); PLAY = null; setProp($("mapPlay"), "textContent", "▶"); $("mapPlay").setAttribute("aria-label", "Play"); }
 function playStep() {                      // half an hour a step, waiting for each map to come in
+  if (PLAY && !allTab() && D) {            // Flight tab: 10 min of the flight a step
+    const st = current(), t = Math.min(st.dur, (MAPT != null ? MAPT : st.tc) + 10); MAPT = t; mapSoon();
+    if (t >= st.dur) return playStop(); PLAY = setTimeout(playStep, 200); return;
+  }
   if (!PLAY || !allTab() || !LAYER) return playStop();
   const mm = mapMoment(current()), next = Math.min(mm.T1, mm.when + 30 * 60000);
   layerWant(LAYER, next); layerWant(LAYER, next + 3 * 3600e3);   // and the map after, ahead of time
@@ -981,7 +985,7 @@ function panBy(dx, dy) {
   }));
   $("mapT").addEventListener("input", () => {
     if (allTab()) { playStop(); MAPA = Date.parse(WX.times[0].utc) + Number($("mapT").value) * 60000; }
-    else MAPT = Number($("mapT").value);
+    else { playStop(); MAPT = Number($("mapT").value); }
     mapSoon();
   });
   const tab = all => { S.mapAll = all; save("wtd:state", S); playStop(); MAPA = null; render(); };
@@ -989,7 +993,9 @@ function panBy(dx, dy) {
   $("tabAll").addEventListener("click", () => tab(true));
   $("mapPlay").addEventListener("click", () => {
     if (PLAY) return playStop();
-    const mm = mapMoment(current()); if (mm.when >= mm.T1) MAPA = mm.T0; else if (MAPA == null) MAPA = mm.when;
+    const st = current(), mm = mapMoment(st);
+    if (!mm.all) { if (mm.tv >= st.dur) MAPT = 0; }
+    else if (mm.when >= mm.T1) MAPA = mm.T0; else if (MAPA == null) MAPA = mm.when;
     $("mapPlay").textContent = "❚❚"; $("mapPlay").setAttribute("aria-label", "Pause"); PLAY = setTimeout(playStep, 0);
   });
   // back to the present: the slider returns to now and the map goes to where the clock (or GPS) puts you
@@ -1015,13 +1021,13 @@ function drawMap(st, quick) {
   if (MAPT != null && MAPT > st.dur) MAPT = null;
   const mm = mapMoment(st), tv = mm.tv, then = mm.ring ? trackAt(tv) : me, when = mm.when;   // the moment the map shows
   { const t = $("mapTabs"); setProp(t, "hidden", !(R && R.world && WX)); setProp($("tabFlight"), "ariaSelected", String(!mm.all)); setProp($("tabAll"), "ariaSelected", String(mm.all));
-    setProp($("mapPlay"), "hidden", !mm.all); }
+    setProp($("mapNow"), "className", "sb" + (mm.set ? "" : " idle")); }   // always shown, same size; faded when already at now
   if (mm.all) { setProp($("mapT"), "step", "30"); setProp($("mapT"), "max", String(Math.round((mm.T1 - mm.T0) / 60000))); setProp($("mapT"), "value", String(Math.round((when - mm.T0) / 60000))); }
   else { setProp($("mapT"), "step", "5"); setProp($("mapT"), "max", String(Math.ceil(st.dur))); setProp($("mapT"), "value", String(Math.round(tv))); }
   layerWant(LAYER, when);
   { const h = Math.floor(Math.round(tv) / 60), m = Math.round(tv) % 60, out = $("mapTOut");
     const top = mm.all ? day(when) : st.t < 0 && MAPT == null ? "Before takeoff" : `${h} h ${pad(m)} min after takeoff`;
-    const sub = mm.all ? (mm.set ? fromNow(when) : "now") + (mm.ring ? ` · ${span((when - st.tk) / 60000)} after takeoff` : "") : clock(when) + (MAPT == null ? " · now" : "");
+    const sub = mm.all ? (mm.set ? fromNow(when) : "now") + (mm.ring ? ` · ${span((when - st.tk) / 60000)} after takeoff` : "") : clock(when) + (MAPT != null ? "" : st.t < 0 ? " · takeoff" : st.t > st.dur ? " · landing" : " · now");
     if (out.dataset.v !== top + sub) { out.dataset.v = top + sub; const c = document.createElement("span"); c.className = "sub"; c.style.display = "block"; c.textContent = sub; out.textContent = top; out.appendChild(c); } }
   // zooming out below 1 goes as far as the whole world (the maps reach WX.lat north and south)
   const wLat = WX ? WX.lat : 80, sW = Math.min((W - 16) / (360 * k0), (H - 16) / (2 * wLat));
@@ -1044,7 +1050,7 @@ function drawMap(st, quick) {
     const k = layerLevel(st), LL = D.levels_fl, f = $("layerFl"); setProp(f, "min", String(LL[0])); setProp(f, "max", String(LL[LL.length - 1])); setProp(f, "value", String(k));
     const yf = S.layerFl == null ? layerYou(st) : null, low = yf != null && yf < LL[0] - 5;   // under the lowest forecast level: say where you are
     setProp($("layerOut"), "textContent", `${feet(k)}` + (S.layerFl == null ? (!mm.set ? " · you" : mm.ring ? " · you then" : " · cruise") + (low ? ` (${yf > 5 ? feet(Math.round(yf / 5) * 5) : "ground"})` : "") : ""));
-    setProp($("layerMine"), "hidden", S.layerFl == null);
+    setProp($("layerMine"), "className", "sb" + (S.layerFl == null ? " idle" : ""));
   }
   if (!S.globe) {
   {                                        // one shape in degrees, drawn scaled for each copy of the world on screen; finer as it zooms in
