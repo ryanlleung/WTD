@@ -1616,9 +1616,34 @@ function v3Region(lay) {                  // the cells round the route, columns 
   return { lonsU, x0: Math.max(0, Math.floor((Math.min(...lonsU) - m - lay.lo0) / st)), x1: Math.min(lay.nx, Math.ceil((Math.max(...lonsU) + m - lay.lo0) / st)),
            y0: Math.max(0, Math.floor((Math.min(...lats) - m - lay.la0) / st)), y1: Math.min(lay.ny, Math.ceil((Math.max(...lats) + m - lay.la0) / st)) };
 }
+// Corridor mode: the 0.5° cells of the region within V3NEAR km of the route (rows from the south), or null to show all.
+// Worked out once per route and region; the view then shows only the rough air the flight could meet.
+const V3NEAR = 150, v3Near = () => S.v3near !== false, v3TopFl = () => { const LL = D.levels_fl, t = LL[LL.length - 1]; return S.v3top != null ? Math.max(LL[0], Math.min(t, S.v3top)) : t; };
+let V3MASK = { key: "" };
+function v3Mask(lay, G) {
+  if (!v3Near()) return null;
+  const P = D.points, key = [G.x0, G.x1, G.y0, G.y1, lay.lo0, lay.la0, lay.step, P.length, P[0].lat, P[0].lon, P[P.length - 1].lat, P[P.length - 1].lon].join("|");
+  if (V3MASK.key === key) return V3MASK.m;
+  const w = G.x1 - G.x0, h = G.y1 - G.y0, st = lay.step, m = new Uint8Array(w * h), KM = 111.2, lonU = G.lonsU, r2 = V3NEAR * V3NEAR;
+  for (let yy = 0; yy < h; yy++) {
+    const la = lay.la0 + (G.y0 + yy + 0.5) * st, kx = Math.cos(la * rad) * KM;
+    // the route's points in km round this row (x from the region's west edge), so each cell is a few subtractions
+    const X = new Float32Array(P.length), Y = new Float32Array(P.length);
+    for (let i = 0; i < P.length; i++) { X[i] = (lonU[i] - lay.lo0) * kx; Y[i] = (P[i].lat - la) * KM; }
+    for (let xx = 0; xx < w; xx++) {
+      const x = (G.x0 + xx + 0.5) * st * kx;
+      for (let i = 0; i < P.length - 1; i++) {
+        const ax = X[i] - x, ay = Y[i], bx = X[i + 1] - x, by = Y[i + 1], dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
+        const t = L > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L)) : 0, ex = ax + t * dx, ey = ay + t * dy;
+        if (ex * ex + ey * ey <= r2) { m[yy * w + xx] = 1; break; }
+      }
+    }
+  }
+  V3MASK = { key, m }; return m;
+}
 function v3Sheet(lay, minute, G, every = 20) {   // every layer of the region, stacked in one image (north up in each); every: FL between layers
   const LL = D.levels_fl, colors = [1, 2, 3].map(c => catColor(c));
-  const key = [lay.id, minute, G.x0, G.x1, G.y0, G.y1, colors.join(), lay.tl.map(t => t ? 1 : 0).join(""), every].join("|");
+  const M = v3Mask(lay, G), key = [lay.id, minute, G.x0, G.x1, G.y0, G.y1, colors.join(), lay.tl.map(t => t ? 1 : 0).join(""), every, !!M].join("|");
   if (V3IMG.key === key) return V3IMG;
   const [t0, t1, wt0] = bracket(lay.T, minute), A = lay.tl[t0] || lay.tl[t1] || nearTile(lay, minute), B = lay.tl[t1] || A; if (!A) return null;
   const w = G.x1 - G.x0, h = G.y1 - G.y0, fls = []; for (let f = LL[0]; f <= LL[LL.length - 1]; f += every) fls.push(f);   // every 2,000 ft: still finer than the 8 forecast levels
@@ -1631,8 +1656,8 @@ function v3Sheet(lay, minute, G, every = 20) {   // every layer of the region, s
   const lev = LL.map((_, j) => {
     const q = new Float32Array(w * h), o = j * P;
     for (let yy = 0; yy < h; yy++) {
-      const rb = lay.rowOff[G.y1 - 1 - yy], out = yy * w;
-      for (let xx = 0; xx < w; xx++) { const i = rb + lay.cols[G.x0 + xx], a = A[o + i], c = B[o + i]; if (a | c) q[out + xx] = (a || calm) * (1 - wt) + (c || calm) * wt; }
+      const rb = lay.rowOff[G.y1 - 1 - yy], out = yy * w, mr = (h - 1 - yy) * w;
+      for (let xx = 0; xx < w; xx++) { if (M && !M[mr + xx]) continue; const i = rb + lay.cols[G.x0 + xx], a = A[o + i], c = B[o + i]; if (a | c) q[out + xx] = (a || calm) * (1 - wt) + (c || calm) * wt; }
     }
     return q;
   });
@@ -1656,10 +1681,10 @@ const V3H = [0.2, 0.38, 0.6, 0.9];        // heights the Height button steps thr
 function v3Field(lay, minute, G) {
   const LL = D.levels_fl, P = lay.plane, calm = CALM * 100;
   const [t0, t1, wt0] = bracket(lay.T, minute), A = lay.tl[t0] || lay.tl[t1] || nearTile(lay, minute), B = lay.tl[t1] || A; if (!A) return null;
-  const wt = A === B ? 0 : wt0, w = G.x1 - G.x0, h = G.y1 - G.y0;
+  const wt = A === B ? 0 : wt0, w = G.x1 - G.x0, h = G.y1 - G.y0, M = v3Mask(lay, G);   // M: corridor mode, cells away from the route stay calm
   const lev = LL.map((_, j) => {           // each forecast level blended between the two times, rows from the south (calm where neither has anything)
     const q = new Float32Array(w * h).fill(calm), o = j * P;
-    for (let yy = 0; yy < h; yy++) { const rb = lay.rowOff[G.y0 + yy], out = yy * w; for (let xx = 0; xx < w; xx++) { const i = rb + lay.cols[G.x0 + xx], a = A[o + i], c = B[o + i]; if (a | c) q[out + xx] = (a || calm) * (1 - wt) + (c || calm) * wt; } }
+    for (let yy = 0; yy < h; yy++) { const rb = lay.rowOff[G.y0 + yy], out = yy * w; for (let xx = 0; xx < w; xx++) { if (M && !M[out + xx]) continue; const i = rb + lay.cols[G.x0 + xx], a = A[o + i], c = B[o + i]; if (a | c) q[out + xx] = (a || calm) * (1 - wt) + (c || calm) * wt; } }
     return q;
   });
   const fls = []; for (let f = LL[0]; f <= LL[LL.length - 1]; f += 20) fls.push(f);
@@ -1747,7 +1772,7 @@ function v3glDraw(o) {
   const { lay, G, minute, W, H, dpr, ca, sa, ce, se, sc, ox, oy, k, lonC, latC, sU, sV, Hs, zOf } = o, cv = $("v3gl");
   const w = Math.round(W * dpr), h = Math.round(H * dpr); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
   const T = D.thresholds, cols = [1, 2, 3].map(c => rgbOf(catColor(c)).map(x => x / 255));
-  const mk = [lay.id, minute, G.x0, G.x1, G.y0, G.y1, lay.tl.map(t => t ? 1 : 0).join("")].join("|");
+  const mk = [lay.id, minute, G.x0, G.x1, G.y0, G.y1, lay.tl.map(t => t ? 1 : 0).join(""), v3Near()].join("|");
   if (!V3GL.mesh || V3GL.mesh.key !== mk) {   // a new time or area: the grid and the three shapes again
     const F = v3Field(lay, minute, G); if (!F) return false;
     const m = { key: mk, F, n: [] };
@@ -1783,7 +1808,7 @@ function v3glDraw(o) {
   U = uni(V3GL.surf);
   gl.uniform3f(U("g0"), (lay.lo0 + (G.x0 - 1) * stp - lonC) * k, lay.la0 + (G.y0 - 1) * stp - latC, zOf(F.fl0));   // node I is the middle of cells 2I-2 and 2I-1
   gl.uniform3f(U("gd"), 2 * stp * k, 2 * stp, zOf(F.fl0 + F.dfl) - zOf(F.fl0));
-  gl.uniform3f(U("lo"), -sU / 2, -sV / 2, zOf(D.levels_fl[0])); gl.uniform3f(U("hi"), sU / 2, sV / 2, zOf(D.levels_fl[D.levels_fl.length - 1]));
+  gl.uniform3f(U("lo"), -sU / 2, -sV / 2, zOf(D.levels_fl[0])); gl.uniform3f(U("hi"), sU / 2, sV / 2, zOf(v3TopFl()));   // the altitude cut: shapes end flat there
   const sp = gl.getAttribLocation(V3GL.surf, "p"), sn = gl.getAttribLocation(V3GL.surf, "n");
   gl.enableVertexAttribArray(sp); gl.enableVertexAttribArray(sn);
   for (const [i, alpha, write] of [[2, 1, true], [1, 0.5, false], [0, 0.26, false]]) {   // severe solid first, then the see-through shells round it
@@ -1849,11 +1874,16 @@ function draw3D(st, own) {
   const P = D.points, lonU = G.lonsU, plan = altFl, cruise = Math.max(...P.map(p => plan(p.t)));
   g.strokeStyle = css("--sub"); g.globalAlpha = 0.5; g.lineWidth = 1.5; g.beginPath();
   P.forEach((p, i) => { const [x, y] = at(p.lat, lonU[i], 0); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); g.globalAlpha = 1;
+  const cutFl = v3TopFl(), cut = cutFl < top;
+  if (cut) {                               // the altitude cut: a dashed outline where the shapes end
+    g.save(); g.setLineDash([5, 4]); g.strokeStyle = css("--ink"); g.globalAlpha = 0.55; g.beginPath();
+    fl4.forEach(([u, v], i) => { const [x, y] = corner(u, v, zOf(cutFl)); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath(); g.stroke(); g.restore();
+  }
   const layers = (lo, hi) => {
     if (!sh) return;
     const u0 = (lay.lo0 + G.x0 * stp - lonC) * k, v0 = lay.la0 + G.y1 * stp - latC, du = stp * k;
     sh.fls.forEach((f, s) => {
-      if (f < lo || f >= hi) return;
+      if (f < lo || f >= hi || f > cutFl) return;
       const z = zOf(f);
       g.setTransform(dpr * sc * ca * du, -dpr * sc * se * sa * du, dpr * sc * sa * stp, dpr * sc * se * ca * stp,
         dpr * (ox + sc * (ca * u0 - sa * v0)), dpr * (oy - sc * (se * (sa * u0 + ca * v0) + z * ce)));
@@ -1877,6 +1907,9 @@ function draw3D(st, own) {
   for (const [p, lu, name] of [[P[0], lonU[0], D.from.code], [P[P.length - 1], lonU[lonU.length - 1], D.to.code]]) { const [x, y] = at(p.lat, lu, 0); g.beginPath(); g.arc(x, y, 3.5, 0, 7); g.fill(); g.fillText(name, x + 6, y + 4); }
   { const tv = MV.tv != null ? MV.tv : st.tc, q = trackAt(tv), [x, y] = at(q.lat, q.lon + 360 * Math.round((lonU[0] - q.lon) / 360), plan(tv));
     g.fillStyle = css("--you"); g.strokeStyle = "#fff"; g.lineWidth = 2.5; g.beginPath(); g.arc(x, y, 6, 0, 7); g.stroke(); g.fill(); }
+  { const f = $("v3Top"); setProp(f, "min", String(LL[0])); setProp(f, "max", String(top)); setProp(f, "value", String(cutFl));
+    const o = cut ? `Up to ${feet(cutFl)}` : "All heights"; if ($("v3TopOut").textContent !== o) $("v3TopOut").textContent = o;
+    { const b = $("v3Near"), on = String(v3Near()); if (b.getAttribute("aria-pressed") !== on) b.setAttribute("aria-pressed", on); } }
   const note = `Drag to turn, two fingers to zoom and move. Shown for ${(allTab() ? day : clock)(MV.when)}, the map's time.`; if ($("v3Note").textContent !== note) $("v3Note").textContent = note;
 }
 {
@@ -1896,6 +1929,8 @@ function draw3D(st, own) {
   $("v3In").addEventListener("click", () => { V3.z = Math.min(8, V3.z * 1.4); v3Soon(); });
   $("v3Out").addEventListener("click", () => { V3.z = Math.max(0.6, V3.z / 1.4); v3Soon(); });
   $("v3Reset").addEventListener("click", () => { Object.assign(V3, { az: null, el: 0.62, z: 1, px: 0, py: 0 }); v3Soon(); });
+  $("v3Top").addEventListener("input", () => { const LL = D && D.levels_fl, v = Number($("v3Top").value); S.v3top = LL && v >= LL[LL.length - 1] ? null : v; save("wtd:state", S); v3Soon(); });
+  $("v3Near").addEventListener("click", () => { S.v3near = !v3Near(); save("wtd:state", S); v3Soon(); });
   $("v3H").addEventListener("click", () => { S.v3h = ((S.v3h != null ? S.v3h : 1) + 1) % V3H.length; save("wtd:state", S); v3Soon(); });
   if ("IntersectionObserver" in window) new IntersectionObserver(es => { if (es.some(x => x.isIntersecting) && V3.stale) v3Soon(); }).observe($("v3Card"));
 }

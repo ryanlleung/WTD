@@ -51,6 +51,7 @@ main.empty .top{order:-2}
 .banner{border:1px solid var(--c2);border-radius:10px;padding:8px 10px;margin:0 0 12px;font-size:15px}
 .ends{display:flex;justify-content:space-between;font-size:12px;color:var(--sub);margin-top:-6px}
 .chip{min-height:32px;padding:0 10px;font-size:13px;border-radius:999px}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 .seg{display:inline-flex;flex:none;border:1px solid var(--line);border-radius:999px;overflow:hidden}
 .seg button{border:0;border-radius:0;min-height:40px;padding:0 13px;font-size:14px;background:none;color:var(--sub)}
 .seg button[aria-selected="true"]{background:var(--ink);color:var(--bg)}
@@ -205,6 +206,8 @@ label{font-size:14px;color:var(--sub)}
       <button type="button" id="v3Reset" aria-label="Back to the first view" style="min-width:48px;min-height:48px;padding:0;font-size:13px">Reset</button>
       <button type="button" id="v3H" aria-label="Make the heights taller or flatter" style="min-width:48px;min-height:48px;padding:0;font-size:13px">Height</button>
     </div></div>
+  <div style="display:flex;gap:8px;align-items:center;min-height:44px;margin-top:8px"><span id="v3TopOut" style="flex:1">All heights</span><button type="button" id="v3Near" class="chip" style="min-height:40px" aria-pressed="true" aria-label="Show only rough air near the route">Near route</button></div>
+  <input type="range" id="v3Top" min="140" max="450" step="10" aria-label="Hide the turbulence above this altitude in the 3D view">
   <div class="sub" id="v3Note" style="margin-top:6px">Drag to turn, two fingers to zoom and move. Same time as the map.</div>
 </section>
 
@@ -309,6 +312,6 @@ label{font-size:14px;color:var(--sub)}
 </main>
 
 <div id="sug"></div>
-<script id="appjs" src="app.js?v=51"></script>
+<script id="appjs" src="app.js?v=52"></script>
 </body>
 </html>
