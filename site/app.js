@@ -990,6 +990,7 @@ function drawMap(st, quick) {
       " A few flights can't prove much.";
     ab.appendChild(v);
   }
+  setProp($("moreCard"), "hidden", ["windMsg", "skyMsg", "apWx", "avoidWrap"].every(k => $(k).hidden));   // the extras' card only when it has something
   }
   if (!S.globe) {
   if (mm.ring) {                            // where the flight is at the slider's time
@@ -1007,7 +1008,7 @@ function drawMap(st, quick) {
     g.beginPath(); g.arc(x, y, 8, 0, 7); g.stroke(); g.fill();
   }
   }
-  if (!quick) $("mapNote").textContent = (fresh ? "Blue dot: you (GPS)." : "Blue dot: you (schedule).") + " Ring: you at the slider's time. Shading: blue light, orange moderate, red severe; paler is less sure. Line: your altitude." +
+  if (!quick && $("mapNote")) $("mapNote").textContent = (fresh ? "Blue dot: you (GPS)." : "Blue dot: you (schedule).") + " Ring: you at the slider's time. Shading: blue light, orange moderate, red severe; paler is less sure. Line: your altitude." +
     (flown.length ? " Thin: recent paths. Dashed: shortest path." : "") + (R && R.world && R.base ? " Dotted: the plan before your fix." : "") + " Dashed outlines: warnings." + (land ? "" : " Coastlines load online.") + (ov("terrain") ? " Terrain ×" + texag() + ": AWS open terrain tiles." : "");
   if (S.globe) drawGlobe(gMap, W, H, st, { then, when, me, fresh, ring: mm.ring, flown });
   showPick(st, when, H);
@@ -1665,6 +1666,7 @@ function hazIcon(g, kind, x, y, col) {
 // that spans heights reads as a shape; land is on the floor and the route at its planned
 // altitude. Plain canvas: a level seen at an angle is still a flat picture, so each layer is
 // one image drawn with a slanted transform. Only drawn while the card is on screen.
+const V3CUR = 1 / (2 * 6371 / 111.32);   // the Earth's curvature in the 3D view: a drop of (u² + v²) × this, in degrees of latitude (real, not stretched)
 const V3 = { az: null, el: 0.62, z: 1, px: 0, py: 0, stale: true, key: "" };   // turn (null: side-on to the route), tilt (radians; 0 side-on), zoom, offset
 let V3IMG = { key: "" }, v3q = 0;
 const v3Soon = () => { if (!v3q) v3q = requestAnimationFrame(() => { v3q = 0; if (D) draw3D(current(), true); }); };
@@ -1808,8 +1810,9 @@ function v3glInit() {
     const comp = (t, src) => { const x = gl.createShader(t); gl.shaderSource(x, src); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; };
     const link = (vs, fs) => { const pr = gl.createProgram(); gl.attachShader(pr, comp(gl.VERTEX_SHADER, vs)); gl.attachShader(pr, comp(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(pr); if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr)); return pr; };
     // grid units to the block (g0 + p * gd), then the same view as the 2D drawing: turn (rot.xy), tilt (rot.zw), scale and place (scr)
-    const place = `uniform vec4 rot; uniform vec3 scr; uniform vec2 size; uniform float dep; uniform vec3 g0; uniform vec3 gd; uniform vec3 lo; uniform vec3 hi;
-      vec4 place(vec3 w) { float x = w.x * rot.x - w.y * rot.y, yr = w.x * rot.y + w.y * rot.x, up = yr * rot.w + w.z * rot.z, d = yr * rot.z - w.z * rot.w;
+    const place = `uniform vec4 rot; uniform vec3 scr; uniform vec2 size; uniform float dep; uniform vec3 g0; uniform vec3 gd; uniform vec3 lo; uniform vec3 hi; uniform float cur;
+      vec4 place(vec3 w) { w.z -= (w.x * w.x + w.y * w.y) * cur;   // the ground curves away with the Earth
+        float x = w.x * rot.x - w.y * rot.y, yr = w.x * rot.y + w.y * rot.x, up = yr * rot.w + w.z * rot.z, d = yr * rot.z - w.z * rot.w;
         return vec4((scr.x + scr.z * x) / size.x * 2.0 - 1.0, 1.0 - (scr.y - scr.z * up) / size.y * 2.0, d / dep, 1.0); }`;
     const surf = link(`attribute vec3 p; attribute vec3 n; ${place} varying float lit;
       void main() { gl_Position = place(clamp(g0 + p * gd, lo, hi));   // kept inside the block: shapes are cut flat by its faces
@@ -1850,7 +1853,7 @@ function v3glDraw(o) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     const u = sU / 2, v = sV / 2; gl.bindBuffer(gl.ARRAY_BUFFER, V3GL.buf.floor);
     // the ground as a mesh: heights stretched so the highest ground reaches about 10,000 ft (at most 4 times, never less than real)
-    const nx = tOn ? Math.max(2, Math.min(160, Math.round(sU / k / 0.1))) : 2, ny = tOn ? Math.max(2, Math.min(160, Math.round(sV / 0.1))) : 2;
+    const nx = tOn ? Math.max(24, Math.min(160, Math.round(sU / k / 0.1))) : 24, ny = tOn ? Math.max(24, Math.min(160, Math.round(sV / 0.1))) : 24;   // enough points to bend with the Earth
     const hg = new Float32Array(nx * ny); let hmax = 0;
     if (tOn && TIX) for (const lv of sU / k < 30 && sV < 30 ? [1, 2] : [1]) {   // ask for the tiles under the block (the fine ones for a small block)
       const L = TIX.by[lv]; if (!L) continue;
@@ -1868,7 +1871,7 @@ function v3glDraw(o) {
   gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   const dep = Math.hypot(sU, sV, Hs) * 0.6 + 1;
   const uni = pr => { gl.useProgram(pr); const U = n => gl.getUniformLocation(pr, n);
-    gl.uniform4f(U("rot"), ca, sa, ce, se); gl.uniform3f(U("scr"), ox, oy, sc); gl.uniform2f(U("size"), W, H); gl.uniform1f(U("dep"), dep); return U; };
+    gl.uniform4f(U("rot"), ca, sa, ce, se); gl.uniform3f(U("scr"), ox, oy, sc); gl.uniform2f(U("size"), W, H); gl.uniform1f(U("dep"), dep); gl.uniform1f(U("cur"), V3CUR); return U; };
   // floor
   let U = uni(V3GL.flat); gl.uniform3f(U("lo"), -1e9, -1e9, -1e9); gl.uniform3f(U("hi"), 1e9, 1e9, 1e9); gl.uniform3f(U("g0"), 0, 0, 0); gl.uniform3f(U("gd"), 1, 1, 1); gl.uniform1i(U("tex"), 0);
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, V3GL.floor.tex); gl.bindBuffer(gl.ARRAY_BUFFER, V3GL.buf.floor);
@@ -1899,9 +1902,9 @@ function draw3D(st, own) {
   const minute = Math.round(MV.when / 60000) * 60000;   // always every 2,000 ft: fewer layers while the time moved, then more, made the shapes jump
   const G = v3Region(lay), stp = lay.step, latC = lay.la0 + (G.y0 + G.y1) / 2 * stp, lonC = lay.lo0 + (G.x0 + G.x1) / 2 * stp, k = Math.cos(latC * rad);
   const sU = (G.x1 - G.x0) * stp * k, sV = (G.y1 - G.y0) * stp, Hs = V3H[S.v3h != null ? S.v3h : 1] * Math.max(sU, sV), LL = D.levels_fl, top = LL[LL.length - 1], zOf = fl => Math.max(0, fl) / top * Hs;
-  const L0 = 34, R0 = 60, D2 = Math.hypot(sU, sV);   // room for the height labels on the left and the buttons on the right
+  const L0 = 34, R0 = 60, D2 = Math.hypot(sU, sV), dropM = (D2 / 2) ** 2 * V3CUR, Hb = Hs + dropM;   // dropM: how far the corners curve down   // room for the height labels on the left and the buttons on the right
   // the card is as tall as the block needs at its widest turn and tilt (D2 across, D2 by Hs up), so the width sets the scale and no angle cuts it off
-  const fig = $("v3").parentNode, hNeed = Math.round(Math.max(240, Math.min(480, 16 + Math.hypot(D2, Hs) * (fig.clientWidth - L0 - R0) / D2)));
+  const fig = $("v3").parentNode, hNeed = Math.round(Math.max(220, Math.min(400, 16 + Math.hypot(D2, Hb) * (fig.clientWidth - L0 - R0) / D2)));
   if (Math.abs(fig.offsetHeight - hNeed) > 1) fig.style.height = hNeed + "px";
   const [g, W, H] = sizeCanvas($("v3")), dpr = devicePixelRatio || 1;
   if (V3.key !== D.from.code + D.to.code) { V3.key = D.from.code + D.to.code; V3.az = null; }
@@ -1910,11 +1913,11 @@ function draw3D(st, own) {
     V3.az = -Math.atan2(dv, du) + 0.35;
   }
   const ca = Math.cos(V3.az), sa = Math.sin(V3.az), ce = Math.cos(V3.el), se = Math.sin(V3.el);
-  const prj = (u, v, z) => [u * ca - v * sa, -((u * sa + v * ca) * se + z * ce)];
+  const prj = (u, v, z) => { z -= (u * u + v * v) * V3CUR; return [u * ca - v * sa, -((u * sa + v * ca) * se + z * ce)]; };   // with the Earth's curve
   // one scale and centre for every angle, from the block's size, so turning it only turns it (fitting its outline at
   // each angle made it grow and shrink as it turned, which the user found weird, 12 Dec)
-  const [mx, my] = prj(0, 0, Hs / 2);
-  const sc = Math.min((W - L0 - R0) / D2, (H - 16) / Math.hypot(D2, Hs)) * V3.z, ox = L0 + (W - L0 - R0) / 2 - sc * mx + V3.px, oy = H / 2 - sc * my + V3.py;
+  const [mx, my] = prj(0, 0, (Hs - dropM) / 2);
+  const sc = Math.min((W - L0 - R0) / D2, (H - 16) / Math.hypot(D2, Hb)) * V3.z, ox = L0 + (W - L0 - R0) / 2 - sc * mx + V3.px, oy = H / 2 - sc * my + V3.py;
   const at = (lat, lon, fl) => { const [x, y] = prj((lon - lonC) * k, lat - latC, zOf(fl)); return [ox + sc * x, oy + sc * y]; };
   const corner = (u, v, z) => { const [x, y] = prj(u, v, z); return [ox + sc * x, oy + sc * y]; };
   const fl4 = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [a * sU / 2, b * sV / 2]);
@@ -1933,12 +1936,11 @@ function draw3D(st, own) {
   }
   g.restore();
   }
-  // the block's edges and an altitude scale on the corner nearest the left
+  // no box (the user asked on 14 Dec to remove it): only an altitude scale up the corner nearest the left
   g.strokeStyle = css("--line"); g.lineWidth = 1; g.fillStyle = css("--sub"); g.font = "10px system-ui,sans-serif";
   const ups = fl4.map(([u, v]) => [corner(u, v, 0), corner(u, v, Hs)]);
-  ups.forEach(([a, b]) => { g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); });
-  g.beginPath(); ups.forEach(([, b], i) => i ? g.lineTo(b[0], b[1]) : g.moveTo(b[0], b[1])); g.closePath(); g.stroke();
   const left = ups.reduce((m, c) => c[0][0] < m[0][0] ? c : m), lu = fl4[ups.indexOf(left)];
+  g.beginPath(); g.moveTo(left[0][0], left[0][1]); g.lineTo(left[1][0], left[1][1]); g.stroke();
   g.textAlign = "right"; g.textBaseline = "middle";
   const gap = Math.abs(corner(lu[0], lu[1], zOf(100))[1] - corner(lu[0], lu[1], 0)[1]), every = gap >= 11 ? 100 : gap >= 5.5 ? 200 : 0;   // seen from above the heights close up: fewer labels, then none
   if (every) for (let f = every; f <= top; f += every) { const [x, y] = corner(lu[0], lu[1], zOf(f)); g.beginPath(); g.moveTo(x - 3, y); g.lineTo(x, y); g.stroke(); g.fillText(`${f / 10}k`, x - 5, y); }
@@ -1949,7 +1951,7 @@ function draw3D(st, own) {
   const cutFl = v3TopFl(), cut = cutFl < top;
   if (cut) {                               // the altitude cut: a dashed outline where the shapes end
     g.save(); g.setLineDash([5, 4]); g.strokeStyle = css("--ink"); g.globalAlpha = 0.55; g.beginPath();
-    fl4.forEach(([u, v], i) => { const [x, y] = corner(u, v, zOf(cutFl)); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath(); g.stroke(); g.restore();
+    fl4.forEach(([u, v], i) => { const [u2, v2] = fl4[(i + 1) % 4]; for (let s = 0; s < 16; s++) { const f = s / 16, [x, y] = corner(u + (u2 - u) * f, v + (v2 - v) * f, zOf(cutFl)); i || s ? g.lineTo(x, y) : g.moveTo(x, y); } }); g.closePath(); g.stroke(); g.restore();
   }
   const layers = (lo, hi) => {
     if (!sh) return;
