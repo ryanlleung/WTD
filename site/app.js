@@ -3523,6 +3523,18 @@ async function updateNow() {
   finally { updating = false; $("updNow").disabled = false; }
 }
 $("updNow").addEventListener("click", updateNow);
+// Force reload: drop the page's saved copy and its offline helper, then load the newest page from the site.
+// Saved forecasts (wtd-data) stay. Only when the site answers, so it can't strand the page offline.
+async function hardReload() {
+  const b = $("hardReload"); b.disabled = true;
+  try { const r = await fetch("sw.js?r=" + Date.now(), { cache: "no-store" }); if (!r.ok) throw 0; }
+  catch (e) { updSay("You're offline."); b.disabled = false; return; }
+  try { for (const g of await navigator.serviceWorker.getRegistrations()) await g.unregister(); } catch (e) {}
+  try { for (const k of await caches.keys()) if (/^wtd-app-/.test(k)) await caches.delete(k); } catch (e) {}
+  location.replace(location.pathname + "?r=" + Date.now() + location.hash);
+}
+$("hardReload").addEventListener("click", hardReload);
+if (/[?&]r=\d/.test(location.search)) history.replaceState(null, "", location.pathname + location.hash);
 $("tokSave").addEventListener("click", async () => {
   const v = $("tok").value.trim();
   if (!/^(github_pat_|ghp_)\w{20,}$/.test(v)) { $("tokMsg").textContent = "That doesn't look like a GitHub token."; return; }
@@ -3645,7 +3657,8 @@ if ("serviceWorker" in navigator) {
   navigator.serviceWorker.addEventListener("controllerchange", () => {
     if (!updating) return;
     if (!touched && performance.now() < 15000) { location.reload(); return; }
-    const m = $("updMsg"), b = document.createElement("button"); b.type = "button"; b.className = "chip"; b.textContent = "New version: reload";
+    addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") location.reload(); });   // or quietly the next time it's put away
+    const m = $("updMsg"), b = document.createElement("button"); b.type = "button"; b.className = "chip ib"; b.innerHTML = '<svg class="i" aria-hidden="true"><use href="#i-reload"/></svg><span>New</span>'; b.title = "New version: reload";
     b.addEventListener("click", () => location.reload()); m.textContent = ""; m.appendChild(b); m.hidden = false;
   });
   // Whatever the page fetched before the offline helper took charge is fetched once more, so it is saved too.
@@ -3660,6 +3673,8 @@ if ("serviceWorker" in navigator) {
       }
     }, 4000);
   });
-  navigator.serviceWorker.register("sw.js").catch(() => {});
+  navigator.serviceWorker.register("sw.js").then(g => {   // look for a new version each time the page comes back, not only on a fresh open
+    addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") g.update().catch(() => {}); });
+  }).catch(() => {});
 }
 }
