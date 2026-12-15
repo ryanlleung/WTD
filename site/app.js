@@ -19,7 +19,7 @@ const CSSC = new Map();
 const css = n => { let v = CSSC.get(n); if (v === undefined) { probe.style.color = `var(${n})`; v = getComputedStyle(probe).color; CSSC.set(n, v); } return v; };
 const catColor = c => css(["--c0", "--c1", "--c2", "--c3"][c] || "--na");
 // map overlays the user turns on and off (the layers menu); S.ov holds the choices, these are the defaults
-const OV_DEFAULT = { terrain: true, borders: true, regions: true, cities: true, warn: true, maybe: false, paths: false, cloud: true };   // cloud: cloud and icing below 16,000 ft (map and chart)   // paths: past flown paths and the shortest path
+const OV_DEFAULT = { terrain: true, borders: true, regions: true, cities: true, warn: true, maybe: false, paths: false, cloud: true, jet: true };   // jet: the jet stream, wind of 80 kt or more at the layer's level   // cloud: cloud and icing below 16,000 ft (map and chart)   // paths: past flown paths and the shortest path
 const ov = k => k === "wind" ? !!S.windOn : (S.ov && k in S.ov ? !!S.ov[k] : OV_DEFAULT[k]);
 const pad = n => String(n).padStart(2, "0");
 const setProp = (el, k, v) => { if (el[k] !== v) el[k] = v; };   // only when it changes: every change makes the browser lay the page out again
@@ -1072,7 +1072,7 @@ function panBy(dx, dy) {
     const k = b.dataset.ov;
     if (k === "wind") { S.windOn = !S.windOn; if (S.windOn && LAYER) layerWind(LAYER, worldRun); }
     else S.ov = Object.assign({}, S.ov, { [k]: !ov(k) });
-    save("wtd:state", S); ovSync(); if (k === "maybe" || k === "terrain" || k === "cloud") render(); else mapSoon();
+    save("wtd:state", S); ovSync(); if (k === "maybe" || k === "terrain" || k === "cloud" || k === "jet") render(); else mapSoon();
   }));
   $("mapT").addEventListener("input", () => {
     if (allTab()) { playStop(); MAPA = Date.parse(WX.times[0].utc) + Number($("mapT").value) * 60000; }
@@ -1790,12 +1790,54 @@ function cloudOff(lay, k, Tn) {
   let j = 0; for (let n = 1; n < WL.length; n++) if (Math.abs(WL[n] - k) < Math.abs(WL[j] - k)) j = n;
   return (WX.wx_planes + j) * lay.plane;
 }
+// ---------- the jet stream on the map: wind speed at the layer's level, from the wind images (GFS at FL300, 340 and 390),
+// one value (knots) per layer cell, read between the 1 degree pixels so it is smooth. Shown from JET_FL up, under the
+// turbulence; 80 kt and more is shaded, deeper as it gets faster.
+const JET_FL = 250, JET_KT = 80, JETPX = new Map(); let JET = { key: "" }, JGEN = 0;
+function jetPx(file) {                   // a wind image if it is here, else null (and asked for)
+  if (JETPX.has(file)) return JETPX.get(file) || null;
+  JETPX.set(file, null);
+  loadWind(file).then(px => { JETPX.set(file, px); while (JETPX.size > 6) JETPX.delete(JETPX.keys().next().value); JGEN++; mapSoon(); }).catch(() => JETPX.set(file, false));
+  return null;
+}
+const jetFile = (lay, ms) => { if (!WN) return null; const [t0, t1, wt] = bracket(lay.T, ms); return windTileFor(lay.T[wt < 0.5 ? t0 : t1]); };
+function jetPlane(lay, ms, k) {          // Uint8Array, rows from the south as the layer's cells, or null
+  if (!WN || !ov("jet") || k < JET_FL) return null;
+  const file = jetFile(lay, ms); if (!file) return null;
+  const key = lay.id + "|" + file + "|" + k; if (JET.key === key) return JET.v;
+  const px = jetPx(file); if (!px) return null;
+  const [w, h] = WN.size, [j0, j1, wj] = bracket(WN.levels_fl, k), nx = lay.nx, ny = lay.ny, v = new Uint8Array(nx * ny), z = WN.zero, s = WN.knots_per_step;
+  const c0 = new Int32Array(nx), c1 = new Int32Array(nx), tc = new Float32Array(nx);
+  for (let x = 0; x < nx; x++) { const lo = (((lay.lo0 + (x + 0.5) * lay.step) % 360) + 360) % 360, c = Math.floor(lo); c0[x] = c % w; c1[x] = (c + 1) % w; tc[x] = lo - c; }
+  const lv = wj > 0 && j1 !== j0 ? [[j0, 1 - wj], [j1, wj]] : [[j0, 1]];
+  for (let y = 0; y < ny; y++) {
+    const fr = Math.min(h - 1.001, Math.max(0, 90 - (lay.la0 + (y + 0.5) * lay.step))), r0 = Math.floor(fr), tr = fr - r0, o = y * nx;
+    for (let x = 0; x < nx; x++) {
+      let U = 0, V = 0; const t = tc[x];
+      for (const [j, f] of lv) {
+        const a = ((j * h + r0) * w) * 4, b = a + w * 4, i00 = a + c0[x] * 4, i01 = a + c1[x] * 4, i10 = b + c0[x] * 4, i11 = b + c1[x] * 4;
+        U += f * (((px[i00] * (1 - t) + px[i01] * t) * (1 - tr) + (px[i10] * (1 - t) + px[i11] * t) * tr) - z);
+        V += f * (((px[i00 + 1] * (1 - t) + px[i01 + 1] * t) * (1 - tr) + (px[i10 + 1] * (1 - t) + px[i11 + 1] * t) * tr) - z);
+      }
+      const sp = Math.hypot(U, V) * s; v[o + x] = sp > 255 ? 255 : sp;
+    }
+  }
+  JET = { key, v }; return v;
+}
+// The wind at a place and level, and the vertical shear (kt per 1,000 ft) between the stored levels round it, for the tap card.
+function jetAt(lay, ms, k, lat, lon) {
+  const file = WN && jetFile(lay, ms), px = file && JETPX.get(file); if (!px) return null;
+  const L = WN.levels_fl, lv = L.map((_, j) => windPx(px, j, lat, lon)), [u, v] = windMix(lv, k);
+  let [j0, j1] = bracket(L, k); if (j0 === j1) { if (j0 > 0) j0--; else j1++; }
+  const sh = Math.hypot(lv[j1][0] - lv[j0][0], lv[j1][1] - lv[j0][1]) / ((L[j1] - L[j0]) / 10);
+  return { kt: Math.hypot(u, v), from: (Math.atan2(-u, -v) / rad + 360) % 360, shear: sh };
+}
 let LIMG = { key: "", cv: null }, GBUF = null, TBUF = null;
 const rgbOf = c => { const n = (String(c).match(/-?\d*\.?\d+/g) || [0, 0, 0]).slice(0, 3).map(Number); return /^color\(/.test(c) ? n.map(v => Math.round(v * 255)) : n; };
 // win: [c0, c1, r0, r1], the cells wanted (columns, and rows from the north), or none for the whole
 // world (the globe needs it all). Only those cells, plus a quarter as much again round them so small
 // drags don't rebuild it, are worked out; the rest of the picture is left empty.
-const layerKey = (lay, k, when) => [lay.id, k, Math.round(when / 60000) * 60000, [1, 2, 3].map(c => catColor(c)).join(), lay.tl.map(t => t ? 1 : 0).join(""), ov("maybe"), ov("cloud")].join("|");
+const layerKey = (lay, k, when) => [lay.id, k, Math.round(when / 60000) * 60000, [1, 2, 3].map(c => catColor(c)).join(), lay.tl.map(t => t ? 1 : 0).join(""), ov("maybe"), ov("cloud"), ov("jet") && k >= JET_FL ? "j" + JGEN : ""].join("|");
 // Colours by EDR x 100 (0-255), shaded within each category as Turbli shades its map, with the steps
 // between categories kept. Three strengths: "sure", "less sure" (NOAA's forecast before this one had it
 // smoother) and the faint "could be bumpy" zone round them (within about 100 km, an hour or a forecast
@@ -1818,7 +1860,8 @@ function edrLut() {
   // stronger on a dark map, where see-through colours turn muddy
   LUT = { key, rgb, sure: Uint32Array.from(rgb, a => pack(a, dk ? 205 : 170)), less: Uint32Array.from(rgb, a => pack(a, dk ? 72 : 56)), est: Uint32Array.from(rgb, a => pack(a, dk ? 150 : 125)),   // est: WTD's estimate below the official maps
           halo: Uint32Array.from([[0, 0, 0], ...c], (a, k) => k ? pack(a, dk ? 60 : 45) : 0),
-          cloud: Uint32Array.from([0, dk ? [203, 213, 225] : [100, 116, 139], dk ? [186, 230, 253] : [71, 85, 105]], (a, k) => k ? pack(a, dk ? 95 : 120) : 0) };   // 1 cloud, 2 icy cloud
+          cloud: Uint32Array.from([0, dk ? [203, 213, 225] : [100, 116, 139], dk ? [186, 230, 253] : [71, 85, 105]], (a, k) => k ? pack(a, dk ? 95 : 120) : 0),   // 1 cloud, 2 icy cloud
+          jet: Uint32Array.from({ length: 256 }, (_, v) => v < JET_KT ? 0 : pack(dk ? [196, 181, 253] : [124, 58, 237], Math.round((dk ? 60 : 34) + Math.min(1, (v - JET_KT) / 80) * (dk ? 110 : 96)))) };
   return LUT;
 }
 const edrRgb = v => { const a = edrLut().rgb[Math.max(0, Math.min(255, Math.round(v)))]; return `rgb(${a[0]},${a[1]},${a[2]})`; };
@@ -1859,6 +1902,7 @@ function layerImage(lay, k, when, win) {
   // the forecast before this one, at the nearer time and level: 0 = same category (or none), else 1 + its category
   const Tn = wt < 0.5 ? A : B, pv = lay.pp && Tn.length >= (lay.pp + LL.length) * P ? (lay.pp + (wj < 0.5 ? j0 : j1)) * P : -1;
   const co2 = cloudOff(lay, k, Tn), cl = U.cloud, lessC = D.est_below_fl && k < D.est_below_fl ? U.est : U.less;   // the estimate: between sure and less sure, so it can be seen
+  const J = jetPlane(lay, minute, k), jl = U.jet;
   const cv = LIMG.cv || document.createElement("canvas"), cx = cv.getContext("2d");
   if (cv.width !== nx || cv.height !== ny) { cv.width = nx; cv.height = ny; } else cx.clearRect(0, 0, nx, ny);
   const im = cx.createImageData(w, h), d = new Uint32Array(im.data.buffer), M = new Uint8Array(w * h), sure = U.sure, less = lessC;
@@ -1867,6 +1911,7 @@ function layerImage(lay, k, when, win) {
     for (let cc = 0; cc < w; cc++) {
       const i = rb + co[c0 + cc], a = A[o0 + i], b = A[o1 + i], c = B[o0 + i], e = B[o1 + i], q = pv >= 0 ? Tn[pv + i] : 0;
       const cw = co2 >= 0 ? Tn[co2 + i] : 0; if (cw && cw < 3) d[out + cc] = cl[cw];   // cloud, under any turbulence
+      if (J) { const jv = J[(ny - 1 - r0 - rr) * nx + c0 + cc]; if (jv >= JET_KT) d[out + cc] = jl[jv]; }   // the jet stream, under it too
       if ((a | b | c | e | q) === 0) continue;   // most of the world: nothing at either level or time
       let mx = a > b ? a : b; if (c > mx) mx = c; if (e > mx) mx = e;
       if (mx < l0) { if (q > 1) M[out + cc] = q - 1; continue; }   // the forecast before had rough air here
@@ -1900,6 +1945,8 @@ function layerFine(lay, k, when, win, sub) {
   const Tn = wt < 0.5 ? A : B, pv = lay.pp && Tn.length >= (lay.pp + LL.length) * P ? (lay.pp + (wj < 0.5 ? j0 : j1)) * P : -1, maybe = ov("maybe");
   const V = new Float32Array(w * h).fill(calm), LS = new Uint8Array(w * h), M = maybe ? new Uint8Array(w * h) : null;
   const co2 = cloudOff(lay, k, Tn), C = co2 >= 0 ? new Uint8Array(w * h) : null, cl = U.cloud;
+  const J0 = jetPlane(lay, minute, k), J = J0 ? new Uint8Array(w * h) : null, jl = U.jet;
+  if (J) for (let rr = 0; rr < h; rr++) J.set(J0.subarray((ny - 1 - r0 - rr) * nx + c0, (ny - 1 - r0 - rr) * nx + c1), rr * w);
   for (let rr = 0; rr < h; rr++) {          // each cell: its value, whether less sure, and (for "maybe") the worst nearby
     const rb = ro[ny - 1 - r0 - rr], out = rr * w;
     for (let cc = 0; cc < w; cc++) {
@@ -1931,6 +1978,10 @@ function layerFine(lay, k, when, win, sub) {
         const ca = C[ya + xa[px]], cb = C[ya + xb[px]], cc2 = C[yb + xa[px]], ce = C[yb + xb[px]];
         if ((ca | cb | cc2 | ce) && ((ca ? 1 : 0) + ((cb ? 1 : 0) - (ca ? 1 : 0)) * t) * (1 - ty) + ((cc2 ? 1 : 0) + ((ce ? 1 : 0) - (cc2 ? 1 : 0)) * t) * ty >= 0.5) {
           d[out + px] = cl[C[n] || Math.max(ca, cb, cc2, ce)]; continue; }
+      }
+      if (J) {                             // the jet stream, its speed blended
+        const v = (J[ya + xa[px]] + (J[ya + xb[px]] - J[ya + xa[px]]) * t) * (1 - ty) + (J[yb + xa[px]] + (J[yb + xb[px]] - J[yb + xa[px]]) * t) * ty;
+        if (v >= JET_KT) { d[out + px] = jl[v | 0]; continue; }
       }
       if (Z) {                             // the "maybe" zone's edge blended too, so it is round rather than in steps
         const za = Z[ya + xa[px]], zb = Z[ya + xb[px]], zc = Z[yb + xa[px]], ze = Z[yb + xb[px]];
@@ -2744,6 +2795,8 @@ function showPick(st, when, H) {
       }
     }
   }
+  const jt = lay && ov("jet") && k >= JET_FL ? jetAt(lay, minute, k, lat, lon) : null;
+  if (jt && (jt.kt >= 60 || jt.shear >= 4)) lines.push(`Jet ${Math.round(jt.kt / 5) * 5} kt from ${["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(jt.from / 45) % 8]}` + (jt.shear >= 4 ? `, shear ${Math.round(jt.shear)} kt/1,000 ft${jt.shear >= 6 ? " (bumpy)" : ""}` : "") + ".");
   for (const s of sigLive()) if (inRing(s.pts, lat, lon))
     lines.push(`Warning: ${HAZ[s.hazard][0].toLowerCase()}${s.top != null ? (s.base ? ` ${feet(s.base / 100).replace(" ft", "")}–${feet(s.top / 100)}` : ` up to ${feet(s.top / 100)}`) : ""}, until ${clock(s.to * 1000)}.`);
   const d = Math.min(...D.points.map(p => gcKm(p, PICK)));
