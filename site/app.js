@@ -19,7 +19,7 @@ const CSSC = new Map();
 const css = n => { let v = CSSC.get(n); if (v === undefined) { probe.style.color = `var(${n})`; v = getComputedStyle(probe).color; CSSC.set(n, v); } return v; };
 const catColor = c => css(["--c0", "--c1", "--c2", "--c3"][c] || "--na");
 // map overlays the user turns on and off (the layers menu); S.ov holds the choices, these are the defaults
-const OV_DEFAULT = { terrain: true, borders: true, regions: true, cities: true, warn: true, maybe: false };
+const OV_DEFAULT = { terrain: true, borders: true, regions: true, cities: true, warn: true, maybe: false, paths: false };   // paths: past flown paths and the shortest path
 const ov = k => k === "wind" ? !!S.windOn : (S.ov && k in S.ov ? !!S.ov[k] : OV_DEFAULT[k]);
 const pad = n => String(n).padStart(2, "0");
 const setProp = (el, k, v) => { if (el[k] !== v) el[k] = v; };   // only when it changes: every change makes the browser lay the page out again
@@ -1049,7 +1049,7 @@ function drawMap(st, quick) {
   const Xraw = lo => ox + (lo - lo0) * k0 * s;
   MV.inv = { ox, oy, lo0, la1, k0, s }; MV.W = W; MV.H = H; MV.pxy = PICK && [X(PICK.lon), Y(PICK.lat)];   // for taps: screen back to a place
   const lay = R && R.world && LAYER ? LAYER : null;   // always shown: the whole world at the slider's altitude and time
-  const flown = R && R.world && R.tracks ? R.tracks : [];
+  const flown = ov("paths") && R && R.world && R.tracks ? R.tracks : [];
   setProp($("layerBox"), "hidden", !lay);
   if (lay) {
     const k = layerLevel(st), LL = D.levels_fl, f = $("layerFl"); setProp(f, "min", String(LL[0])); setProp(f, "max", String(LL[LL.length - 1])); setProp(f, "value", String(k));
@@ -1136,7 +1136,7 @@ function drawMap(st, quick) {
     g.stroke(); g.restore();
   };
   flown.forEach(t => thin(t.pts, []));
-  for (const a of D.alts || []) {          // the other flown routes, coloured where they would be rough
+  for (const a of ov("paths") ? D.alts || [] : []) {          // the other flown routes, coloured where they would be rough
     g.lineWidth = 2; g.lineCap = "round";
     for (let i = 0; i < a.points.length - 1; i++) {
       const p = a.points[i], q = a.points[i + 1], c = cat(edrAt2(a.points, i, S.alt === "fixed" ? altFl((p.t + q.t) / 2) : (p.fl + q.fl) / 2));
@@ -2853,7 +2853,7 @@ function drawGlobe(g, W, H, st, o) {
   { const thin = (pts, dash) => { g.save(); g.strokeStyle = css("--sub"); g.lineWidth = 1.5; g.globalAlpha = 0.7; g.setLineDash(dash); line(pts); g.restore(); };
     const flown = o.flown || [];
     flown.forEach(t => thin(t.pts, []));     // recent paths and the shortest path
-    for (const a of D.alts || []) {          // the other flown routes, coloured where they would be rough
+    for (const a of ov("paths") ? D.alts || [] : []) {          // the other flown routes, coloured where they would be rough
       g.lineWidth = 2; g.lineCap = "round";
       for (let i = 0; i < a.points.length - 1; i++) {
         const p = a.points[i], q = a.points[i + 1], c = cat(edrAt2(a.points, i, S.alt === "fixed" ? altFl((p.t + q.t) / 2) : (p.fl + q.fl) / 2)); if (c < 1) continue;
