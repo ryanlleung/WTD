@@ -655,6 +655,24 @@ def test_volcanic_ash_advisory():
     assert vaac.parse(txt.replace("20261214/1200Z=", "NO FURTHER ADVISORIES="))["ended"]
 
 
+def test_pilot_reports():
+    """Report intensities map to the page's categories, and a full box (400, the API's cap) is split in four."""
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+    import pireps
+    assert [pireps.category(x) for x in ("NEG", "SMTH-LGT", "LGT", "LGT-MOD", "MOD", "MOD-SEV", "SEV", "", None)] == [0, 0, 1, 1, 2, 2, 3, None, None]
+    assert pireps.category("LGT", "MOD") == 2
+    pireps.time.sleep = lambda s: None
+    calls = []
+
+    def fake(box):
+        calls.append(box)
+        n = pireps.CAP if box[2] - box[0] >= 180 else 3
+        return [{"lat": (box[0] + box[2]) / 2, "lon": (box[1] + box[3]) / 2 + i, "obsTime": 100 + i, "fltLvl": 340, "tbInt1": "MOD", "rawOb": "x"} for i in range(n)]
+    out = pireps.collect(fake)
+    assert len(calls) == 5 and len(out) == 12 and all(v[4] == 2 and v[2] == 340 for v in out.values())
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
