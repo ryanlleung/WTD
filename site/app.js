@@ -19,7 +19,7 @@ const CSSC = new Map();
 const css = n => { let v = CSSC.get(n); if (v === undefined) { probe.style.color = `var(${n})`; v = getComputedStyle(probe).color; CSSC.set(n, v); } return v; };
 const catColor = c => css(["--c0", "--c1", "--c2", "--c3"][c] || "--na");
 // map overlays the user turns on and off (the layers menu); S.ov holds the choices, these are the defaults
-const OV_DEFAULT = { terrain: true, borders: true, regions: true, cities: true, warn: true, maybe: false, paths: false, cloud: true, jet: true, reps: true };   // jet: the jet stream, wind of 80 kt or more at the layer's level   // cloud: cloud and icing below 16,000 ft (map and chart)   // paths: past flown paths and the shortest path
+const OV_DEFAULT = { terrain: true, borders: true, regions: true, cities: true, warn: true, maybe: false, paths: false, cloud: true, jet: true, reps: true, storm: true };   // jet: the jet stream, wind of 80 kt or more at the layer's level   // cloud: cloud and icing below 16,000 ft (map and chart)   // paths: past flown paths and the shortest path
 const ov = k => k === "wind" ? !!S.windOn : (S.ov && k in S.ov ? !!S.ov[k] : OV_DEFAULT[k]);
 const pad = n => String(n).padStart(2, "0");
 const setProp = (el, k, v) => { if (el[k] !== v) el[k] = v; };   // only when it changes: every change makes the browser lay the page out again
@@ -1196,6 +1196,7 @@ function drawMap(st, quick) {
   }
   for (const [sg, x, y] of sigMarks(sigs, (la, lo) => [X(lo), Y(la)]))   // icons chosen the same way wherever the map is moved
     if (x > -20 && x < W + 20 && y > -20 && y < H + 20) hazIcon(g, sg.hazard, x, y, HAZ[sg.hazard][1]);
+  drawBolts(g, when, (la, lo) => [X(lo), Y(la)], W, H);
   { const kR = layerLevel(st); for (const r of repLive(when)) { const x = X(r[1]), y = Y(r[0]); if (x > -8 && x < W + 8 && y > -8 && y < H + 8) repMark(g, x, y, r, kR); } }
   if (ov("cities")) {                       // chosen at a zoom a quarter-step below this one, so a pinch only spreads them
     const sb = Math.pow(2, Math.floor(Math.log2(s) * 4) / 4), sp = W / (k0 * sb), rk = sp > 140 ? 1 : sp > 70 ? 2 : sp > 30 ? 3 : sp > 12 ? 4 : 5;
@@ -1860,12 +1861,52 @@ function jetAt(lay, ms, k, lat, lon) {
   const sh = Math.hypot(lv[j1][0] - lv[j0][0], lv[j1][1] - lv[j0][1]) / ((L[j1] - L[j0]) / 10);
   return { kt: Math.hypot(u, v), from: (Math.atan2(-u, -v) / rad + 360) % 360, shear: sh };
 }
+// ---------- storm tops from satellites and lightning, now (tools/satellite.py): a 0.5 degree picture of the world from
+// 90N and 180W, red = the coldest cloud top in kelvin - 150 where colder than about -48 C, green = GOES lightning flashes in
+// the last 30 min. Shown when the map's moment is within 90 min of the pictures, under the turbulence.
+let SAT = null, SGEN = 0;
+async function loadSat() {
+  try {
+    const r = await fetch("data/sat/index.json", { cache: "no-store" }); if (!r.ok) return; const j = await r.json(); if (!j || !j.made) return;
+    if (SAT && SAT.meta.made === j.made) return;
+    const im = await fetch("data/sat/now.png?" + encodeURIComponent(j.made)); if (!im.ok) return;
+    const bmp = await createImageBitmap(await im.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+    const cv = document.createElement("canvas"); cv.width = bmp.width; cv.height = bmp.height;
+    const g = cv.getContext("2d", { willReadFrequently: true }); g.drawImage(bmp, 0, 0);
+    const px = g.getImageData(0, 0, cv.width, cv.height).data, n = cv.width * cv.height, top = new Uint8Array(n), fl = [];
+    for (let i = 0; i < n; i++) { top[i] = px[i * 4]; if (px[i * 4 + 1]) fl.push(i, px[i * 4 + 1]); }
+    SAT = { meta: j, w: cv.width, h: cv.height, step: j.step || 0.5, top, fl, at: Date.parse(j.made) }; SGEN++; mapSoon();
+  } catch (e) {}
+}
+const satOn = ms => ov("storm") && SAT && Math.abs(ms - SAT.at) <= 90 * 60000;
+const satIx = (la, lo) => Math.min(SAT.h - 1, Math.max(0, Math.floor((90 - la) / SAT.step))) * SAT.w + (Math.floor((((lo + 180) % 360) + 360) % 360 / SAT.step) % SAT.w);
+let SATP = { key: "" };
+function satPlane(lay, ms) {            // cold tops per layer cell (kelvin - 150, 0 = none), rows from the south
+  if (!satOn(ms)) return null;
+  const key = lay.id + "|" + SGEN; if (SATP.key === key) return SATP.v;
+  const v = new Uint8Array(lay.nx * lay.ny);
+  for (let y = 0; y < lay.ny; y++) for (let x = 0; x < lay.nx; x++) v[y * lay.nx + x] = SAT.top[satIx(lay.la0 + (y + 0.5) * lay.step, lay.lo0 + (x + 0.5) * lay.step)];
+  SATP = { key, v }; return v;
+}
+function boltAt(g, x, y) {               // a small lightning bolt
+  g.beginPath(); g.moveTo(x + 1.5, y - 5); g.lineTo(x - 2.5, y + 0.8); g.lineTo(x, y + 0.8); g.lineTo(x - 1.5, y + 5); g.lineTo(x + 2.5, y - 0.8); g.lineTo(x, y - 0.8); g.closePath(); g.fill(); g.stroke();
+}
+function drawBolts(g, ms, at, W, H) {    // at(lat, lon) -> [x, y] or null; at most one bolt per 10 px square
+  if (!satOn(ms) || !SAT.fl.length) return;
+  g.save(); g.fillStyle = "#facc15"; g.strokeStyle = "rgba(0,0,0,.55)"; g.lineWidth = 0.8; const seen = new Set();
+  for (let k = 0; k < SAT.fl.length; k += 2) {
+    const i = SAT.fl[k], la = 90 - (Math.floor(i / SAT.w) + 0.5) * SAT.step, lo = -180 + (i % SAT.w + 0.5) * SAT.step, q = at(la, lo);
+    if (!q || q[0] < -6 || q[0] > W + 6 || q[1] < -6 || q[1] > H + 6) continue;
+    const key = Math.round(q[0] / 10) + "," + Math.round(q[1] / 10); if (seen.has(key)) continue; seen.add(key); boltAt(g, q[0], q[1]);
+  }
+  g.restore();
+}
 let LIMG = { key: "", cv: null }, GBUF = null, TBUF = null;
 const rgbOf = c => { const n = (String(c).match(/-?\d*\.?\d+/g) || [0, 0, 0]).slice(0, 3).map(Number); return /^color\(/.test(c) ? n.map(v => Math.round(v * 255)) : n; };
 // win: [c0, c1, r0, r1], the cells wanted (columns, and rows from the north), or none for the whole
 // world (the globe needs it all). Only those cells, plus a quarter as much again round them so small
 // drags don't rebuild it, are worked out; the rest of the picture is left empty.
-const layerKey = (lay, k, when) => [lay.id, k, Math.round(when / 60000) * 60000, [1, 2, 3].map(c => catColor(c)).join(), lay.tl.map(t => t ? 1 : 0).join(""), ov("maybe"), ov("cloud"), ov("jet") && k >= JET_FL ? "j" + JGEN : ""].join("|");
+const layerKey = (lay, k, when) => [lay.id, k, Math.round(when / 60000) * 60000, [1, 2, 3].map(c => catColor(c)).join(), lay.tl.map(t => t ? 1 : 0).join(""), ov("maybe"), ov("cloud"), ov("jet") && k >= JET_FL ? "j" + JGEN : "", satOn(when) ? "s" + SGEN : ""].join("|");
 // Colours by EDR x 100 (0-255), shaded within each category as Turbli shades its map, with the steps
 // between categories kept. Three strengths: "sure", "less sure" (NOAA's forecast before this one had it
 // smoother) and the faint "could be bumpy" zone round them (within about 100 km, an hour or a forecast
@@ -1889,6 +1930,7 @@ function edrLut() {
   LUT = { key, rgb, sure: Uint32Array.from(rgb, a => pack(a, dk ? 205 : 170)), less: Uint32Array.from(rgb, a => pack(a, dk ? 72 : 56)), est: Uint32Array.from(rgb, a => pack(a, dk ? 150 : 125)),   // est: WTD's estimate below the official maps
           halo: Uint32Array.from([[0, 0, 0], ...c], (a, k) => k ? pack(a, dk ? 60 : 45) : 0),
           cloud: Uint32Array.from([0, dk ? [203, 213, 225] : [100, 116, 139], dk ? [186, 230, 253] : [71, 85, 105]], (a, k) => k ? pack(a, dk ? 95 : 120) : 0),   // 1 cloud, 2 icy cloud
+          storm: Uint32Array.from({ length: 256 }, (_, v) => v ? pack(dk ? [240, 171, 252] : [192, 38, 211], Math.round((dk ? 70 : 50) + Math.min(1, Math.max(0, (225 - 150 - v) / 30)) * (dk ? 120 : 120))) : 0),   // storm tops by coldness
           jet: Uint32Array.from({ length: 256 }, (_, v) => v < JET_KT ? 0 : pack(dk ? [196, 181, 253] : [124, 58, 237], Math.round((dk ? 60 : 34) + Math.min(1, (v - JET_KT) / 80) * (dk ? 110 : 96)))) };
   return LUT;
 }
@@ -1930,7 +1972,7 @@ function layerImage(lay, k, when, win) {
   // the forecast before this one, at the nearer time and level: 0 = same category (or none), else 1 + its category
   const Tn = wt < 0.5 ? A : B, pv = lay.pp && Tn.length >= (lay.pp + LL.length) * P ? (lay.pp + (wj < 0.5 ? j0 : j1)) * P : -1;
   const co2 = cloudOff(lay, k, Tn), cl = U.cloud, lessC = D.est_below_fl && k < D.est_below_fl ? U.est : U.less;   // the estimate: between sure and less sure, so it can be seen
-  const J = jetPlane(lay, minute, k), jl = U.jet;
+  const J = jetPlane(lay, minute, k), jl = U.jet, SP = satPlane(lay, minute), sl = U.storm;
   const cv = LIMG.cv || document.createElement("canvas"), cx = cv.getContext("2d");
   if (cv.width !== nx || cv.height !== ny) { cv.width = nx; cv.height = ny; } else cx.clearRect(0, 0, nx, ny);
   const im = cx.createImageData(w, h), d = new Uint32Array(im.data.buffer), M = new Uint8Array(w * h), sure = U.sure, less = lessC;
@@ -1940,6 +1982,7 @@ function layerImage(lay, k, when, win) {
       const i = rb + co[c0 + cc], a = A[o0 + i], b = A[o1 + i], c = B[o0 + i], e = B[o1 + i], q = pv >= 0 ? Tn[pv + i] : 0;
       const cw = co2 >= 0 ? Tn[co2 + i] : 0; if (cw && cw < 3) d[out + cc] = cl[cw];   // cloud, under any turbulence
       if (J) { const jv = J[(ny - 1 - r0 - rr) * nx + c0 + cc]; if (jv >= JET_KT) d[out + cc] = jl[jv]; }   // the jet stream, under it too
+      if (SP) { const sv = SP[(ny - 1 - r0 - rr) * nx + c0 + cc]; if (sv) d[out + cc] = sl[sv]; }   // storm tops from the satellites, over the jet
       if ((a | b | c | e | q) === 0) continue;   // most of the world: nothing at either level or time
       let mx = a > b ? a : b; if (c > mx) mx = c; if (e > mx) mx = e;
       if (mx < l0) { if (q > 1) M[out + cc] = q - 1; continue; }   // the forecast before had rough air here
@@ -1975,6 +2018,8 @@ function layerFine(lay, k, when, win, sub) {
   const co2 = cloudOff(lay, k, Tn), C = co2 >= 0 ? new Uint8Array(w * h) : null, cl = U.cloud;
   const J0 = jetPlane(lay, minute, k), J = J0 ? new Uint8Array(w * h) : null, jl = U.jet;
   if (J) for (let rr = 0; rr < h; rr++) J.set(J0.subarray((ny - 1 - r0 - rr) * nx + c0, (ny - 1 - r0 - rr) * nx + c1), rr * w);
+  const SP0 = satPlane(lay, minute), SPw = SP0 ? new Uint8Array(w * h) : null, sl = U.storm;
+  if (SPw) for (let rr = 0; rr < h; rr++) SPw.set(SP0.subarray((ny - 1 - r0 - rr) * nx + c0, (ny - 1 - r0 - rr) * nx + c1), rr * w);
   for (let rr = 0; rr < h; rr++) {          // each cell: its value, whether less sure, and (for "maybe") the worst nearby
     const rb = ro[ny - 1 - r0 - rr], out = rr * w;
     for (let cc = 0; cc < w; cc++) {
@@ -2006,6 +2051,11 @@ function layerFine(lay, k, when, win, sub) {
         const ca = C[ya + xa[px]], cb = C[ya + xb[px]], cc2 = C[yb + xa[px]], ce = C[yb + xb[px]];
         if ((ca | cb | cc2 | ce) && ((ca ? 1 : 0) + ((cb ? 1 : 0) - (ca ? 1 : 0)) * t) * (1 - ty) + ((cc2 ? 1 : 0) + ((ce ? 1 : 0) - (cc2 ? 1 : 0)) * t) * ty >= 0.5) {
           d[out + px] = cl[C[n] || Math.max(ca, cb, cc2, ce)]; continue; }
+      }
+      if (SPw) {                           // storm tops: the nearest cell, its edge blended as the cloud's
+        const sa = SPw[ya + xa[px]], sb = SPw[ya + xb[px]], sc = SPw[yb + xa[px]], se = SPw[yb + xb[px]];
+        if ((sa | sb | sc | se) && ((sa ? 1 : 0) + ((sb ? 1 : 0) - (sa ? 1 : 0)) * t) * (1 - ty) + ((sc ? 1 : 0) + ((se ? 1 : 0) - (sc ? 1 : 0)) * t) * ty >= 0.5) {
+          const sn = SPw[n] || Math.max(sa, sb, sc, se); d[out + px] = sl[sn]; continue; }
       }
       if (J) {                             // the jet stream, its speed blended
         const v = (J[ya + xa[px]] + (J[ya + xb[px]] - J[ya + xa[px]]) * t) * (1 - ty) + (J[yb + xa[px]] + (J[yb + xb[px]] - J[yb + xa[px]]) * t) * ty;
@@ -2825,6 +2875,12 @@ function showPick(st, when, H) {
   }
   { let best = null, bd = 80; for (const r of repLive(when)) { const d = gcKm({ lat: r[0], lon: r[1] }, PICK); if (d < bd) { bd = d; best = r; } }
     if (best) lines.push(`Pilot report: ${best[4] ? CATS[best[4]].toLowerCase() : "smooth"}${best[2] != null ? " at " + feet(best[2]) : ""}, ${fromNow(best[3] * 1000)}.`); }
+  if (satOn(when)) {
+    let tk = 0, nf = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const i = satIx(lat + dy * SAT.step, lon + dx * SAT.step); if (dx === 0 && dy === 0) tk = SAT.top[i]; }
+    for (let k2 = 0; k2 < SAT.fl.length; k2 += 2) { const i = SAT.fl[k2], la = 90 - (Math.floor(i / SAT.w) + 0.5) * SAT.step, lo = -180 + (i % SAT.w + 0.5) * SAT.step; if (gcKm({ lat: la, lon: lo }, PICK) < 50) nf += SAT.fl[k2 + 1]; }
+    if (tk) lines.push(`Storm top ${Math.round(tk + 150 - 273.15)} °C (satellite, ${clock(SAT.at)}).`);
+    if (nf) lines.push(`Lightning: ${nf} flash${nf > 1 ? "es" : ""} within 50 km, last 30 min.`);
+  }
   const jt = lay && ov("jet") && k >= JET_FL ? jetAt(lay, minute, k, lat, lon) : null;
   if (jt && (jt.kt >= 60 || jt.shear >= 4)) lines.push(`Jet ${Math.round(jt.kt / 5) * 5} kt from ${["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(jt.from / 45) % 8]}` + (jt.shear >= 4 ? `, shear ${Math.round(jt.shear)} kt/1,000 ft${jt.shear >= 6 ? " (bumpy)" : ""}` : "") + ".");
   for (const s of sigLive(when)) if (inRing(s.pts, lat, lon))
@@ -3039,6 +3095,7 @@ function drawGlobe(g, W, H, st, o) {
     }
     for (const [sg, x, y] of sigMarks(sigs, (la, lo) => { const q = pj(la, lo); return q[2] > 0.05 ? q : null; }))
       if (x > -20 && x < W + 20 && y > -20 && y < H + 20) hazIcon(g, sg.hazard, x, y, HAZ[sg.hazard][1]);
+    drawBolts(g, o.when, (la, lo) => { const q = pj(la, lo); return q[2] > 0.05 ? q : null; }, W, H);
     for (const r of repLive(o.when)) { const q = pj(r[0], r[1]); if (q[2] > 0.05) repMark(g, q[0], q[1], r, kL); } }
   { const thin = (pts, dash) => { g.save(); g.strokeStyle = css("--sub"); g.lineWidth = 1.5; g.globalAlpha = 0.7; g.setLineDash(dash); line(pts); g.restore(); };
     const flown = o.flown || [];
@@ -3426,7 +3483,7 @@ function layerNow() {                      // the map layer for the saved flight
   if (WN && !R.wind) addWinds(R, run);
 }
 function afterLoad() {                     // lists not needed to show a flight: fetched once it is up
-  if (loaded) return; loaded = true; airports().catch(() => {}); loadRunways(); loadAirportWx(); loadSigmets(); loadReports();
+  if (loaded) return; loaded = true; airports().catch(() => {}); loadRunways(); loadAirportWx(); loadSigmets(); loadReports(); loadSat();
 }
 // Start from what the phone kept: when the saved flight was built from the saved list of
 // forecast files, the map layer is drawn straight away, before the network answers.
@@ -3483,7 +3540,7 @@ async function startWorld() {
     }
     if (stageFailed) { WX = old; tiles.clear(); } else { WX = j; save("wtd:wx", j); }
   } catch (e) { return !!WX; }
-  $("findCard").hidden = false; fillFind(); showSaved(); loadWinds(); if (loaded) { loadAirportWx(); loadSigmets(); loadReports(); }   // a check for a new forecast: the small lists again too
+  $("findCard").hidden = false; fillFind(); showSaved(); loadWinds(); if (loaded) { loadAirportWx(); loadSigmets(); loadReports(); loadSat(); }   // a check for a new forecast: the small lists again too
   $("dataMsg").textContent = `Forecast to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}.` +
     (stageFailed ? ` A newer forecast didn't finish downloading; using the saved one, copied ${fromNow(Date.parse(WX.generated_utc))}.` : "");
   $("findCard").open = !(WF && WF.from && WF.to);
@@ -3836,7 +3893,8 @@ async function keepOffline() {
   if (!navigator.serviceWorker.controller) return say("The offline helper isn't running yet. Reload the page once and press this again.");
   $("keep").disabled = true;
   try {
-    const want = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", "airports.json", "runways.json", "apinfo.json", "rwgeo.json", "data/wx/airports.json", "data/sigmet/latest.json", "data/pirep/latest.json", LAND_URL, "geo/borders.json", "geo/regions.json", "geo/cities.json"]);
+    const want = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", "airports.json", "runways.json", "apinfo.json", "rwgeo.json", "data/wx/airports.json", "data/sigmet/latest.json", "data/pirep/latest.json", "data/sat/index.json", LAND_URL, "geo/borders.json", "geo/regions.json", "geo/cities.json"]);
+    if (SAT) want.add("data/sat/now.png?" + encodeURIComponent(SAT.meta.made));
     if (D && AP) for (const e of [D.from, D.to]) { const ap = AP.get(e.code); if (ap && ap.icao && WXR.has(ap.icao[0])) want.add("data/wx/r/" + ap.icao[0] + ".json"); }   // airport weather beyond the main list
     for (const [dir, list] of [["data/wafs/", WX], ["data/wind/", WN]]) if (list) { want.add(dir + "index.json"); list.times.forEach(t => want.add(dir + t.file)); }
     for (const r of performance.getEntriesByType("resource")) if (r.name.startsWith(location.origin) && /\/data\/tracks\//.test(r.name)) want.add(r.name.split("?")[0]);

@@ -120,6 +120,13 @@ jobs:
         timeout-minutes: 5
         run: python tools/pireps.py _site/data/pirep
 
+      - name: Storm tops from satellites and lightning (NOAA open data on AWS)
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          pip install h5py
+          python tools/satellite.py _site/data/sat
+
       - name: Mirror airport weather (METAR and TAF)
         continue-on-error: true
         timeout-minutes: 5
