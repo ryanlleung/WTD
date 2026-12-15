@@ -666,7 +666,7 @@ def grow(a, r=2):
     return res
 
 
-def mirror_tile(edr, cb, prev=None):
+def mirror_tile(edr, cb, prev=None, low=None):
     """One valid time as a single grey image: the 8 levels stacked top to bottom, then
     the storm cover, then 8 planes comparing NOAA's previous run (6 h older) for the same
     time. Pixel value = EDR * 100 (or cover in percent); 255 = no storm image. In the
@@ -677,10 +677,18 @@ def mirror_tile(edr, cb, prev=None):
     within 2 pixels, its category. A patch that only moved a pixel or two isn't counted,
     which keeps these planes nearly empty (comparing pixel by pixel made the files 70%
     bigger). The page draws the first kind paler ("less sure") and the second as "could
-    be bumpy"."""
+    be bumpy".
+
+    With low = low_tiles(...) (WTD's estimate from GFS below the official maps), its
+    LOW_LEVELS go first, so the levels run LOW_LEVELS + WAFS_LEVELS; their comparison
+    planes say 1 (the run before had it smooth) everywhere, so the page draws
+    all of the estimate as "less sure"; then come the cloud and icing planes for WX_LEVELS
+    and the weather at the ground (low_fields)."""
     import numpy as np
-    tiles = [np.clip(np.rint(edr[fl] * 100), 0, 200) for fl in WAFS_LEVELS]
+    tiles = ([low[0][fl] for fl in LOW_LEVELS] if low else []) + [np.clip(np.rint(edr[fl] * 100), 0, 200) for fl in WAFS_LEVELS]
     tiles.append(np.full(tiles[0].shape, MIRROR_NO_DATA) if cb is None else np.clip(np.rint(cb * 100), 0, 100))
+    if low:
+        tiles += [np.ones(tiles[0].shape) for fl in LOW_LEVELS]   # one run each: "the run before had it smooth"
     for fl in WAFS_LEVELS:
         if prev is None:
             tiles.append(np.zeros(tiles[0].shape))
@@ -688,6 +696,8 @@ def mirror_tile(edr, cb, prev=None):
             now_c, was = edr_category(edr[fl]), edr_category(prev[fl])
             was_g, now_g = grow(was), grow(now_c)
             tiles.append(np.where((now_c > 0) & (was_g < now_c), was_g + 1, np.where(was > now_g, was + 1, 0)))
+    if low:
+        tiles += [low[1][fl] for fl in WX_LEVELS] + [low[2]]
     return np.concatenate(tiles).astype("uint8")
 
 
@@ -737,54 +747,69 @@ def decode_runs(body, size):
     return out
 
 
-def save_mirror_tile(out_dir, valid, run, edr, cb, prev=None):
+def save_mirror_tile(out_dir, valid, run, edr, cb, prev=None, low=None):
     """Write one valid time for the page: mirror_tile as runs (encode_runs), gzipped.
     Named by valid time and run, so a file never changes once written and the page's
     service worker can keep it. The browser unzips it natively and fills the runs in
     place, about ten times faster than reading back a PNG through a canvas, and the file
     is a little smaller than the PNG was. Returns the file name: "s" in it once the storm
     image was there, "c" once the previous run was compared, so a file that gains either
-    gets a new name (a phone keeps a file by name and would never fetch it again)."""
+    gets a new name (a phone keeps a file by name and would never fetch it again); "g"
+    once it has the levels below the official maps (WTD's estimate from GFS)."""
     import gzip
-    name = f"{valid:%Y%m%d%H}_{run:%Y%m%d%H}{'s' if cb is not None else ''}{'c' if prev is not None else ''}.gz"
+    name = f"{valid:%Y%m%d%H}_{run:%Y%m%d%H}{'s' if cb is not None else ''}{'c' if prev is not None else ''}{'g' if low else ''}.gz"
     with open(os.path.join(out_dir, name), "wb") as f:
-        f.write(gzip.compress(encode_runs(mirror_tile(edr, cb, prev)), 9, mtime=0))
+        f.write(gzip.compress(encode_runs(mirror_tile(edr, cb, prev, low)), 9, mtime=0))
     return name
 
 
-def mirror(out_dir, hours=51, now=None):
+def mirror(out_dir, hours=51, now=None, low=True):
     """Copy the official forecast for the next two days into out_dir, in a form a web
-    page on the same site can read: one file per valid time plus index.json."""
+    page on the same site can read: one file per valid time plus index.json. With low,
+    WTD's estimate below the official maps goes in too (fetch_low), when GFS answers."""
     now = now or datetime.now(timezone.utc)
     t = now.replace(minute=0, second=0, microsecond=0)
     t -= timedelta(hours=t.hour % 3 + 3)
     os.makedirs(out_dir, exist_ok=True)
-    times = []
+    times, valid = [], []
     while t <= now + timedelta(hours=hours):
+        valid.append(t)
+        t += timedelta(hours=3)
+    lows, low_run = fetch_low(valid, now) if low else ({}, None)
+    for t in valid:
+        lw = lows.get(t)
         got = fetch_wafs_images(t, now)
         if got is not None:
             edr, cb, run = got
             pr, pf = run - timedelta(hours=6), int((t - run).total_seconds() // 3600) + 6
             prev = fetch_wafs_levels(pr, pf) if pf in WAFS_HOURS else None   # the run before, for how sure it is
-            name = save_mirror_tile(out_dir, t, run, edr, cb, prev)
+            name = save_mirror_tile(out_dir, t, run, edr, cb, prev, lw)
             times.append({"utc": t.strftime("%Y-%m-%dT%H:%M:%SZ"), "file": name, "run": run.strftime("%Y-%m-%dT%HZ"),
                           "storms": cb is not None, "prev_run": pr.strftime("%Y-%m-%dT%HZ") if prev is not None else None})
             log(f"  {t:%d %b %H:%MZ} from the {run:%d %b %HZ} run" + (f", compared with the {pr:%HZ} run" if prev is not None else ""))
-        t += timedelta(hours=3)
     if not times:
         raise SystemExit("NOAA's WAFS maps had nothing for the next two days.")
+    LV = (list(LOW_LEVELS) if lows else []) + list(WAFS_LEVELS)
     index = {
         "version": 2, "generated_utc": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "times": times, "coding": "runs",
         "format": "gzip of encode_runs: the 900x600 levels stacked top to bottom, then the storm cover, then the "
                   "previous run's category where it differs (mirror_tile), as runs of equal non-zero values",
-        "planes": 2 * len(WAFS_LEVELS) + 1, "prev_planes": len(WAFS_LEVELS) + 1,
-        "levels_fl": list(WAFS_LEVELS), "size": list(WAFS_SIZE), "lat": WAFS_LAT, "lon": WAFS_LON,
+        "planes": 2 * len(LV) + 1 + ((len(WX_LEVELS) + 1) if lows else 0), "prev_planes": len(LV) + 1,
+        "levels_fl": LV, "size": list(WAFS_SIZE), "lat": WAFS_LAT, "lon": WAFS_LON,
         "min_edr": WAFS_MIN, "no_data": MIRROR_NO_DATA, "thresholds": DEFAULT_THRESHOLDS,
         "note": "Turbulence: the official WAFS forecast from NOAA and the UK Met Office (Turbli uses NOAA's GTG, "
                 f"which goes into it), read from NOAA's public maps. Those maps show EDR from {WAFS_MIN:.2f} up in steps of 0.02, "
                 "at 8 flight levels, for about two days ahead; anything lighter counts as smooth. Storm strip: "
                 "storm-cloud cover from the same official maps.",
     }
+    if lows:
+        index["note"] += (" Below 14,000 ft there is no official forecast: WTD's own estimate from NOAA's GFS (wind near the "
+                          "ground, rising air on sunny days, wind shear, mountain waves, showers), with cloud, icing and rain.")
+        index.update({"est_below_fl": min(WAFS_LEVELS), "low_run": low_run.strftime("%Y-%m-%dT%HZ"), "wx_planes": 2 * len(LV) + 1,
+                      "wx_levels_fl": list(WX_LEVELS),
+                      "wx_note": "Below FL140, WTD's estimate from NOAA's GFS (low_fields). wx planes, one per wx_levels_fl: "
+                                 "1 in cloud, 2 in cloud with icing; then the ground: 0 dry, 1 rain, "
+                                 "2 heavy rain, 3 snow, 4 freezing rain or ice pellets, 5 thunderstorms."})
     with open(os.path.join(out_dir, "index.json"), "w") as f:
         json.dump(index, f, separators=(",", ":"))
     log(f"Mirrored {len(times)} forecast times, {times[0]['utc']} to {times[-1]['utc']}, into {out_dir}")
@@ -919,6 +944,227 @@ def mirror_winds(out_dir, hours=51, now=None):
                    "levels_hpa": list(WIND_MIRROR_HPA.values()), "size": [360, 181], "knots_per_step": 2, "zero": 128, "sky_fl_per_step": 3,
                    "note": "Winds from NOAA's GFS forecast."}, f, separators=(",", ":"))
     log(f"Mirrored winds for {len(times)} times from the {cycle:%d %b %HZ} GFS run into {out_dir}")
+
+
+# ------------------------------------------------------------- below the official maps
+# The official maps start at FL140. Below it there is no public forecast for the whole
+# world, so these levels are WTD's estimate from NOAA's GFS (0.5 degree file, the same
+# run for every time), worked out from the physics of the lowest few kilometres:
+#  - near the ground, wind over rough ground (friction velocity u*): eps = u*^3 / (k z),
+#    fading to nothing at the top of the mixed layer (GFS's HPBL);
+#  - on sunny days, rising air (convective velocity w* from the surface heat flux):
+#    eps = 0.5 w*^3 / zi through the mixed layer;
+#  - above it, wind shear between GFS's levels, damped by stability (Richardson number);
+#  - mountain waves (the upper levels' mwt_edr) and showers or storms (convective rain
+#    with CAPE).
+# EDR = eps^(1/3). Typical results: a sunny afternoon over land about 0.15 (light), a
+# gale near the ground 0.2-0.3 (moderate), calm nights 0. The page draws these levels as
+# "less sure".
+LOW_LEVELS_FT = (1000, 3000, 6000, 10000)        # altitude (feet above sea level, as below transition)
+LOW_LEVELS = tuple(f // 100 for f in LOW_LEVELS_FT)
+WX_LEVELS = LOW_LEVELS + (140,)                   # cloud and icing also at the lowest official level
+GFS_LOW_HPA = (1000, 950, 900, 850, 800, 700, 600, 500)
+GFS_LOW_FILE = "gfs.t{hh}z.pgrb2.0p50.f{fhr:03d}"
+GFS_LOW_SFC = {("HGT", "surface"), ("FRICV", "surface"), ("SHTFL", "surface"), ("HPBL", "surface"), ("CAPE", "surface"),
+               ("PRATE", "surface"), ("CPRAT", "surface"), ("CRAIN", "surface"), ("CSNOW", "surface"),
+               ("CFRZR", "surface"), ("CICEP", "surface")}
+LOW_MIX_L = 40.0        # mixing length (m) for shear turbulence above the mixed layer
+LOW_RI_CRIT = 1.0       # shear turbulence fades out by this Richardson number (GFS layers are thick)
+LOW_EDR_MIN = 0.10      # lighter is stored as calm (keeps the files small)
+GRIB_LOCK = __import__("threading").Lock()
+
+
+def fetch_gfs_low(url, workdir):
+    """The fields for the low levels from one 0.5 degree GFS file: {(shortName, level): grid},
+    pressure levels keyed by hPa, surface ones by "sfc". Rows from 90N, columns from 0E."""
+    import eccodes
+    import numpy as np
+    want = {f"{h} mb" for h in GFS_LOW_HPA}
+    recs, seen = [], set()
+    for r in parse_idx(http_get(url + ".idx", timeout=60).decode("utf-8", "replace")):
+        k = (r.var, r.level)
+        inst = "ave" not in r.desc and "acc" not in r.desc
+        if r.var in ("UGRD", "VGRD", "TMP", "HGT", "TCDC") and r.level in want and inst:
+            recs.append(r)
+        elif k in GFS_LOW_SFC and k not in seen and (inst or r.var == "SHTFL"):
+            seen.add(k); recs.append(r)
+    if len(recs) < 5 * len(GFS_LOW_HPA) + len(GFS_LOW_SFC) - 1:
+        raise WafsMapError(f"only {len(recs)} low-level records in {url}")
+    path, out = os.path.join(workdir, "low.sub"), {}
+    with open(path, "wb") as f:
+        for se in merged_ranges(recs):
+            f.write(http_get(url, rng=se, timeout=180))
+    order = sorted(recs, key=lambda r: r.start)          # the messages come in the order of their bytes
+    with GRIB_LOCK, open(path, "rb") as f:               # downloads overlap; decoding takes turns
+        for r in order:
+            gid = eccodes.codes_grib_new_from_file(f)
+            if gid is None:
+                raise WafsMapError(f"{url}: fewer messages than records")
+            try:
+                ni, nj = int(eccodes.codes_get(gid, "Ni")), int(eccodes.codes_get(gid, "Nj"))
+                vals = np.asarray(eccodes.codes_get_values(gid), dtype="float64")
+                if int(eccodes.codes_get(gid, "bitmapPresent")):
+                    vals[vals == float(eccodes.codes_get(gid, "missingValue"))] = np.nan
+                grid = vals.reshape(nj, ni)
+                if float(eccodes.codes_get(gid, "latitudeOfFirstGridPointInDegrees")) < 0:
+                    grid = grid[::-1]
+                out[(r.var, int(r.level.split()[0]) if r.level.endswith(" mb") else "sfc")] = grid
+            finally:
+                eccodes.codes_release(gid)
+    os.remove(path)
+    return out
+
+
+def low_fields(F):
+    """EDR at LOW_LEVELS, cloud and icing at WX_LEVELS and the weather at the ground, from
+    fetch_gfs_low's fields. Returns (edr {FL: grid}, wx {FL: grid}, ground grid), all on
+    the GFS grid. wx: 1 in cloud (three quarters cover or more), 2 in cloud at 0 to -20 C
+    (icing), else 0. ground: 0 dry, 1 rain,
+    2 heavy rain (4 mm/h or more), 3 snow, 4 freezing rain or ice pellets, 5 thunderstorms."""
+    import numpy as np
+    P = [p for p in GFS_LOW_HPA if ("HGT", p) in F]
+    H = np.stack([F[("HGT", p)] for p in P])                       # height of each level, m
+    U = np.stack([F[("UGRD", p)] for p in P]); V = np.stack([F[("VGRD", p)] for p in P])
+    T = np.stack([F[("TMP", p)] for p in P])
+    C = np.stack([np.nan_to_num(F.get(("TCDC", p), np.zeros_like(H[0]))) for p in P])
+    TH = T * (1000.0 / np.array(P, float)[:, None, None]) ** 0.2857  # potential temperature
+    sfc = lambda k: np.nan_to_num(F.get((k, "sfc"), np.zeros_like(H[0])))
+    orog, ustar, hflux, zi = sfc("HGT"), np.maximum(sfc("FRICV"), 0), sfc("SHTFL"), np.maximum(sfc("HPBL"), 50)
+    cape, prate, cprat = sfc("CAPE"), sfc("PRATE") * 3600, sfc("CPRAT") * 3600   # mm/h
+    # mountain waves, as aloft: terrain roughness under the 700 hPa wind
+    from numpy.lib.stride_tricks import sliding_window_view
+    rough = sliding_window_view(np.pad(orog, ((1, 1), (1, 1)), mode="edge"), (3, 3)).std(axis=(2, 3))
+    j7 = P.index(700) if 700 in P else len(P) // 2
+    mwt = mwt_edr(rough, np.hypot(U[j7], V[j7]))
+    storm = (cprat >= 1.0) & (cape >= 300)
+    conv = np.where(storm, np.minimum(0.45, 0.16 + 0.02 * cprat), 0.0)   # showers light, heavy ones moderate
+
+    def at(z):
+        """Values at height z (m above sea level): interpolated between GFS's levels."""
+        k = np.clip((H <= z).sum(axis=0) - 1, 0, len(P) - 2)
+        h0, h1 = np.take_along_axis(H, k[None], 0)[0], np.take_along_axis(H, k[None] + 1, 0)[0]
+        w = np.clip((z - h0) / np.maximum(h1 - h0, 1), 0, 1)
+        g = lambda A: (lambda a, b: a + (b - a) * w)(np.take_along_axis(A, k[None], 0)[0], np.take_along_axis(A, k[None] + 1, 0)[0])
+        dz = np.maximum(h1 - h0, 1)
+        d = lambda A: (np.take_along_axis(A, k[None] + 1, 0)[0] - np.take_along_axis(A, k[None], 0)[0]) / dz
+        return g, d
+
+    edr, wx = {}, {}
+    for fl in WX_LEVELS:
+        z = fl * 100 * 0.3048
+        g, d = at(z)
+        agl = z - orog
+        above = agl > 0
+        t = g(T)
+        cloud = g(C)
+        inc = cloud >= 75
+        ice = inc & (t <= 273.15) & (t >= 253.15)
+        wx[fl] = np.where(above, inc.astype("uint8") + ice, 0).astype("uint8")
+        if fl not in LOW_LEVELS:
+            continue
+        S = np.hypot(d(U), d(V))                                      # wind shear, 1/s
+        N2 = 9.81 / np.maximum(g(TH), 200) * d(TH)
+        Ri = N2 / np.maximum(S * S, 1e-8)
+        eps = LOW_MIX_L ** 2 * S ** 3 * np.clip(1 - Ri / LOW_RI_CRIT, 0, 1)
+        za = np.maximum(agl, 30.0)
+        inside = agl < zi
+        eps = eps + np.where(inside, ustar ** 3 / (0.4 * za) * (1 - np.clip(agl / zi, 0, 1)), 0)
+        wstar3 = 9.81 / np.maximum(t, 200) * np.maximum(hflux, 0) / (1.1 * 1005) * zi
+        eps = eps + np.where(inside, 0.5 * wstar3 / zi, 0)
+        e = np.maximum.reduce([np.cbrt(eps), mwt, conv])
+        e = np.where(above & (e >= LOW_EDR_MIN), np.minimum(e, EDR_MAX), 0.0)
+        edr[fl] = np.nan_to_num(e).astype("float32")
+    rain = prate >= 0.1
+    gnd = np.zeros(orog.shape, "uint8")
+    gnd[rain & (sfc("CRAIN") > 0)] = 1
+    gnd[rain & (sfc("CRAIN") > 0) & (prate >= 4)] = 2
+    gnd[rain & (sfc("CSNOW") > 0)] = 3
+    gnd[rain & ((sfc("CFRZR") > 0) | (sfc("CICEP") > 0))] = 4
+    gnd[rain & (gnd == 0)] = 1
+    gnd[storm] = 5
+    return edr, wx, gnd
+
+
+def gfs_on_wafs(grid, agg="max"):
+    """A field on GFS's global grid (rows from 90N, columns from 0E) on the official maps'
+    900x600 Web Mercator pixels: the largest (or nearest) value among the grid points in each pixel."""
+    import numpy as np
+    w, h = WAFS_SIZE
+    nj, ni = grid.shape
+    step = 360.0 / ni
+    top = math.log(math.tan(math.pi / 4 + math.radians(WAFS_LAT) / 2))
+    edges = top - np.arange(h + 1) / h * 2 * top
+    lat_e = np.degrees(2 * np.arctan(np.exp(edges)) - np.pi / 2)
+    lon_e = -WAFS_LON + np.arange(w + 1) / w * 2 * WAFS_LON
+    out = np.zeros((h, w), grid.dtype)
+    rows = [np.arange(int(np.floor((90 - lat_e[r]) / step + 0.5)), max(int(np.floor((90 - lat_e[r]) / step + 0.5)) + 1,
+            int(np.floor((90 - lat_e[r + 1]) / step + 0.5)))) for r in range(h)]
+    cols = [np.arange(int(np.floor(lon_e[c] / step + 0.5)), max(int(np.floor(lon_e[c] / step + 0.5)) + 1,
+            int(np.floor(lon_e[c + 1] / step + 0.5)))) % ni for c in range(w)]
+    # columns first (the same for every row), then rows
+    cw = max(len(c) for c in cols)
+    ci = np.array([np.pad(c, (0, cw - len(c)), mode="edge") for c in cols])
+    byc = grid[:, ci].max(axis=2)                                     # (nj, w)
+    for r in range(h):
+        out[r] = byc[np.clip(rows[r], 0, nj - 1)].max(axis=0)
+    return out
+
+
+def low_tiles(F):
+    """low_fields on the official maps' pixels: (EDR x 100 {FL: 600x900 uint8}, wx {FL: ...}, ground)."""
+    import numpy as np
+    edr, wx, gnd = low_fields(F)
+    q = lambda v: np.where(v > 0, np.minimum(199, v // 2 * 2 + 1), 0).astype("uint8")   # steps of 0.02, as the official maps
+    return ({fl: q(np.rint(gfs_on_wafs(v) * 100).astype(int)) for fl, v in edr.items()},
+            {fl: gfs_on_wafs(v) for fl, v in wx.items()}, gfs_on_wafs(gnd))
+
+
+def gfs_low_cycle(last, now):
+    """(cycle, base URL) of the newest GFS run whose 0.5 degree file reaches the time `last`."""
+    c = now.replace(minute=0, second=0, microsecond=0)
+    c -= timedelta(hours=c.hour % 6)
+    for k in range(1, 6):
+        cyc = c - timedelta(hours=6 * k)
+        hh, fhr = cyc.strftime("%H"), int((last - cyc).total_seconds() // 3600)
+        for m in GFS_MIRRORS:
+            b = m.format(ymd=cyc.strftime("%Y%m%d"), hh=hh)
+            try:
+                http_get(b + GFS_LOW_FILE.format(hh=hh, fhr=fhr) + ".idx", timeout=30, tries=2)
+            except Exception:
+                continue
+            return cyc, b
+    return None, None
+
+
+def fetch_low(valid, now):
+    """{valid time: low_tiles} for each time from one GFS run; a time GFS couldn't give takes
+    the nearest time it could. {} when nothing loaded."""
+    import tempfile
+    from concurrent.futures import ThreadPoolExecutor
+    cycle, base = gfs_low_cycle(max(valid), now)
+    if cycle is None:
+        log("  no GFS run for the levels below FL140")
+        return {}, None
+    got = {}
+    with tempfile.TemporaryDirectory() as work:
+        def one(t):
+            fhr = int((t - cycle).total_seconds() // 3600)
+            if fhr < 0:
+                return t, None
+            sub = os.path.join(work, t.strftime("%H%d"))
+            os.makedirs(sub, exist_ok=True)
+            try:
+                return t, low_tiles(fetch_gfs_low(base + GFS_LOW_FILE.format(hh=cycle.strftime("%H"), fhr=fhr), sub))
+            except Exception as e:
+                log(f"  below FL140 for {t:%d %b %H:%MZ} didn't load: {e}")
+                return t, None
+        with ThreadPoolExecutor(3) as ex:
+            for t, v in ex.map(one, valid):
+                if v is not None:
+                    got[t] = v
+    if not got:
+        return {}, cycle
+    return {t: got[min(got, key=lambda g: abs((g - t).total_seconds()))] for t in valid}, cycle
 
 
 def fit_to_official(est_vals, off_vals, default=None):

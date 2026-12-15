@@ -34,7 +34,12 @@ def cat(v):
     return next(name for lim, name in CAT if v >= lim)
 
 
+LEVELS = list(G.WAFS_LEVELS)     # the file's levels (index levels_fl): since 15 Dec the estimate below FL140 comes first
+
+
 def load(dir_, index):
+    global LEVELS
+    LEVELS = list(index.get("levels_fl", G.WAFS_LEVELS))
     w, h = G.WAFS_SIZE
     n = index.get("planes", len(G.WAFS_LEVELS) + 1)
     tiles = []
@@ -53,7 +58,7 @@ def value(tiles, when, lat, lon, fl):
     row, col = G.wafs_pixels(np.array([lat]), np.array([lon]))
     if row[0] < 0:
         return None, None
-    levels = list(G.WAFS_LEVELS)
+    levels = LEVELS
 
     def at(a):
         col_vals = [float(a[i * h + row[0], col[0]]) or CALM for i in range(len(levels))]
@@ -86,7 +91,7 @@ def area_report(index, tiles):
     (rough within 2 pixels, about 80 km, at either time or level, or in the run before)."""
     import numpy as np
     w, h = G.WAFS_SIZE
-    levels, pp = list(G.WAFS_LEVELS), index.get("prev_planes")
+    levels, pp = LEVELS, index.get("prev_planes")
     made = datetime.strptime(index["generated_utc"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     k = min(range(len(tiles) - 1), key=lambda n: abs((tiles[n][0] - made - timedelta(hours=3)).total_seconds()))
     (ta, A), (tb, B) = tiles[k], tiles[k + 1]

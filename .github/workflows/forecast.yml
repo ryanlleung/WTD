@@ -64,9 +64,9 @@ jobs:
           w, h = G.WAFS_SIZE; L = len(ix["levels_fl"]); f0 = T[len(T) // 2]["file"]
           a = G.decode_runs(gzip.decompress(open("_site/data/wafs/" + f0, "rb").read()), w * h * ix.get("planes", L + 1))
           base = len(gzip.compress(G.encode_runs(a[:(L + 1) * w * h]), 9)) / 1024
-          print("::notice title=File size::%s: %.0f KB, of which the comparison with the run before %.0f KB" % (f0, os.path.getsize("_site/data/wafs/" + f0) / 1024, os.path.getsize("_site/data/wafs/" + f0) / 1024 - base))
-          print("::notice title=Forecast copied::%d times, %s to %s; runs %s; storm cover on %d; compared with the run before on %d; %.0f KB" % (len(T), T[0]["utc"][5:16], T[-1]["utc"][5:16],
-                ", ".join("%s x%d" % rn for rn in sorted(runs.items(), reverse=True)), sum(t["storms"] for t in T), sum(bool(t.get("prev_run")) for t in T), kb))'
+          print("::notice title=File size::%s: %.0f KB, of which the comparison with the run before and the weather below FL140 %.0f KB" % (f0, os.path.getsize("_site/data/wafs/" + f0) / 1024, os.path.getsize("_site/data/wafs/" + f0) / 1024 - base))
+          print("::notice title=Forecast copied::%d times, %s to %s; runs %s; storm cover on %d; compared with the run before on %d; below FL140 from GFS %s; %.0f KB" % (len(T), T[0]["utc"][5:16], T[-1]["utc"][5:16],
+                ", ".join("%s x%d" % rn for rn in sorted(runs.items(), reverse=True)), sum(t["storms"] for t in T), sum(bool(t.get("prev_run")) for t in T), ix.get("low_run", "missing"), kb))'
 
       - name: Report the forecast along the coming flights (notices, to check the page and answer from a session)
         continue-on-error: true

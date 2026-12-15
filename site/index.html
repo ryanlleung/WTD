@@ -228,9 +228,14 @@ label{font-size:14px;color:var(--sub)}
     <span title="Drinks ripple"><i style="background:var(--c1)"></i>Light</span>
     <span title="Hard to walk"><i style="background:var(--c2)"></i>Moderate</span>
     <span title="Stay strapped in"><i style="background:var(--c3)"></i>Severe</span>
-    <span title="The forecast before had it smoother"><i style="background:var(--c2);opacity:.3"></i>Less sure</span>
+    <span title="The forecast before had it smoother, or below 14,000 ft (WTD's estimate)"><i style="background:var(--c2);opacity:.3"></i>Less sure</span>
     <span><i style="background:var(--c1);opacity:.25"></i>Maybe</span>
     <span><i style="background:#8b5cf6"></i>Storm cloud</span>
+    <span id="lgCloud" hidden title="In cloud"><i style="background:#94a3b8;opacity:.6"></i>Cloud</span>
+    <span id="lgIce" hidden title="Cloud at 0 to -20 °C"><i class="dots"></i>Icing</span>
+    <span id="lg_rain" hidden title="At the ground"><i style="background:#3b82f6;height:5px;vertical-align:2px"></i>Rain</span>
+    <span id="lg_snow" hidden title="At the ground"><i style="background:#a5b4fc;height:5px;vertical-align:2px"></i>Snow</span>
+    <span id="lg_frz" hidden title="At the ground"><i style="background:#ec4899;height:5px;vertical-align:2px"></i>Freezing rain</span>
     <span id="lgNone" hidden title="No forecast for this time"><i class="hatch"></i>No data</span>
     <span><i style="background:none;border-top:2px dotted var(--sub);border-radius:0;height:0;vertical-align:3px"></i>Tropopause</span>
   </div>
@@ -300,6 +305,7 @@ label{font-size:14px;color:var(--sub)}
 #ovKey span{display:inline-flex;align-items:center;gap:3px}
 .legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--sub);margin:6px 0 0}
 .legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-2px}
+.legend i.dots{background:radial-gradient(circle,#0ea5e9 1.1px,transparent 1.4px) 0 0/5px 5px,#94a3b880}
 .legend i.hatch{background:repeating-linear-gradient(135deg,var(--sub) 0 1.5px,transparent 1.5px 4px);opacity:.7}
 .ib.on{background:var(--good,#16a34a);border-color:var(--good,#16a34a);color:#fff}
 .card:fullscreen{margin:0;border-radius:0;display:flex;flex-direction:column;overflow:auto;padding-top:max(10px,env(safe-area-inset-top))}
@@ -384,6 +390,6 @@ label{font-size:14px;color:var(--sub)}
 </main>
 
 <div id="sug"></div>
-<script id="appjs" src="app.js?v=76"></script>
+<script id="appjs" src="app.js?v=77"></script>
 </body>
 </html>
