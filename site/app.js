@@ -19,7 +19,7 @@ const CSSC = new Map();
 const css = n => { let v = CSSC.get(n); if (v === undefined) { probe.style.color = `var(${n})`; v = getComputedStyle(probe).color; CSSC.set(n, v); } return v; };
 const catColor = c => css(["--c0", "--c1", "--c2", "--c3"][c] || "--na");
 // map overlays the user turns on and off (the layers menu); S.ov holds the choices, these are the defaults
-const OV_DEFAULT = { terrain: true, borders: true, regions: true, cities: true, warn: true, maybe: false, paths: false, cloud: true, jet: true };   // jet: the jet stream, wind of 80 kt or more at the layer's level   // cloud: cloud and icing below 16,000 ft (map and chart)   // paths: past flown paths and the shortest path
+const OV_DEFAULT = { terrain: true, borders: true, regions: true, cities: true, warn: true, maybe: false, paths: false, cloud: true, jet: true, reps: true };   // jet: the jet stream, wind of 80 kt or more at the layer's level   // cloud: cloud and icing below 16,000 ft (map and chart)   // paths: past flown paths and the shortest path
 const ov = k => k === "wind" ? !!S.windOn : (S.ov && k in S.ov ? !!S.ov[k] : OV_DEFAULT[k]);
 const pad = n => String(n).padStart(2, "0");
 const setProp = (el, k, v) => { if (el[k] !== v) el[k] = v; };   // only when it changes: every change makes the browser lay the page out again
@@ -1196,6 +1196,7 @@ function drawMap(st, quick) {
   }
   for (const [sg, x, y] of sigMarks(sigs, (la, lo) => [X(lo), Y(la)]))   // icons chosen the same way wherever the map is moved
     if (x > -20 && x < W + 20 && y > -20 && y < H + 20) hazIcon(g, sg.hazard, x, y, HAZ[sg.hazard][1]);
+  { const kR = layerLevel(st); for (const r of repLive(when)) { const x = X(r[1]), y = Y(r[0]); if (x > -8 && x < W + 8 && y > -8 && y < H + 8) repMark(g, x, y, r, kR); } }
   if (ov("cities")) {                       // chosen at a zoom a quarter-step below this one, so a pinch only spreads them
     const sb = Math.pow(2, Math.floor(Math.log2(s) * 4) / 4), sp = W / (k0 * sb), rk = sp > 140 ? 1 : sp > 70 ? 2 : sp > 30 ? 3 : sp > 12 ? 4 : 5;
     drawCities(g, W, H, citySel(rk, (la, lo) => lo * k0 * sb, la => -la * sb, "f" + k0.toFixed(4) + ":" + sb, [[P[0].lat, P[0].lon], [P[P.length - 1].lat, P[P.length - 1].lon]]), (la, lo) => [X(lo), Y(la)]);
@@ -1712,6 +1713,19 @@ function inRing(pts, lat, lon) {           // is a place inside a warning's outl
 // ms: the moment shown. Volcanic ash clouds from the Tokyo VAAC (vaa) come as the cloud seen and forecast +6, +12 and +18 h,
 // each valid about 3 h either side of its time, so only the one for the moment shows; without ms all of them are kept.
 const sigLive = ms => (SG && SG.sigmets || []).filter(s => HAZ[s.hazard] && s.to * 1000 > Date.now() && (!s.vaa || ms == null || (s.from * 1000 <= ms && ms < s.to * 1000)));
+// ---------- turbulence reports from aircraft (pilot reports and AIREPs, last 6 h, mirrored by tools/pireps.py):
+// [lat, lon, flight level, time s, category 0 smooth..3 severe, raw]. Shown within 3 h of the map's moment, a small
+// triangle in the category's colour (smooth: hollow), faint when more than 4,000 ft from the slider's level.
+let REP = load("wtd:reps");
+async function loadReports() {
+  try { const r = await fetch("data/pirep/latest.json", { cache: "no-store" }); if (!r.ok) return; const j = await r.json(); if (j && Array.isArray(j.reports)) { REP = j; save("wtd:reps", j); mapSoon(); } } catch (e) {}
+}
+const repLive = ms => ov("reps") && REP && REP.reports ? REP.reports.filter(r => Math.abs(r[3] * 1000 - ms) <= 3 * 3600e3) : [];
+function repMark(g, x, y, r, k) {
+  const near = r[2] == null || Math.abs(r[2] - k) <= 40;
+  g.save(); g.globalAlpha = near ? 1 : 0.35; g.beginPath(); g.moveTo(x, y - 5); g.lineTo(x + 4.5, y + 3.5); g.lineTo(x - 4.5, y + 3.5); g.closePath();
+  g.lineWidth = 1.5; g.strokeStyle = r[4] ? css("--card") : catColor(0); if (r[4]) { g.fillStyle = catColor(r[4]); g.fill(); } g.stroke(); g.restore();
+}
 // Warnings the planned route passes through: [{ s, t0, t1 }] with flight minutes.
 function sigOnRoute(st) {
   const out = [];
@@ -2809,6 +2823,8 @@ function showPick(st, when, H) {
       }
     }
   }
+  { let best = null, bd = 80; for (const r of repLive(when)) { const d = gcKm({ lat: r[0], lon: r[1] }, PICK); if (d < bd) { bd = d; best = r; } }
+    if (best) lines.push(`Pilot report: ${best[4] ? CATS[best[4]].toLowerCase() : "smooth"}${best[2] != null ? " at " + feet(best[2]) : ""}, ${fromNow(best[3] * 1000)}.`); }
   const jt = lay && ov("jet") && k >= JET_FL ? jetAt(lay, minute, k, lat, lon) : null;
   if (jt && (jt.kt >= 60 || jt.shear >= 4)) lines.push(`Jet ${Math.round(jt.kt / 5) * 5} kt from ${["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(jt.from / 45) % 8]}` + (jt.shear >= 4 ? `, shear ${Math.round(jt.shear)} kt/1,000 ft${jt.shear >= 6 ? " (bumpy)" : ""}` : "") + ".");
   for (const s of sigLive(when)) if (inRing(s.pts, lat, lon))
@@ -3022,7 +3038,8 @@ function drawGlobe(g, W, H, st, o) {
       g.restore();
     }
     for (const [sg, x, y] of sigMarks(sigs, (la, lo) => { const q = pj(la, lo); return q[2] > 0.05 ? q : null; }))
-      if (x > -20 && x < W + 20 && y > -20 && y < H + 20) hazIcon(g, sg.hazard, x, y, HAZ[sg.hazard][1]); }
+      if (x > -20 && x < W + 20 && y > -20 && y < H + 20) hazIcon(g, sg.hazard, x, y, HAZ[sg.hazard][1]);
+    for (const r of repLive(o.when)) { const q = pj(r[0], r[1]); if (q[2] > 0.05) repMark(g, q[0], q[1], r, kL); } }
   { const thin = (pts, dash) => { g.save(); g.strokeStyle = css("--sub"); g.lineWidth = 1.5; g.globalAlpha = 0.7; g.setLineDash(dash); line(pts); g.restore(); };
     const flown = o.flown || [];
     flown.forEach(t => thin(t.pts, []));     // recent paths and the shortest path
@@ -3409,7 +3426,7 @@ function layerNow() {                      // the map layer for the saved flight
   if (WN && !R.wind) addWinds(R, run);
 }
 function afterLoad() {                     // lists not needed to show a flight: fetched once it is up
-  if (loaded) return; loaded = true; airports().catch(() => {}); loadRunways(); loadAirportWx(); loadSigmets();
+  if (loaded) return; loaded = true; airports().catch(() => {}); loadRunways(); loadAirportWx(); loadSigmets(); loadReports();
 }
 // Start from what the phone kept: when the saved flight was built from the saved list of
 // forecast files, the map layer is drawn straight away, before the network answers.
@@ -3466,7 +3483,7 @@ async function startWorld() {
     }
     if (stageFailed) { WX = old; tiles.clear(); } else { WX = j; save("wtd:wx", j); }
   } catch (e) { return !!WX; }
-  $("findCard").hidden = false; fillFind(); showSaved(); loadWinds(); if (loaded) { loadAirportWx(); loadSigmets(); }   // a check for a new forecast: the small lists again too
+  $("findCard").hidden = false; fillFind(); showSaved(); loadWinds(); if (loaded) { loadAirportWx(); loadSigmets(); loadReports(); }   // a check for a new forecast: the small lists again too
   $("dataMsg").textContent = `Forecast to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}.` +
     (stageFailed ? ` A newer forecast didn't finish downloading; using the saved one, copied ${fromNow(Date.parse(WX.generated_utc))}.` : "");
   $("findCard").open = !(WF && WF.from && WF.to);
@@ -3819,7 +3836,7 @@ async function keepOffline() {
   if (!navigator.serviceWorker.controller) return say("The offline helper isn't running yet. Reload the page once and press this again.");
   $("keep").disabled = true;
   try {
-    const want = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", "airports.json", "runways.json", "apinfo.json", "rwgeo.json", "data/wx/airports.json", "data/sigmet/latest.json", LAND_URL, "geo/borders.json", "geo/regions.json", "geo/cities.json"]);
+    const want = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", "airports.json", "runways.json", "apinfo.json", "rwgeo.json", "data/wx/airports.json", "data/sigmet/latest.json", "data/pirep/latest.json", LAND_URL, "geo/borders.json", "geo/regions.json", "geo/cities.json"]);
     if (D && AP) for (const e of [D.from, D.to]) { const ap = AP.get(e.code); if (ap && ap.icao && WXR.has(ap.icao[0])) want.add("data/wx/r/" + ap.icao[0] + ".json"); }   // airport weather beyond the main list
     for (const [dir, list] of [["data/wafs/", WX], ["data/wind/", WN]]) if (list) { want.add(dir + "index.json"); list.times.forEach(t => want.add(dir + t.file)); }
     for (const r of performance.getEntriesByType("resource")) if (r.name.startsWith(location.origin) && /\/data\/tracks\//.test(r.name)) want.add(r.name.split("?")[0]);

@@ -115,6 +115,11 @@ jobs:
         timeout-minutes: 5
         run: python tools/sigmets.py _site/data/sigmet
 
+      - name: Mirror turbulence reports from aircraft (pilot reports and AIREPs)
+        continue-on-error: true
+        timeout-minutes: 5
+        run: python tools/pireps.py _site/data/pirep
+
       - name: Mirror airport weather (METAR and TAF)
         continue-on-error: true
         timeout-minutes: 5
