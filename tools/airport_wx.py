@@ -4,7 +4,9 @@
     python tools/airport_wx.py flights.txt OUT_DIR
 
 Writes OUT_DIR/airports.json for the airports in flights.txt and the large airports the
-page lists first (HUBS in site/app.js). The source is NOAA's public
+page lists first (HUBS in site/app.js), and OUT_DIR/r/<letter>.json for every other airport
+in site/airports.json that reports, one file per first letter of the ICAO code (the page
+fetches the one it needs for an airport that isn't in airports.json). The source is NOAA's public
 aviationweather.gov data API, which sends no CORS header, so a browser can't read it
 directly. Standard library only; prints and carries on if the API doesn't answer.
 """
@@ -19,6 +21,9 @@ API = "https://aviationweather.gov/api/data/{kind}?ids={ids}&format=json"
 UA = "wtd-airport-wx/1.0"
 KEEP_OBS = ("obsTime", "wdir", "wspd", "wgst", "visib", "wxString", "temp", "dewp", "altim", "clouds", "rawOb")
 KEEP_FC = ("timeFrom", "timeTo", "fcstChange", "probability", "wdir", "wspd", "wgst", "visib", "wxString", "clouds")
+
+
+BATCH = 400   # ids per request: 400 answers (checked 15 Dec 2026), 1,000 doesn't
 
 
 def get(kind, ids):
@@ -90,7 +95,40 @@ def main(argv):
     json.dump({"fetched": int(time.time()), "source": "aviationweather.gov METAR and TAF", "airports": out},
               open(os.path.join(argv[2], "airports.json"), "w"), separators=(",", ":"))
     print(f"  airport weather: {len(out)} of {len(codes)} airports", flush=True)
+    every(icao, set(codes), os.path.join(argv[2], "r"))
     return 0
+
+
+def every(icao, done, out_dir):
+    """The rest of the airports, by the first letter of their ICAO code."""
+    back = {}
+    for c, i in icao.items():
+        if c not in done and i and re.fullmatch(r"[A-Z]{4}", i):
+            back.setdefault(i, c)
+    ids, got = sorted(back), {}
+    for k in range(0, len(ids), BATCH):
+        part = ids[k:k + BATCH]
+        for m in get("metar", part):
+            c = back.get(m.get("icaoId"))
+            if c and "obs" not in got.setdefault(c, {}):
+                got[c]["obs"] = slim_obs(m)
+        time.sleep(0.7)
+        for t in get("taf", part):
+            c = back.get(t.get("icaoId"))
+            if c and "taf" not in got.setdefault(c, {}):
+                got[c]["taf"] = slim_taf(t)
+        time.sleep(0.7)
+    split = {}
+    for c, v in got.items():
+        if v:
+            split.setdefault(icao[c][0], {})[c] = v
+    os.makedirs(out_dir, exist_ok=True)
+    now = int(time.time())
+    for letter, part in split.items():
+        json.dump({"fetched": now, "source": "aviationweather.gov METAR and TAF", "airports": part},
+                  open(os.path.join(out_dir, letter + ".json"), "w"), separators=(",", ":"))
+    kb = sum(os.path.getsize(os.path.join(out_dir, f)) for f in os.listdir(out_dir)) / 1024
+    print(f"::notice title=Airport weather::{sum(map(len, split.values()))} more airports in {len(split)} files, {kb:.0f} KB", flush=True)
 
 
 if __name__ == "__main__":

@@ -645,7 +645,19 @@ function drawSection(st) {
 // ---------- airport weather: NOAA's latest observation (METAR) and forecast (TAF), mirrored by the site
 let AWX = load("wtd:awx");
 async function loadAirportWx() {
-  try { const r = await fetch("data/wx/airports.json", { cache: "no-store" }); if (!r.ok) return; const j = await r.json(); if (j && j.airports) { AWX = j; save("wtd:awx", j); renderSoon(); } } catch (e) {}
+  try { const r = await fetch("data/wx/airports.json", { cache: "no-store" }); if (!r.ok) return; const j = await r.json(); if (j && j.airports) { AWX = j; WXR.clear(); save("wtd:awx", j); renderSoon(); } } catch (e) {}
+}
+// Airports beyond the site's main list: one file per first letter of the ICAO code (data/wx/r/), fetched when
+// an end of the flight isn't in the main list and merged into it.
+const WXR = new Set();
+function wxMore() {
+  if (!AWX || !AWX.airports || !D || !AP) return;
+  for (const a of [D.from, D.to]) {
+    const ap = AP.get(a.code), L = ap && ap.icao && /^[A-Z]{4}$/.test(ap.icao) ? ap.icao[0] : null;
+    if (!L || AWX.airports[a.code] || WXR.has(L)) continue;
+    WXR.add(L);
+    fetch("data/wx/r/" + L + ".json").then(r => r.ok ? r.json() : null).then(j => { if (j && j.airports && AWX && AWX.airports) { Object.assign(AWX.airports, j.airports); renderSoon(); } }).catch(() => {});
+  }
 }
 const WXWORDS = { SH: "showers", RA: "rain", DZ: "drizzle", SN: "snow", SG: "snow grains", GR: "hail", GS: "small hail", PL: "ice pellets", FG: "fog", BR: "mist", HZ: "haze", FU: "smoke", DU: "dust", SA: "sand", VA: "volcanic ash", SQ: "squalls", TS: "thunderstorm", FC: "funnel cloud" };
 function wxWords(str) {
@@ -905,7 +917,7 @@ function rwDiagram(g, f, lv) {
 }
 function drawAirports(st) {
   const card = $("apCard"); if (!D || !D.from || !D.to) { card.hidden = true; return; }
-  const off = st.tk, land = st.tk + D.duration_min * 60000, now = Date.now(), wx = AWX && AWX.airports;
+  const off = st.tk, land = st.tk + D.duration_min * 60000, now = Date.now(), wx = AWX && AWX.airports; wxMore();
   const worst = (a, b) => { let c = -1; for (let t = a; t <= b; t += 2) c = Math.max(c, cat(edrAt(t, altFl(t)))); return c; };
   const html = [[D.from, off, "Takeoff", worst(0, 30), "Climb"], [D.to, land, "Landing", worst(Math.max(0, D.duration_min - 30), D.duration_min), "Descent"]].map(([a, when, what, bump, phase]) => {
     if (!AP) airports().then(renderSoon).catch(() => {});
@@ -3806,6 +3818,7 @@ async function keepOffline() {
   $("keep").disabled = true;
   try {
     const want = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", "airports.json", "runways.json", "apinfo.json", "rwgeo.json", "data/wx/airports.json", "data/sigmet/latest.json", LAND_URL, "geo/borders.json", "geo/regions.json", "geo/cities.json"]);
+    if (D && AP) for (const e of [D.from, D.to]) { const ap = AP.get(e.code); if (ap && ap.icao && WXR.has(ap.icao[0])) want.add("data/wx/r/" + ap.icao[0] + ".json"); }   // airport weather beyond the main list
     for (const [dir, list] of [["data/wafs/", WX], ["data/wind/", WN]]) if (list) { want.add(dir + "index.json"); list.times.forEach(t => want.add(dir + t.file)); }
     for (const r of performance.getEntriesByType("resource")) if (r.name.startsWith(location.origin) && /\/data\/tracks\//.test(r.name)) want.add(r.name.split("?")[0]);
     try {   // finer coastlines: all of the 1:50m level, and the 1:10m tiles along the route and next to it
