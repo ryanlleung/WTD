@@ -80,6 +80,7 @@ label{font-size:14px;color:var(--sub)}
 <symbol id="i-sun" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g></symbol>
 <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
 <symbol id="i-refresh" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M4 3v5h5M20 21v-5h-5"/></g></symbol>
+<symbol id="i-reload" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.4-5.7L20 8.5"/><path d="M20 3.5v5h-5"/><path d="M13 7.5 10 12.5h4l-3 4.5" stroke-width="1.6"/></g></symbol>
 <symbol id="i-search" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></g></symbol>
 <symbol id="i-go" viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
@@ -113,6 +114,7 @@ label{font-size:14px;color:var(--sub)}
   <div style="display:flex;align-items:center;gap:6px;flex:none">
     <div style="display:flex;gap:6px;align-items:center"><span class="badge" id="fresh" hidden title="Forecast age">—</span><button type="button" id="themeBtn" class="chip ib" aria-label="Switch to dark colours" title="Dark colours"><svg class="i" aria-hidden="true"><use href="#i-moon"/></svg></button></div>
     <button type="button" id="updNow" class="chip ib" aria-label="Update forecast" title="Update forecast"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+    <button type="button" id="hardReload" class="chip ib" aria-label="Force reload: newest version of the page" title="Force reload"><svg class="i" aria-hidden="true"><use href="#i-reload"/></svg></button>
   </div>
 </div>
 <div class="sub" id="updMsg" hidden style="margin:-6px 2px 12px"></div>
@@ -379,6 +381,6 @@ label{font-size:14px;color:var(--sub)}
 </main>
 
 <div id="sug"></div>
-<script id="appjs" src="app.js?v=73"></script>
+<script id="appjs" src="app.js?v=74"></script>
 </body>
 </html>

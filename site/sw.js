@@ -1,10 +1,10 @@
 // Keeps the page, the last forecast and the coastline file available offline.
 // The page itself and the data are kept apart, so a new version of the page doesn't throw the saved forecast away.
-const V = 73, APP = "wtd-app-v" + V, DATA = "wtd-data";   // V: bump when the page changes; index.html loads app.js?v=V
+const V = 74, APP = "wtd-app-v" + V, DATA = "wtd-data";   // V: bump when the page changes; index.html loads app.js?v=V
 const CORE = ["./", "./index.html", "./app.js?v=" + V, "./manifest.webmanifest", "./icon.svg"];   // kept at install, so Chrome also keeps app.js compiled
 
 self.addEventListener("install", e => {
-  e.waitUntil(caches.open(APP).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(APP).then(c => c.addAll(CORE.map(u => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 
 // Caches from older versions of the page: their saved data is moved across before they go. Only WTD's own
@@ -70,7 +70,7 @@ self.addEventListener("fetch", e => {
     // page comes with a new sw.js, whose install takes over and makes the open page reload (see index.html).
     e.respondWith(caches.open(APP).then(async c => {
       const hit = await c.match(req, { ignoreSearch: true }) || await c.match("./index.html");
-      const net = fetch(req).then(res => { if (res.ok) c.put(req, res.clone()).catch(() => {}); return res; });
+      const net = fetch(req.url, { cache: "no-cache", credentials: "same-origin" }).then(res => { if (res.ok) c.put(req, res.clone()).catch(() => {}); return res; });
       if (hit) { e.waitUntil(net.catch(() => {})); return hit; }
       return net.catch(() => Response.error());
     }));
