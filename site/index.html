@@ -213,7 +213,8 @@ label{font-size:14px;color:var(--sub)}
     </div>
     <div id="pickBox" role="status" hidden style="position:absolute;left:6px;max-width:calc(100% - 66px);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px 36px 6px 9px;font-size:13px;line-height:1.35;box-shadow:0 2px 10px rgba(0,0,0,.18)">
       <button type="button" id="pickX" aria-label="Close" style="position:absolute;right:0;top:0;min-width:40px;min-height:40px;padding:0;border:0;background:none;font-size:20px">×</button>
-      <div id="pickBody"></div></div></div>
+      <div id="pickBody"></div>
+      <button type="button" id="pickHere" class="chip ib" style="margin-top:6px" aria-label="I'm here: set my position to this spot" title="I'm here"><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg><span>I'm here</span></button></div></div>
   <div class="srow"><span id="mapTOut" class="sl">Time</span><input type="range" id="mapT" min="0" max="540" step="5" aria-label="Time shown on the map"><button type="button" id="mapNow" class="sb" aria-label="Back to now and my position" title="Now"><svg class="i" aria-hidden="true"><use href="#i-me"/></svg></button></div>
   <div id="layerBox" class="srow" hidden><span id="layerOut" class="sl"></span><input type="range" id="layerFl" min="140" max="450" step="10" aria-label="Altitude of the turbulence areas on the map"><button type="button" id="layerMine" class="sb" aria-label="Back to my altitude" title="My altitude"><svg class="i" aria-hidden="true"><use href="#i-plane"/></svg></button></div>
   <div id="sigMsg" style="margin-top:8px;font-size:14px" hidden></div>
@@ -322,6 +323,7 @@ label{font-size:14px;color:var(--sub)}
     <div class="row" style="margin-top:8px"><input type="text" id="ifeP2" aria-label="Second city or airport" placeholder="City or airport" autocomplete="off" style="flex:3;min-width:0"><input type="number" id="ifeD2" aria-label="Distance to the second city" placeholder="Distance" min="0" inputmode="decimal" enterkeyhint="next" style="flex:2;min-width:0"></div>
     <div class="row" style="margin-top:8px"><input type="text" id="ifeP3" aria-label="Third city or airport" placeholder="City (optional)" autocomplete="off" style="flex:3;min-width:0"><input type="number" id="ifeD3" aria-label="Distance to the third city" placeholder="Distance" min="0" inputmode="decimal" enterkeyhint="next" style="flex:2;min-width:0"></div>
   </div>
+  <div><label for="ifeXY">Coordinates</label><input type="text" id="ifeXY" placeholder="22.3, 114.2" inputmode="text" autocomplete="off" enterkeyhint="next" style="width:100%"></div>
   <div class="row" style="align-items:flex-end">
     <div style="flex:1"><label for="ifeLeft">Time left</label><input type="text" id="ifeLeft" placeholder="5:40" inputmode="text" autocomplete="off" enterkeyhint="next" style="width:100%"></div>
     <div style="flex:1"><label for="ifeAlt">Altitude</label><input type="number" id="ifeAlt" placeholder="36000" min="0" inputmode="decimal" enterkeyhint="done" style="width:100%"></div>
@@ -381,6 +383,6 @@ label{font-size:14px;color:var(--sub)}
 </main>
 
 <div id="sug"></div>
-<script id="appjs" src="app.js?v=74"></script>
+<script id="appjs" src="app.js?v=75"></script>
 </body>
 </html>
