@@ -19,7 +19,7 @@ const CSSC = new Map();
 const css = n => { let v = CSSC.get(n); if (v === undefined) { probe.style.color = `var(${n})`; v = getComputedStyle(probe).color; CSSC.set(n, v); } return v; };
 const catColor = c => css(["--c0", "--c1", "--c2", "--c3"][c] || "--na");
 // map overlays the user turns on and off (the layers menu); S.ov holds the choices, these are the defaults
-const OV_DEFAULT = { terrain: true, borders: true, regions: true, cities: true, warn: true, maybe: false, paths: false };   // paths: past flown paths and the shortest path
+const OV_DEFAULT = { terrain: true, borders: true, regions: true, cities: true, warn: true, maybe: false, paths: false, cloud: true };   // cloud: cloud and icing below 16,000 ft (map and chart)   // paths: past flown paths and the shortest path
 const ov = k => k === "wind" ? !!S.windOn : (S.ov && k in S.ov ? !!S.ov[k] : OV_DEFAULT[k]);
 const pad = n => String(n).padStart(2, "0");
 const setProp = (el, k, v) => { if (el[k] !== v) el[k] = v; };   // only when it changes: every change makes the browser lay the page out again
@@ -456,13 +456,27 @@ function xsHatch(g, col) {                 // diagonal lines, one tile repeated,
 }
 // the weather at the ground (low_fields in gtg_route.py): words for the tap card, colour, legend key
 const GND = [null, ["Rain", "#3b82f6", "rain"], ["Heavy rain", "#1d4ed8", "rain"], ["Snow", "#a5b4fc", "snow"], ["Freezing rain", "#ec4899", "frz"], ["Thunderstorms", "#8b5cf6", "ts"]];
-let XSD = null;
-function xsDots(g) {                       // small sky-blue dots for icing, one tile repeated
-  if (XSD) return XSD;
-  const c = document.createElement("canvas"), dpr = window.devicePixelRatio || 1, n = Math.round(5 * dpr); c.width = c.height = n;
-  const x = c.getContext("2d"); x.fillStyle = "#0ea5e9"; x.beginPath(); x.arc(n / 2, n / 2, 1.1 * dpr, 0, 7); x.fill();
-  const p = g.createPattern(c, "repeat"); p.setTransform && p.setTransform(new DOMMatrix([1 / dpr, 0, 0, 1 / dpr, 0, 0]));
-  return XSD = p;
+// small drawn icons (no fonts, so they look the same on every phone): a snowflake, and the ground weather
+function xsFlake(g, x, y, s, col) {
+  g.save(); g.strokeStyle = css("--card"); g.lineCap = "round";
+  for (const [lw, c] of [[3.2, null], [1.4, col]]) {
+    g.lineWidth = lw; if (c) g.strokeStyle = c; g.beginPath();
+    for (let k = 0; k < 3; k++) { const a = k * Math.PI / 3; g.moveTo(x - s * Math.cos(a), y - s * Math.sin(a)); g.lineTo(x + s * Math.cos(a), y + s * Math.sin(a)); }
+    g.stroke();
+  }
+  g.restore();
+}
+function xsWxIcon(g, c, x, y) {
+  const col = GND[c][1], card = css("--card");
+  g.save(); g.lineJoin = "round"; g.lineCap = "round";
+  const drop = (dx, sz) => { g.beginPath(); g.moveTo(x + dx, y - sz * 1.3); g.bezierCurveTo(x + dx + sz, y - sz * .2, x + dx + sz, y + sz, x + dx, y + sz); g.bezierCurveTo(x + dx - sz, y + sz, x + dx - sz, y - sz * .2, x + dx, y - sz * 1.3); g.closePath();
+    g.lineWidth = 2; g.strokeStyle = card; g.stroke(); g.fillStyle = col; g.fill(); };
+  if (c === 1 || c === 4) drop(0, 3.6);
+  else if (c === 2) { drop(-3.5, 3.2); drop(3.5, 3.2); }
+  else if (c === 3) xsFlake(g, x, y, 4.2, col);
+  else if (c === 5) { g.beginPath(); g.moveTo(x + 1.5, y - 6); g.lineTo(x - 3, y + 1); g.lineTo(x, y + 1); g.lineTo(x - 1.5, y + 6); g.lineTo(x + 3.5, y - 1.5); g.lineTo(x + .5, y - 1.5); g.closePath();
+    g.lineWidth = 2; g.strokeStyle = card; g.stroke(); g.fillStyle = col; g.fill(); }
+  g.restore();
 }
 function drawSection(st) {
   const [g, W, H] = sizeCanvas($("xs")), P = D.points, L = D.levels_fl, dur = D.duration_min;
@@ -472,22 +486,32 @@ function drawSection(st) {
   const X = m => l + (m / dur) * (W - l - r), Y = f => t + (1 - (f - f0) / (f1 - f0)) * (pb - t);
   g.clearRect(0, 0, W, H);
   g.globalAlpha = .28; g.fillStyle = catColor(0); g.fillRect(l, t, W - l - r, pb - t); g.globalAlpha = 1;
-  // cloud (grey) and icing (dots) below the official maps, under the turbulence: each 500 ft row takes the nearest wx level
-  const WL = D.wx_levels_fl, seen = { cloud: false, ice: false, gnd: new Set() };
-  if (WL && P.some(p => p.wx)) {
-    const top = WL[WL.length - 1] + 20, near = f => { let j = 0; for (let n = 1; n < WL.length; n++) if (Math.abs(WL[n] - f) < Math.abs(WL[j] - f)) j = n; return j; };
-    const dots = xsDots(g), dark = darkNow();
+  // cloud and icing below the official maps, under the turbulence: soft shapes, read between the wx levels every
+  // 250 ft into a small picture (a column per route point) that is drawn stretched and smoothed
+  const WL = D.wx_levels_fl, seen = { cloud: false, ice: false, gnd: new Set() }, ICE = [];
+  let iceTop = 0;
+  if (WL && ov("cloud") && P.some(p => p.wx)) {
+    const top = WL[WL.length - 1] + 15, nr = Math.ceil(top / 2.5), dark = darkNow();
+    const c = document.createElement("canvas"); c.width = P.length; c.height = nr;
+    const x = c.getContext("2d"), im = x.createImageData(P.length, nr), d = im.data;
+    const cl = dark ? [226, 232, 240, 120] : [100, 116, 139, 120], ic = dark ? [186, 230, 253, 130] : [71, 85, 105, 135];
     for (let i = 0; i < P.length; i++) {
-      const w = P[i].wx; if (!w) continue;
-      const x0 = X(i ? (P[i - 1].t + P[i].t) / 2 : 0), x1 = X(i < P.length - 1 ? (P[i].t + P[i + 1].t) / 2 : dur);
-      for (let f = f0; f < Math.min(top, f1); f += 5) {
-        const v = w[near(f + 2.5)]; if (!v) continue;
-        const ya = Y(Math.min(top, f + 5)), yb = Y(f);
-        g.globalAlpha = dark ? .3 : .42; g.fillStyle = dark ? "#cbd5e1" : "#64748b"; g.fillRect(x0, ya, x1 - x0 + .6, yb - ya + .6); seen.cloud = true;
-        if (v === 2) { g.globalAlpha = 1; g.fillStyle = dots; g.fillRect(x0, ya, x1 - x0 + .6, yb - ya + .6); seen.ice = true; }
+      const w = P[i].wx; ICE.push(null); if (!w) continue; const col = new Float32Array(nr);
+      for (let r = 0; r < nr; r++) {
+        const f = top - (r + .5) * 2.5, [j0, j1, wj] = bracket(WL, f);
+        const a = w[j0] > 0 ? 1 : 0, b = w[j1] > 0 ? 1 : 0, cv = f > WL[WL.length - 1] ? a * Math.max(0, 1 - (f - WL[WL.length - 1]) / 15) : a + (b - a) * wj;
+        const ia = w[j0] === 2 ? 1 : 0, ib = w[j1] === 2 ? 1 : 0, iv = f > WL[WL.length - 1] ? ia * Math.max(0, 1 - (f - WL[WL.length - 1]) / 15) : ia + (ib - ia) * wj;
+        const k = (r * P.length + i) * 4, s = iv > 0 ? ic : cl, v = Math.max(cv, iv);
+        if (v > 0) { d[k] = s[0]; d[k + 1] = s[1]; d[k + 2] = s[2]; d[k + 3] = Math.round(s[3] * Math.min(1, v * 1.4)); seen.cloud = true; }
+        col[r] = iv; if (iv > .5) seen.ice = true;
       }
+      ICE[i] = col;
     }
-    g.globalAlpha = 1;
+    x.putImageData(im, 0, 0); iceTop = top;
+    g.save(); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+    g.beginPath(); g.rect(l, t, W - l - r, pb - t); g.clip();
+    const xa = X(0) - (X(P[1] ? P[1].t : dur) - X(0)) / 2, xb = X(dur) + (X(dur) - X(P[P.length - 2] ? P[P.length - 2].t : 0)) / 2;
+    g.drawImage(c, xa, Y(top), xb - xa, Y(0) - Y(top)); g.restore();
   }
   let none = false; const hatch = xsHatch(g, sub);   // no forecast for that time: hatched, not a colour
   // every 500 ft: the forecast levels either side (and 2,000 ft below and above, for "could be"), worked out once
@@ -505,7 +529,8 @@ function drawSection(st) {
     const Pi = P[i], E = Pi.edr, Hh = Pi.hi, Q = Pi.pc;
     const bar = (st, a, z) => { const c = (st >> 10) - 1, mode = (st >> 8) & 3, sh = st & 255; if (c === 0) return;
       if (c < 0) none = true;
-      g.globalAlpha = c < 0 ? 1 : mode === 1 ? .3 : mode === 2 ? .22 : 1; g.fillStyle = c < 0 ? hatch : mode === 2 ? catColor(c) : edrRgb(sh);
+      g.globalAlpha = c < 0 ? 1 : mode === 1 ? (z <= D.est_below_fl ? .6 : .3) : mode === 2 ? .22 : 1;   // the estimate below the official maps: stronger than "less sure"
+      g.fillStyle = c < 0 ? hatch : mode === 2 ? catColor(c) : edrRgb(sh);
       const bw = Math.max(x1 - x0 + .6, c >= 2 && mode < 2 ? 3 : 0); g.fillRect(x0, Y(z), bw, Y(a) - Y(z) + .6);
       if (c >= 3 && mode < 2) { g.strokeStyle = ink; g.lineWidth = 1; g.strokeRect(x0 + .5, Y(z) + .5, bw - 1, Y(a) - Y(z) - .4); } };   // severe has a dark edge too, so it isn't told by colour alone
     let from = f0, last = -1;
@@ -524,6 +549,18 @@ function drawSection(st) {
     bar(last, from, f1);
   }
   g.globalAlpha = 1; setProp($("lgNone"), "hidden", !none);
+  if (D.est_below_fl && D.est_below_fl > f0) {   // below this line: WTD's estimate, not the official forecast
+    const y = Math.round(Y(D.est_below_fl)) + .5; g.save(); g.setLineDash([2, 3]); g.strokeStyle = sub; g.globalAlpha = .7; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(l, y); g.lineTo(W - r, y); g.stroke(); g.restore();
+  }
+  if (seen.ice) {                            // icing: snowflakes on a grid wherever the cloud is icy
+    const nr = ICE.find(Boolean).length, dark = darkNow();
+    for (let y = Y(iceTop) + 8; y < pb - 4; y += 14) for (let xx = l + 9; xx < W - r - 4; xx += 18) {
+      const tm = (xx - l) / (W - l - r) * dur, i = bracket(P, tm, "t")[0], col = ICE[Math.round(Math.min(P.length - 1, i))];
+      const ff = f0 + (1 - (y - t) / (pb - t)) * (f1 - f0), rr = Math.floor((iceTop - ff) / 2.5);
+      if (col && rr >= 0 && rr < nr && col[rr] > .5) xsFlake(g, xx + ((y / 14 | 0) % 2) * 9, y, 3.6, dark ? "#7dd3fc" : "#0369a1");
+    }
+  }
   // storm-cloud strip
   const cbMax = Math.max(0, ...P.map(p => p.cb || 0)), cbScale = cbMax > 1.5 ? 100 : 1;
   for (let i = 0; i < P.length; i++) {
@@ -577,11 +614,17 @@ function drawSection(st) {
       g.lineJoin = "round"; g.lineWidth = 3; g.strokeStyle = css("--card"); g.strokeText(lab, lx, ly); g.fillText(lab, lx, ly); g.lineWidth = 1;
     }
     g.font = "12px system-ui,sans-serif"; g.fillStyle = sub; g.textAlign = "right"; g.textBaseline = "middle"; g.fillText("Ground", l - 5, (y1 + y2) / 2);
-    // the weather at the ground: a bar along the top of the strip (rain blue, heavy rain darker, snow pale, freezing pink, storms purple)
-    if (WL) for (let i = 0; i < P.length; i++) {
-      const c = P[i].wx ? P[i].wx[WL.length] : 0; if (!c) continue;
-      const x0 = X(i ? (P[i - 1].t + P[i].t) / 2 : 0), x1 = X(i < P.length - 1 ? (P[i].t + P[i + 1].t) / 2 : dur);
-      g.fillStyle = GND[c][1]; g.fillRect(x0, y1 - 2, x1 - x0 + .6, 5); seen.gnd.add(GND[c][2]);
+    // the weather at the ground: a tinted band along the top of the strip, with an icon every 20 px where it applies
+    if (WL) {
+      const at = xx => { const i = bracket(P, (xx - l) / (W - l - r) * dur, "t")[0], w = P[Math.round(i)].wx; return w ? w[WL.length] : 0; };
+      const band = {};
+      for (let i = 0; i < P.length; i++) {
+        const c = P[i].wx ? P[i].wx[WL.length] : 0; if (!c || !GND[c]) continue;
+        const x0 = X(i ? (P[i - 1].t + P[i].t) / 2 : 0), x1 = X(i < P.length - 1 ? (P[i].t + P[i + 1].t) / 2 : dur);
+        (band[c] = band[c] || new Path2D()).rect(Math.round(x0), y1 - 3, Math.round(x1) - Math.round(x0), 16); seen.gnd.add(GND[c][2]);
+      }
+      g.globalAlpha = .3; for (const c in band) { g.fillStyle = GND[c][1]; g.fill(band[c]); } g.globalAlpha = 1;
+      for (let xx = l + 8; xx < W - r - 4; xx += 20) { const c = at(xx); if (c && GND[c]) xsWxIcon(g, c, xx, y1 + 5); }
     }
   }
   setProp($("lgCloud"), "hidden", !seen.cloud); setProp($("lgIce"), "hidden", !seen.ice);
@@ -1029,7 +1072,7 @@ function panBy(dx, dy) {
     const k = b.dataset.ov;
     if (k === "wind") { S.windOn = !S.windOn; if (S.windOn && LAYER) layerWind(LAYER, worldRun); }
     else S.ov = Object.assign({}, S.ov, { [k]: !ov(k) });
-    save("wtd:state", S); ovSync(); if (k === "maybe" || k === "terrain") render(); else mapSoon();
+    save("wtd:state", S); ovSync(); if (k === "maybe" || k === "terrain" || k === "cloud") render(); else mapSoon();
   }));
   $("mapT").addEventListener("input", () => {
     if (allTab()) { playStop(); MAPA = Date.parse(WX.times[0].utc) + Number($("mapT").value) * 60000; }
@@ -1739,12 +1782,20 @@ function layerWind(lay, run) {
 // The layer at one flight level and moment as a small image (a pixel per cell, north up),
 // blended between the maps before and after and between the levels either side.
 // Built again only when the level, the minute or the colours change.
+// Where cloud shows on the map at level k: the offset of the nearest wx level's plane in a file, or -1 (none in the
+// file, the Cloud layer off, or the level above the wx levels).
+function cloudOff(lay, k, Tn) {
+  const WL = WX && WX.wx_planes && WX.wx_levels_fl; if (!WL || !ov("cloud") || !Tn || k > WL[WL.length - 1] + 15) return -1;
+  if (Tn.length < (WX.wx_planes + WL.length + 1) * lay.plane) return -1;
+  let j = 0; for (let n = 1; n < WL.length; n++) if (Math.abs(WL[n] - k) < Math.abs(WL[j] - k)) j = n;
+  return (WX.wx_planes + j) * lay.plane;
+}
 let LIMG = { key: "", cv: null }, GBUF = null, TBUF = null;
 const rgbOf = c => { const n = (String(c).match(/-?\d*\.?\d+/g) || [0, 0, 0]).slice(0, 3).map(Number); return /^color\(/.test(c) ? n.map(v => Math.round(v * 255)) : n; };
 // win: [c0, c1, r0, r1], the cells wanted (columns, and rows from the north), or none for the whole
 // world (the globe needs it all). Only those cells, plus a quarter as much again round them so small
 // drags don't rebuild it, are worked out; the rest of the picture is left empty.
-const layerKey = (lay, k, when) => [lay.id, k, Math.round(when / 60000) * 60000, [1, 2, 3].map(c => catColor(c)).join(), lay.tl.map(t => t ? 1 : 0).join(""), ov("maybe")].join("|");
+const layerKey = (lay, k, when) => [lay.id, k, Math.round(when / 60000) * 60000, [1, 2, 3].map(c => catColor(c)).join(), lay.tl.map(t => t ? 1 : 0).join(""), ov("maybe"), ov("cloud")].join("|");
 // Colours by EDR x 100 (0-255), shaded within each category as Turbli shades its map, with the steps
 // between categories kept. Three strengths: "sure", "less sure" (NOAA's forecast before this one had it
 // smoother) and the faint "could be bumpy" zone round them (within about 100 km, an hour or a forecast
@@ -1765,8 +1816,9 @@ function edrLut() {
   }
   const pack = (a, al) => ((al << 24) | (a[2] << 16) | (a[1] << 8) | a[0]) >>> 0;
   // stronger on a dark map, where see-through colours turn muddy
-  LUT = { key, rgb, sure: Uint32Array.from(rgb, a => pack(a, dk ? 205 : 170)), less: Uint32Array.from(rgb, a => pack(a, dk ? 72 : 56)),
-          halo: Uint32Array.from([[0, 0, 0], ...c], (a, k) => k ? pack(a, dk ? 60 : 45) : 0) };
+  LUT = { key, rgb, sure: Uint32Array.from(rgb, a => pack(a, dk ? 205 : 170)), less: Uint32Array.from(rgb, a => pack(a, dk ? 72 : 56)), est: Uint32Array.from(rgb, a => pack(a, dk ? 150 : 125)),   // est: WTD's estimate below the official maps
+          halo: Uint32Array.from([[0, 0, 0], ...c], (a, k) => k ? pack(a, dk ? 60 : 45) : 0),
+          cloud: Uint32Array.from([0, dk ? [203, 213, 225] : [100, 116, 139], dk ? [186, 230, 253] : [71, 85, 105]], (a, k) => k ? pack(a, dk ? 95 : 120) : 0) };   // 1 cloud, 2 icy cloud
   return LUT;
 }
 const edrRgb = v => { const a = edrLut().rgb[Math.max(0, Math.min(255, Math.round(v)))]; return `rgb(${a[0]},${a[1]},${a[2]})`; };
@@ -1806,13 +1858,15 @@ function layerImage(lay, k, when, win) {
   const P = lay.plane, o0 = j0 * P, o1 = j1 * P, ro = lay.rowOff, co = lay.cols, w = c1 - c0, h = r1 - r0;
   // the forecast before this one, at the nearer time and level: 0 = same category (or none), else 1 + its category
   const Tn = wt < 0.5 ? A : B, pv = lay.pp && Tn.length >= (lay.pp + LL.length) * P ? (lay.pp + (wj < 0.5 ? j0 : j1)) * P : -1;
+  const co2 = cloudOff(lay, k, Tn), cl = U.cloud, lessC = D.est_below_fl && k < D.est_below_fl ? U.est : U.less;   // the estimate: between sure and less sure, so it can be seen
   const cv = LIMG.cv || document.createElement("canvas"), cx = cv.getContext("2d");
   if (cv.width !== nx || cv.height !== ny) { cv.width = nx; cv.height = ny; } else cx.clearRect(0, 0, nx, ny);
-  const im = cx.createImageData(w, h), d = new Uint32Array(im.data.buffer), M = new Uint8Array(w * h), sure = U.sure, less = U.less;
+  const im = cx.createImageData(w, h), d = new Uint32Array(im.data.buffer), M = new Uint8Array(w * h), sure = U.sure, less = lessC;
   for (let rr = 0; rr < h; rr++) {
     const rb = ro[ny - 1 - r0 - rr], out = rr * w;
     for (let cc = 0; cc < w; cc++) {
       const i = rb + co[c0 + cc], a = A[o0 + i], b = A[o1 + i], c = B[o0 + i], e = B[o1 + i], q = pv >= 0 ? Tn[pv + i] : 0;
+      const cw = co2 >= 0 ? Tn[co2 + i] : 0; if (cw && cw < 3) d[out + cc] = cl[cw];   // cloud, under any turbulence
       if ((a | b | c | e | q) === 0) continue;   // most of the world: nothing at either level or time
       let mx = a > b ? a : b; if (c > mx) mx = c; if (e > mx) mx = e;
       if (mx < l0) { if (q > 1) M[out + cc] = q - 1; continue; }   // the forecast before had rough air here
@@ -1845,10 +1899,12 @@ function layerFine(lay, k, when, win, sub) {
   const P = lay.plane, o0 = j0 * P, o1 = j1 * P, ro = lay.rowOff, co = lay.cols;
   const Tn = wt < 0.5 ? A : B, pv = lay.pp && Tn.length >= (lay.pp + LL.length) * P ? (lay.pp + (wj < 0.5 ? j0 : j1)) * P : -1, maybe = ov("maybe");
   const V = new Float32Array(w * h).fill(calm), LS = new Uint8Array(w * h), M = maybe ? new Uint8Array(w * h) : null;
+  const co2 = cloudOff(lay, k, Tn), C = co2 >= 0 ? new Uint8Array(w * h) : null, cl = U.cloud;
   for (let rr = 0; rr < h; rr++) {          // each cell: its value, whether less sure, and (for "maybe") the worst nearby
     const rb = ro[ny - 1 - r0 - rr], out = rr * w;
     for (let cc = 0; cc < w; cc++) {
       const i = rb + co[c0 + cc], a = A[o0 + i], b = A[o1 + i], c = B[o0 + i], e = B[o1 + i], q = pv >= 0 ? Tn[pv + i] : 0;
+      if (C) { const cw = Tn[co2 + i]; if (cw < 3) C[out + cc] = cw; }
       if ((a | b | c | e | q) === 0) continue;
       let mx = a > b ? a : b; if (c > mx) mx = c; if (e > mx) mx = e;
       const qc = q ? q - 1 : 0;
@@ -1860,7 +1916,7 @@ function layerFine(lay, k, when, win, sub) {
   }
   const Z = M ? spread2(M, w, h, 2) : null, W2 = w * sub, H2 = h * sub;
   const cv = F.cv || document.createElement("canvas"); if (cv.width !== W2 || cv.height !== H2) { cv.width = W2; cv.height = H2; }
-  const cx = cv.getContext("2d"), im = cx.createImageData(W2, H2), d = new Uint32Array(im.data.buffer), sure = U.sure, less = U.less, halo = U.halo;
+  const cx = cv.getContext("2d"), im = cx.createImageData(W2, H2), d = new Uint32Array(im.data.buffer), sure = U.sure, less = D.est_below_fl && k < D.est_below_fl ? U.est : U.less, halo = U.halo;
   const xa = new Int32Array(W2), xb = new Int32Array(W2), tx = new Float32Array(W2);
   for (let px = 0; px < W2; px++) { const f = (px + 0.5) / sub - 0.5, x0 = Math.floor(f); tx[px] = f - x0; xa[px] = Math.max(0, x0); xb[px] = Math.min(w - 1, x0 + 1); }
   for (let py = 0; py < H2; py++) {
@@ -1870,6 +1926,11 @@ function layerFine(lay, k, when, win, sub) {
       if (a > calm || b > calm || c > calm || e > calm) {
         const v = (a + (b - a) * t) * (1 - ty) + (c + (e - c) * t) * ty;
         if (v >= l0) { d[out + px] = (LS[n] ? less : sure)[v | 0]; continue; }
+      }
+      if (C) {                             // cloud, its edge blended so it is round
+        const ca = C[ya + xa[px]], cb = C[ya + xb[px]], cc2 = C[yb + xa[px]], ce = C[yb + xb[px]];
+        if ((ca | cb | cc2 | ce) && ((ca ? 1 : 0) + ((cb ? 1 : 0) - (ca ? 1 : 0)) * t) * (1 - ty) + ((cc2 ? 1 : 0) + ((ce ? 1 : 0) - (cc2 ? 1 : 0)) * t) * ty >= 0.5) {
+          d[out + px] = cl[C[n] || Math.max(ca, cb, cc2, ce)]; continue; }
       }
       if (Z) {                             // the "maybe" zone's edge blended too, so it is round rather than in steps
         const za = Z[ya + xa[px]], zb = Z[ya + xb[px]], zc = Z[yb + xa[px]], ze = Z[yb + xb[px]];

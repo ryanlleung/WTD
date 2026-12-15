@@ -202,6 +202,7 @@ label{font-size:14px;color:var(--sub)}
       <button type="button" class="ov" data-ov="cities" data-v="fg" aria-label="Cities"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21V10h5v11M8 21V4h8v17M16 21v-8h5v8M2 21h20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span>Cities</span></button>
       <button type="button" class="ov" data-ov="warn" data-v="fg" aria-label="Official warnings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 20h20z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 10v4.5M12 17v.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Warnings</span></button>
       <button type="button" class="ov" data-ov="wind" data-v="fg" aria-label="Wind arrows"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h11a3 3 0 1 0-3-3M3 12h16a3 3 0 1 1-3 3M3 16h8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><span>Wind</span></button>
+      <button type="button" class="ov" data-ov="cloud" data-v="fgc" aria-label="Cloud and icing below 16,000 ft"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 9.1 4.5 4.5 0 0 0 7 18z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span>Cloud</span></button>
       <button type="button" class="ov" data-ov="maybe" data-v="fgc" aria-label="Where it could be bumpy"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor"/><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.5 2.5"/></svg><span>Maybe</span></button>
       <button type="button" class="ov" data-ov="paths" data-v="fg" aria-label="Past flown paths and the shortest path"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19C8 19 9 5 21 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M3 19 21 5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-dasharray="2.5 2.5"/></svg><span>Paths</span></button>
     </div>
@@ -231,11 +232,11 @@ label{font-size:14px;color:var(--sub)}
     <span title="The forecast before had it smoother, or below 14,000 ft (WTD's estimate)"><i style="background:var(--c2);opacity:.3"></i>Less sure</span>
     <span><i style="background:var(--c1);opacity:.25"></i>Maybe</span>
     <span><i style="background:#8b5cf6"></i>Storm cloud</span>
-    <span id="lgCloud" hidden title="In cloud"><i style="background:#94a3b8;opacity:.6"></i>Cloud</span>
-    <span id="lgIce" hidden title="Cloud at 0 to -20 °C"><i class="dots"></i>Icing</span>
-    <span id="lg_rain" hidden title="At the ground"><i style="background:#3b82f6;height:5px;vertical-align:2px"></i>Rain</span>
-    <span id="lg_snow" hidden title="At the ground"><i style="background:#a5b4fc;height:5px;vertical-align:2px"></i>Snow</span>
-    <span id="lg_frz" hidden title="At the ground"><i style="background:#ec4899;height:5px;vertical-align:2px"></i>Freezing rain</span>
+    <span id="lgCloud" hidden title="In cloud"><i style="background:#94a3b8;opacity:.6;border-radius:6px"></i>Cloud</span>
+    <span id="lgIce" hidden title="Cloud at 0 to -20 °C"><i class="flake"></i>Icing</span>
+    <span id="lg_rain" hidden title="At the ground"><i class="drop" style="--d:#3b82f6"></i>Rain</span>
+    <span id="lg_snow" hidden title="At the ground"><i class="flake" style="--f:#a5b4fc"></i>Snow</span>
+    <span id="lg_frz" hidden title="At the ground"><i class="drop" style="--d:#ec4899"></i>Freezing rain</span>
     <span id="lgNone" hidden title="No forecast for this time"><i class="hatch"></i>No data</span>
     <span><i style="background:none;border-top:2px dotted var(--sub);border-radius:0;height:0;vertical-align:3px"></i>Tropopause</span>
   </div>
@@ -305,7 +306,8 @@ label{font-size:14px;color:var(--sub)}
 #ovKey span{display:inline-flex;align-items:center;gap:3px}
 .legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--sub);margin:6px 0 0}
 .legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-2px}
-.legend i.dots{background:radial-gradient(circle,#0ea5e9 1.1px,transparent 1.4px) 0 0/5px 5px,#94a3b880}
+.legend i.flake{background:var(--f,#0ea5e9);-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M6 1v10M1.7 3.5l8.6 5M1.7 8.5l8.6-5' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M6 1v10M1.7 3.5l8.6 5M1.7 8.5l8.6-5' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") center/contain no-repeat;border-radius:0}
+.legend i.drop{background:var(--d);border-radius:50% 0 50% 50%;transform:rotate(-45deg) scale(.8)}
 .legend i.hatch{background:repeating-linear-gradient(135deg,var(--sub) 0 1.5px,transparent 1.5px 4px);opacity:.7}
 .ib.on{background:var(--good,#16a34a);border-color:var(--good,#16a34a);color:#fff}
 .card:fullscreen{margin:0;border-radius:0;display:flex;flex-direction:column;overflow:auto;padding-top:max(10px,env(safe-area-inset-top))}
@@ -390,6 +392,6 @@ label{font-size:14px;color:var(--sub)}
 </main>
 
 <div id="sug"></div>
-<script id="appjs" src="app.js?v=77"></script>
+<script id="appjs" src="app.js?v=78"></script>
 </body>
 </html>
