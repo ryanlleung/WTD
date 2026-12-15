@@ -255,6 +255,12 @@ function altFl(t) {
   const dur = D.duration_min, climb = (R && R.climb_min) || 25, descent = (R && R.descent_min) || 30;
   return t <= 0 || t >= dur ? 0 : Math.min(S.fl, S.fl * t / climb, S.fl * (dur - t) / descent);
 }
+// Where you are (or were, or will be) at minute tv: the route, shifted by how far a fresh fix is off it now.
+function youAt(st, tv) {
+  const q = trackAt(tv); if (!(pos && Date.now() - pos.ts < 10 * 60000)) return q;
+  const n = trackAt(st.tc), dlon = (((pos.lon - n.lon) + 540) % 360) - 180;
+  return { lat: q.lat + pos.lat - n.lat, lon: q.lon + dlon };
+}
 function trackAt(t) {
   const P = D.points, [i0, i1, w] = bracket(P, t, "t");
   let dl = P[i1].lon - P[i0].lon; dl = ((dl + 540) % 360) - 180;
@@ -316,12 +322,15 @@ function current() {
   else if (S.mode === "auto" && fresh) { const L = locate(pos.lat, pos.lon); t = L.t; off = L.d; how = (pos.ife ? "seat-back map distances" : "GPS") + (R && R.world && R.bend ? "" : `, ${Math.round(L.d)} km from the planned track`); }
   else { t = (Date.now() - tk) / 60000; how = S.takeoff ? (S.takeoffHow || "time since you took off") : "time since expected takeoff"; }
   const tc = Math.max(0, Math.min(dur, t));
+  // a minute from a position or set by hand says where the flight is now: takeoff is worked back from it, so every
+  // clock time on the page (the map's label, landing, the forecast's moment) agrees with the phone's clock
+  const tk2 = S.mode === "manual" || off != null ? Date.now() - t * 60000 : tk;
   let fl, flHow, gpsFl = null;
   if (fresh && pos.alt != null && pos.alt > 1500) gpsFl = pos.alt * 3.28084 / 100;
   if (S.alt === "fixed") { fl = altFl(tc); flHow = "fixed"; }
   else if (S.alt === "auto" && gpsFl != null) { fl = gpsFl; flHow = "GPS altitude"; }
   else { fl = planFl(tc); flHow = "planned"; }
-  return { t, tc, dur, how, off, fl, flHow, gpsFl, depMs, tk };
+  return { t, tc, dur, how, off, fl, flHow, gpsFl, depMs, tk: tk2 };
 }
 function futureFl(st, tt) {
   if (S.alt === "fixed") return altFl(tt);
@@ -426,12 +435,14 @@ if ("IntersectionObserver" in window) new IntersectionObserver(es => { if (XS_ST
 // Ground height (m) along the route at 240 points from takeoff to landing, once the tiles under it are here.
 let GALONG = null;
 function groundAlong() {
-  const key = D.from.code + D.to.code + "|" + D.points.length + "|" + D.points[0].lon + "|" + D.points[D.points.length - 1].lat + "|" + TGEN;
-  if (GALONG && GALONG.key === key) return GALONG.v;
+  // the coarse level only (0.2°, the world in 8 tiles): plenty for a strip a few hundred points wide, and asking for
+  // every fine tile under a long route pushed the map's own tiles out of memory, so they were fetched again and again
+  const key = D.from.code + D.to.code + "|" + D.points.length + "|" + D.points[0].lon + "|" + D.points[D.points.length - 1].lat;
+  if (GALONG && GALONG.key === key && (GALONG.v && GALONG.v.ok || GALONG.g === TGEN)) return GALONG.v;
   const n = 240, h = new Float32Array(n); let ok = true, max = 0, im = 0;
-  for (let i = 0; i < n; i++) { const p = trackAt(i / (n - 1) * D.duration_min), v = terrAt(p.lat, p.lon, true); if (v == null) { ok = false; continue; } h[i] = v; if (v > max) { max = v; im = i; } }
+  for (let i = 0; i < n; i++) { const p = trackAt(i / (n - 1) * D.duration_min), v = terrAt(p.lat, p.lon, true, [1]); if (v == null) { ok = false; continue; } h[i] = v; if (v > max) { max = v; im = i; } }
   const v = TIX === false ? null : { h, max, im, ok };
-  GALONG = { key, v }; return v;
+  GALONG = { key, v, g: TGEN }; return v;
 }
 let XSH = null;
 function xsHatch(g, col) {                 // diagonal lines, one tile repeated, made once per colour
@@ -934,6 +945,7 @@ function panBy(dx, dy) {
   cv.addEventListener("pointerup", e => { const p = pts.get(e.pointerId); if (p && !p.moved && !multi && pts.size === 1 && Date.now() - p.t0 < 600) pickAt(e.clientX, e.clientY); });
   for (const ev of ["pointerup", "pointercancel", "pointerleave"]) cv.addEventListener(ev, e => { pts.delete(e.pointerId); gap = 0; });
   $("pickX").addEventListener("click", () => { PICK = null; mapSoon(); });
+  $("pickHere").addEventListener("click", () => { if (!PICK || !D) return; const p = PICK; PICK = null; setHere(p.lat, p.lon, "map tap"); });
   const at = e => { const bx = cv.getBoundingClientRect(); return [e.clientX - bx.left, e.clientY - bx.top]; };
   cv.addEventListener("wheel", e => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.25 : 0.8, ...at(e)); }, { passive: false });
   cv.addEventListener("dblclick", e => zoomBy(2, ...at(e)));
@@ -1012,7 +1024,7 @@ function drawMap(st, quick) {
   if (!MV.auto && st.t >= 0 && st.t <= st.dur) { MV.auto = true; MV.z = Math.max(1, Math.min(6, st.dur / 150)); MV.follow = true; }   // in flight the map opens on you, about two and a half hours wide
   const fresh = pos && Date.now() - pos.ts < 10 * 60000, me = fresh ? { lat: pos.lat, lon: pos.lon } : trackAt(st.tc);
   if (MAPT != null && MAPT > st.dur) MAPT = null;
-  const mm = mapMoment(st), tv = mm.tv, then = mm.ring ? trackAt(tv) : me, when = mm.when;   // the moment the map shows
+  const mm = mapMoment(st), tv = mm.tv, then = mm.ring ? youAt(st, tv) : me, when = mm.when;   // the moment the map shows
   { const t = $("mapTabs"); setProp(t, "hidden", !(R && R.world && WX)); setProp($("tabFlight"), "ariaSelected", String(!mm.all)); setProp($("tabAll"), "ariaSelected", String(mm.all));
     setProp($("mapNow"), "className", "sb" + (mm.set ? "" : " idle")); }   // always shown, same size; faded when already at now
   if (mm.all) { setProp($("mapT"), "step", "30"); setProp($("mapT"), "max", String(Math.round((mm.T1 - mm.T0) / 60000))); setProp($("mapT"), "value", String(Math.round((when - mm.T0) / 60000))); }
@@ -1124,7 +1136,6 @@ function drawMap(st, quick) {
     g.stroke(); g.restore();
   };
   flown.forEach(t => thin(t.pts, []));
-  if (R && R.world && R.base) thin(R.base.map(p => [p.lat, p.lon]), [2, 4]);
   for (const a of D.alts || []) {          // the other flown routes, coloured where they would be rough
     g.lineWidth = 2; g.lineCap = "round";
     for (let i = 0; i < a.points.length - 1; i++) {
@@ -1257,7 +1268,7 @@ function drawMap(st, quick) {
   }
   }
   if (!quick && $("mapNote")) $("mapNote").textContent = (fresh ? "Blue dot: you (GPS)." : "Blue dot: you (schedule).") + " Ring: you at the slider's time. Shading: blue light, orange moderate, red severe; paler is less sure. Line: your altitude." +
-    (flown.length ? " Thin: recent paths. Dashed: shortest path." : "") + (R && R.world && R.base ? " Dotted: the plan before your fix." : "") + " Dashed outlines: warnings." + (land ? "" : " Coastlines load online.") + (ov("terrain") ? " Terrain ×" + texag() + ": AWS open terrain tiles." : "");
+    (flown.length ? " Thin: recent paths. Dashed: shortest path." : "") + " Dashed outlines: warnings." + (land ? "" : " Coastlines load online.") + (ov("terrain") ? " Terrain ×" + texag() + ": AWS open terrain tiles." : "");
   if (S.globe) drawGlobe(gMap, W, H, st, { then, when, me, fresh, ring: mm.ring, flown });
   showPick(st, when, H);
   MV.when = when; MV.tv = tv; draw3D(st);
@@ -2088,7 +2099,13 @@ function v3glInit() {
     const flat = link(`attribute vec3 p; attribute vec2 t; ${place} varying vec2 tc; void main() { gl_Position = place(p); tc = t; }`,
       `precision mediump float; uniform sampler2D tex; varying vec2 tc; void main() { gl_FragColor = texture2D(tex, tc); }`);
     V3GL.gl = gl; V3GL.surf = surf; V3GL.flat = flat; V3GL.buf = { floor: gl.createBuffer(), s: [gl.createBuffer(), gl.createBuffer(), gl.createBuffer()] };
-    cv.addEventListener("webglcontextlost", e => { e.preventDefault(); V3GL.gl = null; V3GL.failed = true; V3GL.mesh = V3GL.floor = null; v3Soon(); });
+    // Android drops a page's WebGL now and then (in the background, or short of memory). Start again on a fresh
+    // canvas a moment later, rather than falling back to the flat layers for good (up to 8 times a visit).
+    cv.addEventListener("webglcontextlost", e => {
+      e.preventDefault(); V3GL.gl = null; V3GL.failed = true; V3GL.mesh = V3GL.floor = null; v3Soon();
+      if ((V3GL.lost = (V3GL.lost || 0) + 1) > 8) return;
+      setTimeout(() => { const n = cv.cloneNode(false); cv.replaceWith(n); V3GL.failed = false; v3Soon(); }, 800);
+    });
     return gl;
   } catch (e) { V3GL.failed = true; return null; }
 }
@@ -2244,7 +2261,7 @@ function draw3D(st, own) {
   // airports and you, always on top
   g.fillStyle = css("--ink"); g.font = "600 12px system-ui,sans-serif"; g.textAlign = "left"; g.textBaseline = "alphabetic";
   for (const [p, lu, name] of [[P[0], lonU[0], D.from.code], [P[P.length - 1], lonU[lonU.length - 1], D.to.code]]) { const [x, y] = at(p.lat, lu, 0); g.beginPath(); g.arc(x, y, 3.5, 0, 7); g.fill(); g.fillText(name, x + 6, y + 4); }
-  { const tv = MV.tv != null ? MV.tv : st.tc, q = trackAt(tv), [x, y] = at(q.lat, q.lon + 360 * Math.round((lonU[0] - q.lon) / 360), plan(tv));
+  { const tv = MV.tv != null ? MV.tv : st.tc, q = youAt(st, tv), [x, y] = at(q.lat, q.lon + 360 * Math.round((lonU[0] - q.lon) / 360), plan(tv));
     g.fillStyle = css("--you"); g.strokeStyle = "#fff"; g.lineWidth = 2.5; g.beginPath(); g.arc(x, y, 6, 0, 7); g.stroke(); g.fill(); }
   { const f = $("v3Top"); setProp(f, "min", String(LL[0])); setProp(f, "max", String(top)); setProp(f, "value", String(cutFl));
     const o = cut ? `Up to ${feet(cutFl)}` : "All heights"; if ($("v3TopOut").textContent !== o) $("v3TopOut").textContent = o;
@@ -2459,8 +2476,8 @@ function terrIx() {
 async function terrDecode(buf, n, q) {
   let b = new Uint8Array(buf);
   if (b[0] === 0x1f && b[1] === 0x8b) b = new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
-  const m = n + 2, N = m * m, h = new Float32Array(N); if (b.length < 2 * N) throw 0;
-  for (let y = 0; y < m; y++) { let v = 0; for (let x = 0, i = y * m; x < m; x++, i++) { const z = (b[i] << 8) | b[N + i]; v += z & 1 ? -((z + 1) >> 1) : z >> 1; h[i] = v * q; } }
+  const m = n + 2, N = m * m, h = new Int16Array(N); if (b.length < 2 * N) throw 0;   // whole metres: half the memory of floats
+  for (let y = 0; y < m; y++) { let v = 0; for (let x = 0, i = y * m; x < m; x++, i++) { const z = (b[i] << 8) | b[N + i]; v += z & 1 ? -((z + 1) >> 1) : z >> 1; h[i] = Math.round(v * q); } }
   return h;
 }
 function terrTile(L, key, ask) {
@@ -2479,10 +2496,10 @@ let TGEN = 0, XSQ = 0;                     // TGEN: bumped when a terrain tile a
 const xsSoon = () => { if (!XSQ && D) XSQ = requestAnimationFrame(() => { XSQ = 0; if (D) sectionIfSeen(current()); }); };
 // Ground height (m) from the tiles that are here, the fine level first; null if none is here yet. With ask, the
 // fine tile is fetched (and the coarse one, while nothing is here). A place in no listed tile is sea: 0.
-function terrAt(lat, lon, ask) {
+function terrAt(lat, lon, ask, lvs = [2, 1]) {
   const ix = terrIx(); if (!ix) return null;
   lon = ((lon + 180) % 360 + 360) % 360 - 180;
-  for (const lv of [2, 1]) {
+  for (const lv of lvs) {
     const L = ix.by[lv]; if (!L) continue;
     const lo = Math.floor((lon + 180) / L.d) * L.d - 180, la = Math.floor((lat + 90) / L.d) * L.d - 90, key = lo + "_" + la;
     if (!L.set.has(key)) return 0;
@@ -2528,7 +2545,7 @@ function terrShade(t) {
       px[i] = (Math.round(a * 255) << 24) | (Math.round(bb) << 16) | (Math.round(gg) << 8) | Math.round(r);
     }
   }
-  g.putImageData(im, 0, 0); t.img = cv; t.sig = sig; t.px = px;   // the pixels too: the globe samples them
+  g.putImageData(im, 0, 0); t.img = cv; t.sig = sig; t.px = GG.failed ? px : null;   // the pixels too, for the globe without WebGL (it samples them)
   return cv;
 }
 // Draws the terrain in longitudes lonL..lonR (may run past ±180) and latitudes latB..latT at dpp degrees per
@@ -2539,18 +2556,23 @@ function terrFill(g, dpp, lonL, lonR, latB, latT, tf) {
   for (const shift of [-360, 0, 360]) {
     const a = Math.max(-180, lonL - shift), b = Math.min(180, lonR - shift); if (b <= a) continue;
     const c = Math.max(-90, latB), e = Math.min(90, latT);
-    let tiles = null;
-    if (L2 && dpp < TDPP) {                // the fine level once all its tiles in view are here
-      const keys = terrKeys(L2, a, b, c, e);
-      if (keys) { const got = keys.map(k => terrTile(L2, k, true)); if (got.every(Boolean)) tiles = got; }
-    }
-    if (!tiles && L1) { const keys = terrKeys(L1, a, b, c, e) || []; tiles = keys.map(k => terrTile(L1, k, true)).filter(Boolean); }
-    if (!tiles || !tiles.length) continue;
-    g.save(); tf(shift); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
-    for (const t of tiles) {               // rows run north first, so the picture is turned the right way up here
+    // Zoomed in, each fine tile that is here is drawn, and the coarse level only where a fine tile is still on its
+    // way: switching the whole view between levels as tiles came and went made the terrain jump while panning.
+    let fine = [], want = 0;
+    if (L2 && dpp < TDPP) { const keys = terrKeys(L2, a, b, c, e); if (keys) { want = keys.length; fine = keys.map(k => terrTile(L2, k, true)).filter(Boolean); } }
+    const coarse = fine.length < want || !want ? (L1 ? (terrKeys(L1, a, b, c, e) || []).map(k => terrTile(L1, k, true)).filter(Boolean) : []) : [];
+    if (!fine.length && !coarse.length) continue;
+    const put = t => {                     // rows run north first, so the picture is turned the right way up here
       const img = terrShade(t); g.save(); g.translate(t.lo, t.la + t.d); g.scale(1, -1);
       g.drawImage(img, 1, 1, t.n, t.n, 0, 0, t.d, t.d); g.restore();
+    };
+    g.save(); tf(shift); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+    if (coarse.length) {
+      g.save();
+      if (fine.length) { const cl = new Path2D(); cl.rect(a - 1, c - 1, b - a + 2, e - c + 2); for (const t of fine) cl.rect(t.lo, t.la, t.d, t.d); g.clip(cl, "evenodd"); }
+      coarse.forEach(put); g.restore();
     }
+    fine.forEach(put);
     g.restore();
   }
 }
@@ -2753,6 +2775,7 @@ function drawGlobe(g, W, H, st, o) {
             let lon = (l0 + Math.atan2(X, cp0 * Z - a2)) / rad; lon -= 360 * Math.floor((lon + 180) / 360);
             {                                    // the tile's shaded picture, blended between its four nearest cells
               const t = tg[Math.min(180 / tdd - 1, Math.floor((lat + 90) / tdd)) * tnx + Math.min(tnx - 1, Math.floor((lon + 180) / tdd))];
+              if (t && !t.px && t.img) { t.sig = null; terrShade(t); }
               if (t && t.px) {
                 const m = t.n + 2, c = t.d / t.n, fxx = Math.max(0, Math.min(m - 1.001, 0.5 + (lon - t.lo) / c)), fyy = Math.max(0, Math.min(m - 1.001, 0.5 + (t.la + t.d - lat) / c));
                 const xa = fxx | 0, ya = fyy | 0, fx = fxx - xa, fy = fyy - ya, k = ya * m + xa, px = t.px;
@@ -2829,8 +2852,7 @@ function drawGlobe(g, W, H, st, o) {
       if (x > -20 && x < W + 20 && y > -20 && y < H + 20) hazIcon(g, sg.hazard, x, y, HAZ[sg.hazard][1]); }
   { const thin = (pts, dash) => { g.save(); g.strokeStyle = css("--sub"); g.lineWidth = 1.5; g.globalAlpha = 0.7; g.setLineDash(dash); line(pts); g.restore(); };
     const flown = o.flown || [];
-    flown.forEach(t => thin(t.pts, []));     // recent paths, the plan before a fix, and the shortest path
-    if (R && R.world && R.base) thin(R.base.map(p => [p.lat, p.lon]), [2, 4]);
+    flown.forEach(t => thin(t.pts, []));     // recent paths and the shortest path
     for (const a of D.alts || []) {          // the other flown routes, coloured where they would be rough
       g.lineWidth = 2; g.lineCap = "round";
       for (let i = 0; i < a.points.length - 1; i++) {
@@ -2926,7 +2948,12 @@ precision mediump float;
     const U = n => gl.getUniformLocation(pr, n);
     GG.gl = gl; GG.cv = cv; GG.pr = pr; GG.tl = tex(); GG.tt = tex(); GG.U = { C: U("C"), V: U("V"), Hh: U("Hh"), L: U("L"), LS: U("LS"), T: U("T"), on: U("on"), lay: U("lay"), ter: U("ter") };
     gl.uniform1i(GG.U.lay, 0); gl.uniform1i(GG.U.ter, 1);
-    cv.addEventListener("webglcontextlost", e => { e.preventDefault(); GG.gl = null; GG.failed = true; mapSoon(); });
+    cv.addEventListener("webglcontextlost", e => {   // as the 3D view: a fresh canvas a moment later
+      e.preventDefault(); const lost = (GG.lost || 0) + 1;
+      for (const k of Object.keys(GG)) delete GG[k];
+      Object.assign(GG, { gl: null, failed: true, lost }); mapSoon();
+      if (lost <= 8) setTimeout(() => { GG.failed = false; mapSoon(); }, 800);
+    });
   } catch (e) { GG.failed = true; return null; }
   const dpr = Math.min(2, devicePixelRatio || 1), w = Math.max(1, Math.round(W * dpr)), h = Math.max(1, Math.round(H * dpr)), cv = GG.cv, Uf = GG.U;
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
@@ -3329,7 +3356,10 @@ function ifeSolve(obs, tGuess) {
   const good = cand.filter(c => c.c <= Math.max(Math.min(...cand.map(x => x.c)) * 4, obs.length * 60 * 60));
   let best = good.sort((a, b) => Math.abs(a.t - tGuess) - Math.abs(b.t - tGuess))[0] || cand.sort((a, b) => a.c - b.c)[0];
   let { lat, lon } = best, c = best.c;
-  if (obs.length > 1) for (let step = 2; step > 0.005; step /= 2) {      // let it leave the route
+  // cities that all lie on the route's line (the two airports, say) can't tell which side of it you are: the two
+  // answers mirror each other, so stay on the route then
+  const side = obs.some(o => nearestOn(P, o.p.lat, o.p.lon).d > 150);
+  if (obs.length > 1 && side) for (let step = 2; step > 0.005; step /= 2) {      // let it leave the route
     for (let moved = true, n = 0; moved && n < 60; n++) {
       moved = false;
       for (const [a, b] of [[step, 0], [-step, 0], [0, step], [0, -step]]) {
@@ -3339,6 +3369,32 @@ function ifeSolve(obs, tGuess) {
     }
   }
   return { lat, lon: ((lon + 540) % 360) - 180, rms: Math.sqrt(c / obs.length) };
+}
+// Coordinates as typed: "22.3, 114.2", "22.3N 114.2E", "22°18'N 114°10'E", "N22 18 E114 10". null if not understood.
+function parseCoords(text) {
+  const s = String(text || "").toUpperCase().replace(/[°º'′"″]/g, " ").trim(); if (!s) return null;
+  let parts = s.split(/[,;\/]/);
+  if (parts.length !== 2) {
+    const m = /^[NS]/.test(s) ? /^([NS].*?)\s*([EW].*)$/.exec(s) : /^(.*?[NS])\s*(.*)$/.exec(s);
+    parts = m ? [m[1], m[2]] : s.split(/\s+/);
+  }
+  if (parts.length !== 2) return null;
+  const one = (p, plus, minus) => {
+    const n = (p.match(/-?\d+(?:\.\d+)?/g) || []).map(Number); if (!n.length || n.length > 3) return null;
+    const v = Math.abs(n[0]) + (n[1] || 0) / 60 + (n[2] || 0) / 3600;
+    return n[0] < 0 || p.includes(minus) ? -v : v;
+  };
+  const lat = one(parts[0], "N", "S"), lon = one(parts[1], "E", "W");
+  return lat == null || lon == null || Math.abs(lat) > 90 || Math.abs(lon) > 180 ? null : { lat, lon };
+}
+// "I'm here": a place from a map tap or typed coordinates becomes the position, and the clock follows it.
+function setHere(lat, lon, how) {
+  if (S.mode === "manual") { S.mode = "auto"; $("mode").value = "auto"; }
+  pos = { lat, lon, alt: null, ts: Date.now(), ife: true };
+  const L = locate(lat, lon); S.takeoff = Date.now() - L.t * 60000; S.takeoffHow = how;
+  save("wtd:state", S); follow(); MV.follow = true; render();
+  $("gpsMsg").textContent = `Set: ${span(L.t)} into the flight` + (L.d > 40 ? `, ${Math.round(L.d)} km off the plan` : "") + ".";
+  return L;
 }
 async function ifeFix() {
   const msg = t => { $("ifeMsg").textContent = t; };
@@ -3352,10 +3408,14 @@ async function ifeFix() {
       if (!(d >= 0)) throw new Error(`Row ${k}: that distance isn't a number.`);
       obs.push({ p: await ifePlace(txt), km: d * unit });
     }
-    const leftTxt = $("ifeLeft").value.trim(), altTxt = $("ifeAlt").value.trim();
-    if (!obs.length && !leftTxt && !altTxt) throw new Error("Type a distance, the time to destination, or an altitude.");
+    const leftTxt = $("ifeLeft").value.trim(), altTxt = $("ifeAlt").value.trim(), xyTxt = $("ifeXY").value.trim();
+    const xy = xyTxt ? parseCoords(xyTxt) : null; if (xyTxt && !xy) throw new Error("Coordinates should look like 22.3, 114.2 or 22°18'N 114°10'E.");
+    if (!obs.length && !leftTxt && !altTxt && !xy) throw new Error("Type a distance, the time to destination, or an altitude.");
     S.ife = { p: [1, 2, 3].map(k => $("ifeP" + k).value), unit: $("ifeUnit").value, altUnit: $("ifeAltUnit").value, auto: (S.ife || {}).auto };
-    if (obs.length) {
+    if (xy) {
+      const L = setHere(xy.lat, xy.lon, "coordinates");
+      said.push(`${span(L.t)} into the flight, ${span(Math.max(0, D.duration_min - L.t))} to go` + (L.d > 40 ? `, ${Math.round(L.d)} km off the planned route` : ""));
+    } else if (obs.length) {
       const st = current(), fix = ifeSolve(obs, st.tc), L = locate(fix.lat, fix.lon);
       if (fix.rms > 300) throw new Error(`Those distances don't fit together (off by about ${Math.round(fix.rms)} km). Check the cities, the numbers and the unit.`);
       pos = { lat: fix.lat, lon: fix.lon, alt: null, ts: Date.now(), ife: true };
@@ -3375,14 +3435,14 @@ async function ifeFix() {
       S.alt = "fixed"; S.fl = Math.max(100, Math.min(450, Math.round(ft / 1000) * 10)); $("alt").value = "fixed"; $("fl").value = String(S.fl);
       said.push(`altitude ${feet(S.fl)} until you change or clear it`);
     }
-    save("wtd:state", S); if (obs.length) follow(); render();
+    save("wtd:state", S); if (obs.length && !xy) follow(); render();
     msg("Set: " + said.join("; ") + ".");
     if (document.activeElement) document.activeElement.blur(); $("ifeCard").open = false; scrollTo(0, 0); requestAnimationFrame(() => scrollTo(0, 0)); $("gpsMsg").textContent = "Set by hand: " + said.join("; ") + ".";
   } catch (e) { msg(e.message || "Couldn't work that out."); }
 }
 $("ifeGo").addEventListener("click", ifeFix);
 $("ifeClear").addEventListener("click", () => {
-  [1, 2, 3].forEach(k => { $("ifeD" + k).value = ""; }); $("ifeLeft").value = ""; $("ifeAlt").value = "";
+  [1, 2, 3].forEach(k => { $("ifeD" + k).value = ""; }); $("ifeLeft").value = ""; $("ifeXY").value = ""; $("ifeAlt").value = "";
   if (pos && pos.ife) pos = null;
   if (S.takeoffHow) { S.takeoff = null; S.takeoffHow = null; }
   if (S.alt === "fixed") { S.alt = "auto"; $("alt").value = "auto"; }
