@@ -320,6 +320,49 @@ def test_mirror_tile_layout():
     assert g.mirror_tile(edr, cb)[8 * 600 + 5, 5] == 60
 
 
+def synthetic_low_fields(ny=37, nx=72):
+    """Made-up GFS fields on a 5 degree grid for low_fields (synthetic, for the test only)."""
+    F = {}
+    for p in g.GFS_LOW_HPA:
+        z = 44330 * (1 - (p / 1013.25) ** 0.1903)
+        F[("HGT", p)] = np.full((ny, nx), z); F[("TMP", p)] = np.full((ny, nx), 288.0 - 0.0065 * z)
+        F[("UGRD", p)] = np.full((ny, nx), 5.0); F[("VGRD", p)] = np.zeros((ny, nx)); F[("TCDC", p)] = np.zeros((ny, nx))
+    for k in ("HGT", "FRICV", "SHTFL", "CAPE", "PRATE", "CPRAT", "CRAIN", "CSNOW", "CFRZR", "CICEP"):
+        F[(k, "sfc")] = np.zeros((ny, nx))
+    F[("HPBL", "sfc")] = np.full((ny, nx), 1000.0)
+    return F
+
+
+def test_low_levels_estimate():
+    F = synthetic_low_fields()
+    F[("FRICV", "sfc")][10, 10] = 1.0                                  # a gale over rough ground
+    F[("SHTFL", "sfc")][20, 20] = 400.0; F[("HPBL", "sfc")][20, 20] = 2500.0   # a hot afternoon
+    F[("HGT", "sfc")][30, 30] = 2500.0                                 # high ground: the low levels are under it
+    for p in (850, 800, 700):
+        F[("TCDC", p)][5, 5] = 100.0                                   # cloud from about 5,000 to 10,000 ft
+    F[("PRATE", "sfc")][5, 5] = 2 / 3600; F[("CRAIN", "sfc")][5, 5] = 1
+    F[("PRATE", "sfc")][6, 6] = F[("CPRAT", "sfc")][6, 6] = 8 / 3600; F[("CAPE", "sfc")][6, 6] = 1500
+    edr, wx, gnd = g.low_fields(F)
+    assert set(edr) == set(g.LOW_LEVELS) and set(wx) == set(g.WX_LEVELS)
+    assert edr[10][10, 10] >= 0.14 and edr[10][10, 10] > edr[30][10, 10]         # bumpy near the ground, less higher up
+    assert 0.14 <= edr[30][20, 20] < 0.3 and edr[100][20, 20] == 0               # thermals inside the mixed layer only
+    assert edr[10][0, 40] == 0 and edr[60][0, 40] == 0                           # light wind, no heat: calm
+    assert all(edr[fl][30, 30] == 0 and wx[fl][30, 30] == 0 for fl in (10, 30, 60))   # underground
+    assert wx[60][5, 5] >= 1 and wx[10][5, 5] == 0 and wx[100][5, 5] == 2       # cloud, icing where it is below 0 C
+    assert gnd[5, 5] == 1 and gnd[6, 6] == 5 and edr[30][6, 6] >= 0.2 and gnd[0, 0] == 0
+    # on the official maps' pixels, then into the file after the official levels' storm plane
+    E, W, Gd = (lambda e, w, d: ({fl: np.clip(np.rint(g.gfs_on_wafs(v) * 100), 0, 200).astype("uint8") for fl, v in e.items()},
+                                 {fl: g.gfs_on_wafs(v) for fl, v in w.items()}, g.gfs_on_wafs(d)))(edr, wx, gnd)
+    assert E[10].shape == (600, 900) and E[10].max() >= 20 and Gd.max() == 5
+    off = {fl: np.zeros((600, 900), "float32") for fl in g.WAFS_LEVELS}
+    t = g.mirror_tile(off, None, None, (E, W, Gd))
+    nl, nw = len(g.LOW_LEVELS) + len(g.WAFS_LEVELS), len(g.WX_LEVELS)
+    assert t.shape == ((2 * nl + 1 + nw + 1) * 600, 900)
+    assert (t[:600] == E[10]).all() and not t[len(g.LOW_LEVELS) * 600:nl * 600].any()   # the estimate first, then the official levels
+    assert (t[(nl + 1) * 600:(nl + 1 + len(g.LOW_LEVELS)) * 600] == 1).all()            # the estimate counts as less sure
+    assert (t[(2 * nl + 1 + nw) * 600:] == Gd).all()                                     # the ground last
+
+
 def test_mirror_file_round_trip():
     """The page reads the file as: gunzip, then fill in the runs (decode_runs does the same)."""
     import gzip, tempfile
