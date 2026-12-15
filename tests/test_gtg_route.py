@@ -635,6 +635,26 @@ def test_flight_number_with_several_routes():
     assert r.returncode == 0 and "FAIL" not in r.stdout, r.stdout + r.stderr
 
 
+def test_volcanic_ash_advisory():
+    """A Tokyo VAAC advisory's text (real format, 14 Dec 2026) becomes four ash clouds with times and heights."""
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+    import vaac
+    txt = ("FVFE01 RJTD 140600<BR>VA ADVISORY<BR>DTG: 20261214/0600Z<BR>VAAC: TOKYO<BR>VOLCANO: SHEVELUCH 300270<BR>PSN: N5639 E16122<BR>"
+           "ADVISORY NR: 2026/414<BR>OBS VA DTG: 14/0520Z<BR>OBS VA CLD: SFC/FL140 N5640 E16116 - N5659 E16129 - N5651 E16144 - <BR>"
+           "N5635 E16123 MOV NE 10KT<BR>FCST VA CLD +6 HR: 14/1120Z SFC/FL140 N5758 E16248 - N5657 E16236 - <BR>N5638 E16116 - N5828 E16132<BR>"
+           "FCST VA CLD +12 HR: 14/1720Z SFC/FL140 N5916 E16329 - N5743 E16310 - N5639 E16126<BR>"
+           "FCST VA CLD +18 HR: 14/2320Z NO VA EXP<BR>RMK: NIL<BR>NXT ADVISORY: 20261214/1200Z=<BR>")
+    a = vaac.parse(txt)
+    assert a["volcano"] == "Sheveluch" and not a["ended"] and a["pos"] == [56.65, 161.37]
+    assert [(c["fcst"], c["top"], len(c["pts"])) for c in a["clouds"]] == [(0, 14000, 4), (6, 14000, 4), (12, 14000, 3)]
+    assert a["clouds"][0]["t"] == 1797225600 and a["clouds"][1]["t"] == 1797247200     # 14 Dec 05:20Z and 11:20Z
+    w = vaac.as_warnings(a, 1797247200)                    # at 11:20Z the observed cloud (valid to 08:20Z) has gone
+    assert [x["fcst"] for x in w] == [6, 12] and all(x["hazard"] == "VA" and x["vaa"] for x in w)
+    assert w[0]["pts"][0] == [57.97, 162.8]
+    assert vaac.parse(txt.replace("20261214/1200Z=", "NO FURTHER ADVISORIES="))["ended"]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

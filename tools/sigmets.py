@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Mirror the world's current SIGMETs (official warnings to aircraft of thunderstorms,
-severe turbulence, mountain waves, icing, volcanic ash and tropical cyclones) for the page.
+severe turbulence, mountain waves, icing, volcanic ash and tropical cyclones) for the page,
+plus the Tokyo VAAC's volcanic ash clouds and their forecasts (tools/vaac.py, "vaa": true).
 
     python tools/sigmets.py OUT_DIR
 
@@ -46,6 +47,12 @@ def main(argv):
         return 0
     now = int(time.time())
     out = slim(rows, now)
+    try:                                   # volcanic ash advisories: the ash cloud now and +6/+12/+18 h
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from vaac import tokyo_ash
+        out += tokyo_ash(now)
+    except Exception as e:
+        print(f"  volcanic ash advisories failed: {e!r}", flush=True)
     os.makedirs(argv[1], exist_ok=True)
     json.dump({"fetched": now, "source": "aviationweather.gov international SIGMETs", "sigmets": out},
               open(os.path.join(argv[1], "latest.json"), "w"), separators=(",", ":"))

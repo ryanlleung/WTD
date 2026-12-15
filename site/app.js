@@ -943,7 +943,7 @@ function drawAirports(st) {
       out.push(row("rwy", lens.slice(0, 4).map(([r, l]) => `${esc(r[0])}/${esc(r[1])} <span class="sub">${l.toLocaleString()}</span>`).join(" · ") + (lens.length > 4 ? ` +${lens.length - 4}` : "") + ` <span class="sub">ft</span>`));
     } else if (rl && rl.length) out.push(row("rwy", rl.slice(0, 4).map(r => `${esc(r[0])}/${esc(r[1])} <span class="sub">${(r[3] || 0).toLocaleString()} ft</span>`).join(" · ") + (rl.length > 4 ? ` +${rl.length - 4}` : "") + (() => { const t = runwayLine(a.code, fc ? fc.base : obs).trim(); return t ? "<br>" + esc(t) : ""; })()));
     if (bump >= 0) out.push(row("bump", `<b>${CATS[bump]}</b> <span class="sub">${phase.toLowerCase()}</span>`));
-    const sg = sigLive().filter(x => x.pts && inRing(x.pts, a.lat, a.lon));
+    const sg = sigLive(when).filter(x => x.pts && inRing(x.pts, a.lat, a.lon));
     if (sg.length) out.push(row("warn", esc([...new Set(sg.map(x => HAZ[x.hazard][0].toLowerCase()))].join(", "))));
     return "<div>" + out.join("") + "</div>";
   }).join("");
@@ -1174,7 +1174,7 @@ function drawMap(st, quick) {
     }
     g.restore();
   }
-  const sigs = R && R.world && ov("warn") ? sigLive() : [];   // warnings in force now, as outlines with an icon
+  const sigs = R && R.world && ov("warn") ? sigLive(when) : [];   // warnings in force now, as outlines with an icon
   for (const sg of sigs) {
     const hz = HAZ[sg.hazard]; g.save(); g.strokeStyle = hz[1]; g.fillStyle = hz[1]; g.lineWidth = 1.5; g.setLineDash([5, 3]); g.beginPath();
     const x0 = X(sg.pts[0][1]);
@@ -1261,12 +1261,12 @@ function drawMap(st, quick) {
   const box = $("apWx"); if (box) { box.textContent = ""; box.hidden = !wx.some(x => x); }
   if (box) wx.forEach(x => { if (!x) return; const d = document.createElement("div"); d.style.marginTop = "4px"; const b = document.createElement("b"); b.textContent = x.head; d.append(b, " " + x.text); box.appendChild(d); });
   // warnings on the route, and the wind along it
-  const sm = $("sigMsg"), hits = R && R.world ? sigOnRoute() : []; sm.textContent = ""; sm.hidden = !(R && R.world && SG);
+  const sm = $("sigMsg"), hits = R && R.world ? sigOnRoute(st) : []; sm.textContent = ""; sm.hidden = !(R && R.world && SG);
   if (R && R.world && SG) {
     const applies = ({ s: sg, t0, t1 }) => (st.t > st.dur || t1 >= st.tc - 2) && st.tk + t0 * 60000 <= sg.to * 1000;
     const live = hits.filter(applies), other = hits.length - live.length;
     const alt = sg => sg.top != null ? `, ${sg.base ? feet(sg.base / 100) + " to " : "up to "}${feet(sg.top / 100)}` : "";
-    const kind = sg => HAZ[sg.hazard][0] + (sg.hazard === "TS" && sg.qual ? " (" + ({ EMBD: "hidden in cloud", FRQ: "frequent", OBSC: "obscured", SQL: "in a line", OCNL: "occasional" }[sg.qual] || sg.qual.toLowerCase()) + ")" : sg.hazard === "VA" && sg.qual ? " (" + sg.qual.toLowerCase().replace("eruption ", "") + ")" : "");
+    const kind = sg => HAZ[sg.hazard][0] + (sg.vaa ? ` (${sg.volcano})` : "") + (sg.hazard === "TS" && sg.qual ? " (" + ({ EMBD: "hidden in cloud", FRQ: "frequent", OBSC: "obscured", SQL: "in a line", OCNL: "occasional" }[sg.qual] || sg.qual.toLowerCase()) + ")" : sg.hazard === "VA" && sg.qual ? " (" + sg.qual.toLowerCase().replace("eruption ", "") + ")" : "");
     const h = document.createElement("b"); h.textContent = live.length ? "Official warnings on your route:" : "No official warnings on your route."; sm.appendChild(h);
     live.slice(0, 6).forEach(({ s: sg, t0, t1 }) => {
       const d = document.createElement("div"); d.style.marginTop = "4px";
@@ -1697,13 +1697,15 @@ function inRing(pts, lat, lon) {           // is a place inside a warning's outl
   }
   return inside;
 }
-const sigLive = () => (SG && SG.sigmets || []).filter(s => HAZ[s.hazard] && s.to * 1000 > Date.now());
+// ms: the moment shown. Volcanic ash clouds from the Tokyo VAAC (vaa) come as the cloud seen and forecast +6, +12 and +18 h,
+// each valid about 3 h either side of its time, so only the one for the moment shows; without ms all of them are kept.
+const sigLive = ms => (SG && SG.sigmets || []).filter(s => HAZ[s.hazard] && s.to * 1000 > Date.now() && (!s.vaa || ms == null || (s.from * 1000 <= ms && ms < s.to * 1000)));
 // Warnings the planned route passes through: [{ s, t0, t1 }] with flight minutes.
-function sigOnRoute() {
+function sigOnRoute(st) {
   const out = [];
   for (const s of sigLive()) {
     let t0 = null, t1 = null;
-    for (const p of D.points) if (inRing(s.pts, p.lat, p.lon)) { if (t0 == null) t0 = p.t; t1 = p.t; }
+    for (const p of D.points) if ((!s.vaa || !st || (st.tk + p.t * 60000 >= s.from * 1000 && st.tk + p.t * 60000 < s.to * 1000)) && inRing(s.pts, p.lat, p.lon)) { if (t0 == null) t0 = p.t; t1 = p.t; }
     if (t0 != null) out.push({ s, t0, t1 });
   }
   return out.sort((a, b) => a.t0 - b.t0);
@@ -2797,8 +2799,8 @@ function showPick(st, when, H) {
   }
   const jt = lay && ov("jet") && k >= JET_FL ? jetAt(lay, minute, k, lat, lon) : null;
   if (jt && (jt.kt >= 60 || jt.shear >= 4)) lines.push(`Jet ${Math.round(jt.kt / 5) * 5} kt from ${["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(jt.from / 45) % 8]}` + (jt.shear >= 4 ? `, shear ${Math.round(jt.shear)} kt/1,000 ft${jt.shear >= 6 ? " (bumpy)" : ""}` : "") + ".");
-  for (const s of sigLive()) if (inRing(s.pts, lat, lon))
-    lines.push(`Warning: ${HAZ[s.hazard][0].toLowerCase()}${s.top != null ? (s.base ? ` ${feet(s.base / 100).replace(" ft", "")}–${feet(s.top / 100)}` : ` up to ${feet(s.top / 100)}`) : ""}, until ${clock(s.to * 1000)}.`);
+  for (const s of sigLive(when)) if (inRing(s.pts, lat, lon))
+    lines.push(`Warning: ${HAZ[s.hazard][0].toLowerCase()}${s.vaa ? ` (${s.volcano}${s.fcst ? ", forecast" : ""})` : ""}${s.top != null ? (s.base ? ` ${feet(s.base / 100).replace(" ft", "")}–${feet(s.top / 100)}` : ` up to ${feet(s.top / 100)}`) : ""}, until ${clock(s.to * 1000)}.`);
   const d = Math.min(...D.points.map(p => gcKm(p, PICK)));
   body.textContent = "";
   const h = document.createElement("b"), sw = document.createElement("i");
@@ -3000,7 +3002,7 @@ function drawGlobe(g, W, H, st, o) {
     }
     g.restore();
   }
-  { const sigs = R && R.world && ov("warn") ? sigLive() : [];   // warnings in force now: outlines, a faint fill and an icon, as on the flat map
+  { const sigs = R && R.world && ov("warn") ? sigLive(o.when) : [];   // warnings in force now: outlines, a faint fill and an icon, as on the flat map
     for (const sg of sigs) {
       const hz = HAZ[sg.hazard]; g.save(); g.strokeStyle = hz[1]; g.fillStyle = hz[1]; g.lineWidth = 1.5; g.setLineDash([5, 3]); line([...sg.pts, sg.pts[0]]);
       const vis = sg.pts.map(([la, lo]) => pj(la, lo)).filter(q => q[2] > 0);
