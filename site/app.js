@@ -25,6 +25,7 @@ const pad = n => String(n).padStart(2, "0");
 const setProp = (el, k, v) => { if (el[k] !== v) el[k] = v; };   // only when it changes: every change makes the browser lay the page out again
 const fmtT = m => { const s = m < 0 ? "−" : "+"; m = Math.abs(Math.round(m)); return `${s}${Math.floor(m / 60)}h${pad(m % 60)}`; };
 const clock = ms => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const wkClock = ms => new Date(ms).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
 const day = ms => new Date(ms).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 // When this version of the page was published: the workflow writes the commit time over the placeholder when it deploys
 { const b = "__BUILD_UTC__", t = Date.parse(b); if (isFinite(t)) $("build").textContent = "Build " + day(t); }
@@ -1082,7 +1083,7 @@ function panBy(dx, dy) {
   });
   document.querySelectorAll(".ov[data-ov]").forEach(b => b.addEventListener("click", () => {
     const k = b.dataset.ov;
-    if (k === "wind") { S.windOn = !S.windOn; if (S.windOn && LAYER) layerWind(LAYER, worldRun); }
+    if (k === "wind") { S.windOn = !S.windOn; if (S.windOn && LAYER) layerWind(LAYER); }
     else S.ov = Object.assign({}, S.ov, { [k]: !ov(k) });
     save("wtd:state", S); ovSync(); if (k === "maybe" || k === "terrain" || k === "cloud" || k === "jet") render(); else mapSoon();
   }));
@@ -1122,9 +1123,10 @@ function drawMap(st, quick) {
   else { setProp($("mapT"), "step", "5"); setProp($("mapT"), "max", String(Math.ceil(st.dur))); setProp($("mapT"), "value", String(Math.round(tv))); }
   layerWant(LAYER, when);
   { const h = Math.floor(Math.round(tv) / 60), m = Math.round(tv) % 60, out = $("mapTOut");
-    const top = mm.all ? day(when) : st.t < 0 && MAPT == null ? "Before takeoff" : `${h} h ${pad(m)} min after takeoff`;
-    const sub = mm.all ? (mm.set ? fromNow(when) : "now") + (mm.ring ? ` · ${span((when - st.tk) / 60000)} after takeoff` : "") : clock(when) + (MAPT != null ? "" : st.t < 0 ? " · takeoff" : st.t > st.dur ? " · landing" : " · now");
-    if (out.dataset.v !== top + sub) { out.dataset.v = top + sub; const c = document.createElement("span"); c.className = "sub"; c.style.display = "block"; c.textContent = sub; out.textContent = top; out.appendChild(c); } }
+    // two short lines in a box of fixed size (.sl), so the row never changes height or width
+    const top = mm.all ? wkClock(when) : st.t < 0 && MAPT == null ? "Before takeoff" : `+${h} h ${pad(m)} min`;
+    const sub = mm.all ? (mm.ring ? `+${span((when - st.tk) / 60000)}` : mm.set ? fromNow(when) : "now") : clock(when) + (MAPT != null ? "" : st.t < 0 ? " · takeoff" : st.t > st.dur ? " · landing" : " · now");
+    if (out.dataset.v !== top + sub) { out.dataset.v = top + sub; const a = document.createElement("span"), c = document.createElement("span"); c.className = "sub"; a.textContent = top; c.textContent = sub; out.title = top + " · " + sub; out.replaceChildren(a, c); } }
   // zooming out below 1 goes as far as the whole world (the maps reach WX.lat north and south)
   const wLat = WX ? WX.lat : 80, sW = Math.min((W - 16) / (360 * k0), (H - 16) / (2 * wLat));
   MV.zMin = Math.min(1, sW / s1); if (MV.z < MV.zMin) MV.z = MV.zMin;
@@ -1145,7 +1147,8 @@ function drawMap(st, quick) {
   if (lay) {
     const k = layerLevel(st), LL = D.levels_fl, f = $("layerFl"); setProp(f, "min", String(LL[0])); setProp(f, "max", String(LL[LL.length - 1])); setProp(f, "value", String(k));
     const yf = S.layerFl == null ? layerYou(st) : null, low = yf != null && yf < LL[0] - 5;   // under the lowest forecast level: say where you are
-    setProp($("layerOut"), "textContent", `${feet(k)}` + (S.layerFl == null ? (!mm.set ? " · you" : mm.ring ? " · you then" : " · cruise") + (low ? ` (${yf > 5 ? feet(Math.round(yf / 5) * 5) : "ground"})` : "") : ""));
+    { const a = feet(k), b = S.layerFl == null ? (!mm.set ? "you" : mm.ring ? "you then" : "cruise") + (low ? ` (${yf > 5 ? feet(Math.round(yf / 5) * 5) : "ground"})` : "") : "", o = $("layerOut");
+      if (o.dataset.v !== a + "|" + b) { o.dataset.v = a + "|" + b; const x = document.createElement("span"), y = document.createElement("span"); y.className = "sub"; x.textContent = a; y.textContent = b || "\u00a0"; o.title = b ? a + " · " + b : a; o.replaceChildren(x, y); } }
     setProp($("layerMine"), "className", "sb" + (S.layerFl == null ? " idle" : ""));
   }
   if (!S.globe) {
@@ -1202,8 +1205,9 @@ function drawMap(st, quick) {
     const sb = Math.pow(2, Math.floor(Math.log2(s) * 4) / 4), sp = W / (k0 * sb), rk = sp > 140 ? 1 : sp > 70 ? 2 : sp > 30 ? 3 : sp > 12 ? 4 : 5;
     drawCities(g, W, H, citySel(rk, (la, lo) => lo * k0 * sb, la => -la * sb, "f" + k0.toFixed(4) + ":" + sb, [[P[0].lat, P[0].lon], [P[P.length - 1].lat, P[P.length - 1].lon]]), (la, lo) => [X(lo), Y(la)]);
   }
-  if (lay && lay.wind && R.wind_levels_fl && S.windOn) {    // wind arrows at the slider's level
-    const wd = lay.wind, WL = R.wind_levels_fl, fl = Math.max(WL[0], Math.min(WL[WL.length - 1], layerLevel(st))), [j0, j1, wj] = bracket(WL, fl);
+  const wd0 = lay && R.wind_levels_fl && S.windOn ? windGrid(lay, when) : null;
+  if (wd0) {    // wind arrows at the slider's level and moment
+    const wd = wd0, WL = R.wind_levels_fl, fl = Math.max(WL[0], Math.min(WL[WL.length - 1], layerLevel(st))), [j0, j1, wj] = bracket(WL, fl);
     const stride = Math.max(1, Math.ceil(30 / (wd.ws * s))), cell = wd.ws * s * stride;
     g.save(); g.strokeStyle = css("--sub"); g.fillStyle = css("--sub"); g.globalAlpha = 0.65; g.lineWidth = 1.2;
     for (let y = 0; y < wd.wy; y += stride) for (let x = 0; x < wd.wx; x += stride) {
@@ -1767,7 +1771,7 @@ async function makeLayer(run) {
             pp: WX.prev_planes || 0, prev: WX.times.map(x => !!x.prev_run),
             rowOff: Int32Array.from(rows, r => r * w), cols: Int32Array.from(cols), wind: null };
   files.forEach((f, k) => { if (!tl[k] && k >= fA && k <= fB) loadTile(f).then(t => { if (LAYER !== lay) return; tl[k] = t; if (shown().includes(k)) renderSoon(); }).catch(() => { lay.ask[k] = 0; }); });
-  if (S.windOn) layerWind(LAYER, run);
+  if (S.windOn) layerWind(LAYER);
 }
 function layerWant(lay, when) {            // the two maps a moment needs, fetched if they aren't here
   if (!lay || !lay.files) return;
@@ -1784,29 +1788,27 @@ function layerTrim(lay, when) {            // besides the flight's own maps, the
 }
 const nearTile = (lay, ms) => { let best = null, bd = Infinity; lay.tl.forEach((t, k) => { const d = Math.abs(lay.T[k] - ms); if (t && d < bd) { bd = d; best = t; } }); return best; };   // stands in while a map comes
 // Winds on a 2 degree grid round the route, for the map's arrows: only built when the arrows are on.
-function layerWind(lay, run) {
-  if (!WN || !D || lay.windAsked) return; lay.windAsked = true;
-  const P = D.points, T = WX.times.map(x => Date.parse(x.utc)), off = Date.parse(D.dep_utc), kA = bracket(T, off)[0], kB = bracket(T, off + D.duration_min * 60000)[1];
-  const lonsU = [P[0].lon]; for (let i = 1; i < P.length; i++) lonsU.push(lonsU[i - 1] + ((P[i].lon - lonsU[i - 1] + 540) % 360) - 180);
-  const lats = P.map(p => p.lat);
-  (async () => {
-    const got = new Map();
-    for (const t of new Set(T.slice(kA, kB + 1))) { const f = windTileFor(t); if (f) got.set(f, loadWind(f).catch(() => null)); }   // all at once
-    const wla0 = Math.max(-WX.lat, Math.min(...lats) - 14), wla1 = Math.min(WX.lat, Math.max(...lats) + 14);
-    const wlo0 = Math.min(...lonsU) - 22, wlo1 = Math.min(wlo0 + 359, Math.max(...lonsU) + 22);
-    const ws = 2, wx = Math.ceil((wlo1 - wlo0) / ws), wy = Math.ceil((wla1 - wla0) / ws), u = WN.levels_fl.map(() => new Int16Array(wx * wy)), v = WN.levels_fl.map(() => new Int16Array(wx * wy));
-    for (let y = 0; y < wy; y++) for (let x = 0; x < wx; x++) {
-      const la = wla0 + (y + 0.5) * ws, lo = wlo0 + (x + 0.5) * ws, k = Math.cos(la * rad);
-      let best = Infinity, bt = 0;
-      for (let i = 0; i < P.length; i += 2) { const dx = (lo - lonsU[i]) * k, dy = la - P[i].lat, d = dx * dx + dy * dy; if (d < best) { best = d; bt = P[i].t; } }
-      const [k0, k1, wk] = bracket(T, off + bt * 60000), kk = wk < 0.5 ? k0 : k1, file = windTileFor(T[kk]);
-      if (!file) continue;
-      if (!got.has(file)) got.set(file, loadWind(file).catch(() => null));
-      const px = await got.get(file); if (run !== worldRun) return; if (!px) continue;
-      WN.levels_fl.forEach((_, j) => { const w = windPx(px, j, la, lo); u[j][y * wx + x] = w[0]; v[j][y * wx + x] = w[1]; });
-    }
-    lay.wind = { ws, wx, wy, u, v, la0: wla0, lo0: wlo0 }; renderSoon();
-  })().catch(() => {});
+// Wind arrows round the route, at the map's moment (blended between the wind images either side, as the
+// turbulence is), every 2 degrees. The area is worked out once per flight; the grid again when the minute changes.
+function layerWind(lay) {
+  if (!WN || !D || lay.wreg) return;
+  const P = D.points, lonsU = [P[0].lon]; for (let i = 1; i < P.length; i++) lonsU.push(lonsU[i - 1] + ((P[i].lon - lonsU[i - 1] + 540) % 360) - 180);
+  const lats = P.map(p => p.lat), la0 = Math.max(-WX.lat, Math.min(...lats) - 14), la1 = Math.min(WX.lat, Math.max(...lats) + 14);
+  const lo0 = Math.min(...lonsU) - 22, lo1 = Math.min(lo0 + 359, Math.max(...lonsU) + 22), ws = 2;
+  lay.wreg = { ws, wx: Math.ceil((lo1 - lo0) / ws), wy: Math.ceil((la1 - la0) / ws), la0, lo0 };
+}
+function windGrid(lay, ms) {
+  if (!WN) return null; if (!lay.wreg) layerWind(lay); const g = lay.wreg; if (!g) return null;
+  const f = jetFiles(lay, ms); if (!f) return null;
+  const wt = Math.round(f[2] * 60) / 60, key = f[0] + "|" + f[1] + "|" + wt;
+  if (lay.wind && lay.wind.key === key) return lay.wind;
+  const pa = jetPx(f[0]), pb = f[1] === f[0] ? pa : jetPx(f[1]); if (!pa || !pb) return lay.wind || null;   // the last grid stands in while an image comes
+  const L = WN.levels_fl, u = L.map(() => new Float32Array(g.wx * g.wy)), v = L.map(() => new Float32Array(g.wx * g.wy));
+  for (let y = 0; y < g.wy; y++) for (let x = 0; x < g.wx; x++) {
+    const la = g.la0 + (y + 0.5) * g.ws, lo = g.lo0 + (x + 0.5) * g.ws, i = y * g.wx + x;
+    L.forEach((_, j) => { const a = windPx(pa, j, la, lo), b = windPx(pb, j, la, lo); u[j][i] = a[0] + (b[0] - a[0]) * wt; v[j][i] = a[1] + (b[1] - a[1]) * wt; });
+  }
+  return (lay.wind = { key, ...g, u, v });
 }
 // The layer at one flight level and moment as a small image (a pixel per cell, north up),
 // blended between the maps before and after and between the levels either side.
@@ -1829,13 +1831,19 @@ function jetPx(file) {                   // a wind image if it is here, else nul
   loadWind(file).then(px => { JETPX.set(file, px); while (JETPX.size > 6) JETPX.delete(JETPX.keys().next().value); JGEN++; mapSoon(); }).catch(() => JETPX.set(file, false));
   return null;
 }
-const jetFile = (lay, ms) => { if (!WN) return null; const [t0, t1, wt] = bracket(lay.T, ms); return windTileFor(lay.T[wt < 0.5 ? t0 : t1]); };
-function jetPlane(lay, ms, k) {          // Uint8Array, rows from the south as the layer's cells, or null
-  if (!WN || !ov("jet") || k < JET_FL) return null;
-  const file = jetFile(lay, ms); if (!file) return null;
-  const key = lay.id + "|" + file + "|" + k; if (JET.key === key) return JET.v;
+// The two wind images either side of a moment and how far between them it is, as the turbulence is blended:
+// every forecast layer follows the slider minute by minute, not the nearest three-hourly map.
+function jetFiles(lay, ms) {
+  if (!WN) return null; const [t0, t1, wt] = bracket(lay.T, ms), fa = windTileFor(lay.T[t0]), fb = windTileFor(lay.T[t1]);
+  if (!fa && !fb) return null; return !fa ? [fb, fb, 0] : !fb || fb === fa ? [fa, fa, 0] : [fa, fb, wt];
+}
+// U and V (knots) per layer cell at level k from one wind image, read between its 1 degree pixels; kept per image and level.
+const JETUV = new Map();
+function jetUV(lay, file, k) {
+  const key = lay.id + "|" + file + "|" + k; if (JETUV.has(key)) return JETUV.get(key);
   const px = jetPx(file); if (!px) return null;
-  const [w, h] = WN.size, [j0, j1, wj] = bracket(WN.levels_fl, k), nx = lay.nx, ny = lay.ny, v = new Uint8Array(nx * ny), z = WN.zero, s = WN.knots_per_step;
+  const [w, h] = WN.size, [j0, j1, wj] = bracket(WN.levels_fl, k), nx = lay.nx, ny = lay.ny, z = WN.zero, s = WN.knots_per_step;
+  const Uo = new Float32Array(nx * ny), Vo = new Float32Array(nx * ny);
   const c0 = new Int32Array(nx), c1 = new Int32Array(nx), tc = new Float32Array(nx);
   for (let x = 0; x < nx; x++) { const lo = (((lay.lo0 + (x + 0.5) * lay.step) % 360) + 360) % 360, c = Math.floor(lo); c0[x] = c % w; c1[x] = (c + 1) % w; tc[x] = lo - c; }
   const lv = wj > 0 && j1 !== j0 ? [[j0, 1 - wj], [j1, wj]] : [[j0, 1]];
@@ -1848,15 +1856,28 @@ function jetPlane(lay, ms, k) {          // Uint8Array, rows from the south as t
         U += f * (((px[i00] * (1 - t) + px[i01] * t) * (1 - tr) + (px[i10] * (1 - t) + px[i11] * t) * tr) - z);
         V += f * (((px[i00 + 1] * (1 - t) + px[i01 + 1] * t) * (1 - tr) + (px[i10 + 1] * (1 - t) + px[i11 + 1] * t) * tr) - z);
       }
-      const sp = Math.hypot(U, V) * s; v[o + x] = sp > 255 ? 255 : sp;
+      Uo[o + x] = U * s; Vo[o + x] = V * s;
     }
   }
+  const r = { U: Uo, V: Vo }; JETUV.set(key, r); while (JETUV.size > 4) JETUV.delete(JETUV.keys().next().value); return r;
+}
+function jetPlane(lay, ms, k) {          // Uint8Array, rows from the south as the layer's cells, or null
+  if (!WN || !ov("jet") || k < JET_FL) return null;
+  const f = jetFiles(lay, ms); if (!f) return null;
+  const wt = Math.round(f[2] * 60) / 60, key = lay.id + "|" + f[0] + "|" + f[1] + "|" + wt + "|" + k; if (JET.key === key) return JET.v;
+  const A = jetUV(lay, f[0], k), B = f[1] === f[0] ? A : jetUV(lay, f[1], k); if (!A || !B) return null;
+  const n = lay.nx * lay.ny, v = new Uint8Array(n), ut = 1 - wt, aU = A.U, aV = A.V, bU = B.U, bV = B.V;
+  for (let i = 0; i < n; i++) { const sp = Math.hypot(aU[i] * ut + bU[i] * wt, aV[i] * ut + bV[i] * wt); v[i] = sp > 255 ? 255 : sp; }
   JET = { key, v }; return v;
 }
-// The wind at a place and level, and the vertical shear (kt per 1,000 ft) between the stored levels round it, for the tap card.
+// The wind at a place, level and moment, and the vertical shear (kt per 1,000 ft) between the stored levels round it, for the tap card.
+function windBlend(lay, ms, lat, lon) {   // per stored level [u, v], blended between the images either side of ms, or null
+  const f = jetFiles(lay, ms), pa = f && JETPX.get(f[0]), pb = f && JETPX.get(f[1]); if (!pa || !pb) return null;
+  return WN.levels_fl.map((_, j) => { const a = windPx(pa, j, lat, lon), b = windPx(pb, j, lat, lon); return [a[0] + (b[0] - a[0]) * f[2], a[1] + (b[1] - a[1]) * f[2]]; });
+}
 function jetAt(lay, ms, k, lat, lon) {
-  const file = WN && jetFile(lay, ms), px = file && JETPX.get(file); if (!px) return null;
-  const L = WN.levels_fl, lv = L.map((_, j) => windPx(px, j, lat, lon)), [u, v] = windMix(lv, k);
+  const lv = windBlend(lay, ms, lat, lon); if (!lv) return null;
+  const L = WN.levels_fl, [u, v] = windMix(lv, k);
   let [j0, j1] = bracket(L, k); if (j0 === j1) { if (j0 > 0) j0--; else j1++; }
   const sh = Math.hypot(lv[j1][0] - lv[j0][0], lv[j1][1] - lv[j0][1]) / ((L[j1] - L[j0]) / 10);
   return { kt: Math.hypot(u, v), from: (Math.atan2(-u, -v) / rad + 360) % 360, shear: sh };
@@ -2015,7 +2036,9 @@ function layerFine(lay, k, when, win, sub) {
   const P = lay.plane, o0 = j0 * P, o1 = j1 * P, ro = lay.rowOff, co = lay.cols;
   const Tn = wt < 0.5 ? A : B, pv = lay.pp && Tn.length >= (lay.pp + LL.length) * P ? (lay.pp + (wj < 0.5 ? j0 : j1)) * P : -1, maybe = ov("maybe");
   const V = new Float32Array(w * h).fill(calm), LS = new Uint8Array(w * h), M = maybe ? new Uint8Array(w * h) : null;
-  const co2 = cloudOff(lay, k, Tn), C = co2 >= 0 ? new Uint8Array(w * h) : null, cl = U.cloud;
+  // cloud blended in time too: how much of it is there (0-255) between the two maps, and its kind at the nearer one
+  const co2 = cloudOff(lay, k, Tn), coA = cloudOff(lay, k, A), coB = cloudOff(lay, k, B), tb = coA >= 0 && coB >= 0 && A !== B;
+  const C = co2 >= 0 ? new Uint8Array(w * h) : null, CF = C ? new Uint8Array(w * h) : null, cl = U.cloud, wA = Math.round(255 * (1 - wt)), wB = 255 - wA;
   const J0 = jetPlane(lay, minute, k), J = J0 ? new Uint8Array(w * h) : null, jl = U.jet;
   if (J) for (let rr = 0; rr < h; rr++) J.set(J0.subarray((ny - 1 - r0 - rr) * nx + c0, (ny - 1 - r0 - rr) * nx + c1), rr * w);
   const SP0 = satPlane(lay, minute), SPw = SP0 ? new Uint8Array(w * h) : null, sl = U.storm;
@@ -2024,7 +2047,9 @@ function layerFine(lay, k, when, win, sub) {
     const rb = ro[ny - 1 - r0 - rr], out = rr * w;
     for (let cc = 0; cc < w; cc++) {
       const i = rb + co[c0 + cc], a = A[o0 + i], b = A[o1 + i], c = B[o0 + i], e = B[o1 + i], q = pv >= 0 ? Tn[pv + i] : 0;
-      if (C) { const cw = Tn[co2 + i]; if (cw < 3) C[out + cc] = cw; }
+      if (C) { const cw = Tn[co2 + i]; if (cw < 3) C[out + cc] = cw;
+        if (tb) { const x1 = A[coA + i], x2 = B[coB + i]; CF[out + cc] = (x1 && x1 < 3 ? wA : 0) + (x2 && x2 < 3 ? wB : 0); if (!C[out + cc] && CF[out + cc]) C[out + cc] = x1 && x1 < 3 ? x1 : x2; }
+        else CF[out + cc] = C[out + cc] ? 255 : 0; }
       if ((a | b | c | e | q) === 0) continue;
       let mx = a > b ? a : b; if (c > mx) mx = c; if (e > mx) mx = e;
       const qc = q ? q - 1 : 0;
@@ -2048,9 +2073,9 @@ function layerFine(lay, k, when, win, sub) {
         if (v >= l0) { d[out + px] = (LS[n] ? less : sure)[v | 0]; continue; }
       }
       if (C) {                             // cloud, its edge blended so it is round
-        const ca = C[ya + xa[px]], cb = C[ya + xb[px]], cc2 = C[yb + xa[px]], ce = C[yb + xb[px]];
-        if ((ca | cb | cc2 | ce) && ((ca ? 1 : 0) + ((cb ? 1 : 0) - (ca ? 1 : 0)) * t) * (1 - ty) + ((cc2 ? 1 : 0) + ((ce ? 1 : 0) - (cc2 ? 1 : 0)) * t) * ty >= 0.5) {
-          d[out + px] = cl[C[n] || Math.max(ca, cb, cc2, ce)]; continue; }
+        const ca = CF[ya + xa[px]], cb = CF[ya + xb[px]], cc2 = CF[yb + xa[px]], ce = CF[yb + xb[px]];   // edges blended in place and time
+        if ((ca | cb | cc2 | ce) && (ca + (cb - ca) * t) * (1 - ty) + (cc2 + (ce - cc2) * t) * ty >= 127.5) {
+          d[out + px] = cl[C[n] || Math.max(C[ya + xa[px]], C[ya + xb[px]], C[yb + xa[px]], C[yb + xb[px]])]; continue; }
       }
       if (SPw) {                           // storm tops: the nearest cell, its edge blended as the cloud's
         const sa = SPw[ya + xa[px]], sb = SPw[ya + xb[px]], sc = SPw[yb + xa[px]], se = SPw[yb + xb[px]];
@@ -3068,8 +3093,9 @@ function drawGlobe(g, W, H, st, o) {
         (la, lo) => { const q = pj(la, lo); return q[2] > 0.05 ? [q[0], q[1]] : null; });
     }
   }
-  if (lay && lay.wind && R.wind_levels_fl && S.windOn) {    // wind arrows at the slider's level, along the sphere
-    const wd = lay.wind, WL = R.wind_levels_fl, fl = Math.max(WL[0], Math.min(WL[WL.length - 1], kL)), [j0, j1, wj] = bracket(WL, fl);
+  const wd0 = lay && R.wind_levels_fl && S.windOn ? windGrid(lay, o.when) : null;
+  if (wd0) {    // wind arrows at the slider's level and moment, along the sphere
+    const wd = wd0, WL = R.wind_levels_fl, fl = Math.max(WL[0], Math.min(WL[WL.length - 1], kL)), [j0, j1, wj] = bracket(WL, fl);
     const ppd = r * rad, stride = Math.max(1, Math.ceil(30 / (wd.ws * ppd))), cell = wd.ws * ppd * stride, rd = gRho / rad;
     g.save(); g.strokeStyle = css("--sub"); g.fillStyle = css("--sub"); g.globalAlpha = 0.65; g.lineWidth = 1.2;
     for (let y = 0; y < wd.wy; y += stride) {

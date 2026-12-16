@@ -38,7 +38,7 @@ select{padding:0 10px}
 input[type=text],input[type=number],input[type=datetime-local]{font:inherit;font-size:15px;min-height:44px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);box-sizing:border-box;min-width:0}
 input[type=range]{width:100%;min-height:44px;accent-color:var(--you)}
 .srow{display:flex;gap:6px;align-items:center;min-height:38px;margin-top:2px}.srow>input[type=range]{flex:1;min-width:0;min-height:36px;margin:0}
-.srow .sl{flex:none;width:7.6em;font-size:12px;line-height:1.25}.srow button{min-height:36px}
+.srow .sl{flex:none;width:8.4em;height:2.5em;font-size:12px;line-height:1.25;overflow:hidden;font-variant-numeric:tabular-nums;display:flex;flex-direction:column;justify-content:center}.sl>.sub{font-size:11px}.sl>span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.srow button{min-height:36px}
 .sb{flex:none;width:42px;min-width:42px;height:36px;min-height:36px!important;padding:0!important;display:inline-flex;align-items:center;justify-content:center;font-size:15px}.sb.idle{opacity:.45}.sb[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--card)}.sbx{flex:none;width:42px}
 input[type=checkbox]{width:24px;height:24px;flex:none;accent-color:var(--you)}
 summary{min-height:40px;display:flex;align-items:center;gap:8px;cursor:pointer;list-style:none}
@@ -395,6 +395,6 @@ label{font-size:14px;color:var(--sub)}
 </main>
 
 <div id="sug"></div>
-<script id="appjs" src="app.js?v=82"></script>
+<script id="appjs" src="app.js?v=83"></script>
 </body>
 </html>
