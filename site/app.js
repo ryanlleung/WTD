@@ -1119,8 +1119,8 @@ function drawMap(st, quick) {
   const mm = mapMoment(st), tv = mm.tv, then = mm.ring ? youAt(st, tv) : me, when = mm.when;   // the moment the map shows
   { const t = $("mapTabs"); setProp(t, "hidden", !(R && R.world && WX)); setProp($("tabFlight"), "ariaSelected", String(!mm.all)); setProp($("tabAll"), "ariaSelected", String(mm.all));
     setProp($("mapNow"), "className", "sb" + (mm.set ? "" : " idle")); }   // always shown, same size; faded when already at now
-  if (mm.all) { setProp($("mapT"), "step", "30"); setProp($("mapT"), "max", String(Math.round((mm.T1 - mm.T0) / 60000))); setProp($("mapT"), "value", String(Math.round((when - mm.T0) / 60000))); }
-  else { setProp($("mapT"), "step", "5"); setProp($("mapT"), "max", String(Math.ceil(st.dur))); setProp($("mapT"), "value", String(Math.round(tv))); }
+  if (mm.all) { setProp($("mapT"), "step", "1"); setProp($("mapT"), "max", String(Math.round((mm.T1 - mm.T0) / 60000))); setProp($("mapT"), "value", String(Math.round((when - mm.T0) / 60000))); }
+  else { setProp($("mapT"), "step", "1"); setProp($("mapT"), "max", String(Math.ceil(st.dur))); setProp($("mapT"), "value", String(Math.round(tv))); }
   layerWant(LAYER, when);
   { const h = Math.floor(Math.round(tv) / 60), m = Math.round(tv) % 60, out = $("mapTOut");
     // two short lines in a box of fixed size (.sl), so the row never changes height or width
@@ -1800,7 +1800,7 @@ function layerWind(lay) {
 function windGrid(lay, ms) {
   if (!WN) return null; if (!lay.wreg) layerWind(lay); const g = lay.wreg; if (!g) return null;
   const f = jetFiles(lay, ms); if (!f) return null;
-  const wt = Math.round(f[2] * 60) / 60, key = f[0] + "|" + f[1] + "|" + wt;
+  const wt = Math.round(f[2] * 180) / 180, key = f[0] + "|" + f[1] + "|" + wt;
   if (lay.wind && lay.wind.key === key) return lay.wind;
   const pa = jetPx(f[0]), pb = f[1] === f[0] ? pa : jetPx(f[1]); if (!pa || !pb) return lay.wind || null;   // the last grid stands in while an image comes
   const L = WN.levels_fl, u = L.map(() => new Float32Array(g.wx * g.wy)), v = L.map(() => new Float32Array(g.wx * g.wy));
@@ -1864,7 +1864,7 @@ function jetUV(lay, file, k) {
 function jetPlane(lay, ms, k) {          // Uint8Array, rows from the south as the layer's cells, or null
   if (!WN || !ov("jet") || k < JET_FL) return null;
   const f = jetFiles(lay, ms); if (!f) return null;
-  const wt = Math.round(f[2] * 60) / 60, key = lay.id + "|" + f[0] + "|" + f[1] + "|" + wt + "|" + k; if (JET.key === key) return JET.v;
+  const wt = Math.round(f[2] * 180) / 180, key = lay.id + "|" + f[0] + "|" + f[1] + "|" + wt + "|" + k; if (JET.key === key) return JET.v;
   const A = jetUV(lay, f[0], k), B = f[1] === f[0] ? A : jetUV(lay, f[1], k); if (!A || !B) return null;
   const n = lay.nx * lay.ny, v = new Uint8Array(n), ut = 1 - wt, aU = A.U, aV = A.V, bU = B.U, bV = B.V;
   for (let i = 0; i < n; i++) { const sp = Math.hypot(aU[i] * ut + bU[i] * wt, aV[i] * ut + bV[i] * wt); v[i] = sp > 255 ? 255 : sp; }
