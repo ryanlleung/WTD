@@ -88,14 +88,13 @@ const depTz = () => { const tz = depPlace().tz; return tz && zoneOk(tz) ? tz : n
 let swapped = null;
 function pickFlight() {
   const df = R.default_flight, t0 = Date.parse(R.times_utc[0]), t1 = Date.parse(R.times_utc[R.times_utc.length - 1]);
-  const ok = f => f && isFinite(f.depMs) && f.dur > 0 && f.depMs + f.dur * 60000 > Math.max(t0, Date.now() - 864e5) && f.depMs < t1;
+  // a flight after the last forecast time is kept: buildFlight reads it as taking off then and extrapolates the rest
+  const ok = f => f && isFinite(f.depMs) && f.dur > 0 && f.depMs + f.dur * 60000 > Math.max(t0, Date.now() - 864e5);
   const fromFile = df ? { rev: df.from === R.to.code, depMs: Date.parse(df.dep_utc), dur: df.duration_min, cruise: df.cruise_fl || 370, name: df.flight || "", ...(df.guess ? { guess: true } : {}) } : null;
   const savedF = load(routeKey());
   F = ok(savedF) ? savedF : ok(fromFile) ? fromFile
     : { rev: !!(savedF || {}).rev, depMs: Math.ceil(Date.now() / 3e5) * 3e5, dur: (savedF || fromFile || {}).dur || 540, cruise: (savedF || fromFile || {}).cruise || 370, name: (savedF || {}).name || "", guess: true };
-  // say so when your flight is still too far ahead to show: this is then an example leaving now, not your flight
-  const ahead = f => f && isFinite(f.depMs) && f.depMs >= t1;
-  swapped = ok(savedF) ? null : ahead(savedF) ? savedF : !ok(fromFile) && ahead(fromFile) ? fromFile : null;
+  swapped = null;
   showFlight(); buildFlight();
 }
 function showFlight() {
@@ -145,8 +144,10 @@ function timing() {
   return { out, up, note, measured: late.length > 0 };
 }
 function buildFlight() {
-  const tm = timing(), offMs = F.depMs + tm.out * 60000;
-  const T = R.times_utc.map(s => Date.parse(s)), dur = tm.up, climb = R.climb_min || 25, descent = R.descent_min || 30;
+  const tm = timing(), T = R.times_utc.map(s => Date.parse(s)), tEnd = T[T.length - 1];
+  // taking off after the last forecast time: read as taking off then, the rest extrapolated (EXTRA)
+  const real = F.depMs + tm.out * 60000, shift = real > tEnd ? real - tEnd : 0, offMs = real - shift;
+  const dur = tm.up, climb = R.climb_min || 25, descent = R.descent_min || 30;
   const mix = (get, i0, i1, wi, k0, k1, wk) => {
     let s = 0, w = 0;
     for (const [k, a] of [[k0, 1 - wk], [k1, wk]]) for (const [i, b] of [[i0, 1 - wi], [i1, wi]]) {
@@ -160,22 +161,22 @@ function buildFlight() {
   const ownRamp = !!prof && prof[0][1] < 100;   // a recorded profile already has its climb and descent
   const steps = Math.max(2, Math.ceil(dur / 5));
   const cut = (route, edr, cb, wind, sky, hi, pc, wx) => {
-    const n = route.length, pts = [];
+    const n = route.length, pts = [], xp = extrapolator(route, edr, hi, T);
     for (let q = 0; q <= steps; q++) {
       const t = Math.min(dur, q * 5), f = t / dur, x = (F.rev ? 1 - f : f) * (n - 1);
       const i0 = Math.min(n - 1, Math.floor(x)), i1 = Math.min(n - 1, i0 + 1), wi = x - i0;
       const a = route[i0], b = route[i1], dl = ((b.lon - a.lon + 540) % 360) - 180;
-      const when = offMs + t * 60000, inside = when >= T[0] && when <= T[T.length - 1];
-      const [k0, k1, wk] = bracket(T, when);
-      pts.push({
+      const when = offMs + t * 60000, past = when > tEnd && xp, inside = when >= T[0] && (when <= tEnd || !!past);   // past the end: the rest held at the last map
+      const [k0, k1, wk] = bracket(T, when), xv = past ? R.levels_fl.map((_, j) => xp(j, x, (when - tEnd) / 3.6e6)) : null;
+      pts.push({ ...(past ? { xt: 1 } : {}),
         t, lat: a.lat + (b.lat - a.lat) * wi, lon: a.lon + dl * wi,
         fl: t <= 0 || t >= dur ? 0 : Math.round(ownRamp ? level(f) : Math.min(level(f), level(0) * t / climb, level(1) * (dur - t) / descent)),
-        edr: R.levels_fl.map((_, j) => { const v = inside ? mix((k, i) => edr[k][i][j], i0, i1, wi, k0, k1, wk) : null; return v == null ? null : Math.round(v * 1000) / 1000; }),
+        edr: R.levels_fl.map((_, j) => { const v = xv ? xv[j][0] : inside ? mix((k, i) => edr[k][i][j], i0, i1, wi, k0, k1, wk) : null; return v == null ? null : Math.round(v * 1000) / 1000; }),
         cb: inside && cb ? mix((k, i) => cb[k][i], i0, i1, wi, k0, k1, wk) : null,
         // how sure: the worst within about 100 km at either time, and the forecast before this one's category (nearer time)
-        hi: inside && hi && hi[k0] && hi[k1] ? R.levels_fl.map((_, j) => Math.max(hi[k0][i0][j] ?? 0, hi[k0][i1][j] ?? 0, hi[k1][i0][j] ?? 0, hi[k1][i1][j] ?? 0)) : null,
+        hi: xv ? xv.map(a => a[1]) : inside && hi && hi[k0] && hi[k1] ? R.levels_fl.map((_, j) => Math.max(hi[k0][i0][j] ?? 0, hi[k0][i1][j] ?? 0, hi[k1][i0][j] ?? 0, hi[k1][i1][j] ?? 0)) : null,
         wx: (() => { const k = wk < 0.5 ? k0 : k1, a = inside && wx && wx[k] && wx[k][i0], b = a && wx[k][i1]; return a && b ? a.map((v, j) => Math.max(v, b[j])) : null; })(),
-        pc: (() => { const k = wk < 0.5 ? k0 : k1, a = inside && pc && pc[k] && pc[k][i0], b = a && pc[k][i1]; return a && b ? a.map((v, j) => Math.max(v, b[j])) : null; })(),
+        pc: xv ? xv.map(() => 0) : (() => { const k = wk < 0.5 ? k0 : k1, a = inside && pc && pc[k] && pc[k][i0], b = a && pc[k][i1]; return a && b ? a.map((v, j) => Math.max(v, b[j])) : null; })(),
         trop: inside && sky && sky[k0] && sky[k1] ? Math.round(mix((k, i) => sky[k][i][0], i0, i1, wi, k0, k1, wk)) : null,
         top: inside && sky && sky[k0] && sky[k1] ? Math.max(sky[k0][i0][1], sky[k0][i1][1], sky[k1][i0][1], sky[k1][i1][1]) : null,   // storm tops: the highest nearby
         wind: (() => {                     // [east, north] kt at the planned level
@@ -192,7 +193,7 @@ function buildFlight() {
   const levelNote = prof ? ` Altitudes from past flights: ${[...new Set(prof.map(q => "FL" + q[1]))].slice(0, 5).join(", ")}.` : "";
   D = {
     version: 1, flight: F.name, from: F.rev ? R.to : R.from, to: F.rev ? R.from : R.to,
-    dep_utc: new Date(offMs).toISOString(), sched_utc: new Date(F.depMs).toISOString(), sched_min: F.dur, timing_note: tm.note, duration_min: dur, cruise_fl: F.cruise, corridor_km: R.corridor_km,
+    dep_utc: new Date(offMs).toISOString(), sched_utc: new Date(F.depMs - shift).toISOString(), shift_min: Math.round(shift / 60000), sched_min: F.dur, timing_note: tm.note, duration_min: dur, cruise_fl: F.cruise, corridor_km: R.corridor_km,
     thresholds: R.thresholds, levels_fl: R.levels_fl, wx_levels_fl: R.wx_levels_fl || null, est_below_fl: R.est_below_fl || null, points: pts, alts, source: R.source, generated_utc: R.generated_utc
   };
   $("manualT").max = String(Math.ceil(dur));
@@ -210,8 +211,52 @@ function buildFlight() {
   const acNote = acs.length ? ` Aircraft on recent days: ${acs.slice(0, 4).join(", ")}.` : "";
   $("fMore").textContent = tm.note + levelNote + acNote + ` Forecast covers ${day(t0)} to ${day(t1)}.`;
   $("fMsg").textContent = later + official +
-    (F.depMs >= t1 || arr <= t0 ? "This flight is outside it, so there is nothing to show. " + again
-      : F.depMs < t0 || arr > t1 ? "Part of this flight is outside it. " + again.replace("within two days of", "closer to") : "");
+    (shift ? `Beyond the forecast: read as taking off ${day(tEnd)}, extrapolated after. ` + again
+      : arr <= t0 ? "This flight is outside it, so there is nothing to show. " + again
+      : F.depMs < t0 ? "Part of this flight is outside it. " + again.replace("within two days of", "closer to")
+      : real + dur * 60000 > tEnd ? `Extrapolated after ${day(tEnd)}. ` + again.replace("within two days of", "closer to") : "");
+}
+
+// ---------- after the last forecast time
+// Beyond the official maps nothing is forecast, so the last map is carried forward, along the route:
+// - moved at the speed its patches moved between the last two maps (the along-route shift that best lays the
+//   one before onto the last, over every level; kept only if it fits clearly better than no move, at most 60 km/h),
+//   since rough air moves with the jet streams and fronts that make it;
+// - not weakened: fading it toward an average would turn a moderate patch light within hours and hide it;
+// - with a "could be bumpy" band that widens 20 km/h either way (at most 400 km) for where the patch may really be;
+// - all of it drawn "less sure" (pc 0: as if the forecast before had it smooth); the map does the same.
+// Returns (level, fractional route index, hours past the last map) -> [EDR, worst nearby], or null without the maps.
+const EXTRA = { kmh: 60, spread: 20, maxSpread: 400, step: 15 };
+function extrapolator(route, edr, hi, T) {
+  const nT = T.length, B = edr && edr[nT - 1], A = nT > 1 ? edr[nT - 2] : null, n = route.length;
+  if (!B || !B.some(p => p && p.some(v => v != null))) return null;
+  const km = [0]; for (let i = 1; i < n; i++) km.push(km[i - 1] + gcKm(route[i - 1], route[i]));
+  const L = B[0].length, H = hi && hi[nT - 1];
+  const at = (F, j, x) => {                 // a map's value at x km along the route (straight line between points; calm off the ends)
+    if (x < 0 || x > km[n - 1]) return 0;
+    let i = bracket(km, x)[0]; const i1 = Math.min(n - 1, i + 1), w = km[i1] > km[i] ? (x - km[i]) / (km[i1] - km[i]) : 0;
+    return (F[i][j] || 0) * (1 - w) + (F[i1][j] || 0) * w;
+  };
+  let u = 0;                                // km/h along the route
+  if (A && A.some(p => p && p.some(v => v != null))) {
+    const dh = (T[nT - 1] - T[nT - 2]) / 3.6e6, lim = Math.min(EXTRA.kmh * dh, 300), err = s => {
+      let e = 0, c = 0;
+      for (let i = 0; i < n; i++) { const x = km[i] - s; if (x < 0 || x > km[n - 1]) continue;
+        for (let j = 0; j < L; j++) { const d = (B[i][j] || 0) - at(A, j, x); e += d * d; } c++; }
+      return c > n / 2 ? e / c : Infinity;
+    };
+    const e0 = err(0); let best = 0, eb = e0;
+    for (let s = -lim; s <= lim; s += EXTRA.step) { const e = err(s); if (e < eb) { eb = e; best = s; } }
+    if (dh > 0 && e0 > 0 && eb < 0.8 * e0) u = best / dh;
+  }
+  return (j, x, h) => {
+    const p = km[Math.min(n - 1, Math.floor(x))] + (x % 1) * ((km[Math.min(n - 1, Math.floor(x) + 1)] - km[Math.min(n - 1, Math.floor(x))]) || 0);
+    const src = p - u * h, r = Math.min(EXTRA.maxSpread, EXTRA.spread * h + 30);
+    let mx = 0;
+    for (let i = 0; i < n; i++) if (Math.abs(km[i] - src) <= r) { mx = Math.max(mx, B[i][j] || 0, H && H[i] ? H[i][j] || 0 : 0); }
+    const v = at(B, j, src);
+    return [Math.round(v * 1000) / 1000, Math.max(v, mx)];
+  };
 }
 
 // ---------- interpolation over (time, flight level)
@@ -354,6 +399,9 @@ function render() {
   const st = current(), T = D.thresholds;
   const ex = R && swapped ? swapped : null;   // your flight is beyond the forecast: what shows is an example leaving now
   $("title").textContent = ((ex && ex.name) || D.flight ? ((ex && ex.name) || D.flight) + " " : "") + `${D.from.code} → ${D.to.code}`;
+  { const xs = D.points.find(p => p.xt), xi = $("xtIco"), sh = D.shift_min || 0;   // past the forecast: a mark, the details in its title
+    setProp(xi, "hidden", !xs);
+    if (xs) xi.title = (sh ? `Beyond the forecast: shown leaving ${span(sh)} earlier, at its last time. ` : "") + `From +${span(xs.t)} extrapolated, less sure.`; }
   $("route").textContent = `${ex ? "Example leaving" : D.sched_utc ? "Takeoff" : "Departs"} ${day(st.depMs)} · ${span(D.duration_min)} · phone time` + (R && R.world ? (R.route_kind === "track" ? " · flown route" : " · straight line") : "");
   const runMs = Date.parse(D.source.run_utc.replace(/Z$/, ":00Z")), ageH = (Date.now() - runMs) / 3.6e6;
   $("fresh").textContent = (navigator.onLine ? "" : "Offline · ") + (isFinite(ageH) && ageH >= 0 ? `${Math.round(ageH)} h old` : "Forecast");
@@ -550,6 +598,9 @@ function drawSection(st) {
     bar(last, from, f1);
   }
   g.globalAlpha = 1; setProp($("lgNone"), "hidden", !none);
+  { const xs = P.find(p => p.xt);            // from here on: the last map carried forward
+    if (xs) { const x = Math.round(X(xs.t)) + .5; g.save(); g.setLineDash([2, 3]); g.strokeStyle = sub; g.globalAlpha = .7; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(x, Y(f1)); g.lineTo(x, Y(f0)); g.stroke(); g.restore(); } }
   if (D.est_below_fl && D.est_below_fl > f0) {   // below this line: WTD's estimate, not the official forecast
     const y = Math.round(Y(D.est_below_fl)) + .5; g.save(); g.setLineDash([2, 3]); g.strokeStyle = sub; g.globalAlpha = .7; g.lineWidth = 1;
     g.beginPath(); g.moveTo(l, y); g.lineTo(W - r, y); g.stroke(); g.restore();
@@ -1997,6 +2048,7 @@ function layerImage(lay, k, when, win) {
   const cv = LIMG.cv || document.createElement("canvas"), cx = cv.getContext("2d");
   if (cv.width !== nx || cv.height !== ny) { cv.width = nx; cv.height = ny; } else cx.clearRect(0, 0, nx, ny);
   const im = cx.createImageData(w, h), d = new Uint32Array(im.data.buffer), M = new Uint8Array(w * h), sure = U.sure, less = lessC;
+  const xt = minute > lay.T[lay.T.length - 1];   // after the last map: it is held, so less sure
   for (let rr = 0; rr < h; rr++) {
     const rb = ro[ny - 1 - r0 - rr], out = rr * w;
     for (let cc = 0; cc < w; cc++) {
@@ -2010,7 +2062,7 @@ function layerImage(lay, k, when, win) {
       const qc = q ? q - 1 : 0, mc = mx >= l2 ? 3 : mx >= l1 ? 2 : 1;
       M[out + cc] = mc > qc ? mc : qc;        // the worst at either time or level, or in the forecast before
       const v = ((a || calm) * uj + (b || calm) * wj) * ut + ((c || calm) * uj + (e || calm) * wj) * wt;
-      if (v >= l0) d[out + cc] = (q && qc < (v >= l2 ? 3 : v >= l1 ? 2 : 1) ? less : sure)[v | 0];
+      if (v >= l0) d[out + cc] = (xt || q && qc < (v >= l2 ? 3 : v >= l1 ? 2 : 1) ? less : sure)[v | 0];
     }
   }
   if (ov("maybe")) {                       // "could be bumpy": within 2 cells (about 100 km) of any of that; off unless chosen
@@ -2035,7 +2087,7 @@ function layerFine(lay, k, when, win, sub) {
   const calm = CALM * 100, l0 = T.light * 100, l1 = T.moderate * 100, l2 = T.severe * 100, uj = 1 - wj, ut = 1 - wt;
   const P = lay.plane, o0 = j0 * P, o1 = j1 * P, ro = lay.rowOff, co = lay.cols;
   const Tn = wt < 0.5 ? A : B, pv = lay.pp && Tn.length >= (lay.pp + LL.length) * P ? (lay.pp + (wj < 0.5 ? j0 : j1)) * P : -1, maybe = ov("maybe");
-  const V = new Float32Array(w * h).fill(calm), LS = new Uint8Array(w * h), M = maybe ? new Uint8Array(w * h) : null;
+  const V = new Float32Array(w * h).fill(calm), LS = new Uint8Array(w * h), M = maybe ? new Uint8Array(w * h) : null, xt = minute > lay.T[lay.T.length - 1];
   // cloud blended in time too: how much of it is there (0-255) between the two maps, and its kind at the nearer one
   const co2 = cloudOff(lay, k, Tn), coA = cloudOff(lay, k, A), coB = cloudOff(lay, k, B), tb = coA >= 0 && coB >= 0 && A !== B;
   const C = co2 >= 0 ? new Uint8Array(w * h) : null, CF = C ? new Uint8Array(w * h) : null, cl = U.cloud, wA = Math.round(255 * (1 - wt)), wB = 255 - wA;
@@ -2056,7 +2108,7 @@ function layerFine(lay, k, when, win, sub) {
       if (M) { const mc = mx >= l2 ? 3 : mx >= l1 ? 2 : mx >= l0 ? 1 : 0; M[out + cc] = mc > qc ? mc : qc; }
       if ((a | b | c | e) === 0) continue;
       const v = ((a || calm) * uj + (b || calm) * wj) * ut + ((c || calm) * uj + (e || calm) * wj) * wt;
-      V[out + cc] = v; if (q && qc < (v >= l2 ? 3 : v >= l1 ? 2 : v >= l0 ? 1 : 0)) LS[out + cc] = 1;
+      V[out + cc] = v; if (xt || q && qc < (v >= l2 ? 3 : v >= l1 ? 2 : v >= l0 ? 1 : 0)) LS[out + cc] = 1;
     }
   }
   const Z = M ? spread2(M, w, h, 2) : null, W2 = w * sub, H2 = h * sub;
@@ -2884,7 +2936,8 @@ function showPick(st, when, H) {
         for (const Tt of [A, B]) if (Tt) for (const j of [j0, j1]) { const v = Tt[j * lay.plane + n]; if (v !== lay.nd) near = Math.max(near, rc(v)); }
       }
       const est = D.est_below_fl && LL[jn] < D.est_below_fl;   // below the official maps: WTD's estimate from GFS
-      if (hc > 0 && est) lines.push("Less sure: WTD's estimate, no official forecast this low.");
+      if (hc > 0 && minute > lay.T[lay.T.length - 1]) lines.push("Less sure: past the last forecast map.");
+      else if (hc > 0 && est) lines.push("Less sure: WTD's estimate, no official forecast this low.");
       else if (hc > 0 && prevOk) lines.push(qc >= hc ? "Likely: the forecast before this one agreed." : `Less sure: the forecast before had it ${qc ? "lighter" : "smooth"}.`);
       else if (hc === 0 && prevOk && qc > 0) lines.push(`Could be bumpy: the forecast before had ${CATS[qc].toLowerCase()} here.`);
       else if (hc === 0 && near > 0) lines.push(`Could be bumpy: ${CATS[near].toLowerCase()} within about 100 km, an hour or a level.`);
@@ -3365,6 +3418,13 @@ let jumpTop = false;                       // after Look up or Show, go back to 
 const qSay = (t, bad) => { const m = $("qMsg"); m.textContent = t; m.classList.toggle("err", !!bad); m.setAttribute("role", bad ? "alert" : "status"); };
 const guessDur = (a, b) => Math.round((35 + gcKm(a, b) / 840 * 60) / 5) * 5;
 const soon = () => Math.ceil(Date.now() / 3e5) * 3e5;
+// The departure a forecast list is read for: the flight's own; when it leaves after the last forecast time, as if
+// it took off then (the rest is extrapolated, see extrapolator); a flight long past or unset leaves now.
+function fcDep(T, depMs, dur) {
+  const t1 = T[T.length - 1];
+  if (depMs + dur * 60000 > Math.max(T[0], Date.now() - 864e5) && depMs < t1) return depMs;
+  return depMs >= t1 ? t1 - TAXI_OUT * 60000 : soon();
+}
 async function lookUp() {
   const no = $("qNo").value.replace(/\s+/g, "").toUpperCase();
   if (!/^[A-Z0-9]{3,8}$/.test(no)) { qSay("Type a flight number such as CX138.", true); return; }
@@ -3401,8 +3461,7 @@ async function buildWorld(lead = "") {
   const run = ++worldRun, say = (t, bad) => { if (run === worldRun) qSay(lead + t, bad); };
   try {
     const T = WX.times.map(x => Date.parse(x.utc)), t1 = T[T.length - 1];
-    const inside = WF.depMs + WF.dur * 60000 > Math.max(T[0], Date.now() - 864e5) && WF.depMs < t1;   // as pickFlight decides
-    const dep = inside ? WF.depMs : soon(), arr = dep + WF.dur * 60000;
+    const dep = fcDep(T, WF.depMs, WF.dur), arr = dep + WF.dur * 60000, inside = WF.depMs >= t1 || dep === WF.depMs;   // as pickFlight decides
     const want = i => !(T[i] < dep - 3 * 3600e3 || T[i] > arr + 3 * 3600e3);
     WX.times.forEach((x, i) => { if (want(i)) loadTile(x.file).catch(() => {}); });   // all at once, while the paths are looked up
     let path = [WF.from, WF.to], tracks = [], flown = [], file = null, kind = "direct", how = "Shortest path.";
@@ -3525,8 +3584,7 @@ function quickStart() {
 function flightFiles(list, late = 0) {
   if (!list || !Array.isArray(list.times) || !WF) return [];
   const T = list.times.map(x => Date.parse(x.utc)), t1 = T[T.length - 1];
-  const inside = WF.depMs + WF.dur * 60000 > Math.max(T[0], Date.now() - 864e5) && WF.depMs < t1;
-  const dep = inside ? WF.depMs : soon(), arr = dep + WF.dur * 60000;
+  const dep = fcDep(T, WF.depMs, WF.dur), arr = dep + WF.dur * 60000;
   return list.times.filter((x, i) => !(T[i] < dep - 3 * 3600e3 || T[i] > arr + (3 + late) * 3600e3)).map(x => x.file);
 }
 const inStore = async (dir, f) => { try { return !!(window.caches && await caches.match(new URL(dir + f, location.href).href)); } catch (e) { return false; } };
@@ -3592,8 +3650,7 @@ function prefetchPair() {
   const code = v => { const m = /\(([A-Za-z0-9]{3,4})\)\s*$/.exec(v); return (m ? m[1] : v).trim().toUpperCase(); };
   const a = AP.get(code($("qFrom").value)), b = AP.get(code($("qTo").value)); if (!a || !b || a === b) return;
   const T = WX.times.map(x => Date.parse(x.utc)), same = WF && WF.from.code === a.code && WF.to.code === b.code;
-  const dur = same ? WF.dur : guessDur(a, b), inside = same && WF.depMs + dur * 60000 > Math.max(T[0], Date.now() - 864e5) && WF.depMs < T[T.length - 1];
-  const dep = inside ? WF.depMs : soon(), arr = dep + dur * 60000;
+  const dur = same ? WF.dur : guessDur(a, b), dep = fcDep(T, same ? WF.depMs : 0, dur), arr = dep + dur * 60000;
   WX.times.forEach((x, i) => { if (T[i] >= dep - 3 * 3600e3 && T[i] <= arr + 3 * 3600e3) loadTile(x.file).catch(() => {}); });
 }
 ["qFrom", "qTo"].forEach(id => ["input", "change"].forEach(ev => $(id).addEventListener(ev, prefetchPair)));
