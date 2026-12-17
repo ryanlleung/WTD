@@ -398,11 +398,14 @@ function render() {
   if (!D) return;
   const st = current(), T = D.thresholds;
   const ex = R && swapped ? swapped : null;   // your flight is beyond the forecast: what shows is an example leaving now
-  $("title").textContent = ((ex && ex.name) || D.flight ? ((ex && ex.name) || D.flight) + " " : "") + `${D.from.code} → ${D.to.code}`;
+  $("title").textContent = ((ex && ex.name) || D.flight ? ((ex && ex.name) || D.flight) + " " : "") + `${D.from.code}\u00a0→\u00a0${D.to.code}`;
   { const xs = D.points.find(p => p.xt), xi = $("xtIco"), sh = D.shift_min || 0;   // past the forecast: a mark, the details in its title
     setProp(xi, "hidden", !xs);
     if (xs) xi.title = (sh ? `Beyond the forecast: shown leaving ${span(sh)} earlier, at its last time. ` : "") + `From +${span(xs.t)} extrapolated, less sure.`; }
-  $("route").textContent = `${ex ? "Example leaving" : D.sched_utc ? "Takeoff" : "Departs"} ${day(st.depMs)} · ${span(D.duration_min)} · phone time` + (R && R.world ? (R.route_kind === "track" ? " · flown route" : " · straight line") : "");
+  { const u = (i, t, tl) => `<span title="${tl}" aria-label="${tl}"><svg class="i" aria-hidden="true"><use href="#i-${i}"/></svg>${t}</span>`;   // short tokens, each kept on one line; words in the titles
+    const k = R && R.world ? (R.route_kind === "track" ? u("track", "", "Flown route") : u("line", "", "Straight line")) : "";
+    const h = u("takeoff", (ex ? "Example " : "") + day(st.depMs), (ex ? "Example leaving" : D.sched_utc ? "Takeoff" : "Departs") + ", phone time") + u("time", span(D.duration_min), "Flight time") + k;
+    const r = $("route"); if (r.dataset.h !== h) { r.dataset.h = h; r.innerHTML = h; } }
   const runMs = Date.parse(D.source.run_utc.replace(/Z$/, ":00Z")), ageH = (Date.now() - runMs) / 3.6e6;
   $("fresh").textContent = (navigator.onLine ? "" : "Offline · ") + (isFinite(ageH) && ageH >= 0 ? `${Math.round(ageH)} h old` : "Forecast");
   $("fresh").className = "badge" + (ageH > 24 ? " warn" : ""); $("fresh").hidden = false;

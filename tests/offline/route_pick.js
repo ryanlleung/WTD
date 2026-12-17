@@ -19,7 +19,7 @@ const pub = { response: { flightroute: { callsign: "TST123", callsign_iata: "TST
   destination: { iata_code: "HNL", icao_code: "PHNL", latitude: 21.32, longitude: -157.92, name: "Honolulu" } } } };
 let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "FAIL ") + what + (ok ? "" : "  " + JSON.stringify(extra))); if (!ok) bad++; };
 const built = page => page.evaluate(() => { const d = JSON.parse(localStorage.getItem("wtd:data") || "null"), wf = JSON.parse(localStorage.getItem("wtd:wf") || "null");
-  return d && { sub: document.getElementById("route").textContent, from: d.from.code, to: d.to.code, kind: d.route_kind, maxLat: Math.max(...d.route.map(p => p.lat)), how: d.how, alts: d.alts.length, wf: wf && wf.to.code, msg: document.getElementById("qMsg").textContent }; });
+  return d && { sub: [...document.querySelectorAll("#route [title]")].map(e => e.title).join(" · "), from: d.from.code, to: d.to.code, kind: d.route_kind, maxLat: Math.max(...d.route.map(p => p.lat)), how: d.how, alts: d.alts.length, wf: wf && wf.to.code, msg: document.getElementById("qMsg").textContent }; });
 
 (async () => {
   const browser = await chromium.launch();
@@ -45,7 +45,7 @@ const built = page => page.evaluate(() => { const d = JSON.parse(localStorage.ge
   b = await run(`localStorage.setItem("wtd:wf", JSON.stringify({ name: "TST123", callsign: "TST123", from: { code: "LAX", icao: "KLAX", name: "Los Angeles", lat: 33.943, lon: -118.408, tz: 2 },
     to: { code: "HNL", icao: "PHNL", name: "Honolulu", lat: 21.319, lon: -157.922, tz: 219 }, depMs: ${Date.parse("2030-01-15T09:00:00Z")}, dur: 365, cruise: 370, follow: true, guess: true }))`);
   check(b && b.to === "NRT" && b.kind === "track", "a saved flight from the wrong public route is corrected on opening", b);
-  check(b && /flown route/.test(b.sub), "the heading says the route is the flown one", b);
+  check(b && /Flown route/.test(b.sub), "the heading says the route is the flown one", b);
   const base = { name: "TST123", from: { code: "LAX", icao: "KLAX", name: "Los Angeles", lat: 33.943, lon: -118.408, tz: 2 },
     to: { code: "NRT", icao: "RJAA", name: "Tokyo", lat: 35.765, lon: 140.386, tz: 230 }, depMs: Date.parse("2030-01-15T09:00:00Z"), dur: 640, cruise: 370, follow: true, guess: true };
   const saved = extra => `localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify(Object.assign({}, base, extra)))})`;
@@ -56,7 +56,7 @@ const built = page => page.evaluate(() => { const d = JSON.parse(localStorage.ge
   b = await run(saved({ name: "TST999" }));
   check(b && b.kind === "track" && b.maxLat > 50, "a number with no paths on this pair falls back to the listed flight for the pair", b);
   b = await run(saved({ follow: false }));
-  check(b && b.kind === "direct" && /straight line/.test(b.sub), "with past routes turned off, the heading says straight line", b);
+  check(b && b.kind === "direct" && /Straight line/.test(b.sub), "with past routes turned off, the heading says straight line", b);
   b = await run(null, async p => { await p.evaluate(() => document.getElementById("findCard").open = true); await p.fill("#qNo", ""); await p.fill("#qFrom", "LAX"); await p.fill("#qTo", "NRT"); await p.click("#qGo"); });
   check(b && b.to === "NRT" && b.kind === "track" && b.maxLat > 50, "typing only the airports follows the listed flight", b);
   await browser.close(); process.exit(bad ? 1 : 0);
