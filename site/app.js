@@ -2537,6 +2537,11 @@ function draw3D(st, own) {
   if (every) for (let f = every; f <= top; f += every) { const [x, y] = corner(lu[0], lu[1], zOf(f)); g.beginPath(); g.moveTo(x - 3, y); g.lineTo(x, y); g.stroke(); g.fillText(`${f / 10}k`, x - 5, y); }
   // the route: its shadow on the floor, then the layers below it, the line, and the layers above it
   const P = D.points, lonU = G.lonsU, plan = altFl, cruise = Math.max(...P.map(p => plan(p.t)));
+  // faint level lines along the route at the scale's heights: with the Earth's curve the ground (and a level flight)
+  // arcs, so the route is read against these, not against the straight scale (Ryan, 18 Dec: the route looked too high mid-flight)
+  if (every) { g.save(); g.strokeStyle = css("--sub"); g.globalAlpha = 0.22; g.lineWidth = 1; g.setLineDash([2, 3]);
+    for (let f = every; f <= top; f += every) { g.beginPath(); P.forEach((p, i) => { const [x, y] = at(p.lat, lonU[i], f); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); }
+    g.restore(); }
   g.strokeStyle = css("--sub"); g.globalAlpha = 0.5; g.lineWidth = 1.5; g.beginPath();
   P.forEach((p, i) => { const [x, y] = at(p.lat, lonU[i], 0); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); g.globalAlpha = 1;
   const cutFl = v3TopFl(), cut = cutFl < top;
