@@ -2524,10 +2524,13 @@ function draw3D(st, own) {
   }
   g.restore();
   }
-  // no box (the user asked on 14 Dec to remove it): only an altitude scale up the corner nearest the left
+  // no box (the user asked on 14 Dec to remove it): only an altitude scale, up from the airport further left on screen.
+  // With the Earth's curve each place has its own ground, so a scale at the block's corner (as before 18 Dec) sat far
+  // below the route's ground and the route read thousands of feet too high against it; at an airport it reads true.
   g.strokeStyle = css("--line"); g.lineWidth = 1; g.fillStyle = css("--sub"); g.font = "10px system-ui,sans-serif";
-  const ups = fl4.map(([u, v]) => [corner(u, v, 0), corner(u, v, Hs)]);
-  const left = ups.reduce((m, c) => c[0][0] < m[0][0] ? c : m), lu = fl4[ups.indexOf(left)];
+  const ends = [[D.points[0].lat, G.lonsU[0]], [D.points[D.points.length - 1].lat, G.lonsU[G.lonsU.length - 1]]].map(([la, lo]) => [(lo - lonC) * k, la - latC]);
+  const ups = ends.map(([u, v]) => [corner(u, v, 0), corner(u, v, Hs)]);
+  const left = ups.reduce((m, c) => c[0][0] < m[0][0] ? c : m), lu = ends[ups.indexOf(left)];
   g.beginPath(); g.moveTo(left[0][0], left[0][1]); g.lineTo(left[1][0], left[1][1]); g.stroke();
   g.textAlign = "right"; g.textBaseline = "middle";
   const gap = Math.abs(corner(lu[0], lu[1], zOf(100))[1] - corner(lu[0], lu[1], 0)[1]), every = gap >= 11 ? 100 : gap >= 5.5 ? 200 : 0;   // seen from above the heights close up: fewer labels, then none
