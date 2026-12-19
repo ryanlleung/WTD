@@ -1,0 +1,58 @@
+// Positions entered by hand are kept per flight with the time of entry, drawn on the map, used for the clock
+// (the newest sets it; two 20+ min apart give the pace), and can be deleted from the map or the list.
+// Synthetic only (make_fixture.py's copy, served by serve.py). Prints PASS/FAIL lines.
+//   node tests/offline/here_history.js [http://127.0.0.1:8765] [out dir]
+const { chromium } = require("playwright");
+const BASE = process.argv[2] || "http://127.0.0.1:8765", OUT = process.argv[3] || "/tmp/wtd-out";
+const NOW = Date.parse("2030-01-15T07:00:00Z");
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "FAIL ") + what + (ok ? "" : "  " + JSON.stringify(extra))); if (!ok) bad++; };
+const WF = { name: "", from: { code: "LAX", icao: "KLAX", name: "Los Angeles", lat: 33.943, lon: -118.408, tz: 2 },
+  to: { code: "NRT", icao: "RJAA", name: "Tokyo", lat: 35.765, lon: 140.386, tz: 230 }, depMs: NOW - 2 * 3600e3, dur: 640, cruise: 370, follow: false };
+(async () => {
+  require("fs").mkdirSync(OUT, { recursive: true });
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ viewport: { width: 412, height: 915 }, serviceWorkers: "block" });
+  await ctx.clock.setFixedTime(NOW);
+  const page = await ctx.newPage(), errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  await page.addInitScript(`if (!localStorage.getItem("wtd:wf")) localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify(WF))})`);
+  await page.goto(BASE + "/WTD/"); await sleep(3000);
+  const st = () => page.evaluate(() => ({ here: JSON.parse(localStorage.getItem("wtd:here") || "{}"), S: JSON.parse(localStorage.getItem("wtd:state") || "{}"),
+    rows: document.querySelectorAll("#hereList .row").length, pick: !document.getElementById("pickBox").hidden, del: !document.getElementById("pickDel").hidden,
+    hereBtn: !document.getElementById("pickHere").hidden, body: document.getElementById("pickBody").textContent }));
+  const entries = s => Object.values(s.here)[0] || [];
+  const tap = async (fx, fy) => { const b = await page.locator("#map").boundingBox(); await page.mouse.click(b.x + b.width * fx, b.y + b.height * fy); await sleep(300); };
+  await page.locator("#map").scrollIntoViewIfNeeded();
+  await tap(0.3, 0.45); let s = await st();
+  check(s.pick && s.hereBtn && !s.del, "a tap on the map offers I'm here", s);
+  await page.click("#pickHere"); await sleep(500); s = await st();
+  const e1 = entries(s)[0];
+  check(entries(s).length === 1 && e1.ts === NOW && e1.how === "map tap", "the entry is kept with the time it was entered", s.here);
+  check(e1 && Math.abs(s.S.takeoff - (e1.ts - e1.t * 60000)) < 1, "the clock is worked back from the entry's time", { tk: s.S.takeoff, e1 });
+  check(s.rows === 1, "the Seat-back card lists it", s.rows);
+  await page.clock.setFixedTime(NOW + 30 * 60000);
+  await page.evaluate(() => { document.getElementById("ifeCard").open = true; });
+  await page.fill("#ifeXY", `${e1.lat + 1.5}, ${e1.lon - 6}`); await page.click("#ifeGo"); await sleep(600); s = await st();
+  const E = entries(s), e2 = E[1];
+  check(E.length === 2 && e2.ts === NOW + 30 * 60000 && e2.how === "coordinates", "a second entry, 30 min later, from coordinates", E);
+  const k = Math.max(0.8, Math.min(1.25, (e2.t - e1.t) / 30));
+  check(Math.abs(k - 1) < 0.03 ? !s.S.pace : s.S.pace && Math.abs(s.S.pace.k - k) < 0.01 && s.S.pace.at === e2.ts, "the two entries' times give the pace", { pace: s.S.pace, k });
+  console.log("  pace", JSON.stringify(s.S.pace), "k", k.toFixed(3));
+  check(s.rows === 3, "two rows and a delete-all button", s.rows);
+  await page.evaluate(() => { document.getElementById("ifeCard").open = true; }); await page.locator("#ifeCard").screenshot({ path: OUT + "/here_list.png" });
+  await page.reload(); await sleep(3000); s = await st();
+  check(entries(s).length === 2 && s.rows === 3, "kept after a reload", s.rows);
+  await page.locator("#map").scrollIntoViewIfNeeded(); await sleep(300);
+  await page.screenshot({ path: OUT + "/here_map.png", clip: await page.locator("#map").boundingBox() });
+  await tap(0.5, 0.5); s = await st();   // following the position: the newest entry is at the middle
+  check(s.pick && s.del && !s.hereBtn && /min/.test(s.body), "tapping an entry shows when it was entered, with Delete", s);
+  await page.click("#pickDel"); await sleep(500); s = await st();
+  check(entries(s).length === 1 && entries(s)[0].ts === NOW && !s.pick, "Delete removes that entry", entries(s));
+  check(Math.abs(s.S.takeoff - (e1.ts - e1.t * 60000)) < 1 && !s.S.pace, "the clock goes back to the remaining entry", s.S);
+  await page.evaluate(() => { document.getElementById("ifeCard").open = true; });
+  await page.click("#hereList button"); await sleep(500); s = await st();
+  check(!entries(s).length && s.rows === 0 && !s.S.takeoff, "the list's × removes the last one and the clock returns to the schedule", s);
+  check(!errors.length, "no page errors", errors);
+  await browser.close(); process.exit(bad ? 1 : 0);
+})();

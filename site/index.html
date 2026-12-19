@@ -225,7 +225,7 @@ label{font-size:14px;color:var(--sub)}
     <div id="pickBox" role="status" hidden style="position:absolute;left:6px;max-width:calc(100% - 66px);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px 36px 6px 9px;font-size:13px;line-height:1.35;box-shadow:0 2px 10px rgba(0,0,0,.18)">
       <button type="button" id="pickX" aria-label="Close" style="position:absolute;right:0;top:0;min-width:40px;min-height:40px;padding:0;border:0;background:none;font-size:20px">×</button>
       <div id="pickBody"></div>
-      <button type="button" id="pickHere" class="chip ib" style="margin-top:6px" aria-label="I'm here: set my position to this spot" title="I'm here"><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg><span>I'm here</span></button></div></div>
+      <button type="button" id="pickHere" class="chip ib" style="margin-top:6px" aria-label="I'm here: set my position to this spot" title="I'm here"><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg><span>I'm here</span></button><button type="button" id="pickDel" class="chip ib" style="margin-top:6px" aria-label="Delete this entered position" title="Delete" hidden><svg class="i" aria-hidden="true"><use href="#i-x"/></svg><span>Delete</span></button></div></div>
   <div class="srow"><span id="mapTOut" class="sl">Time</span><input type="range" id="mapT" min="0" max="540" step="1" aria-label="Time shown on the map"><button type="button" id="mapNow" class="sb" aria-label="Back to now and my position" title="Now"><svg class="i" aria-hidden="true"><use href="#i-me"/></svg></button></div>
   <div id="layerBox" class="srow" hidden><span id="layerOut" class="sl"></span><input type="range" id="layerFl" min="140" max="450" step="10" aria-label="Altitude of the turbulence areas on the map"><button type="button" id="layerMine" class="sb" aria-label="Back to my altitude" title="My altitude"><svg class="i" aria-hidden="true"><use href="#i-plane"/></svg></button></div>
   <div id="sigMsg" style="margin-top:8px;font-size:14px" hidden></div>
@@ -350,6 +350,7 @@ label{font-size:14px;color:var(--sub)}
   </div>
   <div class="row"><button id="ifeGo" type="button" class="primary" style="flex:1">Set</button><button id="ifeClear" type="button">Clear</button></div>
   <div class="sub" id="ifeMsg" role="status"></div>
+  <div id="hereList" hidden></div>
 </div></details>
 
 <details class="card needs-flight" id="setCard"><summary><h2>Settings</h2></summary><div class="set">
@@ -402,6 +403,6 @@ label{font-size:14px;color:var(--sub)}
 </main>
 
 <div id="sug"></div>
-<script id="appjs" src="app.js?v=90"></script>
+<script id="appjs" src="app.js?v=91"></script>
 </body>
 </html>
