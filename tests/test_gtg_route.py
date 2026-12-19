@@ -420,6 +420,26 @@ def test_track_list_and_paths():
     assert abs(tr.km([-33.95, 151.18], [22.31, 113.92]) - 7394) < 15
 
 
+def test_add_flight():
+    """A looked-up flight goes into flights.txt once, hand lines stay, and only the newest auto lines are kept."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+    import add_flight as af, tracks as tr
+    codes = {"HKG", "LHR", "SYD", "KMQ"}
+    base = "# list\nCX138 SYD HKG VIA -23.5,140.2\n"
+    t, what = af.add(base, "cx 235", "hkg", "LHR", codes, today="2026-12-19")
+    assert what == "added" and t.startswith(base) and t.endswith("CX235 HKG LHR  # looked up on the page 2026-12-19 # auto\n")
+    assert tr.parse_list(t)[-1][:3] == ("CX235", "HKG", "LHR")
+    assert af.add(t, "CX235", "HKG", "LHR", codes) == (t, "listed")
+    assert af.add(t, "CX235", "HKG", "SYD", codes)[1].startswith("bad")      # one file per number
+    assert af.add(t, "CX138", "SYD", "HKG", codes)[1] == "listed"
+    for bad in [("X", "HKG", "LHR"), ("CX235", "HKG", "XXX"), ("CX235", "HKG", "HKG"), ("CX2;rm", "HKG", "LHR")]:
+        assert af.add(t, *bad, codes) == (t, af.add(t, *bad, codes)[1]) and af.add(t, *bad, codes)[1].startswith("bad")
+    for i in range(af.AUTO_KEEP + 5):
+        t, _ = af.add(t, f"ZZ{i}", "HKG", "KMQ", codes)
+    names = [r[0] for r in tr.parse_list(t)]
+    assert names[0] == "CX138" and len(names) == 1 + af.AUTO_KEEP and names[-1] == f"ZZ{af.AUTO_KEEP + 4}" and "CX235" not in names
+
+
 def test_archive_tracks():
     """The adsb.lol archive reader, on a small made-up archive built here in memory."""
     import gzip, io, json as js, tarfile
