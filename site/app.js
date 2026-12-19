@@ -3538,6 +3538,31 @@ async function recentTracks(name, from, to) {
   const j = await trackFile(name);
   return j && j.from === from && j.to === to ? j : null;
 }
+// A flight with no paths on the site: GitHub adds it to flights.txt and collects them
+// (.github/workflows/track.yml, then the forecast run; a few minutes), and the page waits for the file.
+// Needs the token from Settings. Asked at most once in 6 h per flight. "asked" | "none".
+const TRK = load("wtd:trkask") || {}, TRKW = new Set();
+async function askTracks(nm, from, to) {
+  const k = nm + " " + from + " " + to;
+  if (!(TRK[k] && Date.now() - TRK[k] < 6 * 3600e3)) {
+    if (!ghTok() || !navigator.onLine) return "none";
+    try { await gh("/workflows/track.yml/dispatches", { method: "POST", body: JSON.stringify({ ref: "main", inputs: { flight: nm, from, to } }) }); }
+    catch (e) { return "none"; }
+    TRK[k] = Date.now(); save("wtd:trkask", TRK);
+  }
+  if (!TRKW.has(k)) {                      // look for the file every minute for 25 min, then build again
+    TRKW.add(k);
+    (async () => {
+      while (Date.now() - TRK[k] < 25 * 60000) {
+        await new Promise(r => setTimeout(r, 60000));
+        let f = null; try { f = await recentTracks(nm, from, to); } catch (e) {}
+        if (f) { if (WF && flightNo(WF.name) === nm && WF.from.code === from && WF.to.code === to) buildWorld(); break; }
+      }
+      TRKW.delete(k);
+    })();
+  }
+  return "asked";
+}
 // Which airports a flight number means. One number can be listed for several routes (the
 // public route list has UO814 as Hong Kong to Miyako; it flies Hong Kong to Komatsu), so a
 // flight in flights.txt, whose flown paths the site keeps, wins over the public list.
@@ -3641,7 +3666,7 @@ async function buildWorld(lead = "") {
     // only the airports typed: follow the listed flight that flies this pair, if there is one (tools/tracks.py's index)
     // (also when the number typed has no paths on this pair: a typo, or a number the public list knows another way)
     const follow = WF.follow !== false;
-    let byPair = null, pairFile = null;
+    let byPair = null, pairFile = null, waitTr = false;
     if (follow) try { const ix = await (await fetch("data/tracks/index.json", { cache: "no-store" })).json(); byPair = ix && ix.pairs && ix.pairs[WF.from.code + "-" + WF.to.code] || null; } catch (e) {}
     let nm = flightNo(WF.name) || byPair;
     // a flight looked up before the site's own list won (WF.src unset): if the site flies this number on
@@ -3667,7 +3692,7 @@ async function buildWorld(lead = "") {
           if (cover < 0.3) throw { sparse: `Receivers on the ground saw only ${Math.round(cover * 100)}% of this flight's latest path, mostly near the airports, which is too little to follow. ` };
           path = flown; kind = "track";
           how = `Route: as ${nm} flew on ${new Date(tracks[0].day).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}.`;
-        } else how = (got ? "OpenSky has no recent path for this flight yet. " : `Flown paths are only collected for flights listed in the repository's flights.txt, and ${nm} ${WF.from.code}→${WF.to.code} isn't there. `) + how;
+        } else how = (got ? "No recent path seen yet. " : (waitTr = await askTracks(nm, WF.from.code, WF.to.code) === "asked") ? "Fetching past routes (a few min). " : "No past routes: add the GitHub token in Settings to fetch them. ") + how;
       } catch (e) { how = e.done ? e.sparse : (e.sparse || `Couldn't load flown paths (${e.message || "no answer"}). `) + how; }
     }
     let route = densify(path), base = null, bent = null;
@@ -3703,7 +3728,7 @@ async function buildWorld(lead = "") {
       alts: alts.map(a => ({ day: a.day, hand: a.hand, route: r3(a.route), edr: a.edr })), profile: WF.own ? null : prof,
       source: { kind: "wafs-maps", note: WX.note + " " + how, official_from_utc: WX.times[0].utc, official_to_utc: WX.times[WX.times.length - 1].utc,
                 wafs_runs: [...new Set(WX.times.map(x => x.run))], run_utc: WX.times[WX.times.length - 1].run },
-      generated_utc: WX.generated_utc, how, win: [dep, arr], sig: inside && !bent && file !== undefined ? worldSig() : null   // paths that failed to load: build again next time
+      generated_utc: WX.generated_utc, how, win: [dep, arr], sig: inside && !bent && file !== undefined && !waitTr ? worldSig() : null   // paths that failed to load or are being fetched: build again next time
     };
     try { localStorage.removeItem("wtd:flight:" + [d.from.code, d.to.code].sort().join("-")); } catch (e) {}
     setData(d); say(how);
@@ -4122,7 +4147,7 @@ async function gh(path, opt = {}) {
   return r.status === 204 ? null : r.json();
 }
 let updating = false, lastCheck = 0;
-// A newer forecast on the site? It updates itself every 3 hours; the page looks every 10 minutes while open, and on coming back.
+// A newer forecast on the site? The site refreshes as soon as NOAA's run is out (watch.yml); the page looks every 10 minutes while open, and on coming back.
 async function checkNew() {
   if (updating || !navigator.onLine) return false;
   lastCheck = Date.now();
@@ -4140,7 +4165,7 @@ async function updateNow() {
   if (!ghTok()) {                          // no token: just fetch what the site has (it updates itself)
     if (!navigator.onLine) { updSay("You're offline."); return; }
     updSay("Checking…"); const got = await checkNew(), made = WX && Date.parse(WX.generated_utc);
-    updSay((stageFailed ? "A newer forecast didn't finish downloading; still using the saved one." : got ? "New forecast loaded." : "Up to date.") + (made ? ` Copied ${fromNow(made)}; it updates itself every 3 hours.` : ""));
+    updSay((stageFailed ? "A newer forecast didn't finish downloading; still using the saved one." : got ? "New forecast loaded." : "Up to date.") + (made ? ` Copied ${fromNow(made)}.` : ""));
     return;
   }
   if (!navigator.onLine) { updSay("You're offline."); return; }

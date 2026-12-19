@@ -1,0 +1,54 @@
+name: Collect a looked-up flight's past routes
+
+# Started by the page (with the token from Settings) when a flight it looks up has no flown paths
+# on the site yet. Adds the flight to flights.txt (tools/add_flight.py) and starts the forecast
+# workflow, whose "Collect recent flown paths" step then fetches them; the page waits for the file.
+run-name: track ${{ inputs.flight || github.event.client_payload.flight }}
+on:
+  workflow_dispatch:
+    inputs:
+      flight: { description: "Flight number", required: true }
+      from: { description: "From (airport code)", required: true }
+      to: { description: "To (airport code)", required: true }
+  repository_dispatch:
+    types: [track]
+
+permissions:
+  contents: write      # commit flights.txt, and send repository_dispatch with the job's token
+
+concurrency:
+  group: track
+  cancel-in-progress: false
+
+jobs:
+  add:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main }
+      - name: Add the flight to flights.txt
+        id: add
+        env:
+          FLIGHT: ${{ inputs.flight || github.event.client_payload.flight }}
+          FROM: ${{ inputs.from || github.event.client_payload.from }}
+          TO: ${{ inputs.to || github.event.client_payload.to }}
+        run: |
+          what=$(python3 tools/add_flight.py flights.txt "$FLIGHT" "$FROM" "$TO")
+          echo "::notice title=Track::$FLIGHT $FROM $TO: $what"
+          echo "what=$what" >> "$GITHUB_OUTPUT"
+      - name: Commit it
+        if: steps.add.outputs.what == 'added'
+        env:
+          FLIGHT: ${{ inputs.flight || github.event.client_payload.flight }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add flights.txt
+          git commit -m "Collect past routes of $FLIGHT (looked up on the page)"
+          for i in 1 2 3; do git push origin HEAD:main && break; sleep 5; git pull --rebase origin main; done
+      - name: Start the forecast run that collects the paths
+        if: steps.add.outputs.what == 'added' || steps.add.outputs.what == 'listed'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh api -X POST "repos/${{ github.repository }}/dispatches" -f event_type=refresh
