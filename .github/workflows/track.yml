@@ -10,6 +10,7 @@ on:
       flight: { description: "Flight number", required: true }
       from: { description: "From (airport code)", required: true }
       to: { description: "To (airport code)", required: true }
+      callsign: { description: "Radio callsign, if known (CPA235)", required: false }
   repository_dispatch:
     types: [track]
 
@@ -33,8 +34,9 @@ jobs:
           FLIGHT: ${{ inputs.flight || github.event.client_payload.flight }}
           FROM: ${{ inputs.from || github.event.client_payload.from }}
           TO: ${{ inputs.to || github.event.client_payload.to }}
+          CALLSIGN: ${{ inputs.callsign || github.event.client_payload.callsign }}
         run: |
-          what=$(python3 tools/add_flight.py flights.txt "$FLIGHT" "$FROM" "$TO")
+          what=$(python3 tools/add_flight.py flights.txt "$FLIGHT" "$FROM" "$TO" "$CALLSIGN")
           echo "::notice title=Track::$FLIGHT $FROM $TO: $what"
           echo "what=$what" >> "$GITHUB_OUTPUT"
       - name: Commit it

@@ -432,6 +432,9 @@ def test_add_flight():
     assert af.add(t, "CX235", "HKG", "LHR", codes) == (t, "listed")
     assert af.add(t, "CX235", "HKG", "SYD", codes)[1].startswith("bad")      # one file per number
     assert af.add(t, "CX138", "SYD", "HKG", codes)[1] == "listed"
+    t2, _ = af.add(base, "CX235", "HKG", "LHR", codes, callsign="cpa235")
+    assert tr.parse_list(t2)[-1][:4] == ("CX235", "HKG", "LHR", "CPA235")
+    assert tr.parse_list(af.add(base, "CX235", "HKG", "LHR", codes, callsign="x;y")[0])[-1][3] is None
     for bad in [("X", "HKG", "LHR"), ("CX235", "HKG", "XXX"), ("CX235", "HKG", "HKG"), ("CX2;rm", "HKG", "LHR")]:
         assert af.add(t, *bad, codes) == (t, af.add(t, *bad, codes)[1]) and af.add(t, *bad, codes)[1].startswith("bad")
     for i in range(af.AUTO_KEEP + 5):
