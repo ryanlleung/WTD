@@ -143,6 +143,7 @@ function timing() {
     : `Takeoff taken as ${TAXI_OUT} min after the scheduled departure, landing ${TAXI_IN} min before the scheduled arrival.`;
   return { out, up, note, measured: late.length > 0 };
 }
+const PROF_UP = 15, PROF_DN = 20;          // FL a minute: 1,500 ft/min up, 2,000 down
 function buildFlight() {
   const tm = timing(), T = R.times_utc.map(s => Date.parse(s)), tEnd = T[T.length - 1];
   // taking off after the last forecast time: read as taking off then, the rest extrapolated (EXTRA)
@@ -157,7 +158,17 @@ function buildFlight() {
   };
   // the cruise levels this flight flew before, when the site has them: [[share of the flight, FL]]
   const prof = R.world && !F.rev && Array.isArray(R.profile) && R.profile.length ? R.profile : null;
-  const level = f => { if (!prof) return F.cruise; let v = prof[0][1]; for (const [at, fl] of prof) { if (at <= f + 1e-9) v = fl; else break; } return v; };
+  // between two recorded points: a straight line when they are close; across a gap where no receiver saw the aircraft
+  // (often over the sea), the earlier level is held and the change flown at a usual rate, so that it ends at the later
+  // point: climbs at once (PROF_UP FL a minute), descents as late as they can (PROF_DN). Before 19 Dec the level was held
+  // to the next point and then dropped: UO815 fell from FL380 to FL170 in one 5-minute step (Ryan's screenshots).
+  const level = f => {
+    if (!prof) return F.cruise;
+    let i = 0; while (i < prof.length - 1 && prof[i + 1][0] <= f + 1e-9) i++;
+    const [fa, la] = prof[i]; if (i === prof.length - 1 || f <= fa) return la;
+    const [fb, lb] = prof[i + 1], dt = (fb - fa) * dur, x = (f - fa) * dur, lin = la + (lb - la) * x / (dt || 1);
+    return lb < la ? Math.max(lin, Math.min(la, lb + PROF_DN * (dt - x))) : Math.max(lin, Math.min(lb, la + PROF_UP * x));
+  };
   const ownRamp = !!prof && prof[0][1] < 100;   // a recorded profile already has its climb and descent
   const steps = Math.max(2, Math.ceil(dur / 5));
   const cut = (route, edr, cb, wind, sky, hi, pc, wx) => {
@@ -2705,7 +2716,9 @@ function draw3D(st, own) {
   // airports and you, always on top
   g.fillStyle = css("--ink"); g.font = "600 12px system-ui,sans-serif"; g.textAlign = "left"; g.textBaseline = "alphabetic";
   for (const [p, lu, name] of [[P[0], lonU[0], D.from.code], [P[P.length - 1], lonU[lonU.length - 1], D.to.code]]) { const [x, y] = at(p.lat, lu, 0); g.beginPath(); g.arc(x, y, 3.5, 0, 7); g.fill(); g.fillText(name, x + 6, y + 4); }
-  { const tv = MV.tv != null ? MV.tv : st.tc, q = youAt(st, tv), [x, y] = at(q.lat, q.lon + 360 * Math.round((lonU[0] - q.lon) / 360), plan(tv));
+  { const tv = MV.tv != null ? MV.tv : st.tc, q = youAt(st, tv),
+      yf = Math.abs(tv - st.tc) < 0.5 && st.t >= 0 && st.t <= st.dur ? st.fl : plan(tv),   // now: your altitude, as the chart and map (GPS when it has one)
+      [x, y] = at(q.lat, q.lon + 360 * Math.round((lonU[0] - q.lon) / 360), yf);
     g.fillStyle = css("--you"); g.strokeStyle = "#fff"; g.lineWidth = 2.5; g.beginPath(); g.arc(x, y, 6, 0, 7); g.stroke(); g.fill(); }
   { const f = $("v3Top"); setProp(f, "min", String(LL[0])); setProp(f, "max", String(top)); setProp(f, "value", String(cutFl));
     const o = cut ? `Up to ${feet(cutFl)}` : "All heights"; if ($("v3TopOut").textContent !== o) $("v3TopOut").textContent = o;
