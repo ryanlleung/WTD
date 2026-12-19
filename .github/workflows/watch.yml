@@ -1,0 +1,32 @@
+name: Watch for new forecasts
+
+# One long job that starts the forecast workflow as soon as NOAA's next run is complete, then hands
+# over to the next watcher before its time is up (tools/watch_runs.py). Public repository: no cost.
+# The hourly schedule restarts the chain if it ever breaks; concurrency keeps one watcher at a time.
+on:
+  repository_dispatch:
+    types: [watch]
+  schedule:
+    - cron: "41 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/watch.yml", "tools/watch_runs.py"]
+
+permissions:
+  contents: write      # sending repository_dispatch with the job's token
+
+concurrency:
+  group: watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - name: Watch NOAA and refresh the site when a new run is out
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python tools/watch_runs.py --site "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/" --repo "${{ github.repository }}" --minutes 340
