@@ -227,7 +227,7 @@ label{font-size:14px;color:var(--sub)}
       <div id="pickBody"></div>
       <button type="button" id="pickHere" class="chip ib" style="margin-top:6px" aria-label="I'm here: set my position to this spot" title="I'm here"><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg><span>I'm here</span></button><button type="button" id="pickDel" class="chip ib" style="margin-top:6px" aria-label="Delete this entered position" title="Delete" hidden><svg class="i" aria-hidden="true"><use href="#i-x"/></svg><span>Delete</span></button></div></div>
   <div class="srow"><span id="mapTOut" class="sl">Time</span><input type="range" id="mapT" min="0" max="540" step="1" aria-label="Time shown on the map"><button type="button" id="mapNow" class="sb" aria-label="Back to now and my position" title="Now"><svg class="i" aria-hidden="true"><use href="#i-me"/></svg></button></div>
-  <div id="layerBox" class="srow" hidden><span id="layerOut" class="sl"></span><input type="range" id="layerFl" min="140" max="450" step="10" aria-label="Altitude of the turbulence areas on the map"><button type="button" id="layerMine" class="sb" aria-label="Back to my altitude" title="My altitude"><svg class="i" aria-hidden="true"><use href="#i-plane"/></svg></button></div>
+  <div id="layerBox" class="srow" hidden><span id="layerOut" class="sl"></span><input type="range" id="layerFl" min="140" max="450" step="2" aria-label="Altitude of the turbulence areas on the map"><button type="button" id="layerMine" class="sb" aria-label="Back to my altitude" title="My altitude"><svg class="i" aria-hidden="true"><use href="#i-plane"/></svg></button></div>
   <div id="sigMsg" style="margin-top:8px;font-size:14px" hidden></div>
 </section>
 
@@ -261,7 +261,7 @@ label{font-size:14px;color:var(--sub)}
       <button type="button" id="v3H" class="ib" aria-label="Make the heights taller or flatter" title="Make the heights taller or flatter" style="min-width:48px;min-height:48px;padding:0"><svg class="i" aria-hidden="true"><use href="#i-height"/></svg></button>
       <button type="button" id="v3Full" class="ib fsb" aria-label="Full screen" title="Full screen" hidden style="min-width:48px;min-height:48px;padding:0"><svg class="i" aria-hidden="true"><use href="#i-full"/></svg></button>
     </div></div>
-  <div class="srow"><span id="v3TopOut" class="sl">All heights</span><input type="range" id="v3Top" min="140" max="450" step="10" style="flex:1;min-width:0" aria-label="Hide the turbulence above this altitude in the 3D view"><button type="button" id="v3Near" class="sb" aria-pressed="true" aria-label="Show only rough air near the route" title="Near route"><svg class="i" aria-hidden="true"><use href="#i-near"/></svg></button></div>
+  <div class="srow"><span id="v3TopOut" class="sl">All heights</span><input type="range" id="v3Top" min="140" max="450" step="2" style="flex:1;min-width:0" aria-label="Hide the turbulence above this altitude in the 3D view"><button type="button" id="v3Near" class="sb" aria-pressed="true" aria-label="Show only rough air near the route" title="Near route"><svg class="i" aria-hidden="true"><use href="#i-near"/></svg></button></div>
   <div class="sub" id="v3Note" style="margin-top:6px"></div>
 </section>
 
@@ -403,6 +403,6 @@ label{font-size:14px;color:var(--sub)}
 </main>
 
 <div id="sug"></div>
-<script id="appjs" src="app.js?v=92"></script>
+<script id="appjs" src="app.js?v=93"></script>
 </body>
 </html>
