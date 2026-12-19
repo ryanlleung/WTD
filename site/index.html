@@ -69,6 +69,8 @@ main.empty .top{order:-2}
 label{font-size:14px;color:var(--sub)}
 .fig{position:relative}
 .i{width:20px;height:20px;flex:none}
+.rf{display:inline-flex;align-items:center;gap:6px}.rf small{color:var(--sub);font-size:12px}
+.prog{display:flex;gap:8px;align-items:center;color:var(--sub);margin:4px 0}.prog span{flex:1;height:5px;border-radius:3px;background:var(--line);overflow:hidden}.prog i{display:block;height:100%;width:0;background:var(--you);transition:width .8s}.prog.bad i{background:#dc2626}
 .ib{display:inline-flex;align-items:center;justify-content:center;gap:6px}
 .chip.ib{min-width:36px;padding:0 9px}
 .fig canvas{display:block;width:100%}
@@ -145,6 +147,7 @@ label{font-size:14px;color:var(--sub)}
   </div>
   <label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" id="qTrack" checked> Follow past routes</label>
   <div class="sub" id="qMsg" role="status"></div>
+  <div id="trkProg" class="prog" hidden role="progressbar" aria-label="Fetching past routes" title="Fetching past routes" aria-valuemin="0" aria-valuemax="100"><svg class="i" aria-hidden="true"><use href="#i-track"/></svg><span><i></i></span></div>
   <div class="row" id="qSaved" style="flex-wrap:wrap"></div>
 </div></details>
 

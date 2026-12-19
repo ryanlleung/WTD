@@ -140,6 +140,12 @@ def pick_flights(rows, callsign, to_icao):
     return sorted(hit, key=lambda f: -f["firstSeen"])
 
 
+def pair_flights(rows, to_icao):
+    """Any departure OpenSky saw arrive at to_icao, newest first: for a number that didn't fly lately."""
+    hit = [f for f in rows if f.get("estArrivalAirport") == to_icao and (f.get("callsign") or "").strip()]
+    return sorted(hit, key=lambda f: -f["firstSeen"])
+
+
 def flown_times(found, to_icao):
     """[[first seen, last seen]] per flight, newest first. The last time is None unless
     OpenSky saw the aircraft arrive at the destination."""
@@ -152,7 +158,7 @@ def collect(flight, frm, to, callsign, token, now=None):
     when it was first and last seen on each recent day, [[takeoff, landing or None]] in seconds)."""
     now = int(now or time.time())
     auth = {"Authorization": "Bearer " + token}
-    found = []
+    found, rows = [], []
     for k in range(DAYS_BACK):
         end = now - k * 86400
         status, text = http(f"{API}/flights/departure?airport={frm['icao']}&begin={end - 86400}&end={end}", headers=auth)
@@ -161,7 +167,15 @@ def collect(flight, frm, to, callsign, token, now=None):
         if status != 200:
             log(f"  {flight}: departures from {frm['icao']} answered HTTP {status}: {text[:160]}")
             break
-        found += pick_flights(json.loads(text), callsign, to["icao"])
+        day = json.loads(text)
+        rows += day
+        if callsign:
+            found += pick_flights(day, callsign, to["icao"])
+    pair = not found
+    if pair:                               # the number didn't fly lately (or isn't known): any flight on the pair
+        found = pair_flights(rows, to["icao"])
+        if found:
+            log(f"  {flight}: none as {callsign or 'its callsign'}; using {len(found)} other flights {frm['icao']}-{to['icao']}")
     tracks = []
     for f in found[:WANT]:
         status, text = http(f"{API}/tracks/all?icao24={f['icao24']}&time={f['firstSeen'] + 900}", headers=auth)
@@ -173,7 +187,7 @@ def collect(flight, frm, to, callsign, token, now=None):
             tracks.append({"day": f["firstSeen"] * 1000, "pts": pts})
     log(f"  {flight} ({callsign}): {len(found)} recent flights seen, {len(tracks)} paths kept")
     seen = [{"icao24": f["icao24"], "first": f["firstSeen"], "last": f.get("lastSeen")} for f in found]
-    return tracks, flown_times(found, to["icao"]), seen
+    return tracks, [] if pair else flown_times(found, to["icao"]), seen, pair   # other flights' times say nothing of this one's
 
 
 # ---------- adsb.lol's daily archive
@@ -392,16 +406,17 @@ def main(argv):
             try:
                 callsign = json.loads(text)["response"]["flightroute"]["callsign_icao"]
             except Exception:
-                log(f"  {flight}: couldn't look up its callsign (HTTP {status}); add it as a fourth word in the list")
-                continue
-        d["callsign"] = callsign
+                log(f"  {flight}: couldn't look up its callsign (HTTP {status}); using any flight on the pair")
+                callsign = None
+        if callsign:
+            d["callsign"] = callsign
         try:
-            tracks, flown, seen = collect(flight, airports[a], airports[b], callsign, token)
+            tracks, flown, seen, pair = collect(flight, airports[a], airports[b], callsign, token)
         except Exception as e:
             log(f"  {flight}: {e!r}")
             continue
-        if flown:
-            d["flown"], d["seen"], d["fetched"] = flown, seen, int(time.time())
+        if seen:
+            d["flown"], d["seen"], d["fetched"], d["pair"] = flown, seen, int(time.time()), pair
         if tracks:
             keep = [t for t in d["tracks"] if t.get("hand") or t.get("src") == "adsb.lol"]
             got = {t["day"] for t in keep}
