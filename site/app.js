@@ -31,7 +31,7 @@ const day = ms => new Date(ms).toLocaleString([], { weekday: "short", day: "nume
 { const b = "__BUILD_UTC__", t = Date.parse(b); if (isFinite(t)) $("build").textContent = "Build " + day(t); }
 // One way of writing each kind of number, in words a passenger uses.
 const span = m => { m = Math.max(0, Math.round(m)); const h = Math.floor(m / 60), r = m % 60; return h ? (r ? `${h} h ${r} min` : `${h} h`) : `${r} min`; };
-const feet = fl => `${(Math.round(fl / 10) * 1000).toLocaleString()} ft`;
+const feet = fl => `${(Math.round(fl) * 100).toLocaleString()} ft`;
 // A moment of the flight (minutes after takeoff) said from where you are now: "in 35 min", "20 min ago", or "2 h after takeoff" on the ground.
 const rel = (st, m) => st.t < 0 || st.t > st.dur ? (m < 3 ? "at takeoff" : `${span(m)} after takeoff`) : m - st.t >= 1 ? `in ${span(m - st.t)}` : m - st.t <= -1 ? `${span(st.t - m)} ago` : "now";
 
@@ -2477,7 +2477,7 @@ function v3Field(lay, minute, G) {
     for (let yy = 0; yy < h; yy++) { const rb = lay.rowOff[G.y0 + yy], out = yy * w; for (let xx = 0; xx < w; xx++) { if (M && !M[out + xx]) continue; const i = rb + lay.cols[G.x0 + xx], a = A[o + i], c = B[o + i]; if (a | c) q[out + xx] = (a || calm) * (1 - wt) + (c || calm) * wt; } }
     return q;
   });
-  const fls = []; for (let f = LL[0]; f <= LL[LL.length - 1]; f += 20) fls.push(f);
+  const DF = 10, fls = []; for (let f = LL[0]; f <= LL[LL.length - 1]; f += DF) fls.push(f);   // every 1,000 ft, so the rounded shapes aren't stepped
   const nx = Math.ceil(w / 2), ny = Math.ceil(h / 2), nz = fls.length, NX = nx + 2, NY = ny + 2, NZ = nz + 2, f = new Float32Array(NX * NY * NZ);   // a border of nothing all round, so shapes close
   fls.forEach((fl, kk) => {
     let [j0, j1, wj] = bracket(LL, fl); if (j0 === j1) wj = 0; const p0 = lev[j0], p1 = lev[j1];
@@ -2490,7 +2490,24 @@ function v3Field(lay, minute, G) {
       f[((kk + 1) * NY + jj + 1) * NX + ii + 1] = m;
     }
   });
-  return { f, NX, NY, NZ, fl0: fls[0] - 20, dfl: 20 };   // node (I, J, K): column G.x0 + 2I - 1, row G.y0 + 2J - 1 (0.5° cells), flight level fl0 + K * dfl
+  // Blobs, not slabs (Ryan, 19 Dec: "layers instead of blobs", "the blob should come from interpolations"): a patch at
+  // one forecast level, about even across, crosses the threshold at the same height everywhere, so it was a flat sheet
+  // with straight walls. Each height is smoothed across (twice [1 2 1], about 1° each way), so a patch thins towards
+  // its rim and is thickest in its core; every node keeps at least its own category, so nothing is lost at the levels.
+  const TH = D.thresholds || { light: .14, moderate: .2, severe: .45 }, Ts = [TH.light, TH.moderate, TH.severe].map(x => x * 100), tmp = new Float32Array(NX * NY), own = new Float32Array(NX * NY);
+  for (let kk = 1; kk < NZ - 1; kk++) {
+    const o = kk * NX * NY;
+    for (let i = 0; i < NX * NY; i++) { const v = f[o + i]; own[i] = v; if (!v) f[o + i] = calm; }   // the border as calm
+    for (let pass = 0; pass < 2; pass++) {
+      for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) { const c = o + j * NX + i; tmp[j * NX + i] = (f[i ? c - 1 : c] + 2 * f[c] + f[i < NX - 1 ? c + 1 : c]) / 4; }
+      for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) { const c = j * NX + i; f[o + c] = (tmp[j ? c - NX : c] + 2 * tmp[c] + tmp[j < NY - 1 ? c + NX : c]) / 4; }
+    }
+    for (let i = 0; i < NX * NY; i++) {
+      const v = own[i]; let fl = 0; for (const t of Ts) if (v >= t) fl = t + 0.4;
+      if (!v) f[o + i] = 0; else if (f[o + i] < fl) f[o + i] = fl;
+    }
+  }
+  return { f, NX, NY, NZ, fl0: fls[0] - DF, dfl: DF };   // node (I, J, K): column G.x0 + 2I - 1, row G.y0 + 2J - 1 (0.5° cells), flight level fl0 + K * dfl
 }
 const V3EDGES = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
 function v3Nets(F, T) {                   // triangles (grid units) and their normals round where the field reaches T
@@ -3519,7 +3536,7 @@ const layerYou = st => {
   return altFl(st.dur / 2);
 };
 const layerLevel = st => {                 // which flight level the layer shows: the slider's, else the one nearest your altitude
-  const L = D.levels_fl, clip = v => Math.max(L[0], Math.min(L[L.length - 1], Math.round(v / 10) * 10));
+  const L = D.levels_fl, clip = v => Math.max(L[0], Math.min(L[L.length - 1], Math.round(v / 2) * 2));   // 200 ft steps, read between the levels
   return clip(S.layerFl != null ? S.layerFl : layerYou(st));
 };
 // Paths this flight flew on recent days. The site's workflow collects them from the
