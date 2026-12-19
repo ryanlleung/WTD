@@ -3568,18 +3568,32 @@ async function askTracks(nm, from, to) {
     catch (e) { return "none"; }
     TRK[k] = Date.now(); save("wtd:trkask", TRK);
   }
-  if (!TRKW.has(k)) {                      // look for the file every minute for 25 min, then build again
-    TRKW.add(k);
-    (async () => {
-      while (Date.now() - TRK[k] < 25 * 60000) {
-        await new Promise(r => setTimeout(r, 60000));
-        let f = null; try { f = await recentTracks(nm, from, to); } catch (e) {}
-        if (f) { if (WF && flightNo(WF.name) === nm && WF.from.code === from && WF.to.code === to) buildWorld(); break; }
-      }
-      TRKW.delete(k);
-    })();
-  }
+  if (!TRKW.has(k)) { TRKW.add(k); trkPoll(k, nm, from, to).finally(() => TRKW.delete(k)); }
   return "asked";
+}
+// The bar under the Find card's message while past routes are fetched: the GitHub runs' progress, then the file.
+// p: 0..1, null hides it; bad: a run failed.
+function trkShow(p, bad) {
+  const e = $("trkProg"); e.hidden = p == null; if (p == null) return;
+  e.classList.toggle("bad", !!bad); e.querySelector("i").style.width = Math.round(p * 100) + "%"; e.setAttribute("aria-valuenow", Math.round(p * 100));
+}
+async function trkPoll(k, nm, from, to) {
+  const t0 = TRK[k], mine = () => WF && flightNo(WF.name) === nm && WF.from.code === from && WF.to.code === to;
+  let p = 0.05, bad = false;
+  while (Date.now() - t0 < 25 * 60000 && mine()) {
+    try {                                  // track.yml adds the flight (a fifth), then a forecast run collects (the rest, about 5 min)
+      const j = await gh(`/runs?per_page=10&created=${encodeURIComponent(">=" + new Date(t0 - 60000).toISOString())}`), R = j.workflow_runs || [];
+      const tr = R.find(r => /track\.yml$/.test(r.path || "")), fc = R.find(r => /forecast\.yml$/.test(r.path || "") && Date.parse(r.created_at) >= t0 - 30000);
+      if (tr) { p = Math.max(p, tr.status === "completed" ? 0.2 : 0.1); if (tr.conclusion && tr.conclusion !== "success") bad = true; }
+      if (fc) p = Math.max(p, fc.status === "completed" ? 0.97 : 0.2 + 0.75 * Math.min(1, (Date.now() - Date.parse(fc.run_started_at || fc.created_at)) / 300000));
+      if (fc && fc.conclusion && fc.conclusion !== "success") bad = true;
+    } catch (e) {}
+    trkShow(p, bad); if (bad) break;
+    let f = null; try { f = await recentTracks(nm, from, to); } catch (e) {}
+    if (f && (f.fetched || p >= 0.97)) { trkShow(1); await new Promise(r => setTimeout(r, 600)); if (mine()) buildWorld(); break; }
+    await new Promise(r => setTimeout(r, 15000));
+  }
+  if (!bad) trkShow(null);
 }
 // Which airports a flight number means. One number can be listed for several routes (the
 // public route list has UO814 as Hong Kong to Miyako; it flies Hong Kong to Komatsu), so a
@@ -3602,24 +3616,33 @@ function trackCover(path) {
   for (let i = 1; i < path.length; i++) { const d = gcKm(path[i - 1], path[i]); all += d; if (d < 400) seen += d; }
   return all ? seen / all : 0;
 }
+// Recent flights (wtd:flights): one per flight number (or pair without one), newest first, none that landed
+// over 12 h ago, at most 6. The chips leave out the flight on screen and show the number and day.
+const wfKey = f => flightNo(f.name) || f.from.code + "-" + f.to.code;
+function savedList() {
+  const seen = new Set(), now = Date.now();
+  return (load("wtd:flights") || []).filter(f => f && f.from && f.to && !(f.depMs + (f.dur || 0) * 60000 < now - 12 * 3600e3) && !seen.has(wfKey(f)) && seen.add(wfKey(f))).slice(0, 6);
+}
 const saveWF = () => {
   save("wtd:wf", WF);
-  const key = f => f.name || f.from.code + "-" + f.to.code, list = (load("wtd:flights") || []).filter(f => f && f.from && f.to && key(f) !== key(WF));
-  save("wtd:flights", [JSON.parse(JSON.stringify(WF)), ...list].slice(0, 8)); showSaved();
+  save("wtd:flights", [JSON.parse(JSON.stringify(WF)), ...savedList().filter(f => wfKey(f) !== wfKey(WF))].slice(0, 6)); showSaved();
 };
 function showSaved() {
-  const box = $("qSaved"), list = load("wtd:flights") || []; box.textContent = "";
+  const box = $("qSaved"), all = savedList(), list = all.filter(f => !WF || wfKey(f) !== wfKey(WF)); box.textContent = "";
+  save("wtd:flights", all);
   for (const f of list) {
-    const b = document.createElement("button"); b.type = "button";
-    b.textContent = (f.name ? f.name + " " : "") + f.from.code + "→" + f.to.code;
-    b.addEventListener("click", () => { WF = f; save("wtd:wf", WF); fillFind(); buildWorld(); });
+    const b = document.createElement("button"); b.type = "button"; b.className = "rf";
+    const day = new Date(f.depMs).toLocaleDateString([], { weekday: "short", day: "numeric" });
+    b.textContent = f.name ? flightNo(f.name) : f.from.code + "→" + f.to.code;
+    const sm = document.createElement("small"); sm.textContent = day; b.appendChild(sm);
+    b.title = (f.name ? flightNo(f.name) + " " : "") + f.from.code + "→" + f.to.code + ", " + day;
+    b.addEventListener("click", () => { WF = f; save("wtd:wf", WF); fillFind(); showSaved(); buildWorld(); });
     box.appendChild(b);
   }
-  if (WF && list.length) {
+  if (WF && all.some(f => wfKey(f) === wfKey(WF))) {
     const b = document.createElement("button"); b.type = "button"; b.className = "ib"; ico(b, "x", "", "Forget this flight");
     b.addEventListener("click", () => {
-      const key = f => f.name || f.from.code + "-" + f.to.code;
-      save("wtd:flights", list.filter(f => key(f) !== key(WF))); WF = null; save("wtd:wf", null); fillFind(); showSaved();
+      save("wtd:flights", savedList().filter(f => wfKey(f) !== wfKey(WF))); WF = null; save("wtd:wf", null); fillFind(); showSaved();
       $("qMsg").textContent = "Forgotten.";
     });
     box.appendChild(b);
@@ -3709,8 +3732,8 @@ async function buildWorld(lead = "") {
           if (tracks[0].hand) { path = flown; kind = "track"; throw { sparse: "Route: traced from a recent flight, good to about 100 km. ", done: true }; }
           if (cover < 0.3) throw { sparse: `Receivers on the ground saw only ${Math.round(cover * 100)}% of this flight's latest path, mostly near the airports, which is too little to follow. ` };
           path = flown; kind = "track";
-          how = `Route: as ${nm} flew on ${new Date(tracks[0].day).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}.`;
-        } else how = (got ? "No recent path seen yet. " : (waitTr = await askTracks(nm, WF.from.code, WF.to.code) === "asked") ? "Fetching past routes (a few min). " : "No past routes: add the GitHub token in Settings to fetch them. ") + how;
+          how = `Route: as ${file && file.pair ? "others on this route" : nm} flew on ${new Date(tracks[0].day).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}.`;
+        } else how = (got && got.fetched ? "No recent path seen yet. " : (waitTr = await askTracks(nm, WF.from.code, WF.to.code) === "asked") ? "Fetching past routes. " : "No past routes: add the GitHub token in Settings to fetch them. ") + how;
       } catch (e) { how = e.done ? e.sparse : (e.sparse || `Couldn't load flown paths (${e.message || "no answer"}). `) + how; }
     }
     let route = densify(path), base = null, bent = null;
