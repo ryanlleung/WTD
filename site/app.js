@@ -379,11 +379,15 @@ function current() {
   let t, how, off = null;
   if (S.mode === "manual") { t = S.manualT; how = "set by hand"; }
   else if (S.mode === "auto" && fresh) { const L = locate(pos.lat, pos.lon); t = L.t; off = L.d; how = (pos.ife ? "seat-back map distances" : "GPS") + (R && R.world && R.bend ? "" : `, ${Math.round(L.d)} km from the planned track`); }
-  else { t = (Date.now() - tk) / 60000; how = S.takeoff ? (S.takeoffHow || "time since you took off") : "time since expected takeoff"; }
+  else {
+    const pc = herePace();                 // two or more entries far enough apart: the flight's own pace through the plan
+    t = pc ? (pc.at - tk) / 60000 + (Date.now() - pc.at) / 60000 * pc.k : (Date.now() - tk) / 60000;
+    how = S.takeoff ? (S.takeoffHow || "time since you took off") + (pc ? `, ${pc.k > 1 ? "ahead of" : "behind"} plan ×${pc.k.toFixed(2)}` : "") : "time since expected takeoff";
+  }
   const tc = Math.max(0, Math.min(dur, t));
   // a minute from a position or set by hand says where the flight is now: takeoff is worked back from it, so every
   // clock time on the page (the map's label, landing, the forecast's moment) agrees with the phone's clock
-  const tk2 = S.mode === "manual" || off != null ? Date.now() - t * 60000 : tk;
+  const tk2 = S.mode === "manual" || off != null || herePace() ? Date.now() - t * 60000 : tk;
   let fl, flHow, gpsFl = null;
   if (fresh && pos.alt != null && pos.alt > 1500) gpsFl = pos.alt * 3.28084 / 100;
   if (S.alt === "fixed") { fl = altFl(tc); flHow = "fixed"; }
@@ -408,6 +412,7 @@ function render() {
   CSSC.clear(); if (mq) { cancelAnimationFrame(mq); mq = 0; }
   document.querySelector("main").classList.toggle("empty", !D);
   if (!D) return;
+  hereSync(); hereListDraw();
   ilsSync(current());                       // the runways at each end, once known (changes the route's ends)
   const st = current(), T = D.thresholds;
   const ex = R && swapped ? swapped : null;   // your flight is beyond the forecast: what shows is an example leaving now
@@ -1232,6 +1237,7 @@ function panBy(dx, dy) {
   cv.addEventListener("pointerup", e => { const p = pts.get(e.pointerId); if (p && !p.moved && !multi && pts.size === 1 && Date.now() - p.t0 < 600) pickAt(e.clientX, e.clientY); });
   for (const ev of ["pointerup", "pointercancel", "pointerleave"]) cv.addEventListener(ev, e => { pts.delete(e.pointerId); gap = 0; });
   $("pickX").addEventListener("click", () => { PICK = null; mapSoon(); });
+  $("pickDel").addEventListener("click", () => { if (PICK && PICK.here != null) hereDel(PICK.here); });
   $("pickHere").addEventListener("click", () => { if (!PICK || !D) return; const p = PICK; PICK = null; setHere(p.lat, p.lon, "map tap"); });
   const at = e => { const bx = cv.getBoundingClientRect(); return [e.clientX - bx.left, e.clientY - bx.top]; };
   cv.addEventListener("wheel", e => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.25 : 0.8, ...at(e)); }, { passive: false });
@@ -1547,6 +1553,7 @@ function drawMap(st, quick) {
   if (mm.ring) {                            // where the flight is at the slider's time
     g.save(); g.strokeStyle = css("--ink"); g.lineWidth = 2; g.setLineDash([3, 3]); g.beginPath(); g.arc(X(then.lon), Y(then.lat), 8, 0, 7); g.stroke(); g.restore();
   }
+  hereDraw(g, (la, lo) => { const x = X(lo), y = Y(la); return x > -20 && x < W + 20 && y > -20 && y < H + 20 ? [x, y] : null; });
   if (PICK) pickMark(g, ...MV.pxy);
   { // you: a blue dot with a white edge and a pointer the way the flight is heading
     const x = X(me.lon), y = Y(me.lat), a = trackAt(Math.max(0, st.tc - 3)), b = trackAt(Math.min(st.dur, st.tc + 3));
@@ -3056,6 +3063,8 @@ let PICK = null;                           // { lat, lon } tapped, or null
 const pickMark = (g, x, y) => { g.save(); g.lineWidth = 4; g.strokeStyle = "#fff"; g.beginPath(); g.arc(x, y, 9, 0, 7); g.stroke(); g.lineWidth = 2; g.strokeStyle = css("--ink"); g.stroke(); g.beginPath(); g.arc(x, y, 2, 0, 7); g.fillStyle = css("--ink"); g.fill(); g.restore(); };
 function pickAt(cx0, cy0) {
   const b = $("map").getBoundingClientRect(), x = cx0 - b.left, y = cy0 - b.top; let la, lo;
+  { let best = null, bd = 16; for (const [hx, hy, e] of MV.hxy || []) { const d = Math.hypot(hx - x, hy - y); if (d < bd) { bd = d; best = e; } }
+    if (best) { PICK = { lat: best.lat, lon: best.lon, here: best.ts }; mapSoon(); return; } }   // an entered position: its card
   if (S.globe) {
     const G = MV.ginv; if (!G) return;
     const X = (x - G.cx) / G.r, Y = -(y - G.cy) / G.r, q = X * X + Y * Y;
@@ -3067,6 +3076,14 @@ function pickAt(cx0, cy0) {
 }
 function showPick(st, when, H) {
   const box = $("pickBox"), body = $("pickBody"); if (!PICK || !D) { box.hidden = true; return; }
+  setProp($("pickHere"), "hidden", PICK.here != null); setProp($("pickDel"), "hidden", PICK.here == null);
+  if (PICK.here != null) {                 // an entered position: when, how far into the flight, how
+    const e = hereList().find(z => z.ts === PICK.here); if (!e) { PICK = null; box.hidden = true; return; }
+    body.textContent = ""; const h = document.createElement("b"); h.textContent = clock(e.ts) + " · " + fromNow(e.ts);
+    const sub = document.createElement("div"); sub.className = "sub"; sub.textContent = `+${span(e.t)} · ${HERE_HOW[e.how] || e.how}`;
+    body.append(h, sub); box.hidden = false;
+    const low = MV.pxy && MV.pxy[1] > H / 2; box.style.top = low ? "58px" : ""; box.style.bottom = low ? "" : "6px"; return;
+  }
   const { lat, lon } = PICK, lay = R && R.world && LAYER ? LAYER : null, k = layerLevel(st), minute = Math.round(when / 60000) * 60000, LL = D.levels_fl;
   let head = "No forecast here", hc = -1; const lines = [];
   if (lay) {
@@ -3367,6 +3384,7 @@ function drawGlobe(g, W, H, st, o) {
     const q = pj(p.lat, p.lon); if (q[2] <= 0) continue; g.beginPath(); g.arc(q[0], q[1], 4, 0, 7); g.fill(); g.fillText(name, q[0] + 8, q[1] + 4);
   }
   if (o.ring) { const q = pj(o.then.lat, o.then.lon); if (q[2] > 0) { g.save(); g.strokeStyle = css("--ink"); g.lineWidth = 2; g.setLineDash([3, 3]); g.beginPath(); g.arc(q[0], q[1], 8, 0, 7); g.stroke(); g.restore(); } }
+  hereDraw(g, (la, lo) => { const q = pj(la, lo); return q[2] > 0 ? [q[0], q[1]] : null; });
   MV.pxy = null; if (PICK) { const q = pj(PICK.lat, PICK.lon); if (q[2] > 0) { MV.pxy = [q[0], q[1]]; pickMark(g, q[0], q[1]); } }
   { const q = pj(o.me.lat, o.me.lon);       // you, with a pointer the way the flight is heading
     if (q[2] > 0) {
@@ -3876,11 +3894,91 @@ function parseCoords(text) {
 // "I'm here": a place from a map tap or typed coordinates becomes the position, and the clock follows it.
 function setHere(lat, lon, how) {
   if (S.mode === "manual") { S.mode = "auto"; $("mode").value = "auto"; }
-  pos = { lat, lon, alt: null, ts: Date.now(), ife: true };
-  const L = locate(lat, lon); S.takeoff = Date.now() - L.t * 60000; S.takeoffHow = how;
-  save("wtd:state", S); follow(); MV.follow = true; render();
+  const L = locate(lat, lon); hereAdd({ lat, lon, t: L.t, how });
+  MV.follow = true; hereUse();
   $("gpsMsg").textContent = `Set: ${span(L.t)} into the flight` + (L.d > 40 ? `, ${Math.round(L.d)} km off the plan` : "") + ".";
   return L;
+}
+// ---------- positions you entered, kept per flight with the time of entry
+// Each entry is where you said you were and when you said it. The newest sets the clock (takeoff worked back from
+// its minute on the route); two or more entries 20 min or more apart give the flight's pace through the plan.
+// They stay on the map (flat and globe) until deleted: tap one, or use the list in the Seat-back card.
+const HERE_HOW = { "map tap": "map", coordinates: "coords", "seat-back map distances": "distances", "seat-back time to destination": "time left" };
+function hereAll() { return load("wtd:here") || {}; }
+function hereList() { const k = D ? offKey() : ""; return k ? (hereAll()[k] || []).slice().sort((a, b) => a.ts - b.ts) : []; }
+function hereSave(list) {
+  const all = hereAll(), k = offKey(); if (list.length) all[k] = list; else delete all[k];
+  const keys = Object.keys(all).sort((a, b) => Math.max(...all[b].map(e => e.ts)) - Math.max(...all[a].map(e => e.ts)));
+  for (const x of keys.slice(8)) delete all[x];   // the 8 flights entered most recently
+  save("wtd:here", all);
+}
+function hereAdd(e) { const L = hereList(); L.push({ lat: +e.lat.toFixed(4), lon: +e.lon.toFixed(4), t: Math.round(e.t * 10) / 10, how: e.how, ts: e.ts || Date.now() }); hereSave(L.slice(-60)); }
+function hereDel(ts) { hereSave(ts == null ? [] : hereList().filter(e => e.ts !== ts)); if (PICK && PICK.here) PICK = null; hereUse(true); }
+// The pace: minutes of the plan flown per minute, a straight-line fit through the entries of the last 4 h
+// that are in the air. Only kept while the clock is still the one the entries set.
+function herePace() { const p = S.pace; return p && S.takeoff && p.tk === S.takeoff ? p : null; }
+function hereFit(E) {
+  const last = E[E.length - 1], A = E.filter(e => last.ts - e.ts <= 4 * 3600e3 && e.t > 0.5 && e.t < D.duration_min - 0.5);
+  if (A.length < 2 || A[A.length - 1].ts - A[0].ts < 20 * 60000) return 1;
+  const mx = A.reduce((s, e) => s + e.ts, 0) / A.length / 60000, my = A.reduce((s, e) => s + e.t, 0) / A.length;
+  let sxy = 0, sxx = 0; for (const e of A) { const x = e.ts / 60000 - mx; sxy += x * (e.t - my); sxx += x * x; }
+  const k = Math.max(0.8, Math.min(1.25, sxy / sxx));
+  return Math.abs(k - 1) < 0.03 ? 1 : k;
+}
+// Set the clock and position from the entries. After a delete, only when the clock still came from them.
+function hereUse(deleted) {
+  const E = hereList(), ours = S.hereTk && S.hereTk === S.takeoff;
+  if (deleted && !ours) { render(); return; }
+  if (!E.length) {
+    if (ours) { S.takeoff = null; S.takeoffHow = null; }
+    S.pace = null; S.hereTk = null; if (pos && pos.ife) pos = null;
+  } else {
+    const e = E[E.length - 1], k = hereFit(E);
+    S.takeoff = e.ts - e.t * 60000; S.takeoffHow = e.how; S.hereTk = S.takeoff;
+    S.pace = k !== 1 ? { tk: S.takeoff, at: e.ts, k } : null;
+    if (e.how !== "seat-back time to destination" && Date.now() - e.ts < 10 * 60000) pos = { lat: e.lat, lon: e.lon, alt: null, ts: e.ts, ife: true };
+    else if (pos && pos.ife) pos = null;
+  }
+  save("wtd:state", S); follow(); render();
+}
+// After a reload: a position entered in the last 10 min is still the position, from the time it was entered.
+let HERE_K = null;
+function hereSync() {
+  const k = offKey(); if (HERE_K === k) return; HERE_K = k;
+  const E = hereList(), e = E[E.length - 1];
+  if (e && !pos && S.hereTk === S.takeoff && e.how !== "seat-back time to destination" && Date.now() - e.ts < 10 * 60000) pos = { lat: e.lat, lon: e.lon, alt: null, ts: e.ts, ife: true };
+}
+// The entries on a map: a dotted line in the order entered, a ring each, the clock time where there is room.
+// pt(lat, lon) gives [x, y] or null when not in view. Their places are kept for taps (MV.hxy).
+function hereDraw(g, pt) {
+  MV.hxy = []; const E = hereList(); if (!E.length) return;
+  const Q = E.map(e => [pt(e.lat, e.lon), e]), you = css("--you");
+  g.save(); g.strokeStyle = you; g.globalAlpha = 0.7; g.lineWidth = 1.5; g.setLineDash([2, 4]); g.beginPath();
+  let on = false; for (const [q] of Q) { if (!q) { on = false; continue; } on ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); on = true; } g.stroke();
+  g.globalAlpha = 1; g.setLineDash([]); g.font = "600 10px system-ui,sans-serif"; g.textBaseline = "middle"; g.lineJoin = "round";
+  const lab = [];
+  for (let i = Q.length - 1; i >= 0; i--) {   // newest first, so its label wins the room
+    const [q, e] = Q[i]; if (!q) continue; MV.hxy.push([q[0], q[1], e]);
+    g.lineWidth = 3; g.strokeStyle = "#fff"; g.beginPath(); g.arc(q[0], q[1], 5, 0, 7); g.stroke();
+    g.lineWidth = 2; g.strokeStyle = you; g.fillStyle = i === Q.length - 1 ? you : css("--card"); g.fill(); g.stroke();
+    const tx = clock(e.ts), w = g.measureText(tx).width, x = q[0] + 8, y = q[1] + 9;
+    if (lab.some(b => x < b[0] + b[2] + 4 && b[0] < x + w + 4 && Math.abs(b[1] - y) < 12)) continue; lab.push([x, y, w]);
+    g.lineWidth = 3; g.strokeStyle = css("--card"); g.strokeText(tx, x, y); g.fillStyle = you; g.fillText(tx, x, y);
+  }
+  g.restore();
+}
+// The list in the Seat-back card: time entered, minute of the flight, how; × deletes one, the last button all.
+function hereListDraw() {
+  const box = $("hereList"), E = hereList(), sig = E.map(e => e.ts).join();
+  if (box.dataset.s === sig) return; box.dataset.s = sig; box.textContent = ""; box.hidden = !E.length;
+  const btn = (lbl, ts, word) => { const b = document.createElement("button"); b.type = "button"; b.className = "ib"; b.style.cssText = "min-height:36px;min-width:40px;padding:0 8px"; ico(b, "x", word, lbl); b.addEventListener("click", () => hereDel(ts)); return b; };
+  for (const e of E.slice().reverse()) {
+    const r = document.createElement("div"); r.className = "row"; r.style.cssText = "align-items:center;gap:6px;margin-top:4px";
+    const t = document.createElement("span"); t.style.flex = "1"; t.innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-pin"/></svg> `;
+    const b = document.createElement("b"); b.textContent = clock(e.ts); const s = document.createElement("span"); s.className = "sub"; s.textContent = ` +${span(e.t)} · ${HERE_HOW[e.how] || e.how}`;
+    t.append(b, s); r.append(t, btn(`Delete the position entered at ${clock(e.ts)}`, e.ts, "")); box.appendChild(r);
+  }
+  if (E.length > 1) { const r = document.createElement("div"); r.className = "row"; r.style.cssText = "justify-content:flex-end;margin-top:4px"; r.appendChild(btn("Delete every entered position", null, "All")); box.appendChild(r); }
 }
 async function ifeFix() {
   const msg = t => { $("ifeMsg").textContent = t; };
@@ -3904,15 +4002,13 @@ async function ifeFix() {
     } else if (obs.length) {
       const st = current(), fix = ifeSolve(obs, st.tc), L = locate(fix.lat, fix.lon);
       if (fix.rms > 300) throw new Error(`Those distances don't fit together (off by about ${Math.round(fix.rms)} km). Check the cities, the numbers and the unit.`);
-      pos = { lat: fix.lat, lon: fix.lon, alt: null, ts: Date.now(), ife: true };
-      S.takeoff = Date.now() - L.t * 60000; S.takeoffHow = "seat-back map distances";
+      hereAdd({ lat: fix.lat, lon: fix.lon, t: L.t, how: "seat-back map distances" });
       said.push(`${span(L.t)} into the flight, ${span(Math.max(0, D.duration_min - L.t))} to go` + (obs.length > 1 ? `, ${Math.round(L.d)} km off the planned route (distances agree within ${Math.round(fix.rms)} km)` : ""));
     } else if (leftTxt) {
       const left = parseDur(/^\d+$/.test(leftTxt) ? leftTxt + "m" : leftTxt);   // a bare number is minutes here
       if (!(left >= 0) || left > D.duration_min + 120) throw new Error("Time to destination should look like 5:40 or 45.");
       const t = Math.max(0, D.duration_min - left);
-      if (pos && pos.ife) pos = null;
-      S.takeoff = Date.now() - t * 60000; S.takeoffHow = "seat-back time to destination";
+      const q = trackAt(t); hereAdd({ lat: q.lat, lon: q.lon, t, how: "seat-back time to destination" });
       said.push(`${span(t)} into the flight, ${span(left)} to go`);
     }
     if (altTxt) {
@@ -3921,7 +4017,7 @@ async function ifeFix() {
       S.alt = "fixed"; S.fl = Math.max(100, Math.min(450, Math.round(ft / 1000) * 10)); $("alt").value = "fixed"; $("fl").value = String(S.fl);
       said.push(`altitude ${feet(S.fl)} until you change or clear it`);
     }
-    save("wtd:state", S); if (obs.length && !xy) follow(); render();
+    if (xy || obs.length || leftTxt) hereUse(); else { save("wtd:state", S); render(); }
     msg("Set: " + said.join("; ") + ".");
     if (document.activeElement) document.activeElement.blur(); $("ifeCard").open = false; scrollTo(0, 0); requestAnimationFrame(() => scrollTo(0, 0)); $("gpsMsg").textContent = "Set by hand: " + said.join("; ") + ".";
   } catch (e) { msg(e.message || "Couldn't work that out."); }
