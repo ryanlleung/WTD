@@ -1144,6 +1144,24 @@ function mapMoment(st) {
   const tv = MAPT != null ? MAPT : st.tc;
   return { all: false, when: st.tk + tv * 60000, tv, ring: MAPT != null, set: MAPT != null };
 }
+// The Flight tab's slider is stretched at both ends: the climb and the descent each take a fifth of its length
+// (TS_END), however long the flight, so takeoff and landing are as easy to set as the cruise. Positions 0..TS_N.
+const TS_N = 1000, TS_END = 0.2;
+function tsEnds(dur) {
+  const a = Math.min((R && R.climb_min) || 25, dur / 2), b = Math.min((R && R.descent_min) || 30, dur / 2);
+  return a / dur >= TS_END || b / dur >= TS_END || dur <= 0 ? null : [a, b];   // a short flight stays even
+}
+function tsMin(p, dur) {                   // slider position -> minute of the flight
+  const e = tsEnds(dur), f = Math.max(0, Math.min(1, p / TS_N));
+  if (f >= 1) return dur; if (!e) return f * dur;
+  return f < TS_END ? f / TS_END * e[0] : f > 1 - TS_END ? dur - (1 - f) / TS_END * e[1] : e[0] + (f - TS_END) / (1 - 2 * TS_END) * (dur - e[0] - e[1]);
+}
+function tsPos(t, dur) {                   // minute of the flight -> slider position
+  const e = tsEnds(dur); t = Math.max(0, Math.min(dur, t));
+  if (!e) return Math.round(dur > 0 ? t / dur * TS_N : 0);
+  const f = t < e[0] ? t / e[0] * TS_END : t > dur - e[1] ? 1 - (dur - t) / e[1] * TS_END : TS_END + (t - e[0]) / (dur - e[0] - e[1]) * (1 - 2 * TS_END);
+  return Math.round(f * TS_N);
+}
 const fromNow = ms => { const d = (ms - Date.now()) / 60000; return Math.abs(d) < 1 ? "now" : d > 0 ? `in ${span(d)}` : `${span(-d)} ago`; };
 function playStop() { clearTimeout(PLAY); PLAY = null; }
 function playStep() {                      // half an hour a step, waiting for each map to come in
@@ -1255,7 +1273,7 @@ function panBy(dx, dy) {
   }));
   $("mapT").addEventListener("input", () => {
     if (allTab()) { playStop(); MAPA = Date.parse(WX.times[0].utc) + Number($("mapT").value) * 60000; }
-    else { playStop(); MAPT = Number($("mapT").value); }
+    else { playStop(); MAPT = tsMin(Number($("mapT").value), current().dur); }
     mapSoon();
   });
   const tab = all => { S.mapAll = all; save("wtd:state", S); playStop(); MAPA = null; render(); };
@@ -1286,7 +1304,7 @@ function drawMap(st, quick) {
   { const t = $("mapTabs"); setProp(t, "hidden", !(R && R.world && WX)); setProp($("tabFlight"), "ariaSelected", String(!mm.all)); setProp($("tabAll"), "ariaSelected", String(mm.all));
     setProp($("mapNow"), "className", "sb" + (mm.set ? "" : " idle")); }   // always shown, same size; faded when already at now
   if (mm.all) { setProp($("mapT"), "step", "1"); setProp($("mapT"), "max", String(Math.round((mm.T1 - mm.T0) / 60000))); setProp($("mapT"), "value", String(Math.round((when - mm.T0) / 60000))); }
-  else { setProp($("mapT"), "step", "1"); setProp($("mapT"), "max", String(Math.ceil(st.dur))); setProp($("mapT"), "value", String(Math.round(tv))); }
+  else { setProp($("mapT"), "step", "1"); setProp($("mapT"), "max", String(TS_N)); setProp($("mapT"), "value", String(tsPos(tv, st.dur))); }
   layerWant(LAYER, when);
   { const h = Math.floor(Math.round(tv) / 60), m = Math.round(tv) % 60, out = $("mapTOut");
     // two short lines in a box of fixed size (.sl), so the row never changes height or width
