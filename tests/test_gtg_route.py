@@ -697,6 +697,21 @@ def test_pilot_reports():
     assert len(calls) == 5 and len(out) == 12 and all(v[4] == 2 and v[2] == 340 for v in out.values())
 
 
+
+def test_watch_runs():
+    """The watcher asks for a refresh only when NOAA's newest complete run is newer than the site's."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+    import watch_runs as w
+    from datetime import datetime, timezone
+    w.exists = lambda url: "20300115_00_F48_" in url   # synthetic: only the 00Z run's last storm image is out
+    now = datetime(2030, 1, 15, 7, 30, tzinfo=timezone.utc)
+    assert w.newest_complete(now) == datetime(2030, 1, 15, 0, tzinfo=timezone.utc)
+    w.newest_complete = lambda now: datetime(2030, 1, 15, 0, tzinfo=timezone.utc)
+    w.site_run = lambda site: datetime(2030, 1, 14, 18, tzinfo=timezone.utc)
+    assert w.behind("x")[0] is True
+    w.site_run = lambda site: datetime(2030, 1, 15, 0, tzinfo=timezone.utc)
+    assert w.behind("x")[0] is False
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

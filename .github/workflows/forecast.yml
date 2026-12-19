@@ -7,7 +7,7 @@ on:
     - cron: "23 */3 * * *"
     - cron: "53 1-23/3 * * *"      # a second slot: GitHub skipped every scheduled run on this repository's first day
   workflow_dispatch:
-  repository_dispatch:      # a Claude scheduled task sends "refresh" every 3 hours: GitHub ran only about 3 of the 16 scheduled runs a day here
+  repository_dispatch:      # "refresh": sent by watch.yml as soon as NOAA's next run is complete (GitHub runs few of the scheduled slots)
     types: [refresh]
   push:
     branches: [main]
