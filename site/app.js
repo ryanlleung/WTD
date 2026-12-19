@@ -194,7 +194,7 @@ function buildFlight() {
   D = {
     version: 1, flight: F.name, from: F.rev ? R.to : R.from, to: F.rev ? R.from : R.to,
     dep_utc: new Date(offMs).toISOString(), sched_utc: new Date(F.depMs - shift).toISOString(), shift_min: Math.round(shift / 60000), sched_min: F.dur, timing_note: tm.note, duration_min: dur, cruise_fl: F.cruise, corridor_km: R.corridor_km,
-    thresholds: R.thresholds, levels_fl: R.levels_fl, wx_levels_fl: R.wx_levels_fl || null, est_below_fl: R.est_below_fl || null, points: pts, alts, source: R.source, generated_utc: R.generated_utc
+    thresholds: R.thresholds, levels_fl: R.levels_fl, wx_levels_fl: R.wx_levels_fl || null, est_below_fl: R.est_below_fl || null, points: pts, base: pts, alts, source: R.source, generated_utc: R.generated_utc
   };
   $("manualT").max = String(Math.ceil(dur));
   const arr = F.depMs + F.dur * 60000, t0 = T[0], t1 = T[T.length - 1];
@@ -300,7 +300,8 @@ function planFl(t) { const P = D.points, [i0, i1, w] = bracket(P, t, "t"); retur
 function altFl(t) {
   if (S.alt !== "fixed") return planFl(t);
   const dur = D.duration_min, climb = (R && R.climb_min) || 25, descent = (R && R.descent_min) || 30;
-  return t <= 0 || t >= dur ? 0 : Math.min(S.fl, S.fl * t / climb, S.fl * (dur - t) / descent);
+  const ils = D.ils && D.ils.arr && t > D.ils.t1 ? planFl(t) : Infinity;   // on the final approach: the glide path
+  return t <= 0 || t >= dur ? 0 : Math.min(S.fl, S.fl * t / climb, S.fl * (dur - t) / descent, ils);
 }
 // Where you are (or were, or will be) at minute tv: the route, shifted by how far a fresh fix is off it now.
 function youAt(st, tv) {
@@ -396,6 +397,7 @@ function render() {
   CSSC.clear(); if (mq) { cancelAnimationFrame(mq); mq = 0; }
   document.querySelector("main").classList.toggle("empty", !D);
   if (!D) return;
+  ilsSync(current());                       // the runways at each end, once known (changes the route's ends)
   const st = current(), T = D.thresholds;
   const ex = R && swapped ? swapped : null;   // your flight is beyond the forecast: what shows is an example leaving now
   $("title").textContent = ((ex && ex.name) || D.flight ? ((ex && ex.name) || D.flight) + " " : "") + `${D.from.code}\u00a0→\u00a0${D.to.code}`;
@@ -540,20 +542,20 @@ function drawSection(st) {
   g.globalAlpha = .28; g.fillStyle = catColor(0); g.fillRect(l, t, W - l - r, pb - t); g.globalAlpha = 1;
   // cloud and icing below the official maps, under the turbulence: soft shapes, read between the wx levels every
   // 250 ft into a small picture (a column per route point) that is drawn stretched and smoothed
-  const WL = D.wx_levels_fl, seen = { cloud: false, ice: false, gnd: new Set() }, ICE = [];
+  const WL = D.wx_levels_fl, seen = { cloud: false, ice: false, gnd: new Set() }, ICE = [], PB = D.base || P;   // the cloud picture: a column per plain route point (evenly spaced)
   let iceTop = 0;
-  if (WL && ov("cloud") && P.some(p => p.wx)) {
+  if (WL && ov("cloud") && PB.some(p => p.wx)) {
     const top = WL[WL.length - 1] + 15, nr = Math.ceil(top / 2.5), dark = darkNow();
-    const c = document.createElement("canvas"); c.width = P.length; c.height = nr;
-    const x = c.getContext("2d"), im = x.createImageData(P.length, nr), d = im.data;
+    const c = document.createElement("canvas"); c.width = PB.length; c.height = nr;
+    const x = c.getContext("2d"), im = x.createImageData(PB.length, nr), d = im.data;
     const cl = dark ? [226, 232, 240, 120] : [100, 116, 139, 120], ic = dark ? [186, 230, 253, 130] : [71, 85, 105, 135];
-    for (let i = 0; i < P.length; i++) {
-      const w = P[i].wx; ICE.push(null); if (!w) continue; const col = new Float32Array(nr);
+    for (let i = 0; i < PB.length; i++) {
+      const w = PB[i].wx; ICE.push(null); if (!w) continue; const col = new Float32Array(nr);
       for (let r = 0; r < nr; r++) {
         const f = top - (r + .5) * 2.5, [j0, j1, wj] = bracket(WL, f);
         const a = w[j0] > 0 ? 1 : 0, b = w[j1] > 0 ? 1 : 0, cv = f > WL[WL.length - 1] ? a * Math.max(0, 1 - (f - WL[WL.length - 1]) / 15) : a + (b - a) * wj;
         const ia = w[j0] === 2 ? 1 : 0, ib = w[j1] === 2 ? 1 : 0, iv = f > WL[WL.length - 1] ? ia * Math.max(0, 1 - (f - WL[WL.length - 1]) / 15) : ia + (ib - ia) * wj;
-        const k = (r * P.length + i) * 4, s = iv > 0 ? ic : cl, v = Math.max(cv, iv);
+        const k = (r * PB.length + i) * 4, s = iv > 0 ? ic : cl, v = Math.max(cv, iv);
         if (v > 0) { d[k] = s[0]; d[k + 1] = s[1]; d[k + 2] = s[2]; d[k + 3] = Math.round(s[3] * Math.min(1, v * 1.4)); seen.cloud = true; }
         col[r] = iv; if (iv > .5) seen.ice = true;
       }
@@ -562,7 +564,7 @@ function drawSection(st) {
     x.putImageData(im, 0, 0); iceTop = top;
     g.save(); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
     g.beginPath(); g.rect(l, t, W - l - r, pb - t); g.clip();
-    const xa = X(0) - (X(P[1] ? P[1].t : dur) - X(0)) / 2, xb = X(dur) + (X(dur) - X(P[P.length - 2] ? P[P.length - 2].t : 0)) / 2;
+    const xa = X(0) - (X(PB[1] ? PB[1].t : dur) - X(0)) / 2, xb = X(dur) + (X(dur) - X(PB[PB.length - 2] ? PB[PB.length - 2].t : 0)) / 2;
     g.drawImage(c, xa, Y(top), xb - xa, Y(0) - Y(top)); g.restore();
   }
   let none = false; const hatch = xsHatch(g, sub);   // no forecast for that time: hatched, not a colour
@@ -611,7 +613,7 @@ function drawSection(st) {
   if (seen.ice) {                            // icing: snowflakes on a grid wherever the cloud is icy
     const nr = ICE.find(Boolean).length, dark = darkNow();
     for (let y = Y(iceTop) + 8; y < pb - 4; y += 14) for (let xx = l + 9; xx < W - r - 4; xx += 18) {
-      const tm = (xx - l) / (W - l - r) * dur, i = bracket(P, tm, "t")[0], col = ICE[Math.round(Math.min(P.length - 1, i))];
+      const tm = (xx - l) / (W - l - r) * dur, i = bracket(PB, tm, "t")[0], col = ICE[Math.round(Math.min(PB.length - 1, i))];
       const ff = f0 + (1 - (y - t) / (pb - t)) * (f1 - f0), rr = Math.floor((iceTop - ff) / 2.5);
       if (col && rr >= 0 && rr < nr && col[rr] > .5) xsFlake(g, xx + ((y / 14 | 0) % 2) * 9, y, 3.6, dark ? "#7dd3fc" : "#0369a1");
     }
@@ -806,7 +808,9 @@ const AP_ICO = {
   temp: '<path d="M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0z"/><path d="M12 10v6"/>',
   qnh: '<circle cx="12" cy="13" r="8"/><path d="M12 13l4-4M8 5.5 7 4M16 5.5l1-1.5"/>',
   head: '<path d="M12 3v13M7 11l5 5 5-5M5 21h14"/>',
-  cross: '<path d="M3 12h13M12 7l5 5-5 5M20 4v16"/>' };
+  cross: '<path d="M3 12h13M12 7l5 5-5 5M20 4v16"/>',
+  ils: '<path d="M2 6l20 12M2 19h20M9 19v-2"/><path d="M5 4l2 3-3.4 1z"/>',
+  dep: '<path d="M2 19h20M4 16l16-9"/><path d="M20 7l-4.5.2 2.3 3.7z"/>' };
 // One forecast period or observation as icon + value chips: wind, visibility, weather, cloud, temperature/dew point, QNH
 function wxChips(f) {
   const c = (k, v, t) => `<span class="apk" title="${t}">${apIco(k)}${v}</span>`, out = [];
@@ -842,6 +846,104 @@ function rwWind(r, f) {
   if (!f || f.wdir == null || f.wdir === "VRB" || !f.wspd) return { h };
   const d0 = ((f.wdir - h + 540) % 360) - 180, into = Math.abs(d0) <= 90, hdg = into ? h : (h + 180) % 360, d = (((f.wdir - hdg) + 540) % 360 - 180) * rad;
   return { h, end: into ? r[0] : r[1], head: f.wspd * Math.cos(d), cross: f.wspd * Math.sin(d), gust: f.wgst ? Math.abs(f.wgst * Math.sin(d)) : 0 };
+}
+// ---------- runway approaches: each end of the route paired with the runway likely in use; landings flown as an ILS
+// (straight in on the runway's extended centreline, 3° glide path), takeoffs straight out along the runway.
+// Which runways have an ILS isn't in any open worldwide list, so every runway is given the standard one.
+const ILS = { gs: 318, faf: 10, icpt: 14, join: 25, fin: 140, man: 210, roll: 90, climb: 180, out: 5 };   // ft per nm (3°); nm out; kt
+function apWind(code, when) {             // wind at an airport at a moment: the TAF, else the latest METAR
+  const w = AWX && AWX.airports && AWX.airports[code]; if (!w) return null;
+  const fc = w.taf && tafAt(w.taf, when / 1000); if (fc) return fc.base;
+  return w.obs || null;                     // as the airports card does, so the two agree
+}
+// The runway end used: seen in use live (a Live tap within 30 min, for a moment within the hour), else the end facing
+// the wind, else the end most in line with the route. toward: where the route is about 25 nm out. land: arriving.
+function rwyPick(code, when, toward, land) {
+  const g = rwGeo(code), o = RWO[code]; if (!g || !g.length || !o) return null;
+  const kx = Math.cos(o[0] * rad) * 111320, ky = 110574, ex = ((((toward.lon - o[1]) + 540) % 360) - 180) * kx, ey = (toward.lat - o[0]) * ky;
+  const f = apWind(code, when), wind = f && f.wspd >= 3 && f.wdir != null && f.wdir !== "VRB" ? f : null;
+  const lv = typeof liveSum === "function" ? liveSum(code) : null, live = lv && lv.L.t && Date.now() - lv.L.t < 30 * 60000 && Math.abs(when - Date.now()) < 3.6e6 ? new Map(lv.ends) : null;
+  let best = null;
+  for (const r of g) for (const [end, ax, ay, bx, by] of [[r[0], r[2], r[3], r[4], r[5]], [r[1], r[4], r[5], r[2], r[3]]]) {
+    const L = Math.hypot(bx - ax, by - ay) || 1, ux = (bx - ax) / L, uy = (by - ay) / L, hd = (Math.atan2(ux, uy) / rad + 360) % 360;
+    // in line: landing, the route comes from behind the threshold; taking off, it goes on past the far end
+    const dx = ex - (ax + bx) / 2, dy = ey - (ay + by) / 2, line = (land ? -1 : 1) * (dx * ux + dy * uy) / (Math.hypot(dx, dy) || 1);
+    const head = wind ? wind.wspd * Math.cos((wind.wdir - hd) * rad) : 0, c = live && live.get(end), seen = c ? (land ? c.arr : c.dep) + c.roll : 0;
+    const score = seen * 1e4 + head * 20 + line * 3 + L / 1000;
+    if (!best || score > best.score) best = { code, end, why: seen ? "live" : wind ? "wind" : "route", score, hd, head, ax, ay, bx, by, ux, uy, L, o, kx, ky, ex, ey };
+  }
+  return best;
+}
+// The path near an airport as [x, y, kt] in metres from its middle, from the route's side to the runway (landing) or
+// from the runway to the route's side (takeoff). Landing: joins the localiser 14 nm out at about 30°, or, from the
+// far side, flies a downwind and base 5 nm off the centreline; glide path from 10 nm.
+function rwyPath(p, land) {
+  const nm = 1852, nx = p.uy, ny = -p.ux, rx = land ? p.ax : p.bx, ry = land ? p.ay : p.by, k = land ? -1 : 1;
+  const at = (a, c, kt) => [rx + k * a * nm * p.ux + c * nm * nx, ry + k * a * nm * p.uy + c * nm * ny, kt];
+  const ae = k * ((p.ex - rx) * p.ux + (p.ey - ry) * p.uy) / nm, ce = ((p.ex - rx) * nx + (p.ey - ry) * ny) / nm, s = ce < 0 ? -1 : 1;
+  if (!land) return [[p.ax, p.ay, ILS.roll], at(0, 0, ILS.climb), at(ILS.out, 0, ILS.climb), [p.ex, p.ey, ILS.climb]];
+  const out = [[p.ex, p.ey, ILS.man]];      // outermost first; each point's kt is for the leg that ends at it
+  if (ae >= ILS.icpt * 0.6) { if (Math.abs(ce) > 1.5) out.push(at(ILS.icpt + 3, s * 1.7, ILS.man)); }
+  else out.push(at(-2, s * 5, ILS.man), at(ILS.icpt, s * 5, ILS.man));
+  out.push(at(ILS.icpt, 0, ILS.man), at(ILS.faf, 0, ILS.man), at(0, 0, ILS.fin));
+  return out;
+}
+const trackOn = (P, t) => { const [i0, i1, w] = bracket(P, t, "t"); let dl = P[i1].lon - P[i0].lon; dl = ((dl + 540) % 360) - 180; return { lat: P[i0].lat + (P[i1].lat - P[i0].lat) * w, lon: P[i0].lon + dl * w }; };
+// Puts the two ends' paths into the route (D.points, from the plain route D.base) once the runways are known, and again
+// when the pick changes (wind for the new moment, a Live tap). Returns true when the points changed.
+function ilsSync(st) {
+  if (!D || !D.base || !D.from || !D.to) return false;
+  const B = D.base, dur = D.duration_min, jk = ILS.join * 1.852;
+  if (!D.ilsT) {                            // where the plain route is 25 nm from each end
+    let tx = null, te = null;
+    for (let t = 0; t <= dur; t += 0.25) if (gcKm(trackOn(B, t), D.from) >= jk) { tx = t; break; }
+    for (let t = dur; t >= 0; t -= 0.25) if (gcKm(trackOn(B, t), D.to) >= jk) { te = t; break; }
+    D.ilsT = tx != null && te != null && te - tx > 10 && gcKm(D.from, D.to) > 2.5 * jk ? [tx, te] : [];
+  }
+  if (!D.ilsT.length) return false;
+  const [tx, te] = D.ilsT, land = st.tk + dur * 60000;
+  const dep = rwyPick(D.from.code, st.tk, trackOn(B, tx), false), arr = rwyPick(D.to.code, land, trackOn(B, te), true);
+  const el = c => { const i = apInfo(c); return i && i[0] != null ? i[0] : 0; }, eA = el(D.to.code);
+  const key = [B.length, dep && dep.end, arr && arr.end, arr && Math.round(arr.ex), eA].join("|");
+  if (D.ilsK === key) return false;
+  D.ilsK = key;
+  if (!dep && !arr) { const ch = D.points !== B; D.points = B; D.ils = null; return ch; }
+  const ll = (p, x, y) => ({ lat: p.o[0] + y / p.ky, lon: p.o[1] + x / p.kx });
+  const near = t => { const [i0, i1, w] = bracket(B, t, "t"); return B[w < 0.5 ? i0 : i1]; };
+  const lift = t => { const [i0, i1, w] = bracket(B, t, "t"); return B[i0].fl * (1 - w) + B[i1].fl * w; };
+  // a path's points: legs at their speeds from t0; dn: nm flown from the start (takeoff) or still to fly (landing)
+  const timed = (path, t0, land) => {
+    const raw = [0], len = [0], out = [];
+    for (let i = 1; i < path.length; i++) { const m = Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]); len.push(len[i - 1] + m); raw.push(raw[i - 1] + m / 1852 / path[i][2] * 60); }
+    const total = len[len.length - 1];
+    for (let i = 1; i < path.length; i++) {
+      const n = Math.max(1, Math.ceil((len[i] - len[i - 1]) / 2500));   // a point every 2.5 km or less
+      for (let j = i === 1 ? 0 : 1; j <= n; j++) {
+        const w = j / n, x = path[i - 1][0] + (path[i][0] - path[i - 1][0]) * w, y = path[i - 1][1] + (path[i][1] - path[i - 1][1]) * w, l = len[i - 1] + (len[i] - len[i - 1]) * w;
+        out.push({ x, y, t: t0 + raw[i - 1] + (raw[i] - raw[i - 1]) * w, dn: (land ? total - l : l) / 1852 });
+      }
+    }
+    return { out, mins: raw[raw.length - 1] };
+  };
+  // the plain route is flown at its average speed, too fast near the ends: the paths take their own time, and the
+  // rest of the route is fitted in between (a few minutes over hours of cruise)
+  const pd = dep && timed(rwyPath(dep, false), 0, false), pa = arr && timed(rwyPath(arr, true), 0, true);
+  let d0 = pd ? pd.mins : 0, d1 = pa ? pa.mins : 0;
+  const c0 = dep ? tx : 0, c1 = arr ? te : dur;
+  if (d0 + d1 > 0.5 * dur) { const f = 0.5 * dur / (d0 + d1); d0 *= f; d1 *= f; }   // a short flight: the paths faster, never more than half of it
+  const s0 = pd ? d0 / pd.mins : 1, s1 = pa ? d1 / pa.mins : 1, a0 = d0, a1 = dur - d1;
+  const map = t => a0 + (t - c0) * (a1 - a0) / ((c1 - c0) || 1);   // plain route time -> new time
+  const eD = (() => { const i = apInfo(D.from.code); return i && i[0] != null ? i[0] : 0; })();
+  const mk = (q, from, fl, p) => ({ ...near(from), t: Math.round(q.t * 100) / 100, ...ll(p, q.x, q.y), fl: Math.max(0, Math.round(fl)), rw: 1 });
+  let pts = B.filter(q => q.t > c0 && q.t < c1).map(q => ({ ...q, t: Math.round(map(q.t) * 100) / 100 }));
+  if (pd) { const top = lift(tx), on = Math.hypot(dep.bx - dep.ax, dep.by - dep.ay) / 1852;   // climbing about 500 ft a nm once off the runway
+    pts = pd.out.map(q => mk({ ...q, t: q.t * s0 }, tx, q.dn <= on ? 0 : Math.min(top, (eD + 500 * (q.dn - on)) / 100), dep)).concat(pts); }
+  if (pa) { const top = lift(te);            // level at the plain route's height where it joins, then down the 3° glide path
+    pts = pts.concat(pa.out.map(q => mk({ ...q, t: a1 + q.t * s1 }, te, q.dn <= 0 ? 0 : Math.min(top, (eA + ILS.gs * q.dn) / 100), arr))); }
+  pts[0].t = 0; pts[pts.length - 1].t = dur;   // exactly takeoff and landing
+  D.points = pts;
+  D.ils = { dep, arr, eA, t1: a1 };
+  return true;
 }
 // ---------- which runway is in use now, from live aircraft positions, only when asked (a tap; never in the background)
 // Free feeds without keys, tried in order. OpenSky's anonymous API answers browsers from any site; adsb.lol and
@@ -940,7 +1042,7 @@ function liveSum(code) {
   return { L, ends: [...by].sort((a, b) => (b[1].arr + b[1].dep + b[1].roll) - (a[1].arr + a[1].dep + a[1].roll)), since: t0 };
 }
 // The airport drawn from above, north up, runways to scale at their true headings, with the wind blowing across it.
-function rwDiagram(g, f, lv) {
+function rwDiagram(g, f, lv, pk) {
   let R = 1; for (const r of g) R = Math.max(R, Math.hypot(r[2], r[3]), Math.hypot(r[4], r[5]));
   const s = 34 / R, X = x => (50 + x * s).toFixed(1), Y = y => (50 - y * s).toFixed(1), W = g.map(r => rwWind(r, f));
   const best = W[0] && W[0].end ? W.reduce((a, b) => b.head > a.head ? b : a) : null, out = [];
@@ -961,6 +1063,13 @@ function rwDiagram(g, f, lv) {
       out.push(`<path d="M${F(50 + x * s)} ${F(50 - y * s)}L${F(tx)} ${F(ty)}" class="rwlv"/><path d="M${F(tx + k * ux * 5)} ${F(ty - k * uy * 5)}L${F(tx - uy * 3.5)} ${F(ty - ux * 3.5)}L${F(tx + uy * 3.5)} ${F(ty + ux * 3.5)}z" class="rwlh"/>`);
     }
   });
+  if (pk) {                                 // the runway paired with the route: landing, the ILS's beam out from the threshold; takeoff, out past the far end
+    const F = v => v.toFixed(1), k = pk.land ? -1 : 1, x0 = 50 + (pk.land ? pk.ax : pk.bx) * s, y0 = 50 - (pk.land ? pk.ay : pk.by) * s, dx = k * pk.ux, dy = -k * pk.uy;
+    const b = (x0 - 50) * dx + (y0 - 50) * dy, c = (x0 - 50) ** 2 + (y0 - 50) ** 2 - 46 * 46, len = Math.max(6, -b + Math.sqrt(Math.max(0, b * b - c)) - 1);
+    const ex = x0 + dx * len, ey = y0 + dy * len, w = len * 0.13;
+    if (pk.land) out.push(`<path d="M${F(x0)} ${F(y0)}L${F(ex - dy * w)} ${F(ey + dx * w)}L${F(ex + dy * w)} ${F(ey - dx * w)}z" class="rwils"/><path d="M${F(x0)} ${F(y0)}L${F(ex)} ${F(ey)}" class="rwilc"/>`);
+    else out.push(`<path d="M${F(x0)} ${F(y0)}L${F(ex - dx * 4)} ${F(ey - dy * 4)}" class="rwilc"/><path d="M${F(ex)} ${F(ey)}L${F(ex - dx * 5 - dy * 3)} ${F(ey - dy * 5 + dx * 3)}L${F(ex - dx * 5 + dy * 3)} ${F(ey - dy * 5 - dx * 3)}z" class="rwilh"/>`);
+  }
   if (lv) for (const v of lv.L.seen.values()) {   // the aircraft seen, where they were, pointing where they were going
     const px = 50 + v.x * s, py = 50 - v.y * s; if (Math.hypot(px - 50, py - 50) > 46) continue;
     out.push(`<path d="M0 -3.4L2.2 2.6L0 1.4L-2.2 2.6z" transform="translate(${px.toFixed(1)} ${py.toFixed(1)}) rotate(${Math.round(v.trk)})" class="rwp"/>`);
@@ -990,7 +1099,9 @@ function drawAirports(st) {
       for (const t of fc.temp) out.push(chips(tag((t.probability ? t.probability + "%" : "Tempo")) + wxChips(t))); }
     const rl = RW && RW[a.code], gg = rwGeo(a.code), wf = fc ? fc.base : obs;
     if (gg && gg.length) {
-      const lv = liveSum(a.code), d = rwDiagram(gg, wf, lv && lv.ends.length ? lv : null), groups = [];
+      const pk = D.ils && (a === D.to ? D.ils.arr : a === D.from ? D.ils.dep : null), ld = a === D.to;
+      const lv = liveSum(a.code), d = rwDiagram(gg, wf, lv && lv.ends.length ? lv : null, pk && { ...pk, land: ld }), groups = [];
+      if (pk) out.push(`<div class="apr" title="${ld ? "Landing runway, flown as an ILS (3° glide path)" : "Takeoff runway"}: ${pk.why === "live" ? "seen in use live" : pk.why === "wind" ? "into the wind" : "no wind given, the one in line with the route"}">${apIco(ld ? "ils" : "dep")}<div><b>${esc(pk.end)}</b> <span class="sub">${ld ? "ILS · " : ""}${pk.why === "live" ? "live" : pk.why === "wind" ? "into wind" : "in line"}</span></div></div>`);
       gg.forEach((r, i) => {                 // parallel runways together, the end facing the wind
         const w = d.W[i]; if (w.end == null) return;
         const hdg = w.end === r[0] ? w.h : (w.h + 180) % 360, g = groups.find(q => Math.abs(((q.hdg - hdg + 540) % 360) - 180) <= 8);
@@ -1070,7 +1181,8 @@ const MV = { key: "", z: 1, lon: null, lat: null, s: 1, k0: 1, cLon: 0, cLat: 0,
 // In flight a zoom keeps following you; otherwise it stays on what you are looking at.
 function zoomBy(f, px, py) {
   if (S.globe) { const z = Math.max(1, Math.min(16, (MV.gz || 1) * f)); if (z === (MV.gz || 1)) return; MV.gz = z; mapSoon(); return; }
-  const z = Math.max(MV.zMin || 1, Math.min(12, MV.z * f)); if (z === MV.z) return;   // out to the whole world, in to 12x the route
+  const zMax = MV.s && MV.W ? Math.max(12, MV.W / 0.4 / (MV.s / MV.z * (MV.k0 || 1))) : 12;   // in to 12x the route, or to about 40 km across (an airport's approach)
+  const z = Math.max(MV.zMin || 1, Math.min(zMax, MV.z * f)); if (z === MV.z) return;   // out to the whole world
   const st = D ? current() : null, flying = st && st.t >= 0 && st.t <= st.dur, M = MV.inv, r = z / MV.z;
   if (!flying) MV.follow = false;
   if (!MV.follow && M && MV.W) {
