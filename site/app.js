@@ -3563,7 +3563,7 @@ async function askTracks(nm, from, to) {
   const k = nm + " " + from + " " + to;
   if (!(TRK[k] && Date.now() - TRK[k] < 6 * 3600e3)) {
     if (!ghTok() || !navigator.onLine) return "none";
-    try { await gh("/workflows/track.yml/dispatches", { method: "POST", body: JSON.stringify({ ref: "main", inputs: { flight: nm, from, to } }) }); }
+    try { await gh("/workflows/track.yml/dispatches", { method: "POST", body: JSON.stringify({ ref: "main", inputs: { flight: nm, from, to, callsign: (WF && flightNo(WF.name) === nm && WF.callsign) || "" } }) }); }
     catch (e) { return "none"; }
     TRK[k] = Date.now(); save("wtd:trkask", TRK);
   }

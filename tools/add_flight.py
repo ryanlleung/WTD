@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Add a looked-up flight to flights.txt, so the next forecast run collects its past paths.
 
-    python tools/add_flight.py flights.txt CX235 HKG LHR
+    python tools/add_flight.py flights.txt CX235 HKG LHR [CPA235]
 
 Run by .github/workflows/track.yml, which the page starts when a flight it looks up has no
 paths on the site yet. Prints "added", "listed" (already there) or "bad: <why>". Flights added
@@ -19,9 +19,11 @@ AUTO = "# auto"
 FLIGHT_RE = re.compile(r"^[A-Z0-9]{2}[A-Z]?\d{1,4}[A-Z]?$")
 
 
-def add(text, flight, frm, to, codes, today=None):
-    """(new text, what happened)."""
-    flight, frm, to = (str(x or "").replace(" ", "").upper() for x in (flight, frm, to))
+def add(text, flight, frm, to, codes, today=None, callsign=None):
+    """(new text, what happened). callsign: the radio callsign (CPA235), if the page knows it."""
+    flight, frm, to, callsign = (str(x or "").replace(" ", "").upper() for x in (flight, frm, to, callsign))
+    if not re.match(r"^[A-Z]{3}[0-9]{1,4}[A-Z]{0,2}$", callsign):
+        callsign = ""
     if not FLIGHT_RE.match(flight):
         return text, "bad: flight number"
     if frm not in codes or to not in codes or frm == to:
@@ -35,18 +37,18 @@ def add(text, flight, frm, to, codes, today=None):
     drop = set(auto[:max(0, len(auto) - AUTO_KEEP + 1)])           # oldest first
     lines = [ln for i, ln in enumerate(lines) if i not in drop]
     day = today or time.strftime("%Y-%m-%d", time.gmtime())
-    lines.append(f"{flight} {frm} {to}  # looked up on the page {day} {AUTO}")
+    lines.append(f"{flight} {frm} {to}{' ' + callsign if callsign else ''}  # looked up on the page {day} {AUTO}")
     return "\n".join(lines) + "\n", "added"
 
 
 def main(argv):
-    if len(argv) != 5:
+    if len(argv) not in (5, 6):
         raise SystemExit(__doc__)
     here = os.path.dirname(os.path.abspath(__file__))
     ap = json.load(open(os.path.join(here, "..", "site", "airports.json"), encoding="utf-8"))
     codes = {a[0] for a in ap["airports"]}
     text = open(argv[1], encoding="utf-8").read()
-    new, what = add(text, argv[2], argv[3], argv[4], codes)
+    new, what = add(text, argv[2], argv[3], argv[4], codes, callsign=argv[5] if len(argv) > 5 else None)
     if new != text:
         open(argv[1], "w", encoding="utf-8").write(new)
     print(what)
