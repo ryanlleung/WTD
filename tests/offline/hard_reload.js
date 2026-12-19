@@ -16,7 +16,7 @@ async function open(offline) {
 }
 const look = page => page.evaluate(async () => {
   const out = {}; for (const k of await caches.keys()) out[k] = (await (await caches.open(k)).keys()).length;
-  return { caches: out, title: document.getElementById("title").textContent, app: document.getElementById("appjs").getAttribute("src"), url: location.href,
+  return { caches: out, title: document.getElementById("title").textContent.replace(/\u00a0/g, " "), app: document.getElementById("appjs").getAttribute("src"), url: location.href,
            upd: document.getElementById("updMsg").textContent, wide: document.documentElement.scrollWidth > innerWidth };
 });
 (async () => {
