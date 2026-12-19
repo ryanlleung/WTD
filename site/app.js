@@ -482,6 +482,7 @@ function render() {
     : `${clock(st.depMs)}${D.sched_utc ? " (scheduled " + clock(Date.parse(D.sched_utc)) + ")" : ""}`;
   $("manualT").hidden = S.mode !== "manual"; $("manualOut").hidden = S.mode !== "manual";
   $("fl").hidden = S.alt !== "fixed"; $("flOut").hidden = S.alt !== "fixed";
+  altPopDraw();
 
   ifeDefaults();
   sectionIfSeen(st); drawMap(st); listPatches(st);
@@ -4231,6 +4232,31 @@ $("tokForget").addEventListener("click", () => { try { localStorage.removeItem("
 bind("mode", "mode"); bind("alt", "alt"); bind("fl", "fl", true); bind("manualT", "manualT", true);
 $("tookOff").addEventListener("click", () => { S.takeoff = Date.now(); S.takeoffHow = null; save("wtd:state", S); render(); });
 $("tookOff2").addEventListener("click", () => $("tookOff").click());
+// Altitude in two taps: the Alt button opens a stepper (±1,000 ft) and the usual cruise levels; each tap applies at once.
+// Auto goes back to GPS, else the plan.
+function altSet(fl) {
+  if (fl == null) { S.alt = "auto"; $("alt").value = "auto"; }
+  else { S.alt = "fixed"; S.fl = Math.max(100, Math.min(450, Math.round(fl / 10) * 10)); $("alt").value = "fixed"; $("fl").value = String(S.fl); }
+  save("wtd:state", S); render();
+}
+const altNow = () => S.alt === "fixed" ? S.fl : D ? Math.round(current().fl / 10) * 10 : S.fl;
+function altPopDraw() {
+  const fixed = S.alt === "fixed";
+  ico($("altBtn"), "height", fixed ? `${S.fl / 10}k ft` : "Alt", fixed ? `Altitude set to ${feet(S.fl)}: change` : "Set my altitude");
+  $("altBtn").classList.toggle("on", fixed);
+  if ($("altPop").hidden) return;
+  $("altVal").textContent = feet(altNow()); $("altVal").style.opacity = fixed ? "1" : "0.55";
+  $("altVal").title = fixed ? "Set by you" : "GPS or plan";
+  const q = $("altQuick"), sig = fixed + "|" + S.fl;
+  if (q.dataset.s === sig) return; q.dataset.s = sig; q.textContent = "";
+  const chip = (txt, on, f, lbl) => { const b = document.createElement("button"); b.type = "button"; b.textContent = txt; b.setAttribute("aria-label", lbl); b.title = lbl;
+    b.style.cssText = "flex:1 1 0;min-width:0;min-height:36px;padding:0 2px;font-size:13px"; if (on) b.className = "primary"; b.addEventListener("click", f); q.appendChild(b); };
+  chip("Auto", !fixed, () => altSet(null), "Back to GPS, else the plan");
+  for (const k of [30, 32, 34, 36, 38, 40, 41]) chip(String(k), fixed && S.fl === k * 10, () => altSet(k * 10), feet(k * 10));
+}
+$("altBtn").addEventListener("click", () => { $("altPop").hidden = !$("altPop").hidden; altPopDraw(); });
+$("altUp").addEventListener("click", () => altSet(altNow() + 10));
+$("altDn").addEventListener("click", () => altSet(altNow() - 10));
 $("resetTk").addEventListener("click", () => { S.takeoff = null; S.takeoffHow = null; save("wtd:state", S); render(); });
 
 ["fDir", "fDep", "fDur", "fCruise", "fName"].forEach(id => $(id).addEventListener("change", () => { if (!R) return; readFlight(id); if (WX && WF && R.world) worldEdited(id); }));
