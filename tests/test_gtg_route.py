@@ -836,6 +836,18 @@ def test_ils_approaches():
     assert r.returncode == 0 and "FAIL" not in r.stdout, r.stdout + r.stderr
 
 
+def test_altitude_from_cabin_pressure():
+    """A barometer reading typed in flight becomes a cruise altitude (tests/baro.mjs)."""
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        print("  skipped: no node")
+        return
+    here = os.path.dirname(os.path.abspath(__file__))
+    r = subprocess.run(["node", os.path.join(here, "baro.mjs")], capture_output=True, text=True)
+    assert r.returncode == 0 and "FAIL" not in r.stdout, r.stdout + r.stderr
+
+
 def test_volcanic_ash_advisory():
     """A Tokyo VAAC advisory's text (real format, 14 Dec 2026) becomes four ash clouds with times and heights."""
     import sys

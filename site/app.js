@@ -408,7 +408,7 @@ function takeFix(c, ts) {
 }
 function clockReset() { S.takeoff = null; S.takeoffHow = null; S.hereTk = null; S.pace = null; S.fixes = null; S.gpsLast = null; S.manualT = 0; }
 // The clock and a set altitude belong to one flight: put away when another is opened (wtd:clocks), and back when you return to it.
-const CLOCK = ["takeoff", "takeoffHow", "hereTk", "pace", "fixes", "gpsLast", "alt", "fl"];
+const CLOCK = ["takeoff", "takeoffHow", "hereTk", "pace", "fixes", "gpsLast", "alt", "fl", "baro"];
 function flightClock() {
   if (!WF || !WF.from || !WF.to) return;
   const k = wfKey(WF), dep = WF.depMs, was = S.flt, same = e => e.k === k && Math.abs(e.dep - dep) < 12 * 3600e3, off = () => S.takeoff && Math.abs(S.takeoff - dep) > 14 * 3600e3;
@@ -416,7 +416,7 @@ function flightClock() {
   const all = (load("wtd:clocks") || []).filter(e => e && e.k && !(was && e.k === was.k && Math.abs(e.dep - was.dep) < 12 * 3600e3)), back = all.find(same);
   if (was && (S.takeoff || S.alt === "fixed")) all.unshift({ ...was, ...Object.fromEntries(CLOCK.map(x => [x, S[x]])) });
   save("wtd:clocks", all.slice(0, 6));
-  clockReset(); S.alt = "auto"; if (back) CLOCK.forEach(x => { if (x in back) S[x] = back[x]; });
+  clockReset(); S.alt = "auto"; S.baro = null; if (back) CLOCK.forEach(x => { if (x in back) S[x] = back[x]; });
   if (off()) clockReset();
   if (S.mode === "manual") S.mode = "auto";
   for (const [id, v] of [["alt", S.alt], ["fl", String(S.fl)], ["mode", S.mode]]) $(id).value = v;
@@ -4495,14 +4495,57 @@ function altSet(fl) {
   else { S.alt = "fixed"; S.fl = Math.max(100, Math.min(450, Math.round(fl / 10) * 10)); $("alt").value = "fixed"; $("fl").value = String(S.fl); }
   save("wtd:state", S); render();
 }
+// Altitude from a cabin pressure typed in from a barometer app (22 Dec). A phone feels the cabin, not the air outside, so the
+// outside pressure is the reading less the difference the aircraft holds in cruise, and the altitude follows from the standard
+// atmosphere. [difference, give or take] in psi. Only some have a figure behind them: 737 NG (its controller: 7.80 to FL370, 8.35
+// above), A321 (8.06 at FL390), 767 (7,000 ft cabin at FL370), 777 (5,200 ft at FL340, one reading). The rest are assumed, a little
+// under the type's most. A reading typed while GPS gives an altitude sets this aircraft's own difference, used from then on.
+const CABIN = [[/^B73|^B3[789]M/, 7.8, 0.3], [/^A(318|319|32\d|19N|20N|21N)/, 8.05, 0.3], [/^B7[56]/, 8.2, 0.4], [/^B77/, 8.5, 0.4], [/^B74/, 8.6, 0.4],
+  [/^A3[34]/, 8.3, 0.4], [/^A38/, 8.7, 0.4], [/^(B78|A35)/, 9.0, 0.4], [/^/, 8.4, 0.6]];
+const PSI = 68.948, stdHpa = fl => fl < 360.89 ? 1013.25 * (1 - 6.8756e-4 * fl) ** 5.2559 : 226.32 * Math.exp((360.89 - fl) / 208.06);
+const stdFl = p => p > 226.32 ? (1 - (p / 1013.25) ** (1 / 5.2559)) / 6.8756e-4 : 360.89 - 208.06 * Math.log(p / 226.32);
+function cabinDp(ac, cruise, cal) {
+  if (cal) return [cal, 0.15];
+  const [, dp, e] = CABIN.find(c => c[0].test(ac || ""));
+  return [/^B73|^B3[789]M/.test(ac || "") && cruise > 370 ? 8.35 : dp, e];
+}
+// the level for a cabin pressure in hPa, and how far off it could be (FL); null when no cruise level fits it
+function cabinFl(hpa, dp, e) {
+  const out = hpa - dp * PSI; if (out - e * PSI < 60) return null;
+  const fl = stdFl(out);
+  return fl >= 270 && fl <= 440 ? { fl, err: (stdFl(out - e * PSI) - stdFl(out + e * PSI)) / 2 } : null;
+}
+// the aircraft's type, as the Aircraft card gives it ("" if none is known)
+const acType = () => (usualPlane(R && R.world && !F.rev && R.planes || []) || [""])[0];
+const baroOn = () => S.alt === "fixed" && S.baro && S.baro.fl === S.fl;
+function baroGo() {
+  const say = t => { $("baroMsg").textContent = t; }, v = Number($("baro").value.trim().replace(",", ".")), hpa = v > 18 && v < 32 ? v * 33.8639 : v;   // hPa, or inHg
+  if (!D) return;
+  if (!(hpa >= 700 && hpa <= 1060)) return say("Check the reading");
+  const st = current(), up = (R && R.climb_min) || 25, down = (R && R.descent_min) || 30;
+  if (st.gpsFl != null && Date.now() - pos.ts < 120000) {   // GPS has the altitude: learn this aircraft's difference from it
+    const cal = (hpa - stdHpa(st.gpsFl)) / PSI;
+    if (st.gpsFl < 270 || cal < 7 || cal > 9.7) return say("Doesn't fit the GPS altitude");
+    const est = baroOn(); S.baro = { cal: Math.round(cal * 100) / 100 };
+    if (est) altSet(null); else save("wtd:state", S);
+    $("baro").value = ""; document.activeElement.blur(); return say("Calibrated to GPS");
+  }
+  if (st.t < up || st.t > st.dur - down) return say("Cruise only");
+  const ac = acType(), cal = S.baro && S.baro.cal, g = cabinFl(hpa, ...cabinDp(ac, F.cruise, cal));
+  if (!g) return say("Doesn't fit a cruise altitude");
+  altSet(Math.min(430, g.fl)); S.baro = { cal: cal || null, fl: S.fl }; save("wtd:state", S); altPopDraw();
+  $("baro").value = ""; document.activeElement.blur();
+  say(`±${(Math.max(1, Math.round(g.err / 10)) * 1000).toLocaleString()} ft${cal ? " · GPS calibrated" : ac ? " · " + ac : ""}`);
+}
 const altNow = () => S.alt === "fixed" ? S.fl : D ? Math.round(current().fl / 10) * 10 : S.fl;
 function altPopDraw() {
-  const fixed = S.alt === "fixed";
-  ico($("altBtn"), "height", fixed ? `${S.fl / 10}k ft` : "Alt", fixed ? `Altitude set to ${feet(S.fl)}: change` : "Set my altitude");
+  const fixed = S.alt === "fixed", est = baroOn();
+  ico($("altBtn"), "height", fixed ? `${est ? "≈" : ""}${S.fl / 10}k ft` : "Alt", fixed ? `Altitude ${est ? "estimated from cabin pressure at" : "set to"} ${feet(S.fl)}: change` : "Set my altitude");
   $("altBtn").classList.toggle("on", fixed);
   if ($("altPop").hidden) return;
-  $("altVal").textContent = feet(altNow()); $("altVal").style.opacity = fixed ? "1" : "0.55";
-  $("altVal").title = fixed ? "Set by you" : "GPS or plan";
+  $("altVal").textContent = (est ? "≈ " : "") + feet(altNow()); $("altVal").style.opacity = fixed ? "1" : "0.55";
+  $("altVal").title = est ? "From cabin pressure" : fixed ? "Set by you" : "GPS or plan";
+  if (!est && /^±/.test($("baroMsg").textContent)) $("baroMsg").textContent = "";
   const q = $("altQuick"), sig = fixed + "|" + S.fl;
   if (q.dataset.s === sig) return; q.dataset.s = sig; q.textContent = "";
   const chip = (txt, on, f, lbl) => { const b = document.createElement("button"); b.type = "button"; b.textContent = txt; b.setAttribute("aria-label", lbl); b.title = lbl;
@@ -4513,6 +4556,7 @@ function altPopDraw() {
 $("altBtn").addEventListener("click", () => { $("altPop").hidden = !$("altPop").hidden; altPopDraw(); });
 $("altUp").addEventListener("click", () => altSet(altNow() + 10));
 $("altDn").addEventListener("click", () => altSet(altNow() - 10));
+$("baroForm").addEventListener("submit", e => { e.preventDefault(); baroGo(); });
 $("resetTk").addEventListener("click", () => { clockReset(); save("wtd:state", S); render(); });
 
 ["fDir", "fDep", "fDur", "fCruise", "fName"].forEach(id => $(id).addEventListener("change", () => { if (!R) return; try { readFlight(id); } finally { if (WX && WF && R.world) worldEdited(id); } }));   // a drawing that fails mustn't leave the flight half changed

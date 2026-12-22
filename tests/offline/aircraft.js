@@ -14,16 +14,17 @@ let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "F
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const browser = await chromium.launch();
-  const run = async (f, { width = 412, dark = false, name = "TST123" } = {}) => {
+  const run = async (f, { width = 412, dark = false, name = "TST123", baro = "", over = {} } = {}) => {
     seal(tdir, "TST123", f); seal(tdir, "LAX-NRT", { flight: "TST123" });
     const ctx = await browser.newContext({ viewport: { width, height: 915 }, deviceScaleFactor: 2, serviceWorkers: "block", colorScheme: dark ? "dark" : "light" });
     await ctx.clock.setFixedTime(NOW);
     const page = await ctx.newPage(), errors = []; page.on("pageerror", e => errors.push(String(e)));
-    await page.addInitScript(`localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify({ ...wf, name }))})`);
+    await page.addInitScript(`localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify({ ...wf, name, ...over }))})`);
     await page.goto(BASE + "/WTD/"); await sleep(4000);
     const r = await page.evaluate(() => { const c = document.getElementById("acCard"); return { hidden: c.hidden, text: c.innerText.replace(/\s+/g, " "), svg: !!c.querySelector(".acs"), chips: [...c.querySelectorAll(".acr a")].map(a => a.innerText.replace(/\s+/g, " ")),
       href: (c.querySelector(".acr a") || {}).href, wide: document.documentElement.scrollWidth - innerWidth, out: [...c.querySelectorAll("*")].some(e => e.getBoundingClientRect().right > c.getBoundingClientRect().right + 0.5) }; });
     if (!r.hidden) await page.locator("#acCard").screenshot({ path: path.join(OUT, `aircraft_${width}_${dark ? "dark" : "light"}_${r.chips.length}.png`) });
+    if (baro) { await page.click("#altBtn"); await page.fill("#baro", baro); await page.press("#baro", "Enter"); await sleep(300); r.baro = await page.textContent("#baroMsg"); }
     r.errors = errors; await ctx.close(); return r;
   };
   const planes = [["A359 X-AAA"], ["A359 X-AAB"], ["B77W X-WWW"], ["A359 X-AAC"], ["A359 X-AAA"], ["B77W X-WWV"], ["A359 X-AAD"]].map(([a], i) => [d0 - i * DAY, a]);
@@ -40,5 +41,8 @@ let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "F
   r = await run(file({ planes, pair: true })); check(r.hidden, "other flights' aircraft on the pair aren't shown as this one's", r);
   r = await run(file({ planes }), { name: "TST999" }); check(r.hidden, "nor for another number followed on the pair's paths", r);
   r = await run(file({ tracks: [{ day: d0, src: "adsb.lol", pts }] })); check(r.hidden, "nothing known: no card", r);
+  const air = { baro: "800", over: { depMs: +NOW - 3 * 3600e3 } };
+  r = await run(file({ planes }), air); check(/· A359$/.test(r.baro) && !r.errors.length, "an altitude from cabin pressure uses the card's type", r);
+  r = await run(file({ planes, pair: true }), air); check(/^±[\d,]+ ft$/.test(r.baro), "and no type when the aircraft are another flight's", r);
   await browser.close(); console.log(bad ? `${bad} FAILED` : "all passed"); process.exit(bad ? 1 : 0);
 })();
