@@ -431,8 +431,6 @@ def main():
         hide([{k: str(q.get(k) or "").replace(" ", "").upper() for k in ("flight", "callsign")}])
     sha, files = vault.pull()
     v = vault.Vault(secret, files)
-    if sha is None:
-        migrate(v)
     if v.lost:
         log("::warning title=Flights::The saved list doesn't open with this secret (has it changed?), so it starts again. The routes stay.")
     todo, what, gone = v.flights, None, []
@@ -473,29 +471,6 @@ def main():
         with open(os.environ["GITHUB_OUTPUT"], "a") as f:
             f.write(f"changed={'true' if q or sha is None or routes != before else 'false'}\n")
     return 0
-
-
-def migrate(v):
-    """The first run: take over the flights and routes the site published openly until 22 Dec 2026."""
-    site = os.environ.get("WTD_SITE", "").rstrip("/")
-    status, text = http(f"{site}/data/tracks/index.json", timeout=20) if site else (0, "")
-    if not site or status == 404:
-        return
-    if status != 200:
-        raise SystemExit(f"The published list of routes answered HTTP {status}; nothing was changed.")
-    names = json.loads(text)["flights"]
-    hide([{"flight": n} for n in names])
-    for name in names:
-        status, text = http(f"{site}/data/tracks/{name}.json", timeout=20)
-        if status != 200:
-            raise SystemExit(f"A published route file answered HTTP {status}; nothing was changed.")
-        d = json.loads(text)
-        f = {"flight": name, "from": d["from"], "to": d["to"], "auto": not any(t.get("hand") for t in d["tracks"])}
-        if d.get("callsign"):
-            f["callsign"] = d["callsign"]
-        v.flights.append(f)
-        v.put(name, d)
-    log(f"::notice title=Past routes moved::{len(names)} flights taken over from the published site")
 
 
 if __name__ == "__main__":
