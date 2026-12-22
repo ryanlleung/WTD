@@ -4515,11 +4515,8 @@ function cabinFl(hpa, dp, e) {
   const fl = stdFl(out);
   return fl >= 270 && fl <= 440 ? { fl, err: (stdFl(out - e * PSI) - stdFl(out + e * PSI)) / 2 } : null;
 }
-// the aircraft's type: the commonest on this flight's recent days ("" if none is known, or they are another flight's)
-function acType() {
-  const n = {}; for (const t of R && R.world && !F.rev && R.tracks || []) if (t.ac) { const k = t.ac.split(" ")[0]; n[k] = (n[k] || 0) + 1; }
-  return Object.keys(n).sort((a, b) => n[b] - n[a])[0] || "";
-}
+// the aircraft's type, as the Aircraft card gives it ("" if none is known)
+const acType = () => (usualPlane(R && R.world && !F.rev && R.planes || []) || [""])[0];
 const baroOn = () => S.alt === "fixed" && S.baro && S.baro.fl === S.fl;
 function baroGo() {
   const say = t => { $("baroMsg").textContent = t; }, v = Number($("baro").value.trim().replace(",", ".")), hpa = v > 18 && v < 32 ? v * 33.8639 : v;   // hPa, or inHg
