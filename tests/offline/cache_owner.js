@@ -28,7 +28,7 @@ const look = page => page.evaluate(async () => {
   await page.reload(); await sleep(1500);
   await page.fill("#qFrom", "LHR"); await page.fill("#qTo", "FRA"); await page.click("#qGo");
   await page.waitForFunction(() => /Route|path/.test(document.getElementById("qMsg").textContent), null, { timeout: 20000 }).catch(() => {});
-  await page.click("#fresh"); await page.click("#keep"); // the Setup sheet
+  await page.click('nav [data-go="set"]:visible'); await page.click("#keep"); // the Setup sheet
   await page.waitForFunction(() => /Saved offline|didn't save/.test(document.getElementById("keepMsg").textContent), null, { timeout: 60000 }).catch(() => {});
   // another app on the same origin (e.g. https://<user>.github.io/OtherRepo/) keeps its own cache
   await page.evaluate(async () => { const c = await caches.open("other-app-v1"); await c.put(new URL("/OtherRepo/data.json", location.origin).href, new Response("{}")); });

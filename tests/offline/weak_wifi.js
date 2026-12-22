@@ -17,7 +17,7 @@ const WF = { name: "SYN1", from: ap("LHR", "London", 51.47, -0.4543), to: ap("FR
   const open = async () => { const ctx = await chromium.launchPersistentContext(prof, { viewport: { width: 412, height: 860 } }); await ctx.clock.setFixedTime(NOW); const page = ctx.pages()[0];
     await page.addInitScript(`if (!localStorage.getItem("wtd:wf")) localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify(WF))})`); return { ctx, page }; };
   let { ctx, page } = await open(); await page.goto(url); await page.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 15000 }); await page.reload(); await sleep(1500);
-  await page.click("#fresh"); await page.click("#keep"); await page.waitForFunction(() => /^Saved offline|^Not ready/.test(document.getElementById("keepMsg").textContent), null, { timeout: 60000 });
+  await page.click('nav [data-go="set"]:visible'); await page.click("#keep"); await page.waitForFunction(() => /^Saved offline|^Not ready/.test(document.getElementById("keepMsg").textContent), null, { timeout: 60000 });
   check(/^Saved offline/.test(await page.locator("#keepMsg").textContent()), "the flight is saved", await page.locator("#keepMsg").textContent()); await ctx.close();
   dead = true; ({ ctx, page } = await open()); let t = Date.now();
   await page.goto(url, { waitUntil: "commit" }); await page.waitForFunction(() => /after takeoff/.test((document.getElementById("nowDetail") || {}).textContent || ""), null, { timeout: 15000, polling: 100 }).catch(() => {});
