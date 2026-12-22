@@ -42,6 +42,8 @@ ARCHIVE_API = "https://api.github.com/repos/adsblol/globe_history_{y}/releases/t
 ARCHIVE_KEEP = 7        # archive paths to keep per flight
 ARCHIVE_DAYS = 2        # archive days to read per run; the rest wait for the next run
 ARCHIVE_SECONDS = 900   # stop reading archives after this long
+AIRCRAFT_DB = "https://raw.githubusercontent.com/wiedehopf/tar1090-db/csv/aircraft.csv.gz"   # Mictronics' list, 9 MB: hex;registration;type;...
+PLANES_KEEP = 10        # aircraft to keep per flight, one per day flown
 AUTO_KEEP = 25          # flights added by a look-up: the newest this many are kept, so OpenSky's daily allowance lasts
 FLIGHT_RE = re.compile(r"^[A-Z0-9]{2}[A-Z]?\d{1,4}[A-Z]?$")
 HIDE = {}               # {flight number or callsign: what the log says instead}
@@ -333,6 +335,36 @@ def add_archive(files, now=None, reader=read_archive):
         d["tracks"] = [t for t in tr if t.get("hand")] + arch + [t for t in tr if not t.get("hand") and t.get("src") != "adsb.lol"]
 
 
+def read_aircraft(wanted):
+    """{icao24: "B77W B-KPI"} for the wanted aircraft, from the public aircraft list."""
+    out = {}
+    with urllib.request.urlopen(urllib.request.Request(AIRCRAFT_DB, headers={"User-Agent": UA}), timeout=60) as r:
+        for line in gzip.GzipFile(fileobj=r):
+            p = line.decode("utf-8", "replace").rstrip("\n").split(";")
+            if p[0].lower() in wanted and len(p) > 2 and p[2]:
+                out[p[0].lower()] = f"{p[2]} {p[1]}".strip()
+                if len(out) == len(wanted):
+                    break
+    return out
+
+
+def add_planes(files, reader=None):
+    """Which aircraft flew each flight on recent days: d["planes"] = [[day ms, "B77W B-KPI"]], newest first.
+    Flights of other numbers on the pair don't count."""
+    new = {}
+    for name, d in files.items():
+        have = {p[0] for p in d.get("planes") or []}
+        new[name] = [] if d.get("pair") else [s for s in d.get("seen") or [] if s["first"] * 1000 not in have]
+    ask = {s["icao24"].lower() for rows in new.values() for s in rows} - set(AIRCRAFT)
+    if ask:
+        AIRCRAFT.update((reader or read_aircraft)(ask))
+    for name, rows in new.items():
+        got = [[s["first"] * 1000, AIRCRAFT[s["icao24"].lower()]] for s in rows if AIRCRAFT.get(s["icao24"].lower())]
+        if got:
+            files[name]["planes"] = sorted((files[name].get("planes") or []) + got, key=lambda p: -p[0])[:PLANES_KEEP]
+    log(f"  aircraft: {sum(len(r) for r in new.values())} flights to look up, {len(ask)} not known from the archive")
+
+
 def asked(event):
     """The flight a run was started for: {flight, from, to, callsign, via, levels, flown} from the page's
     workflow_dispatch or a repository_dispatch, or None for a scheduled run."""
@@ -412,6 +444,10 @@ def fetch(flights, routes, airports):
         add_archive(routes)
     except Exception as e:
         log(f"  archive: {type(e).__name__}")
+    try:
+        add_planes(routes)
+    except Exception as e:
+        log(f"  aircraft: {type(e).__name__}")
 
 
 def blank(f):

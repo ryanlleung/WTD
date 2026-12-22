@@ -276,6 +276,18 @@ label{font-size:14px;color:var(--sub)}
   <div class="sub" id="v3Note" style="margin-top:6px"></div>
 </section>
 
+<!-- the aircraft that flew this flight on recent days (asked for on 22 Dec); filled by drawAircraft -->
+<section class="card needs-flight" id="acCard" hidden>
+  <h2>Aircraft</h2>
+  <div id="acBox"></div>
+</section>
+<style>
+#acBox .ac1{display:flex;gap:12px;align-items:center}
+#acBox .acs{flex:none;width:72px;height:72px;fill:var(--ink)}
+#acBox .acr{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+#acBox .acr a{display:inline-flex;gap:5px;align-items:center;min-height:36px;padding:0 9px;font-size:13px;border:1px solid var(--line);border-radius:18px;color:var(--ink);text-decoration:none;white-space:nowrap}
+</style>
+
 <!-- both airports in one card (asked for on 14 Dec: "Add another card for airport and display as much info as you can") -->
 <section class="card needs-flight" id="apCard" hidden>
   <h2>Airports</h2>

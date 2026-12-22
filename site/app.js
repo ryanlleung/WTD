@@ -218,9 +218,7 @@ function buildFlight() {
     : `The official forecast ends ${day(offTo)}, part-way through this flight. The rest is WTD's estimate. `;
   const again = R.world ? "Open this page again within two days of departure." : "Run the workflow again within two days of departure.";
   const later = swapped ? `${swapped.name || "Your flight"} on ${day(swapped.depMs)} is still beyond the forecast, so this shows a flight leaving now instead. ${again} ` : "";
-  const acs = R.world && !F.rev ? [...new Set((R.tracks || []).map(t => t.ac).filter(Boolean))] : [];
-  const acNote = acs.length ? ` Aircraft on recent days: ${acs.slice(0, 4).join(", ")}.` : "";
-  $("fMore").textContent = tm.note + levelNote + acNote + ` Forecast covers ${day(t0)} to ${day(t1)}.`;
+  $("fMore").textContent = tm.note + levelNote + ` Forecast covers ${day(t0)} to ${day(t1)}.`;
   $("fMsg").textContent = later + official +
     (shift ? `Beyond the forecast: read as taking off ${day(tEnd)}, extrapolated after. ` + again
       : arr <= t0 ? "This flight is outside it, so there is nothing to show. " + again
@@ -881,7 +879,9 @@ const AP_ICO = {
   head: '<path d="M12 3v13M7 11l5 5 5-5M5 21h14"/>',
   cross: '<path d="M3 12h13M12 7l5 5-5 5M20 4v16"/>',
   ils: '<path d="M2 6l20 12M2 19h20M9 19v-2"/><path d="M5 4l2 3-3.4 1z"/>',
-  dep: '<path d="M2 19h20M4 16l16-9"/><path d="M20 7l-4.5.2 2.3 3.7z"/>' };
+  dep: '<path d="M2 19h20M4 16l16-9"/><path d="M20 7l-4.5.2 2.3 3.7z"/>',
+  size: '<path d="M3 17 17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2.5 2.5M13 7l2 2"/>',
+  mass: '<path d="M5 9h14l2 11H3z"/><circle cx="12" cy="6" r="3"/>' };
 // One forecast period or observation as icon + value chips: wind, visibility, weather, cloud, temperature/dew point, QNH
 function wxChips(f) {
   const c = (k, v, t) => `<span class="apk" title="${t}">${apIco(k)}${v}</span>`, out = [];
@@ -1201,6 +1201,60 @@ function drawAirports(st) {
   if (card.dataset.h !== html) { card.dataset.h = html; $("apBox").innerHTML = html; }
   if (!card.dataset.live) { card.dataset.live = 1; $("apBox").addEventListener("click", e => { const b = e.target.closest("[data-live]"); if (b) liveRunway(b.dataset.live); }); }
   card.hidden = false;
+}
+// ---------- the aircraft card: what flew this flight on recent days (tools/tracks.py, add_planes)
+// ICAO type: [name, length m, span m, largest takeoff weight t, engines (p: propellers)]; makers' figures, the heaviest version.
+const AC_TYPES = {
+  A19N: ["Airbus A319neo", 33.8, 35.8, 76, 2], A20N: ["Airbus A320neo", 37.6, 35.8, 79, 2], A21N: ["Airbus A321neo", 44.5, 35.8, 97, 2],
+  A318: ["Airbus A318", 31.4, 34.1, 68, 2], A319: ["Airbus A319", 33.8, 35.8, 76, 2], A320: ["Airbus A320", 37.6, 35.8, 78, 2], A321: ["Airbus A321", 44.5, 35.8, 94, 2],
+  A306: ["Airbus A300-600", 54.1, 44.8, 172, 2], A332: ["Airbus A330-200", 58.8, 60.3, 242, 2], A333: ["Airbus A330-300", 63.7, 60.3, 242, 2],
+  A338: ["Airbus A330-800neo", 58.8, 64, 251, 2], A339: ["Airbus A330-900neo", 63.7, 64, 251, 2], A343: ["Airbus A340-300", 63.7, 60.3, 277, 4], A346: ["Airbus A340-600", 75.4, 63.5, 380, 4],
+  A359: ["Airbus A350-900", 66.8, 64.8, 283, 2], A35K: ["Airbus A350-1000", 73.8, 64.8, 322, 2], A388: ["Airbus A380-800", 72.7, 79.8, 575, 4],
+  BCS1: ["Airbus A220-100", 35, 35.1, 63, 2], BCS3: ["Airbus A220-300", 38.7, 35.1, 71, 2],
+  B712: ["Boeing 717-200", 37.8, 28.4, 55, 2], B733: ["Boeing 737-300", 33.4, 28.9, 63, 2], B734: ["Boeing 737-400", 36.4, 28.9, 68, 2], B735: ["Boeing 737-500", 31, 28.9, 61, 2],
+  B737: ["Boeing 737-700", 33.6, 35.8, 70, 2], B738: ["Boeing 737-800", 39.5, 35.8, 79, 2], B739: ["Boeing 737-900", 42.1, 35.8, 85, 2],
+  B37M: ["Boeing 737 MAX 7", 35.6, 35.9, 80, 2], B38M: ["Boeing 737 MAX 8", 39.5, 35.9, 82, 2], B39M: ["Boeing 737 MAX 9", 42.2, 35.9, 88, 2],
+  B744: ["Boeing 747-400", 70.7, 64.4, 397, 4], B748: ["Boeing 747-8", 76.3, 68.4, 448, 4], B752: ["Boeing 757-200", 47.3, 38.1, 116, 2], B753: ["Boeing 757-300", 54.4, 38.1, 124, 2],
+  B762: ["Boeing 767-200", 48.5, 47.6, 179, 2], B763: ["Boeing 767-300", 54.9, 47.6, 187, 2], B764: ["Boeing 767-400", 61.4, 51.9, 204, 2],
+  B772: ["Boeing 777-200", 63.7, 60.9, 298, 2], B77L: ["Boeing 777-200LR", 63.7, 64.8, 348, 2], B773: ["Boeing 777-300", 73.9, 60.9, 299, 2], B77W: ["Boeing 777-300ER", 73.9, 64.8, 352, 2],
+  B788: ["Boeing 787-8", 56.7, 60.1, 228, 2], B789: ["Boeing 787-9", 62.8, 60.1, 254, 2], B78X: ["Boeing 787-10", 68.3, 60.1, 254, 2],
+  E170: ["Embraer E170", 29.9, 26, 39, 2], E75S: ["Embraer E175", 31.7, 26, 40, 2], E75L: ["Embraer E175", 31.7, 28.7, 40, 2], E190: ["Embraer E190", 36.2, 28.7, 52, 2], E195: ["Embraer E195", 38.7, 28.7, 52, 2],
+  E290: ["Embraer E190-E2", 36.2, 33.7, 56, 2], E295: ["Embraer E195-E2", 41.5, 35.1, 62, 2], E145: ["Embraer ERJ-145", 29.9, 20, 24, 2],
+  CRJ2: ["Bombardier CRJ200", 26.8, 21.2, 24, 2], CRJ7: ["Bombardier CRJ700", 32.5, 23.2, 34, 2], CRJ9: ["Bombardier CRJ900", 36.4, 24.9, 38, 2], CRJX: ["Bombardier CRJ1000", 39.1, 26.2, 42, 2],
+  DH8C: ["Dash 8-300", 25.7, 27.4, 20, 2, "p"], DH8D: ["Dash 8-400", 32.8, 28.4, 30, 2, "p"], AT45: ["ATR 42-500", 22.7, 24.6, 19, 2, "p"], AT75: ["ATR 72-500", 27.2, 27.1, 23, 2, "p"], AT76: ["ATR 72-600", 27.2, 27.1, 23, 2, "p"],
+  C919: ["COMAC C919", 38.9, 35.8, 79, 2], AJ27: ["COMAC C909", 33.5, 27.3, 44, 2], SU95: ["Sukhoi Superjet 100", 29.9, 27.8, 49, 2]
+};
+// [[day ms, type, registration]], newest first, one per flight; older route files only have the aircraft on their paths.
+function planesOf(file) {
+  if (!file || file.pair) return [];
+  const rows = Array.isArray(file.planes) && file.planes.length ? file.planes : (file.tracks || []).filter(t => t.ac && t.day).map(t => [t.day, t.ac]);
+  return rows.map(([day, ac]) => { const [type, ...reg] = String(ac).split(" "); return [day, type, reg.join(" ")]; }).filter(p => /^[A-Z][A-Z0-9]{1,3}$/.test(p[1])).sort((a, b) => b[0] - a[0]);
+}
+// The type seen most on recent days (the newest of equals) and on how many of them: [type, days, of days].
+function usualPlane(planes) {
+  const n = {}; for (const p of planes) n[p[1]] = (n[p[1]] || 0) + 1;
+  const top = Object.keys(n).sort((a, b) => n[b] - n[a])[0];   // keys keep the order first met: newest first
+  return top ? [top, n[top], planes.length] : null;
+}
+function planeShape(len, span, eng, prop) {   // from above, to scale: the drawing is 80 m across, so sizes compare
+  const L = len, h = span / 2, w = L * 0.045, y = v => (v - L / 2).toFixed(1), x = v => v.toFixed(1), sw = prop ? 0.02 : 0.2, e = [];
+  const wing = (s, at, half, root, tip, sweep) => `M0 ${y(at)}L${x(s * half)} ${y(at + sweep)}V${y(at + sweep + tip)}L0 ${y(at + root)}z`;
+  const at = prop ? 0.4 : 0.33;
+  for (let i = 0; i < eng / 2; i++) for (const s of [-1, 1]) { const f = eng > 2 ? 0.36 + 0.3 * i : 0.32, l = L * 0.075; e.push(`<rect x="${x(s * h * f - w * 0.55)}" y="${y(L * at + sw * L * f - l * 0.6)}" width="${x(w * 1.1)}" height="${x(l)}" rx="${x(w * 0.4)}"/>`); }
+  return `<svg class="acs" viewBox="-40 -40 80 80" aria-hidden="true"><path d="M0 ${y(0)}C${x(w)} ${y(L * 0.03)} ${x(w)} ${y(L * 0.08)} ${x(w)} ${y(L * 0.14)}V${y(L * 0.72)}L0 ${y(L)}L${x(-w)} ${y(L * 0.72)}V${y(L * 0.14)}C${x(-w)} ${y(L * 0.08)} ${x(-w)} ${y(L * 0.03)} 0 ${y(0)}z"/>${[-1, 1].map(s => `<path d="${wing(s, L * at, h, L * (prop ? 0.1 : 0.17), L * 0.035, sw * L)}"/><path d="${wing(s, L * 0.86, h * 0.34, L * 0.08, L * 0.03, L * 0.06)}"/>`).join("")}${e.join("")}</svg>`;
+}
+function drawAircraft() {
+  const card = $("acCard"), P = R && R.world && !F.rev && Array.isArray(R.planes) ? R.planes : [], u = usualPlane(P);
+  if (!u) { setProp(card, "hidden", true); return; }
+  const [type, n, of] = u, t = AC_TYPES[type], chip = (k, v, title) => `<span class="apk" title="${title}">${apIco(k)}${v}</span>`;
+  const html = `<div class="ac1">${t ? planeShape(...t.slice(1, 3), t[4], t[5]) : ""}<div><div class="aph">${esc(t ? t[0] : type)}</div><div class="apc">` +
+    (n < of ? `<span class="tag" title="Days on this type, of the recent flights seen">${n} of ${of} days</span>` : "") +
+    (t ? chip("size", `${Math.round(t[1])} × ${Math.round(t[2])} m`, "Length × wingspan") + chip("mass", `${t[3]} t`, "Largest takeoff weight: heavier aircraft feel bumps less") : "") + `</div></div></div>` +
+    `<div class="acr">` + P.slice(0, 6).map(([day, ty, reg]) => {
+      const when = new Date(day).toLocaleDateString([], { weekday: "short", day: "numeric" }), text = `<span class="sub">${esc(when)}</span><b>${esc(reg || ty)}</b>${reg && ty !== type ? `<span class="tag">${esc(ty)}</span>` : ""}`;
+      return `<a${reg ? ` href="https://www.jetphotos.com/registration/${encodeURIComponent(reg)}" target="_blank" rel="noopener noreferrer" title="Photos of ${esc(reg)}"` : ""}>${text}</a>`; }).join("") + `</div>`;
+  if (card.dataset.h !== html) { card.dataset.h = html; $("acBox").innerHTML = html; }
+  setProp(card, "hidden", false);
 }
 // ---------- map zoom: the buttons, a two-finger pinch, and dragging once zoomed in
 let MAPT = null;                           // the minute of the flight the map's time slider is set to; null = now
@@ -1532,6 +1586,7 @@ function drawMap(st, quick) {
   }
   }
   if (!quick) {
+  drawAircraft();
   drawAirports(st);
   const wx = airportWx(st);                // wind at each airport, under its code (now in the airports card; kept if the box comes back)
   const box = $("apWx"); if (box) { box.textContent = ""; box.hidden = !wx.some(x => x); }
@@ -3814,6 +3869,7 @@ async function buildWorld(lead = "") {
     if (nm) try { file = await (named || trackFile(nm)); if (file && (file.from !== WF.from.code || file.to !== WF.to.code)) file = null; } catch (e) { file = undefined; }
     if (file === null && byPair && byPair !== nm) try { pairFile = await recentTracks(byPair, WF.from.code, WF.to.code); if (pairFile) { file = pairFile; nm = byPair; } } catch (e) {}
     if (file && Array.isArray(file.flown)) flown = file.flown;
+    const planes = file && file !== pairFile ? planesOf(file) : [];
     if (WF.guess && !WF.usual && flown.length) {   // no time given: the time it usually leaves, today's flight if it is still to land, else the next
       WF.depMs = usualDep(flown, WF.dur, Date.now()); WF.usual = true; saveWF(); return buildWorld(lead);
     }
@@ -3863,7 +3919,7 @@ async function buildWorld(lead = "") {
       version: 2, world: true, from: WF.from, to: WF.to,
       default_flight: { flight: WF.name, from: WF.from.code, dep_utc: new Date(WF.depMs).toISOString(), duration_min: WF.dur, cruise_fl: WF.cruise, guess: !!WF.guess },
       corridor_km: 60, thresholds: WX.thresholds, levels_fl: L, times_utc: WX.times.map(x => x.utc),
-      route: r3(route), edr, cb, hi, pc, wx: WL ? wxs : null, wx_levels_fl: WL, est_below_fl: WX.est_below_fl || null, wind: null, sky: [], wind_levels_fl: null, wind_run: null, tracks, flown, route_kind: kind, base: base && r3(base), bend: bent,
+      route: r3(route), edr, cb, hi, pc, wx: WL ? wxs : null, wx_levels_fl: WL, est_below_fl: WX.est_below_fl || null, wind: null, sky: [], wind_levels_fl: null, wind_run: null, tracks, flown, planes, route_kind: kind, base: base && r3(base), bend: bent,
       alts: alts.map(a => ({ day: a.day, hand: a.hand, route: r3(a.route), edr: a.edr })), profile: WF.own ? null : prof,
       source: { kind: "wafs-maps", note: WX.note + " " + how, official_from_utc: WX.times[0].utc, official_to_utc: WX.times[WX.times.length - 1].utc,
                 wafs_runs: [...new Set(WX.times.map(x => x.run))], run_utc: WX.times[WX.times.length - 1].run },
@@ -3895,7 +3951,7 @@ function worldEdited(id) {
 }
 // What a built flight depends on: the forecast files and the flight. The same again means
 // the saved flight is still right and only the map layer needs reading.
-const BUILD = 5;                           // bump when buildWorld changes what it makes, so saved flights are built again
+const BUILD = 6;                           // bump when buildWorld changes what it makes, so saved flights are built again
 const worldSig = () => JSON.stringify([BUILD, WX && WX.generated_utc, WX && WX.times.map(x => x.file).join(), WF]);
 let layerFor = null, loaded = false;
 function layerNow() {                      // the map layer for the saved flight, without building it again
