@@ -35,7 +35,7 @@ const built = page => page.evaluate(() => { const d = JSON.parse(localStorage.ge
     await sleep(3000);
     const b = await built(page); b.errors = errors; await ctx.close(); return b;
   };
-  let b = await run(null, async p => { await p.evaluate(() => document.getElementById("findCard").open = true); await p.fill("#qNo", "TST123"); await p.click("#qLook"); });
+  let b = await run(null, async p => { await p.fill("#qNo", "TST123"); await p.click("#qLook"); });
   check(b && b.to === "NRT" && b.wf === "NRT", "Look up follows the site's listed route, not the public list's", b);
   check(b && b.kind === "track" && b.maxLat > 50, "the route is the flown path, not a straight line", b);
   check(b && b.alts === 1, "the day the number flew elsewhere is left out", b);
@@ -57,7 +57,7 @@ const built = page => page.evaluate(() => { const d = JSON.parse(localStorage.ge
   check(b && b.kind === "track" && b.maxLat > 50, "a number with no paths on this pair falls back to the listed flight for the pair", b);
   b = await run(saved({ follow: false }));
   check(b && b.kind === "direct" && /Straight line/.test(b.sub), "with past routes turned off, the heading says straight line", b);
-  b = await run(null, async p => { await p.evaluate(() => document.getElementById("findCard").open = true); await p.fill("#qNo", ""); await p.fill("#qFrom", "LAX"); await p.fill("#qTo", "NRT"); await p.click("#qGo"); });
+  b = await run(null, async p => { await p.fill("#qNo", ""); await p.fill("#qFrom", "LAX"); await p.fill("#qTo", "NRT"); await p.click("#qGo"); });
   check(b && b.to === "NRT" && b.kind === "track" && b.maxLat > 50, "typing only the airports follows the listed flight", b);
   await browser.close(); process.exit(bad ? 1 : 0);
 })();

@@ -40,7 +40,7 @@ async function state(page, label, errors) {
   });
   s.errors = errors.slice(); s.label = label;
   await page.screenshot({ path: path.join(OUT, label + ".png"), fullPage: false });
-  for (const id of ["map", "xs"]) try { const el = page.locator("#" + id); await el.scrollIntoViewIfNeeded(); await sleep(600); await el.screenshot({ path: path.join(OUT, `${label}-${id}.png`) }); } catch (e) {}
+  for (const id of ["map", "xs"]) try { const el = page.locator("#" + id); if (await page.locator("main").getAttribute("data-sheet")) await page.locator(".sheet:not([hidden]) [data-close]").click(); await sleep(600); await el.screenshot({ path: path.join(OUT, `${label}-${id}.png`) }); } catch (e) {}
   console.log(JSON.stringify(s, null, 1));
   return s;
 }
@@ -57,7 +57,7 @@ async function probe(page, label) {
   try {
     await page.click("#tabAll"); await sleep(400);
     await page.$eval("#mapT", el => { el.value = el.max; el.dispatchEvent(new Event("input", { bubbles: true })); }); await sleep(1500);
-    await page.locator("#map").scrollIntoViewIfNeeded(); await page.locator("#map").screenshot({ path: path.join(OUT, label + "-alltimes-end.png") });
+    await page.locator("#map").screenshot({ path: path.join(OUT, label + "-alltimes-end.png") });
     out.allTimesLabel = await page.$eval("#mapTOut", e => e.textContent);
     out.allTimesShaded = await shaded(page);
     await page.click("#tabFlight"); await sleep(300);
@@ -83,7 +83,7 @@ async function probe(page, label) {
   await page.fill("#qFrom", FROM); await page.fill("#qTo", TO); await page.click("#qGo");
   await page.waitForFunction(() => /Route|path/.test(document.getElementById("qMsg").textContent), null, { timeout: 20000 }).catch(() => {});
   await sleep(2500);
-  await page.click("#keep");
+  await page.click("#fresh"); await page.click("#keep");
   await page.waitForFunction(() => /Saved offline|didn't save|can't|isn't running/.test(document.getElementById("keepMsg").textContent), null, { timeout: 60000 }).catch(() => {});
   res.push(await state(page, "1-online-run-A-saved", errors));
   await ctx.close();

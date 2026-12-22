@@ -37,7 +37,7 @@ let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "F
   const wf = await page.evaluate(() => JSON.parse(localStorage.getItem("wtd:wf")));
   check(wf && wf.name === "ZZ62" && wf.callsign === "TSA62" && wf.from.code === "LAX" && wf.to.code === "NRT", "a tap shows that flight", wf);
   check(await chips() === null, "and the suggestions go", await chips());
-  await page.evaluate(() => { document.getElementById("findCard").open = true; });
+  await page.click("#flyBtn");
   await page.fill("#qFrom", "FRA"); await sleep(1200); check(await chips() === null && !errors.length, "no list for this airport: nothing, no errors", [await chips(), errors]);
   await browser.close(); process.exit(bad ? 1 : 0);
 })();

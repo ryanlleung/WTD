@@ -1,0 +1,70 @@
+// The one-screen layout: nothing scrolls at phone sizes either way up, the chart and both sliders share their columns, the
+// three views and the sheets work, a warning on the route shows on the screen, and pressing every control breaks nothing.
+// Synthetic only (make_fixture.py's copy, served by serve.py). Prints PASS/FAIL lines.
+//   node tests/offline/one_screen.js [http://127.0.0.1:8765] [out dir]
+const { chromium } = require("playwright");
+const BASE = process.argv[2] || "http://127.0.0.1:8765", OUT = process.argv[3] || "";
+const NOW = Date.parse("2030-01-15T07:00:00Z"), sleep = ms => new Promise(r => setTimeout(r, ms));
+let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "FAIL ") + what + (ok ? "" : "  " + JSON.stringify(extra))); if (!ok) bad++; };
+const WF = { name: "TST123", from: { code: "LAX", icao: "KLAX", name: "Los Angeles", lat: 33.943, lon: -118.408, tz: 2 },
+  to: { code: "NRT", icao: "RJAA", name: "Tokyo", lat: 35.765, lon: 140.386, tz: 230 }, depMs: NOW - 2 * 3600e3, dur: 640, cruise: 370, follow: false, src: "public" };
+const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", qual: "SEV", base: 30000, top: 40000, from: sec - 3600, to: sec + 4 * 3600, pts: [[60, -165], [60, -140], [30, -140], [30, -165]] }] };
+(async () => {
+  if (OUT) require("fs").mkdirSync(OUT, { recursive: true });
+  const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+  const open = async (width, height, scheme, flight = WF) => {
+    const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, serviceWorkers: "block" }); await ctx.clock.setFixedTime(NOW);
+    await ctx.route("**/data/sigmet/latest.json", r => r.fulfill({ json: SIG })); await ctx.route("https://**", r => r.abort());
+    const page = await ctx.newPage(); page.errs = []; page.on("pageerror", e => page.errs.push(String(e)));
+    if (flight) await page.addInitScript(`localStorage.getItem("wtd:wf") || localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify(flight))})`);
+    await page.goto(BASE + "/WTD/"); await sleep(3000); return page;
+  };
+  const size = page => page.evaluate(() => {
+    const r = s => document.querySelector(s).getBoundingClientRect(), nav = r("nav"), e = document.documentElement;
+    return { side: e.scrollWidth - innerWidth, down: e.scrollHeight - innerHeight, nav: Math.round(innerHeight - nav.bottom), stage: Math.round(r("#stage").height), chart: Math.round(r("#chart").height), gap: Math.round(nav.top - r("#sliders").bottom),
+      cut: [...document.querySelectorAll("#home button, .top button, nav button")].filter(b => b.getClientRects().length && (b.getBoundingClientRect().right > innerWidth + .5 || b.getBoundingClientRect().left < -.5)).map(b => b.id || b.textContent) };
+  });
+  const fits = async (w, h, scheme) => {
+    const page = await open(w, h, scheme), s = await size(page);
+    check(s.side <= 0 && s.down <= 0 && !s.nav && !s.gap && s.stage >= 120 && s.chart >= 90 && !s.cut.length, `${w}×${h}: everything on one screen`, s);
+    if (OUT) await page.screenshot({ path: `${OUT}/${w}x${h}.png` });
+    return page;
+  };
+  const jobs = [[360, 640, "light"], [800, 360, "dark"], [411, 731, "light"], [1280, 800, "dark"]].map(async a => { const p = await fits(...a); check(!p.errs.length, `${a[0]}×${a[1]}: no page errors`, p.errs); await p.context().close(); });
+  jobs.push((async () => {
+    const p = await open(412, 820, "dark", null), s = await p.evaluate(() => [document.querySelector("main").dataset.sheet, document.getElementById("home").getClientRects().length, [...document.querySelectorAll("nav button")].filter(b => b.getClientRects().length).length]);
+    check(s[0] === "fly" && !s[1] && s[2] === 2, "no flight yet: the Flight sheet and Setup only", s);
+    await p.click('nav [data-go="set"]:visible'); check(await p.locator("#updNow").isVisible(), "Setup opens without a flight"); await p.context().close();
+  })());
+  await Promise.all(jobs);
+
+  const page = await fits(412, 820, "dark");
+  const set = (id, f) => page.$eval("#" + id, (e, f) => { e.value = +e.min + (e.max - e.min) * f; e.dispatchEvent(new Event("input", { bubbles: true })); }, f);
+  await set("mapT", 0.4); await set("layerFl", 0.5); await sleep(400);
+  const al = await page.evaluate(() => { const r = i => document.getElementById(i).getBoundingClientRect(), t = r("mapTG"), a = r("layerFlG"), x = r("xsT"), h = r("xsA");
+    return { line: x.left + x.width / 2 - (t.left + 0.4 * t.width), left: h.left - t.left, right: h.right - t.right, same: [a.left - t.left, a.width - t.width], ends: r("mapNow").width - r("layerMine").width }; });
+  check(Math.abs(al.line) < 1.5 && Math.abs(al.left) < 1 && Math.abs(al.right) < 1 && !al.same[0] && !al.same[1] && !al.ends, "the chart's time line stands over the slider's thumb, and the tracks match", al);
+  const col = await page.evaluate(() => ["mapTG", "layerFlG"].map(i => (document.getElementById(i).style.background.match(/rgb/g) || []).length)); check(col.every(n => n > 2), "the tracks are coloured by turbulence", col);
+  await page.click("#mapNow"); await page.click("#layerMine"); await sleep(300);
+  check(await page.evaluate(() => document.getElementById("xsT").hidden && document.getElementById("xsA").hidden), "back to now and my altitude: the lines go");
+  check(/turbulence/i.test(await page.locator("#warnTop").textContent()) && await page.locator("#warnTop").isVisible(), "a warning ahead shows on the screen", await page.locator("#warnTop").textContent());
+  await page.click("#warnTop"); check(await page.locator("#sigMsg").isVisible(), "a tap on it opens Weather");
+  await page.keyboard.press("Escape"); await sleep(200); check(await page.locator("#stage").isVisible() && !await page.locator(".sheet:visible").count(), "Escape (Android's back) closes the sheet");
+  const ink = id => page.evaluate(id => { const c = document.getElementById(id), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) n += d[i] > 0; return n; }, id);
+  for (const [v, id] of [["globe", "map"], ["3d", "v3"], ["flat", "map"]]) {
+    await page.click(`[data-view="${v}"]`); await sleep(700);
+    const s = await page.evaluate(() => ({ map: getComputedStyle(document.getElementById("mapFig")).visibility, d3: getComputedStyle(document.getElementById("v3Card")).visibility, cut: !document.getElementById("v3Box").hidden, near: !document.getElementById("v3Ctl").hidden }));
+    check(await ink(id) > 1000 && (v === "3d") === (s.d3 === "visible") && (v === "3d") === (s.map === "hidden") && s.cut === (v === "3d") && s.near === (v === "3d"), v + ": drawn, with its own controls", s);
+    await page.click("#ovBtn"); const n = await page.locator(".ov:visible").count(); check(v === "3d" ? n < 6 : n === 13, `${v}: the layers menu lists what can be seen (${n})`); await page.click("#ovBtn");
+  }
+  // every control there is, in every view and sheet
+  const skip = new Set(["hardReload", "updNow", "keep", "full", "install", "file"]);
+  for (const v of ["flat", "globe", "3d"]) { await page.click(`[data-view="${v}"]`); await page.click("#ovBtn");
+    for (const b of await page.locator("#ovMenu button:visible, .ctl button:visible:not([data-view]):not(#ovBtn)").all()) if (await b.isVisible()) await b.click({ timeout: 3000 }).catch(e => page.errs.push(v + " " + String(e).split("\n")[0]));
+    await page.click("#tabFlight"); await set("mapT", 1); await set("mapT", 0); if (v === "3d") await set("v3Top", 0.6); else { await page.mouse.click(200, 300); await page.mouse.wheel(0, -300); } await sleep(150); }
+  for (const k of ["fly", "pos", "air", "wx", "set"]) { await page.evaluate(() => { const b = document.querySelector(".sheet:not([hidden]) [data-close]"); if (b) b.click(); }); await page.click(k === "fly" ? "#flyBtn" : k === "pos" ? "#posBtn" : `nav [data-go="${k}"]:visible`);
+    for (const b of await page.locator(`#sh-${k} summary:visible, #sh-${k} button:visible:not([data-close]):not(.rf):not([aria-label="Forget this flight"])`).all()) { const id = await b.getAttribute("id").catch(() => null); if (!skip.has(id) && await b.isVisible() && await b.isEnabled()) await b.click({ timeout: 3000 }).catch(() => {}); }
+    const s = await page.evaluate(k => { const e = document.getElementById("sh-" + k); return { side: e.scrollWidth - e.clientWidth, text: /NaN|undefined|\[object/.test(document.body.innerText) }; }, k); check(s.side <= 0 && !s.text, `${k}: every button pressed, nothing sideways or garbled`, s); }
+  check(!page.errs.length, "no page errors", page.errs);
+  await browser.close(); process.exit(bad ? 1 : 0);
+})();

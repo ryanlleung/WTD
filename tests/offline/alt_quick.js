@@ -1,4 +1,4 @@
-// The Alt button: a stepper and the usual cruise levels, each tap applied at once; Auto goes back to GPS/plan.
+// The Position sheet's altitude: a stepper and the usual cruise levels, each tap applied at once; Auto goes back to GPS/plan.
 // Synthetic only (make_fixture.py's copy, served by serve.py). Prints PASS/FAIL lines.
 //   node tests/offline/alt_quick.js [http://127.0.0.1:8765] [out dir]
 const { chromium } = require("playwright");
@@ -19,20 +19,19 @@ const WF = { name: "", from: { code: "LAX", icao: "KLAX", name: "Los Angeles", l
     await page.addInitScript(`if (!localStorage.getItem("wtd:wf")) localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify(WF))})`);
     await page.goto(BASE + "/WTD/"); await sleep(3000);
     const st = () => page.evaluate(() => ({ S: JSON.parse(localStorage.getItem("wtd:state") || "{}"), val: document.getElementById("altVal").textContent,
-      btn: document.getElementById("altBtn").textContent, pop: !document.getElementById("altPop").hidden, sel: document.getElementById("alt").value,
+      own: document.getElementById("altVal").title, pop: document.getElementById("altPop").getClientRects().length > 0, sel: document.getElementById("alt").value,
       wide: document.documentElement.scrollWidth > innerWidth }));
-    await page.click("#altBtn"); await sleep(200); let s = await st();
-    check(s.pop && /ft/.test(s.val) && s.S.alt !== "fixed", `${width}: Alt opens the stepper showing the current level`, s);
+    await page.click("#posBtn"); await sleep(200); let s = await st();
+    check(s.pop && /ft/.test(s.val) && s.S.alt !== "fixed", `${width}: the position chip opens the stepper showing the current level`, s);
     await page.click("#altQuick button:has-text('38')"); await sleep(300); s = await st();
-    check(s.S.alt === "fixed" && s.S.fl === 380 && s.sel === "fixed" && /38k/.test(s.btn) && s.val === "38,000 ft", `${width}: one tap on 38 sets 38,000 ft`, s);
+    check(s.S.alt === "fixed" && s.S.fl === 380 && s.sel === "fixed" && s.own === "Set by you" && s.val === "38,000 ft", `${width}: one tap on 38 sets 38,000 ft`, s);
     await page.click("#altUp"); await page.click("#altUp"); await page.click("#altDn"); await sleep(300); s = await st();
     check(s.S.fl === 390 && s.val === "39,000 ft", `${width}: + + − steps by 1,000 ft`, s);
-    if (width === 360) await page.locator(".acts").evaluate(e => e.parentElement.scrollIntoView());
-    if (width === 360) await page.screenshot({ path: OUT + "/alt_pop.png", clip: await page.locator("#altPop").evaluate(e => { const r = e.parentElement.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }) });
+    if (width === 360) await page.screenshot({ path: OUT + "/alt_pop.png", });
     await page.reload(); await sleep(2500); s = await st();
-    check(s.S.fl === 390 && /39k/.test(s.btn), `${width}: kept after a reload`, s);
-    await page.click("#altBtn"); await page.click("#altQuick button:has-text('Auto')"); await sleep(300); s = await st();
-    check(s.S.alt === "auto" && s.sel === "auto" && s.btn.trim() === "Alt", `${width}: Auto goes back to GPS or plan`, s);
+    check(s.S.fl === 390 && s.own === "Set by you" && s.val === "39,000 ft", `${width}: kept after a reload`, s);
+    await page.click("#posBtn"); await page.click("#altQuick button:has-text('Auto')"); await sleep(300); s = await st();
+    check(s.S.alt === "auto" && s.sel === "auto" && s.own === "GPS or plan", `${width}: Auto goes back to GPS or plan`, s);
     check(!s.wide && !errors.length, `${width}: no sideways scroll, no page errors`, { wide: s.wide, errors });
     await ctx.close();
   }

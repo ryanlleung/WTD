@@ -100,11 +100,12 @@ function pickFlight() {
 function showFlight() {
   $("flightCard").hidden = false;
   const sel = $("fDir"); sel.textContent = "";
-  [[R.from, R.to], [R.to, R.from]].forEach(([a, b], i) => { const o = document.createElement("option"); o.value = String(i); o.textContent = `${a.name} → ${b.name}`; sel.appendChild(o); });
+  [[R.from, R.to], [R.to, R.from]].forEach(([a, b], i) => { const o = document.createElement("option"); o.value = String(i); o.textContent = `${a.code} → ${b.code}`; sel.appendChild(o); });
   const f = swapped || F;                   // while your flight is too far ahead, the form keeps showing it, not the example
   sel.value = f.rev ? "1" : "0";
   $("fDepLabel").textContent = `Departs (${depTz() ? depPlace().name + " time" : "UTC"})`;
   $("fDep").value = utcToWall(f.depMs, depTz());
+  setProp($("fNameRow"), "hidden", !!R.world);   // a flight from the maps has its number in the box above
   $("fDur").value = fmtDur(f.dur); $("fCruise").value = f.cruise; $("fName").value = f.name || "";
 }
 function readFlight(changed) {
@@ -421,7 +422,7 @@ function flightClock() {
   clockReset(); S.alt = "auto"; if (back) CLOCK.forEach(x => { if (x in back) S[x] = back[x]; });
   if (off()) clockReset();
   if (S.mode === "manual") S.mode = "auto";
-  for (const [id, v] of [["alt", S.alt], ["fl", String(S.fl)], ["mode", S.mode]]) $(id).value = v;
+  for (const [id, v] of [["alt", S.alt], ["mode", S.mode]]) $(id).value = v;
   if (pos && pos.ife) pos = null;
   bend = null; MAPT = null; MAPA = null; HERE_K = null; S.flt = { k, dep }; save("wtd:state", S);
 }
@@ -456,6 +457,36 @@ function futureFl(st, tt) {
   return p;
 }
 
+// ---------- one screen: the map (flat, globe or 3D), chart and sliders; everything else is a sheet over them
+let SHEET = "", watcher = null;            // the sheet open now ("" = none): fly, pos, air, wx, set
+function sheetSync() {                     // with no flight yet the Flight sheet stands in for the screen
+  const m = document.querySelector("main"), on = SHEET || (D ? "" : "fly");
+  if (m.dataset.sheet !== on) m.dataset.sheet = on;
+  for (const el of document.querySelectorAll(".sheet")) setProp(el, "hidden", el.id !== "sh-" + on);
+  for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-current", String(b.dataset.go === on));
+  setProp($("home"), "inert", !!on);
+}
+function openSheet(k) {
+  const was = SHEET; SHEET = k || ""; sheetSync();
+  if (SHEET && SHEET !== was) { const el = $("sh-" + SHEET); el.scrollTop = 0; el.focus({ preventScroll: true }); }
+  if (SHEET && !watcher && "CloseWatcher" in window) {   // Android's back gesture (and Escape) closes the sheet, not the page
+    try { watcher = new CloseWatcher(); watcher.onclose = () => { watcher = null; openSheet(""); }; } catch (e) { watcher = null; }
+  } else if (!SHEET && watcher) { const w = watcher; watcher = null; w.onclose = null; w.destroy(); }
+}
+document.querySelectorAll("nav button").forEach(b => b.addEventListener("click", () => openSheet(b.dataset.go === SHEET ? "" : b.dataset.go)));
+document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => openSheet("")));
+for (const [id, k] of [["flyBtn", "fly"], ["posBtn", "pos"], ["fresh", "set"], ["exBanner", "fly"], ["warnTop", "wx"]]) $(id).addEventListener("click", () => openSheet(SHEET === k ? "" : k));
+if (!("CloseWatcher" in window)) addEventListener("keydown", e => { if (e.key === "Escape" && SHEET && $("sug").style.display !== "block") openSheet(""); });
+const viewNow = () => S.view3 ? "3d" : S.globe ? "globe" : "flat";
+function viewSync() {
+  const v = viewNow(); $("stage").dataset.v = v;
+  document.querySelectorAll("[data-view]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.view === v)));
+  $("mapFig").classList.toggle("off", v === "3d"); $("v3Card").classList.toggle("off", v !== "3d");
+  setProp($("mapCtl"), "hidden", v === "3d"); setProp($("v3Ctl"), "hidden", v !== "3d");
+}
+// a line under the header: an icon and one line of text; a tap opens the sheet it is about
+const note = (id, icon, text) => { const el = $(id); setProp(el, "hidden", !text); if (text && el.dataset.v !== text) { el.dataset.v = text; el.title = text; el.innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-${icon}"/></svg>`; const t = document.createElement("span"); t.textContent = text; el.append(t); } };
+const hm = m => { m = Math.max(0, Math.round(m)); return `${Math.floor(m / 60)}:${pad(m % 60)}`; };   // 2:05, for tight places
 // ---------- rendering
 let rq = 0, mq = 0;                        // redraws asked for by things arriving in the background: one per frame
 const renderSoon = () => { if (!rq) rq = requestAnimationFrame(() => { rq = 0; render(); }); };
@@ -464,78 +495,68 @@ const renderSoon = () => { if (!rq) rq = requestAnimationFrame(() => { rq = 0; r
 const mapSoon = () => { if (!mq && !rq) mq = requestAnimationFrame(() => { mq = 0; if (D) drawMap(current(), true); }); };
 function render() {
   CSSC.clear(); if (mq) { cancelAnimationFrame(mq); mq = 0; }
-  document.querySelector("main").classList.toggle("empty", !D);
+  document.querySelector("main").classList.toggle("empty", !D); sheetSync(); viewSync();
   if (!D) return;
   hereSync(); hereListDraw();
   ilsSync(current());                       // the runways at each end, once known (changes the route's ends)
   const st = current(), T = D.thresholds;
   const ex = R && swapped ? swapped : null;   // your flight is beyond the forecast: what shows is an example leaving now
-  $("title").textContent = ((ex && ex.name) || D.flight ? ((ex && ex.name) || D.flight) + " " : "") + `${D.from.code}\u00a0→\u00a0${D.to.code}`;
+  $("title").textContent = `${D.from.code}\u00a0→\u00a0${D.to.code}`;
   { const xs = D.points.find(p => p.xt), xi = $("xtIco"), sh = D.shift_min || 0;   // past the forecast: a mark, the details in its title
     setProp(xi, "hidden", !xs);
     if (xs) xi.title = (sh ? `Beyond the forecast: shown leaving ${span(sh)} earlier, at its last time. ` : "") + `From +${span(xs.t)} extrapolated, less sure.`; }
   { const u = (i, t, tl) => `<span title="${tl}" aria-label="${tl}"><svg class="i" aria-hidden="true"><use href="#i-${i}"/></svg>${t}</span>`;   // short tokens, each kept on one line; words in the titles
     const k = R && R.world ? (R.route_kind === "track" ? u("track", "", "Flown route") : u("line", "", "Straight line")) : "";
-    const h = u("takeoff", (ex ? "Example " : "") + day(st.depMs), (ex ? "Example leaving" : D.sched_utc ? "Takeoff" : "Departs") + ", phone time") + u("time", span(D.duration_min), "Flight time") + k;
+    const name = (ex && ex.name) || D.flight, off = Math.abs(st.depMs - Date.now()) / 36e5;
+    const h = (name ? `<span title="Flight">${String(name).replace(/[<&]/g, "")}</span>` : "") + u("takeoff", (off < 12 ? clock : off < 120 ? wkClock : day)(st.depMs), (ex ? "Example leaving" : D.sched_utc ? "Takeoff" : "Departs") + ", phone time") + u("time", hm(D.duration_min), "Flight time") + k;
     const r = $("route"); if (r.dataset.h !== h) { r.dataset.h = h; r.innerHTML = h; } }
   const runMs = Date.parse(D.source.run_utc.replace(/Z$/, ":00Z")), ageH = (Date.now() - runMs) / 3.6e6;
-  $("fresh").textContent = (navigator.onLine ? "" : "Offline · ") + (isFinite(ageH) && ageH >= 0 ? `${Math.round(ageH)} h old` : "Forecast");
-  $("fresh").className = "badge" + (ageH > 24 ? " warn" : ""); $("fresh").hidden = false;
-  { const ok = load("wtd:offok") === offKey(), k = $("keep");   // this flight saved for offline: a green tick instead of the blue button
-    ico(k, ok ? "check" : "download", "Offline", ok ? "Saved for offline (tap to save again)" : "Download for offline"); k.classList.toggle("on", ok); k.classList.toggle("primary", !ok); }
+  { const ok = load("wtd:offok") === offKey(), known = isFinite(ageH) && ageH >= 0, f = $("fresh"), age = known ? `${Math.round(ageH)} h` : "—";   // the forecast's age, and a green tick once this flight is saved for offline
+    ico(f, ok ? "check" : "download", age, `Forecast ${known ? age + " old" : ""}${ok ? ", saved offline" : ", not saved offline"}${navigator.onLine ? "" : ". You're offline"}`);
+    f.className = "ib" + (ok ? " ok" : "") + (ageH > 24 ? " warn" : ""); setProp(f, "hidden", false);
+    $("freshOut").textContent = known ? `${wkClock(runMs)}, ${age} old` : "";
+    ico($("keep"), ok ? "check" : "download", "Offline", ok ? "Saved for offline (tap to save again)" : "Download for offline"); $("keep").classList.toggle("good", ok); }
   $("thr").textContent = `Categories by EDR: light from ${T.light}, moderate from ${T.moderate}, severe from ${T.severe}. ` +
     `Values are the highest within ${D.corridor_km} km of the track. Model run ${D.source.run_utc}, made ${D.generated_utc.replace("T", " ").replace("Z", " UTC")}.`;
 
   $("source").textContent = D.source.note || "Turbulence: " + (D.source.provider || "forecast") + ".";
 
-  const v = edrAt(st.tc, st.fl), c = cat(v), flying = st.t >= 0 && st.t <= st.dur;
-  const dial = $("dial"); dial.textContent = "";
-  dial.style.borderColor = flying && c >= 0 && !ex ? catColor(c) : css("--na");
-  if (!flying || ex) dial.textContent = "—";
-  else if (c < 0) dial.textContent = "n/a";
-  else {                                    // three bars: none lit when smooth, all three when severe
-    const bars = document.createElement("div"); bars.className = "bars"; bars.setAttribute("aria-hidden", "true");
-    [12, 20, 30].forEach((h, i) => { const b = document.createElement("b"); b.style.height = h + "px"; if (i < c) b.style.background = catColor(c); bars.appendChild(b); });
-    dial.appendChild(bars);
-  }
-  const exB = $("exBanner"); exB.hidden = !(ex || (R && F && F.guess));
+  const flying = st.t >= 0 && st.t <= st.dur, late = st.t < 0 && st.gate && st.depMs < Date.now();
+  $("status").dataset.phase = ex ? "example" : st.t < 0 ? "before" : flying ? "air" : "over";
   if (ex) {
     const from = ex.depMs + (ex.dur || 0) * 60000 - 42 * 3600e3;   // the maps reach about two days ahead
-    exB.textContent = `Example: a flight leaving now. ${ex.name || "Yours"} is covered from about ${day(from)}.`;
-  } else if (R && F && F.guess) exB.textContent = WF && WF.usual ? "Usual departure time. Set yours in “Your flight”." : "Example: a flight leaving now. Set your time in “Your flight”.";
-  if (exB.hidden === false && $("flightCard").dataset.nudged !== "1") { $("flightCard").open = true; $("flightCard").dataset.nudged = "1"; }
-  $("nowCat").textContent = ex ? "Example only" : st.t < 0 ? "Before takeoff" : st.t > st.dur ? "Flight over" : (c >= 0 ? CATS[c] : "No data here");
+    note("exBanner", "time", `Example, leaving now. Yours: from ${day(from)}`);
+  } else note("exBanner", "time", !(R && F && F.guess) ? "" : WF && WF.usual ? "Usual departure time: check it" : "Example, leaving now: set your time");
+  { // in flight: how it is now and for how long. Before: the worst of the flight, when and for how long
+    const at = t => cat(edrAt(t, futureFl(st, t))), lc = c => c < 0 ? "no data" : CATS[c].toLowerCase(); let c, line;
+    if (flying) {
+      c = cat(edrAt(st.tc, st.fl)); let t = st.t + 5; while (t < st.dur && at(t) === c) t += 5;
+      line = t >= st.dur ? "to landing" : `${span(t - st.t)}, then ${lc(at(t))}`;
+    } else {
+      let t0 = 0; c = -1; for (let t = 0; t <= st.dur; t += 5) { const q = at(t); if (q > c) { c = q; t0 = t; } }
+      let t1 = t0; while (t1 + 5 <= st.dur && at(t1 + 5) >= c) t1 += 5;
+      line = c < 0 ? "" : !c ? "all the way" : `worst +${hm(t0)} for ${hm(t1 - t0 + 5)}`;
+    }
+    const over = st.t > st.dur, col = c >= 0 && !over ? catColor(c) : css("--sub");
+    $("nowCat").textContent = over ? "Landed" : c < 0 ? "No data" : CATS[c]; $("nowCat").style.color = c > 0 && !over ? col : "";
+    $("nextHour").textContent = over ? `${span(st.t - st.dur)} ago` : line;
+    [...$("dial").children].forEach((b, i) => { b.style.background = !over && i < c ? col : ""; });
+    $("nowLeft").textContent = over ? "" : flying ? span(st.dur - st.t) : late ? "late" : "in " + (st.t > -60 || st.t < -1440 ? span(-st.t < 1440 ? -st.t : Math.round(-st.t / 60) * 60) : hm(-st.t));
+    $("nowEnd").textContent = over ? "" : flying ? "lands " + clock(st.tk + st.dur * 60000) : late ? "due off " + clock(st.depMs) : "takeoff " + clock(st.tk);
+  }
   const src = st.how.startsWith("GPS") ? "from GPS" : st.how.startsWith("last position") ? "from your last GPS fix" : st.how.startsWith("seat-back") ? "from the seat-back map" : st.how === "set by hand" ? "set by hand" : S.takeoff ? "from your takeoff time" : "guess from the schedule";
   $("nowDetail").textContent = ex ? "A flight leaving now, not yours" : st.t < 0 ? (st.gate && st.depMs < Date.now() ? `Late: due off at ${clock(st.depMs)}` : `Takes off in ${span(-st.t)}`) : st.t > st.dur ? `Landed ${span(st.t - st.dur)} ago` : `${span(st.t)} after takeoff · ${feet(st.fl)}`;
   const me0 = st.at || trackAt(st.tc), gone = gcKm(D.from, me0), bent = R && R.world && R.bend;
   $("nowWhere").textContent = !flying ? "" : `${(Math.round(gone / 10) * 10).toLocaleString()} km from ${D.from.name} · ${span(st.dur - st.t)} to go · ${src}` +
     (bent ? " · off the planned route, forecast re-read" : st.off != null && st.off > 150 ? " · well off the planned route" : "");
-  $("tookOff2").hidden = !(st.t < 0 && st.t > -180 && !ex);
-
-  // next hour
-  let peak = -1, first = null;
-  for (let k = 0; k <= 12; k++) {
-    const tt = Math.min(st.dur, Math.max(0, st.t) + 5 * k), e = edrAt(tt, futureFl(st, tt)), cc = cat(e);
-    if (cc > peak) peak = cc;
-    if (first == null && cc >= 1) first = { tt, cc };
-  }
-  const lead = st.t < 0 ? "First hour" : "Next hour";
-  function roughFor(st, t0) {              // how long the stretch lasts, to its end even past the hour (5 min steps)
-    let t = t0; while (t + 5 <= st.dur && cat(edrAt(t + 5, futureFl(st, t + 5))) >= 1) t += 5;
-    return `, ${t + 5 > st.dur ? "to landing" : "for " + span(t - t0 + 5)}`;
-  }
-  $("nextHour").hidden = !!ex || st.t > st.dur;
-  $("nextHour").textContent = st.t > st.dur ? "" :
-    peak < 0 ? `${lead}: no forecast for this time.` :
-    first == null ? `${lead}: smooth.` :
-    `${lead}: ${CATS[first.cc].toLowerCase()} ${rel(st, first.tt)}` + (peak > first.cc ? `, rising to ${CATS[peak].toLowerCase()}` : "") + roughFor(st, first.tt) + ".";
+  { const p = $("posBtn"), live = st.how.startsWith("GPS"), t = live ? "GPS" : watchId != null ? "GPS…" : S.mode === "manual" ? "Hand" : /seat-back|last position|set by hand/.test(st.how) || S.takeoff ? "Set" : "Clock";
+    ico(p, live || watchId != null ? "gps" : "pin", t, "Position and altitude: " + src); p.classList.toggle("live", live); }
 
   $("manualOut").textContent = `${span(S.manualT)} after takeoff`;
-  $("flOut").textContent = `${feet(S.fl)} (FL${S.fl})`;
   $("tkOut").textContent = S.takeoff ? `Took off ${clock(S.takeoff)}${S.takeoffHow ? " (worked out from the " + S.takeoffHow + ")" : ""}`
     : `${clock(st.depMs)}${D.sched_utc ? " (scheduled " + clock(Date.parse(D.sched_utc)) + ")" : ""}`;
   $("manualT").hidden = S.mode !== "manual"; $("manualOut").hidden = S.mode !== "manual";
-  $("fl").hidden = S.alt !== "fixed"; $("flOut").hidden = S.alt !== "fixed";
+  setProp($("resetTk"), "hidden", !S.takeoff);
   altPopDraw();
 
   ifeDefaults();
@@ -569,6 +590,27 @@ function groundAlong() {
   for (let i = 0; i < n; i++) { const p = trackAt(i / (n - 1) * D.duration_min), v = terrAt(p.lat, p.lon, true, [1]); if (v == null) { ok = false; continue; } h[i] = v; if (v > max) { max = v; im = i; } }
   const v = TIX === false ? null : { h, max, im, ok };
   GALONG = { key, v, g: TGEN }; return v;
+}
+// The chart's axes: its columns are the sliders' (--pad, --lab and --end in index.html), and along it runs the time
+// slider's own stretched scale, so a place on the slider is right under the same time on the chart.
+const XL = 70, XR = 64;
+function xsAxes(W, H) {
+  const L = D.levels_fl, dur = D.duration_min, step = L.length > 1 ? (L[L.length - 1] - L[0]) / (L.length - 1) : 50, w = W - XL - XR, t = 15, b = 17, gs = 24, pb = H - b - gs;   // gs: the ground strip under the chart
+  const f0 = L[0] <= 30 ? 0 : L[0] - step / 2, f1 = L[L.length - 1] + step / 2;   // with the levels below FL140, from the ground
+  return { l: XL, r: XR, t, b, gs, pb, f0, f1, dur, X: m => XL + tsFrac(m, dur) * w, T: x => tsMin((x - XL) / w * TS_N, dur), Y: f => t + (1 - (f - f0) / (f1 - f0)) * (pb - t) };
+}
+// The sliders' tracks, coloured by the turbulence along them, and their lines on the chart: the time shown, an altitude set by hand.
+let TRACKS = "";
+function tracks(st, mm) {
+  const LL = D.levels_fl, lo = LL[0], hi = LL[LL.length - 1], set = S.layerFl, key = [R && R.sig, D.generated_utc, D.dep_utc, D.points.length, D.from.code, S.alt, S.fl, set, S.v3top, Math.round(st.t), Math.round(mm.tv), mm.ring, mm.all, viewNow(), darkNow(), $("xs").clientWidth, $("xs").clientHeight].join();
+  if (TRACKS === key) return; TRACKS = key;
+  const grad = (n, f) => { const out = []; let was = null, i0 = 0; for (let i = 0; i <= n; i++) { const c = i < n ? f((i + .5) / n) : null; if (c !== was) { if (was) out.push(`${was} ${i0 / n * 100}% ${i / n * 100}%`); was = c; i0 = i; } } return `linear-gradient(90deg,${out.join()})`; };
+  const col = (t, fl) => { const c = t < 0 || t > st.dur ? -1 : cat(edrAt(t, fl)); return c < 0 ? css("--na") : catColor(c); };
+  $("mapTG").style.background = grad(90, f => { const t = mm.all ? (mm.T0 + f * (mm.T1 - mm.T0) - st.tk) / 60000 : tsMin(f * TS_N, st.dur); return col(t, set != null ? set : futureFl(st, Math.max(0, Math.min(st.dur, t)))); });
+  $("layerFlG").style.background = $("v3TopG").style.background = grad(48, f => col(mm.all && !mm.ring ? -1 : mm.tv, lo + f * (hi - lo)));
+  const W = $("xs").clientWidth, H = $("xs").clientHeight, A = xsAxes(W, H), a = $("xsT"), b = $("xsA"), at = mm.set && mm.ring ? A.X(mm.tv) : null, fl = S.view3 ? S.v3top : set;
+  setProp(a, "hidden", at == null); if (at != null) a.style.cssText = `transform:translate(${at.toFixed(1)}px,${A.t}px);height:${H - A.b - A.t}px`;
+  setProp(b, "hidden", fl == null); if (fl != null) b.style.cssText = `transform:translate(${A.l}px,${A.Y(Math.max(A.f0, fl)).toFixed(1)}px);width:${W - A.l - A.r}px`;
 }
 let XSH = null;
 function xsHatch(g, col) {                 // diagonal lines, one tile repeated, made once per colour
@@ -605,15 +647,12 @@ function xsWxIcon(g, c, x, y) {
 }
 function drawSection(st) {
   const [g, W, H] = sizeCanvas($("xs")), P = D.points, L = D.levels_fl, dur = D.duration_min;
-  const l = 50, r = 8, t = 20, b = 24, gs = 30, pb = H - b - gs, ink = css("--ink"), sub = css("--sub"), line = css("--line");   // gs: the ground strip under the chart
-  const step = L.length > 1 ? (L[L.length - 1] - L[0]) / (L.length - 1) : 50;
-  const f0 = L[0] <= 30 ? 0 : L[0] - step / 2, f1 = L[L.length - 1] + step / 2;   // with the levels below FL140, from the ground
-  const X = m => l + (m / dur) * (W - l - r), Y = f => t + (1 - (f - f0) / (f1 - f0)) * (pb - t);
+  const ink = css("--ink"), sub = css("--sub"), line = css("--line"), { l, r, t, b, gs, pb, f0, f1, X, Y, T: Tx } = xsAxes(W, H);
   g.clearRect(0, 0, W, H);
   g.globalAlpha = .28; g.fillStyle = catColor(0); g.fillRect(l, t, W - l - r, pb - t); g.globalAlpha = 1;
   // cloud and icing below the official maps, under the turbulence: soft shapes, read between the wx levels every
   // 250 ft into a small picture (a column per route point) that is drawn stretched and smoothed
-  const WL = D.wx_levels_fl, seen = { cloud: false, ice: false, gnd: new Set() }, ICE = [], PB = D.base || P;   // the cloud picture: a column per plain route point (evenly spaced)
+  const WL = D.wx_levels_fl, seen = { cloud: false, ice: false, storm: false, gnd: new Set() }, ICE = [], PB = D.base || P;   // the cloud picture: a column per plain route point (evenly spaced)
   let iceTop = 0;
   if (WL && ov("cloud") && PB.some(p => p.wx)) {
     const top = WL[WL.length - 1] + 15, nr = Math.ceil(top / 2.5), dark = darkNow();
@@ -635,8 +674,9 @@ function drawSection(st) {
     x.putImageData(im, 0, 0); iceTop = top;
     g.save(); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
     g.beginPath(); g.rect(l, t, W - l - r, pb - t); g.clip();
-    const xa = X(0) - (X(PB[1] ? PB[1].t : dur) - X(0)) / 2, xb = X(dur) + (X(dur) - X(PB[PB.length - 2] ? PB[PB.length - 2].t : 0)) / 2;
-    g.drawImage(c, xa, Y(top), xb - xa, Y(0) - Y(top)); g.restore();
+    const e = tsEnds(dur), cuts = e ? [0, e[0], dur - e[1], dur] : [0, dur], cx = m => .5 + m / dur * (PB.length - 1);   // the scale is straight between these
+    for (let i = 0; i < cuts.length - 1; i++) g.drawImage(c, cx(cuts[i]), 0, cx(cuts[i + 1]) - cx(cuts[i]), nr, X(cuts[i]), Y(top), X(cuts[i + 1]) - X(cuts[i]) + .5, Y(0) - Y(top));
+    g.restore();
   }
   let none = false; const hatch = xsHatch(g, sub);   // no forecast for that time: hatched, not a colour
   // every 500 ft: the forecast levels either side (and 2,000 ft below and above, for "could be"), worked out once
@@ -684,7 +724,7 @@ function drawSection(st) {
   if (seen.ice) {                            // icing: snowflakes on a grid wherever the cloud is icy
     const nr = ICE.find(Boolean).length, dark = darkNow();
     for (let y = Y(iceTop) + 8; y < pb - 4; y += 14) for (let xx = l + 9; xx < W - r - 4; xx += 18) {
-      const tm = (xx - l) / (W - l - r) * dur, i = bracket(PB, tm, "t")[0], col = ICE[Math.round(Math.min(PB.length - 1, i))];
+      const tm = Tx(xx), i = bracket(PB, tm, "t")[0], col = ICE[Math.round(Math.min(PB.length - 1, i))];
       const ff = f0 + (1 - (y - t) / (pb - t)) * (f1 - f0), rr = Math.floor((iceTop - ff) / 2.5);
       if (col && rr >= 0 && rr < nr && col[rr] > .5) xsFlake(g, xx + ((y / 14 | 0) % 2) * 9, y, 3.6, dark ? "#7dd3fc" : "#0369a1");
     }
@@ -694,37 +734,39 @@ function drawSection(st) {
   for (let i = 0; i < P.length; i++) {
     const v = (P[i].cb || 0) / cbScale; if (v <= 0) continue;
     const x0 = X(i ? (P[i - 1].t + P[i].t) / 2 : 0), x1 = X(i < P.length - 1 ? (P[i].t + P[i + 1].t) / 2 : dur);
-    g.globalAlpha = Math.min(1, .25 + v); g.fillStyle = "#8b5cf6"; g.fillRect(x0, 4, x1 - x0 + .6, 10);
+    g.globalAlpha = Math.min(1, .25 + v); g.fillStyle = "#8b5cf6"; g.fillRect(x0, 3, x1 - x0 + .6, 8); seen.storm = true;
   }
   g.globalAlpha = 1;
   // axes
-  g.font = "12px system-ui,sans-serif"; g.fillStyle = sub; g.strokeStyle = line; g.lineWidth = 1;
+  g.font = "12px B612,system-ui,sans-serif"; g.fillStyle = sub; g.strokeStyle = line; g.lineWidth = 1;
   g.textAlign = "right"; g.textBaseline = "middle";
-  for (let f = Math.ceil(f0 / 50) * 50; f <= f1; f += 50) { g.fillText((f * 100).toLocaleString(), l - 5, Y(f)); g.beginPath(); g.moveTo(l, Y(f)); g.lineTo(W - r, Y(f)); g.globalAlpha = .5; g.stroke(); g.globalAlpha = 1; }
+  for (let f = 100; f <= f1; f += 100) { if (f % 200 === 0 || Y(0) - Y(100) > 13) g.fillText(f / 10 + "k", l - 6, Y(f)); g.beginPath(); g.moveTo(l, Y(f)); g.lineTo(W - r, Y(f)); g.globalAlpha = .6; g.stroke(); g.globalAlpha = 1; }
   g.textAlign = "center"; g.textBaseline = "top";
-  const hStep = W < 420 ? 2 : 1;
-  for (let h = 0; h * 60 <= dur; h += hStep) g.fillText(h ? `+${h}h` : "0", X(h * 60), H - b + 6);
+  { let last = -99; const end = X(dur); g.fillText("0", l, H - b + 4);   // hours, where there is room
+    for (let h = 1; h * 60 < dur; h++) { const x = X(h * 60); if (x - Math.max(last, l) < 30 || x > end - 8) continue; g.fillText(`+${h}h`, x, H - b + 4); last = x; } }
   // storm-cloud tops (purple marks), the tropopause (dotted) and night (dark strip under the chart)
   const depMs = Date.parse(D.dep_utc);
   for (let i = 0; i < P.length; i++) {
     const x0 = X(i ? (P[i - 1].t + P[i].t) / 2 : 0), x1 = X(i < P.length - 1 ? (P[i].t + P[i + 1].t) / 2 : dur);
-    if (P[i].top >= 250) { g.fillStyle = "#8b5cf6"; g.fillRect(x0, Y(Math.min(f1, P[i].top)) - 1.5, x1 - x0 + .6, 3); }
+    if (P[i].top >= 250) { seen.storm = true; g.fillStyle = "#8b5cf6"; g.fillRect(x0, Y(Math.min(f1, P[i].top)) - 1.5, x1 - x0 + .6, 3); }
     if (!sunUp(P[i], depMs + P[i].t * 60000)) { g.fillStyle = ink; g.globalAlpha = .55; g.fillRect(x0, pb, x1 - x0 + .6, 3); g.globalAlpha = 1; }
   }
   if (P.some(p => p.trop != null && p.trop < f1)) {
     g.setLineDash([1, 4]); g.strokeStyle = sub; g.lineWidth = 2; g.beginPath(); let pen = false;
     P.forEach(p => { if (p.trop == null || p.trop >= f1) { pen = false; return; } const y = Y(Math.max(f0, p.trop)); pen ? g.lineTo(X(p.t), y) : g.moveTo(X(p.t), y); pen = true; });
     g.stroke(); g.setLineDash([]);
+    const q = P.filter(p => p.trop != null && p.trop < f1), m = q[q.length >> 1], tx = "Tropopause"; g.save(); g.font = "10px B612,system-ui,sans-serif"; g.textAlign = "center"; g.textBaseline = "bottom"; g.lineWidth = 3; g.lineJoin = "round"; g.strokeStyle = css("--bg"); g.fillStyle = sub;
+    const hw = g.measureText(tx).width / 2 + 2, x = Math.max(l + hw, Math.min(W - r - hw, X(m.t))), y = Math.max(t + 11, Y(m.trop) - 3); g.strokeText(tx, x, y); g.fillText(tx, x, y); g.restore();
   }
   { // where the tropopause is above the chart's top: small up-arrows along the top edge, with its height once per stretch
     const runs = []; let cur = null;
     P.forEach(p => { if (p.trop != null && p.trop >= f1) { if (!cur) runs.push(cur = { a: p.t, b: p.t, hi: p.trop }); cur.b = p.t; cur.hi = Math.max(cur.hi, p.trop); } else cur = null; });
     const yt = Y(f1);
-    g.save(); g.strokeStyle = sub; g.fillStyle = sub; g.lineWidth = 1.5; g.lineJoin = "round"; g.font = "10px system-ui,sans-serif"; g.textAlign = "center"; g.textBaseline = "top";
+    g.save(); g.strokeStyle = sub; g.fillStyle = sub; g.lineWidth = 1.5; g.lineJoin = "round"; g.font = "10px B612,system-ui,sans-serif"; g.textAlign = "center"; g.textBaseline = "top";
     for (const u of runs) {
       const xa = X(u.a), xb = X(u.b), w = xb - xa, n = Math.max(1, Math.floor(w / 36));
       for (let k = 0; k < n; k++) { const x = n === 1 ? (xa + xb) / 2 : xa + 8 + (w - 16) * k / (n - 1); g.beginPath(); g.moveTo(x - 4, yt + 8); g.lineTo(x, yt + 4); g.lineTo(x + 4, yt + 8); g.stroke(); }
-      if (w >= 60) { const t = Math.round(u.hi / 10) + "k", x = (xa + xb) / 2 + (n % 2 ? 18 : 0); g.lineWidth = 3; g.strokeStyle = css("--card"); g.strokeText(t, x, yt + 3); g.fillText(t, x, yt + 3); g.strokeStyle = sub; g.lineWidth = 1.5; }
+      if (w >= 60) { const t = Math.round(u.hi / 10) + "k", x = (xa + xb) / 2 + (n % 2 ? 18 : 0); g.lineWidth = 3; g.strokeStyle = css("--bg"); g.strokeText(t, x, yt + 3); g.fillText(t, x, yt + 3); g.strokeStyle = sub; g.lineWidth = 1.5; }
     }
     g.restore();
   }
@@ -737,14 +779,14 @@ function drawSection(st) {
       g.beginPath(); g.moveTo(l, y2); for (let i = 0; i < n; i++) g.lineTo(X(i / (n - 1) * dur), gy(G.h[i])); g.lineTo(W - r, y2); g.closePath();
       g.fillStyle = dark ? "#9c8462" : "#a08058"; g.globalAlpha = .85; g.fill(); g.globalAlpha = 1;
       const im = G.im, xm = X(im / (n - 1) * dur), lab = (Math.round(G.max * 3.28084 / 100) * 100).toLocaleString() + " ft";
-      g.font = "11px system-ui,sans-serif"; g.fillStyle = sub; g.textBaseline = "middle";
-      g.textAlign = xm > W - 90 ? "right" : "left"; const lx = xm + (xm > W - 90 ? -6 : 6), ly = y1 + 4;
-      g.lineJoin = "round"; g.lineWidth = 3; g.strokeStyle = css("--card"); g.strokeText(lab, lx, ly); g.fillText(lab, lx, ly); g.lineWidth = 1;
+      g.font = "11px B612,system-ui,sans-serif"; g.fillStyle = sub; g.textBaseline = "middle";
+      g.textAlign = xm > W - r - 70 ? "right" : "left"; const lx = xm + (xm > W - r - 70 ? -6 : 6), ly = y1 + 4;
+      g.lineJoin = "round"; g.lineWidth = 3; g.strokeStyle = css("--bg"); g.strokeText(lab, lx, ly); g.fillText(lab, lx, ly); g.lineWidth = 1;
     }
-    g.font = "12px system-ui,sans-serif"; g.fillStyle = sub; g.textAlign = "right"; g.textBaseline = "middle"; g.fillText("Ground", l - 5, (y1 + y2) / 2);
+
     // the weather at the ground: a tinted band along the top of the strip, with an icon every 20 px where it applies
     if (WL) {
-      const at = xx => { const i = bracket(P, (xx - l) / (W - l - r) * dur, "t")[0], w = P[Math.round(i)].wx; return w ? w[WL.length] : 0; };
+      const at = xx => { const i = bracket(P, Tx(xx), "t")[0], w = P[Math.round(i)].wx; return w ? w[WL.length] : 0; };
       const band = {};
       for (let i = 0; i < P.length; i++) {
         const c = P[i].wx ? P[i].wx[WL.length] : 0; if (!c || !GND[c]) continue;
@@ -755,8 +797,7 @@ function drawSection(st) {
       for (let xx = l + 8; xx < W - r - 4; xx += 20) { const c = at(xx); if (c && GND[c]) xsWxIcon(g, c, xx, y1 + 5); }
     }
   }
-  setProp($("lgCloud"), "hidden", !seen.cloud); setProp($("lgIce"), "hidden", !seen.ice);
-  for (const k of ["rain", "snow", "frz"]) setProp($("lg_" + k), "hidden", !seen.gnd.has(k));
+  setProp($("lgStorm"), "hidden", !seen.storm);
   // planned profile
   g.setLineDash([5, 4]); g.strokeStyle = ink; g.lineWidth = 1.5; g.beginPath();
   P.forEach((p, i) => { const y = Y(Math.max(f0, p.fl)); i ? g.lineTo(X(p.t), y) : g.moveTo(X(p.t), y); });
@@ -766,7 +807,7 @@ function drawSection(st) {
     const x = X(st.t), y = Y(Math.max(f0, Math.min(f1, st.fl)));
     g.strokeStyle = css("--you"); g.lineWidth = 2; g.beginPath(); g.moveTo(x, t); g.lineTo(x, H - b); g.stroke();
     g.fillStyle = css("--you"); g.beginPath(); g.arc(x, y, 6, 0, 7); g.fill();
-    g.strokeStyle = css("--card"); g.lineWidth = 2; g.stroke();
+    g.strokeStyle = css("--bg"); g.lineWidth = 2; g.stroke();
   }
 }
 
@@ -1235,6 +1276,10 @@ function tsPos(t, dur) {                   // minute of the flight -> slider pos
   const f = t < e[0] ? t / e[0] * TS_END : t > dur - e[1] ? 1 - (dur - t) / e[1] * TS_END : TS_END + (t - e[0]) / (dur - e[0] - e[1]) * (1 - 2 * TS_END);
   return Math.round(f * TS_N);
 }
+const tsFrac = (t, dur) => {                // the same, as an unrounded share of the slider's length
+  const e = tsEnds(dur); t = Math.max(0, Math.min(dur, t)); if (!e) return dur > 0 ? t / dur : 0;
+  return t < e[0] ? t / e[0] * TS_END : t > dur - e[1] ? 1 - (dur - t) / e[1] * TS_END : TS_END + (t - e[0]) / (dur - e[0] - e[1]) * (1 - 2 * TS_END);
+};
 const fromNow = ms => { const d = (ms - Date.now()) / 60000; return Math.abs(d) < 1 ? "now" : d > 0 ? `in ${span(d)}` : `${span(-d)} ago`; };
 function playStop() { clearTimeout(PLAY); PLAY = null; }
 function playStep() {                      // half an hour a step, waiting for each map to come in
@@ -1249,6 +1294,7 @@ function playStep() {                      // half an hour a step, waiting for e
   if (LAYER.tl[a] && LAYER.tl[b]) { MAPA = next; mapSoon(); if (next >= mm.T1) return playStop(); }
   PLAY = setTimeout(playStep, 200);
 }
+const MTOP = 26;                           // the flat map's middle sits this much lower, clear of the buttons along its top
 const MV = { key: "", z: 1, lon: null, lat: null, s: 1, k0: 1, cLon: 0, cLat: 0, follow: true };   // follow: a zoomed map stays centred on you until you drag it
 // px, py: the point to zoom on (a pinch's middle, the mouse), in the map's own pixels; else its middle.
 // In flight a zoom keeps following you; otherwise it stays on what you are looking at.
@@ -1261,9 +1307,9 @@ function zoomBy(f, px, py) {
   if (!MV.follow && M && MV.W) {
     if (z <= 1 && r < 1) { MV.lon = null; MV.lat = null; }   // back out to the whole route or the world: centred again
     else {                                 // the place under the point stays under it
-      const x = px == null ? MV.W / 2 : px, y = py == null ? MV.H / 2 : py, s2 = M.s * r;
+      const x = px == null ? MV.W / 2 : px, y = py == null ? MV.H / 2 + MTOP : py, s2 = M.s * r;
       const lo = M.lo0 + (x - M.ox) / (M.k0 * M.s), la = M.la1 - (y - M.oy) / M.s;
-      MV.lon = lo - (x - MV.W / 2) / (M.k0 * s2); MV.lat = Math.max(-85, Math.min(85, la + (y - MV.H / 2) / s2));
+      MV.lon = lo - (x - MV.W / 2) / (M.k0 * s2); MV.lat = Math.max(-85, Math.min(85, la + (y - MV.H / 2 - MTOP) / s2));
       if (MV.mLon != null) MV.lon = MV.mLon + ((MV.lon - MV.mLon + 540) % 360) - 180;
     }
   } else if (MV.lon == null && z > 1) { MV.lon = MV.cLon; MV.lat = MV.cLat; }
@@ -1299,42 +1345,30 @@ function panBy(dx, dy) {
   const at = e => { const bx = cv.getBoundingClientRect(); return [e.clientX - bx.left, e.clientY - bx.top]; };
   cv.addEventListener("wheel", e => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.25 : 0.8, ...at(e)); }, { passive: false });
   cv.addEventListener("dblclick", e => zoomBy(2, ...at(e)));
-  $("zIn").addEventListener("click", () => zoomBy(1.6)); $("zOut").addEventListener("click", () => zoomBy(1 / 1.6));
   $("zFit").addEventListener("click", () => {
     if (S.globe) { const c = trackAt(D.duration_min / 2); MV.gz = 1; MV.glon = c.lon; MV.glat = c.lat; MV.follow = false; mapSoon(); return; }
     MV.z = 1; MV.lon = null; MV.lat = null; MV.follow = true; mapSoon();
   });
-  $("zGlobe").addEventListener("click", () => { S.globe = !S.globe; save("wtd:state", S); MV.glon = null; MV.gz = 1; if (!$("ovMenu").hidden) ovSync(); render(); });
+  document.querySelectorAll("[data-view]").forEach(b => b.addEventListener("click", () => {
+    const v = b.dataset.view; if (v === viewNow()) return;
+    S.view3 = v === "3d"; S.globe = v === "globe"; save("wtd:state", S); PICK = null; if (v === "globe") { MV.glon = null; MV.gz = 1; }
+    ovShow(false); render();
+  }));
   $("zWorld").addEventListener("click", () => { MV.z = MV.zMin || 1; MV.lon = null; MV.lat = null; MV.follow = true; mapSoon(); });
   $("zMe").addEventListener("click", () => { MV.follow = true; if (S.globe && MV.lastMe) { MV.glon = MV.lastMe.lon; MV.glat = MV.lastMe.lat; } mapSoon(); });
   $("layerMine").addEventListener("click", () => { S.layerFl = null; save("wtd:state", S); mapSoon(); });
   // the layers menu: icons that turn map overlays on and off (saved)
-  // which views each layer reaches (data-v in index.html: f flat map, g globe, c altitude chart, d 3D view),
-  // shown as four small view icons under each layer; a layer the map's current view can't show is greyed
-  const VIEWS = { f: ["Flat", '<rect x="2" y="4" width="20" height="16" rx="2"/>'],
-    g: ["Globe", '<circle cx="12" cy="12" r="9.5"/><path d="M12 2.5c-5 5-5 14 0 19M12 2.5c5 5 5 14 0 19M2.5 12h19"/>'],
-    c: ["Chart", '<path d="M3 3v18h18"/><path d="M6 15l4-5 4 3 6-7"/>'],
-    d: ["3D", '<path d="M12 2 21 7v10l-9 5-9-5V7z"/><path d="M3 7l9 5 9-5M12 12v10"/>'] };
-  const vIco = (k, cls) => '<svg viewBox="0 0 24 24" class="' + cls + '" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round">' + VIEWS[k][1] + "</svg>";
-  const vName = { f: "flat map", g: "globe", c: "altitude chart", d: "3D view" };
-  document.querySelectorAll(".ov[data-v]").forEach(b => {
-    const v = b.dataset.v, row = document.createElement("span"); row.className = "ovv"; row.setAttribute("aria-hidden", "true");
-    row.innerHTML = Object.keys(VIEWS).map(k => vIco(k, v.includes(k) ? "" : "off")).join(""); b.appendChild(row);
-    const on = [...v].map(k => vName[k]).join(", "); b.setAttribute("aria-label", b.getAttribute("aria-label") + ". Shows on: " + on); b.title = "Shows on: " + on;
-  });
+  // which views each layer reaches (data-v in index.html: f flat map, g globe, d 3D view, c the altitude chart, which
+  // is always on screen): the menu lists only the layers that change something you can see
   const ovSync = () => {
-    const cur = S.globe ? "g" : "f";
-    $("ovKey").innerHTML = Object.keys(VIEWS).map(k => "<span>" + vIco(k, k === cur ? "cur" : "") + VIEWS[k][0] + "</span>").join("");
-    document.querySelectorAll(".ov[data-v]").forEach(b => {
-      b.classList.toggle("na", !b.dataset.v.includes(cur));
-      b.querySelectorAll(".ovv svg").forEach((x, i) => x.classList.toggle("cur", Object.keys(VIEWS)[i] === cur && b.dataset.v.includes(cur)));
-    });
+    const cur = viewNow()[0] === "3" ? "d" : viewNow()[0];
+    document.querySelectorAll(".ov[data-v]").forEach(b => setProp(b, "hidden", !b.dataset.v.includes(cur) && !b.dataset.v.includes("c")));
     document.querySelectorAll(".ov[data-ov]").forEach(b => b.setAttribute("aria-pressed", String(ov(b.dataset.ov))));
     $("ovReliefV").textContent = "×" + texag(); $("ovRelief").setAttribute("aria-pressed", String(ov("terrain")));
   };
   const ovShow = open => { $("ovMenu").hidden = !open; $("ovBtn").setAttribute("aria-expanded", String(open)); if (open) ovSync(); };
   $("ovBtn").addEventListener("click", () => ovShow($("ovMenu").hidden));
-  $("map").addEventListener("pointerdown", () => { if (!$("ovMenu").hidden) ovShow(false); });
+  for (const id of ["map", "v3"]) $(id).addEventListener("pointerdown", () => { if (!$("ovMenu").hidden) ovShow(false); });
   $("ovRelief").addEventListener("click", () => {   // steps the terrain's stretch (and turns the terrain on)
     S.texag = ov("terrain") ? ((S.texag != null ? S.texag : 1) + 1) % TEX.length : (S.texag != null ? S.texag : 1);
     S.ov = Object.assign({}, S.ov, { terrain: true }); save("wtd:state", S); ovSync(); render();
@@ -1350,7 +1384,7 @@ function panBy(dx, dy) {
     else { playStop(); MAPT = tsMin(Number($("mapT").value), current().dur); }
     mapSoon();
   });
-  const tab = all => { S.mapAll = all; save("wtd:state", S); playStop(); MAPA = null; render(); };
+  const tab = all => { ovShow(false); S.mapAll = all; save("wtd:state", S); playStop(); MAPA = null; render(); };
   $("tabFlight").addEventListener("click", () => tab(false));
   $("tabAll").addEventListener("click", () => tab(true));
   // back to the present: the slider returns to now and the map goes to where the clock (or GPS) puts you
@@ -1365,11 +1399,11 @@ function panBy(dx, dy) {
 // quick: a redraw for a gesture on the map, without the text under it. With the globe on,
 // only the globe is drawn; the flat map's parts are skipped.
 function drawMap(st, quick) {
-  const [gMap, W, H] = sizeCanvas($("map")), P = D.points, g = gMap;
+  const [gMap, W, H] = sizeCanvas($("map")), P = D.points, g = gMap, flat = viewNow() === "flat";
   const lonsU = [P[0].lon]; for (let i = 1; i < P.length; i++) { const d = ((P[i].lon - lonsU[i - 1] + 540) % 360) - 180; lonsU.push(lonsU[i - 1] + d); }
   const lats = P.map(p => p.lat), m = 3;
   const la0 = Math.min(...lats) - m, la1 = Math.max(...lats) + m, lo0 = Math.min(...lonsU) - m, lo1 = Math.max(...lonsU) + m;
-  const k0 = Math.cos(((la0 + la1) / 2) * Math.PI / 180), sx = (W - 112) / ((lo1 - lo0) * k0), sy = (H - 16) / (la1 - la0), s1 = Math.min(sx, sy);
+  const k0 = Math.cos(((la0 + la1) / 2) * Math.PI / 180), sx = (W - 88) / ((lo1 - lo0) * k0), sy = Math.max(60, H - 2 * MTOP - 24) / (la1 - la0), s1 = Math.min(sx, sy);
   const key = D.from.code + D.to.code; if (MV.key !== key) { MV.key = key; PICK = null; MV.z = 1; MV.lon = null; MV.lat = null; MV.follow = true; MV.auto = false; }
   if (!MV.auto && st.t >= 0 && st.t <= st.dur) { MV.auto = true; MV.z = Math.max(1, Math.min(6, st.dur / 150)); MV.follow = true; }   // in flight the map opens on you, about two and a half hours wide
   const me = st.at || trackAt(st.tc);
@@ -1380,11 +1414,11 @@ function drawMap(st, quick) {
   if (mm.all) { setProp($("mapT"), "step", "1"); setProp($("mapT"), "max", String(Math.round((mm.T1 - mm.T0) / 60000))); setProp($("mapT"), "value", String(Math.round((when - mm.T0) / 60000))); }
   else { setProp($("mapT"), "step", "1"); setProp($("mapT"), "max", String(TS_N)); setProp($("mapT"), "value", String(tsPos(tv, st.dur))); }
   layerWant(LAYER, when);
-  { const h = Math.floor(Math.round(tv) / 60), m = Math.round(tv) % 60, out = $("mapTOut");
+  { const out = $("mapTOut");
     // two short lines in a box of fixed size (.sl), so the row never changes height or width
-    const top = mm.all ? wkClock(when) : st.t < 0 && MAPT == null ? "Before takeoff" : `+${h} h ${pad(m)} min`;
-    const sub = mm.all ? (mm.ring ? `+${span((when - st.tk) / 60000)}` : mm.set ? fromNow(when) : "now") : clock(when) + (MAPT != null ? "" : st.t < 0 ? " · takeoff" : st.t > st.dur ? " · landing" : " · now");
+    const top = mm.all ? new Date(when).toLocaleDateString([], { weekday: "short" }) : `+${hm(tv)}`, sub = clock(when).replace(/\s(?=[AP]M)/i, "");
     if (out.dataset.v !== top + sub) { out.dataset.v = top + sub; const a = document.createElement("span"), c = document.createElement("span"); c.className = "sub"; a.textContent = top; c.textContent = sub; out.title = top + " · " + sub; out.replaceChildren(a, c); } }
+  tracks(st, mm);
   // zooming out below 1 goes as far as the whole world (the maps reach WX.lat north and south)
   const wLat = WX ? WX.lat : 80, sW = Math.min((W - 16) / (360 * k0), (H - 16) / (2 * wLat));
   MV.zMin = Math.min(1, sW / s1); if (MV.z < MV.zMin) MV.z = MV.zMin;
@@ -1392,24 +1426,23 @@ function drawMap(st, quick) {
   const wf = MV.z < 1 && MV.zMin < 1 ? (MV.z - MV.zMin) / (1 - MV.zMin) : 1;   // 1 at the route's view, 0 at the world's
   const s = s1 * MV.z, cLon = MV.lon == null ? (lo0 + lo1) / 2 : MV.lon, cLat = MV.lat == null ? ((la0 + la1) / 2) * wf : MV.lat;
   MV.s = s; MV.k0 = k0; MV.cLon = cLon; MV.cLat = cLat; MV.mLon = (lo0 + lo1) / 2;
-  const ox = W / 2 - (cLon - lo0) * k0 * s, oy = H / 2 - (la1 - cLat) * s, mid = cLon;
+  const ox = W / 2 - (cLon - lo0) * k0 * s, oy = H / 2 + MTOP - (la1 - cLat) * s, mid = cLon;
   setProp($("zFit"), "hidden", MV.z === 1 && MV.lon == null); setProp($("zWorld"), "hidden", MV.z <= MV.zMin + 1e-6); setProp($("zMe"), "hidden", MV.z <= 1 || MV.follow);
   if ($("map").style.touchAction !== "none") $("map").style.touchAction = "none";   // one finger always moves the map
-  ico($("zGlobe"), S.globe ? "flat" : "globe", "", S.globe ? "Show the flat map" : "Show the map as a globe");
   const X = lo => ox + (lo + 360 * Math.round((mid - lo) / 360) - lo0) * k0 * s, Y = la => oy + (la1 - la) * s;
   const Xraw = lo => ox + (lo - lo0) * k0 * s;
   MV.inv = { ox, oy, lo0, la1, k0, s }; MV.W = W; MV.H = H; MV.pxy = PICK && [X(PICK.lon), Y(PICK.lat)];   // for taps: screen back to a place
   const lay = R && R.world && LAYER ? LAYER : null;   // always shown: the whole world at the slider's altitude and time
   const flown = ov("paths") && R && R.world && R.tracks ? R.tracks : [];
-  setProp($("layerBox"), "hidden", !lay);
+  setProp($("layerBox"), "hidden", !lay || !!S.view3); setProp($("v3Box"), "hidden", !lay || !S.view3);
   if (lay) {
     const k = layerLevel(st), LL = D.levels_fl, f = $("layerFl"); setProp(f, "min", String(LL[0])); setProp(f, "max", String(LL[LL.length - 1])); setProp(f, "value", String(k));
     const yf = S.layerFl == null ? layerYou(st) : null, low = yf != null && yf < LL[0] - 5;   // under the lowest forecast level: say where you are
-    { const a = feet(k), b = S.layerFl == null ? (!mm.set ? "you" : mm.ring ? "you then" : "cruise") + (low ? ` (${yf > 5 ? feet(Math.round(yf / 5) * 5) : "ground"})` : "") : "", o = $("layerOut");
-      if (o.dataset.v !== a + "|" + b) { o.dataset.v = a + "|" + b; const x = document.createElement("span"), y = document.createElement("span"); y.className = "sub"; x.textContent = a; y.textContent = b || "\u00a0"; o.title = b ? a + " · " + b : a; o.replaceChildren(x, y); } }
+    { const a = (k * 100).toLocaleString(), b = "ft" + (S.layerFl != null ? "" : low ? " · lowest" : !mm.set || mm.ring ? " · you" : " · cruise"), o = $("layerOut");
+      if (o.dataset.v !== a + "|" + b) { o.dataset.v = a + "|" + b; const x = document.createElement("span"), y = document.createElement("span"); y.className = "sub"; x.textContent = a; y.textContent = b; o.title = a + " " + b; o.replaceChildren(x, y); } }
     setProp($("layerMine"), "className", "sb" + (S.layerFl == null ? " idle" : ""));
   }
-  if (!S.globe) {
+  if (flat) {
   {                                        // one shape in degrees, drawn scaled for each copy of the world on screen; finer as it zooms in
     g.fillStyle = css("--land");
     landFill(g, 1 / s, lo0 - ox / (k0 * s), lo0 + (W - ox) / (k0 * s), la1 - (H - oy) / s, la1 + oy / s,
@@ -1478,9 +1511,9 @@ function drawMap(st, quick) {
     }
     g.restore();
   }
-  g.strokeStyle = css("--line"); g.lineWidth = 1; g.font = "11px system-ui,sans-serif"; g.fillStyle = css("--sub");
+  g.strokeStyle = css("--line"); g.lineWidth = 1; g.font = "11px B612,system-ui,sans-serif"; g.fillStyle = css("--sub");
   { // gridlines across whatever is on screen, sparser when zoomed out to the world
-    const vL = cLon - W / 2 / (k0 * s), vR = cLon + W / 2 / (k0 * s), vB = Math.max(-80, cLat - H / 2 / s), vT = Math.min(80, cLat + H / 2 / s), gs = MV.z < 0.6 ? 30 : 10;
+    const vL = cLon - W / 2 / (k0 * s), vR = cLon + W / 2 / (k0 * s), vB = Math.max(-80, cLat - H / 2 / s), vT = Math.min(80, cLat + (H / 2 + MTOP) / s), gs = MV.z < 0.6 ? 30 : 10;
     for (let la = Math.ceil(vB / gs) * gs; la <= vT; la += gs) { g.beginPath(); g.moveTo(0, Y(la)); g.lineTo(W, Y(la)); g.stroke(); g.fillText(`${Math.abs(la)}°${la < 0 ? "S" : la > 0 ? "N" : ""}`, 4, Y(la) - 3); }
     for (let lo = Math.ceil(vL / gs) * gs; lo <= vR; lo += gs) { g.beginPath(); g.moveTo(Xraw(lo), 0); g.lineTo(Xraw(lo), H); g.stroke(); }
   }
@@ -1512,7 +1545,7 @@ function drawMap(st, quick) {
   { // hour marks: a tick across the line each hour after takeoff, with the hours gone and, where there is room, the clock time
     const at = m => { const [i0, i1, w] = bracket(P, m, "t"); return [Xraw(lonsU[i0] + (lonsU[i1] - lonsU[i0]) * w), Y(P[i0].lat + (P[i1].lat - P[i0].lat) * w)]; };
     const ends = [at(0), at(st.dur)]; let last = null;
-    g.save(); g.strokeStyle = css("--ink"); g.fillStyle = css("--ink"); g.lineWidth = 1.5; g.lineCap = "butt"; g.font = "10px system-ui,sans-serif"; g.textBaseline = "middle";
+    g.save(); g.strokeStyle = css("--ink"); g.fillStyle = css("--ink"); g.lineWidth = 1.5; g.lineCap = "butt"; g.font = "10px B612,system-ui,sans-serif"; g.textBaseline = "middle";
     for (let h = 1; h * 60 < st.dur; h++) {
       const [x, y] = at(h * 60), [xa, ya] = at(h * 60 - 5), [xb, yb] = at(Math.min(st.dur, h * 60 + 5));
       if (ends.some(e => Math.hypot(e[0] - x, e[1] - y) < 22)) continue;
@@ -1526,7 +1559,7 @@ function drawMap(st, quick) {
     }
     g.restore();
   }
-  g.fillStyle = css("--ink"); g.font = "600 13px system-ui,sans-serif";
+  g.fillStyle = css("--ink"); g.font = "600 13px B612,system-ui,sans-serif";
   for (const [p, lu, name] of [[P[0], lonsU[0], D.from.code], [P[P.length - 1], lonsU[lonsU.length - 1], D.to.code]]) {
     g.beginPath(); g.arc(Xraw(lu), Y(p.lat), 4, 0, 7); g.fill(); g.fillText(name, Xraw(lu) + 8, Y(p.lat) + 4);
   }
@@ -1554,9 +1587,8 @@ function drawMap(st, quick) {
       sm.appendChild(d);
     });
     if (other) { const f = document.createElement("div"); f.className = "sub"; f.textContent = `${other} other${other > 1 ? "s" : ""} nearby ${other > 1 ? "are" : "is"} behind you or will have ended before you get there.`; sm.appendChild(f); }
-    const wt = $("warnTop"); wt.hidden = !live.length; wt.textContent = "";
-    if (live.length) { const b2 = document.createElement("b"); b2.textContent = "Official warning: "; const x = live[0]; wt.append(b2, `${kind(x.s).toLowerCase()} ${rel(st, Math.max(x.t0, st.t > st.dur ? x.t0 : st.tc))}${alt(x.s)}.` + (live.length > 1 ? ` ${live.length - 1} more below.` : "")); }
-  } else { const wt = $("warnTop"); wt.hidden = true; wt.textContent = ""; }
+    const x = live[0]; note("warnTop", "warn", x ? `${kind(x.s)} ${rel(st, Math.max(x.t0, st.t > st.dur ? x.t0 : st.tc))}${x.s.top == null ? "" : `, ${x.s.base ? Math.round(x.s.base / 1000) + "–" : "to "}${Math.round(x.s.top / 1000)}k ft`}` + (live.length > 1 ? ` +${live.length - 1}` : "") : "");
+  } else note("warnTop", "warn", "");
   const wm = $("windMsg"), wp = P.filter(p => p.wind && p.fl >= 250); wm.textContent = ""; wm.hidden = wp.length < 3;
   if (wp.length >= 3) {
     let tail = 0, mins = 0, top = null, saved = 0;
@@ -1565,8 +1597,8 @@ function drawMap(st, quick) {
       const dl = ((((q.lon - p.lon) + 540) % 360) - 180) * Math.cos(p.lat * rad), b = Math.atan2(dl, q.lat - p.lat), tw = p.wind[0] * Math.sin(b) + p.wind[1] * Math.cos(b), m = q.t - p.t, sp = Math.hypot(p.wind[0], p.wind[1]);
       tail += tw * m; mins += m; saved += m * tw / 485; if (!top || sp > top.sp) top = { sp, t: p.t, dir: (Math.atan2(-p.wind[0], -p.wind[1]) / rad + 360) % 360 };
     }
-    const avg = tail / mins, b = document.createElement("b"); b.textContent = "Wind: "; wm.appendChild(b);
-    wm.append(`${Math.abs(avg) < 5 ? "little head- or tailwind" : `${Math.round(Math.abs(avg) * 1.852 / 5) * 5} km/h ${avg > 0 ? "tailwind" : "headwind"}`}` +
+    const avg = tail / mins, tx = document.createElement("div"); wm.innerHTML = '<svg class="i" aria-hidden="true"><use href="#i-wind"/></svg>'; wm.append(tx);
+    tx.append(`${Math.abs(avg) < 5 ? "Little head- or tailwind" : `${Math.round(Math.abs(avg) * 1.852 / 5) * 5} km/h ${avg > 0 ? "tailwind" : "headwind"}`}` +
       (Math.abs(saved) >= 3 ? ` (${Math.round(Math.abs(saved))} min ${saved > 0 ? "quicker" : "slower"})` : "") +
       `. Strongest ${Math.round(top.sp * 1.852 / 10) * 10} km/h, ${rel(st, top.t)}` + (top.sp >= 100 ? ", a jet stream: bumps likeliest at its edges" : "") + ".");
   }
@@ -1590,8 +1622,8 @@ function drawMap(st, quick) {
     for (let i = 1; i < P.length; i++) if (up[i] !== up[i - 1]) ev.push(`${up[i] ? "sunrise" : "sunset"} ${clock(depAt + P[i].t * 60000)}`);
     parts.push(ev.length ? `Daylight: ${ev.slice(0, 3).join(", ")}.` : `Daylight: ${up[0] ? "daylight" : "dark"} all the way.`);
   }
-  sk.hidden = !parts.length;
-  parts.forEach(t => { const d = document.createElement("div"), i = t.indexOf(":"), b = document.createElement("b"); d.style.marginTop = "4px"; b.textContent = t.slice(0, i + 1); d.append(b, t.slice(i + 1)); sk.appendChild(d); });
+  sk.hidden = !parts.length; const up0 = sunUp(P[0], depAt);
+  parts.forEach(t => { const d = document.createElement("div"), x = document.createElement("span"); d.innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-${t[0] === "S" ? "storm" : t[0] === "T" ? "trop" : up0 ? "sun" : "moon"}"/></svg>`; x.textContent = t.replace(/^Daylight: (.)/, (_, c) => c.toUpperCase()); d.append(x); sk.appendChild(d); });
   // did earlier flights go round the rough air? (scored by the site against the forecast issued before each)
   const av = (R && R.world && R.tracks ? R.tracks : []).filter(t => t.avoid && t.day), ab = $("avoidBox"); ab.textContent = ""; ab.hidden = !av.length; $("avoidWrap").hidden = !av.length;
   if (av.length) {
@@ -1610,7 +1642,7 @@ function drawMap(st, quick) {
   }
   setProp($("moreCard"), "hidden", ["windMsg", "skyMsg", "avoidWrap"].every(k => $(k).hidden));   // the extras' card only when it has something
   }
-  if (!S.globe) {
+  if (flat) {
   if (mm.ring) {                            // where the flight is at the slider's time
     g.save(); g.strokeStyle = css("--ink"); g.lineWidth = 2; g.setLineDash([3, 3]); g.beginPath(); g.arc(X(then.lon), Y(then.lat), 8, 0, 7); g.stroke(); g.restore();
   }
@@ -1629,7 +1661,7 @@ function drawMap(st, quick) {
   }
   if (!quick && $("mapNote")) $("mapNote").textContent = (fresh ? "Blue dot: you (GPS)." : "Blue dot: you (schedule).") + " Ring: you at the slider's time. Shading: blue light, orange moderate, red severe; paler is less sure. Line: your altitude." +
     (flown.length ? " Thin: recent paths. Dashed: shortest path." : "") + " Dashed outlines: warnings." + (land ? "" : " Coastlines load online.") + (ov("terrain") ? " Terrain ×" + texag() + ": AWS open terrain tiles." : "");
-  if (S.globe) drawGlobe(gMap, W, H, st, { then, when, me, fresh, ring: mm.ring, flown });
+  if (viewNow() === "globe") drawGlobe(gMap, W, H, st, { then, when, me, fresh, ring: mm.ring, flown });
   showPick(st, when, H);
   MV.when = when; MV.tv = tv; draw3D(st);
 }
@@ -2402,7 +2434,7 @@ function citySel(maxRank, wx, wy, key, avoid) {
   const j = geoGet("cities"); if (!j) return null;
   key = [maxRank, key, avoid.map(a => a.map(v => v.toFixed(2)).join()).join(";")].join("|");
   if (CITYSEL.key === key) return CITYSEL.list;
-  if (!CITYM) { CITYM = document.createElement("canvas").getContext("2d"); CITYM.font = "10px system-ui,sans-serif"; }
+  if (!CITYM) { CITYM = document.createElement("canvas").getContext("2d"); CITYM.font = "10px B612,system-ui,sans-serif"; }
   const q = j.q || 100, G = 64, grid = new Map(), list = [];
   const cells = (b, f) => { for (let gx = Math.floor(b[0] / G); gx <= Math.floor(b[2] / G); gx++) for (let gy = Math.floor(b[1] / G); gy <= Math.floor(b[3] / G); gy++) if (f(gx + ":" + gy)) return true; return false; };
   const hit = b => cells(b, k => (grid.get(k) || []).some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]));
@@ -2421,7 +2453,7 @@ function citySel(maxRank, wx, wy, key, avoid) {
 function drawCities(g, W, H, list, place) {
   if (!list) return;
   const ink = css("--ink"), halo = css("--card");
-  g.save(); g.font = "10px system-ui,sans-serif"; g.textBaseline = "middle"; g.lineWidth = 3; g.lineJoin = "round";
+  g.save(); g.font = "10px B612,system-ui,sans-serif"; g.textBaseline = "middle"; g.lineWidth = 3; g.lineJoin = "round";
   for (const [name, la, lo] of list) {
     const pt = place(la, lo); if (!pt) continue;
     const [px, py] = pt; if (px < -120 || px > W + 4 || py < -8 || py > H + 8) continue;   // partly off the edge is fine: it slides off
@@ -2719,16 +2751,12 @@ function v3glDraw(o) {
 }
 function draw3D(st, own) {
   const card = $("v3Card"), lay = R && R.world && LAYER ? LAYER : null;
-  card.hidden = !lay; if (!lay || MV.when == null) return;
-  const box = card.getBoundingClientRect(); if (box.bottom < -80 || box.top > innerHeight + 80) { V3.stale = true; return; }   // off screen: drawn when it comes into view
+  if (!S.view3 || !lay || MV.when == null) { V3.stale = true; return; }
   V3.stale = false;
   const minute = Math.round(MV.when / 60000) * 60000;   // always every 2,000 ft: fewer layers while the time moved, then more, made the shapes jump
   const G = v3Region(lay), stp = lay.step, latC = lay.la0 + (G.y0 + G.y1) / 2 * stp, lonC = lay.lo0 + (G.x0 + G.x1) / 2 * stp, k = Math.cos(latC * rad);
   const sU = (G.x1 - G.x0) * stp * k, sV = (G.y1 - G.y0) * stp, Hs = V3H[S.v3h != null ? S.v3h : 1] * Math.max(sU, sV), LL = D.levels_fl, top = LL[LL.length - 1], zOf = fl => Math.max(0, fl) / top * Hs;
   const L0 = 34, R0 = 60, D2 = Math.hypot(sU, sV), dropM = (D2 / 2) ** 2 * V3CUR, Hb = Hs + dropM;   // dropM: how far the corners curve down   // room for the height labels on the left and the buttons on the right
-  // the card is as tall as the block needs at its widest turn and tilt (D2 across, D2 by Hs up), so the width sets the scale and no angle cuts it off
-  const fig = $("v3").parentNode, hNeed = Math.round(Math.max(220, Math.min(400, 16 + Math.hypot(D2, Hb) * (fig.clientWidth - L0 - R0) / D2)));
-  if (Math.abs(fig.offsetHeight - hNeed) > 1) fig.style.height = hNeed + "px";
   const [g, W, H] = sizeCanvas($("v3")), dpr = devicePixelRatio || 1;
   if (V3.key !== D.from.code + D.to.code) { V3.key = D.from.code + D.to.code; V3.az = null; }
   if (V3.az == null) {                     // first view: the route runs across, so its climb and descent show
@@ -2740,7 +2768,7 @@ function draw3D(st, own) {
   // one scale and centre for every angle, from the block's size, so turning it only turns it (fitting its outline at
   // each angle made it grow and shrink as it turned, which the user found weird, 12 Dec)
   const [mx, my] = prj(0, 0, (Hs - dropM) / 2);
-  const sc = Math.min((W - L0 - R0) / D2, (H - 16) / Math.hypot(D2, Hb)) * V3.z, ox = L0 + (W - L0 - R0) / 2 - sc * mx + V3.px, oy = H / 2 - sc * my + V3.py;
+  const sc = Math.min((W - L0 - R0) / D2, (H - 2 * MTOP - 16) / Math.hypot(D2, Hb)) * V3.z, ox = L0 + (W - L0 - R0) / 2 - sc * mx + V3.px, oy = H / 2 + MTOP - sc * my + V3.py;
   const at = (lat, lon, fl) => { const [x, y] = prj((lon - lonC) * k, lat - latC, zOf(fl)); return [ox + sc * x, oy + sc * y]; };
   const corner = (u, v, z) => { const [x, y] = prj(u, v, z); return [ox + sc * x, oy + sc * y]; };
   const fl4 = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [a * sU / 2, b * sV / 2]);
@@ -2762,7 +2790,7 @@ function draw3D(st, own) {
   // no box (the user asked on 14 Dec to remove it): only an altitude scale, up from the airport further left on screen.
   // With the Earth's curve each place has its own ground, so a scale at the block's corner (as before 18 Dec) sat far
   // below the route's ground and the route read thousands of feet too high against it; at an airport it reads true.
-  g.strokeStyle = css("--line"); g.lineWidth = 1; g.fillStyle = css("--sub"); g.font = "10px system-ui,sans-serif";
+  g.strokeStyle = css("--line"); g.lineWidth = 1; g.fillStyle = css("--sub"); g.font = "10px B612,system-ui,sans-serif";
   const ends = [[D.points[0].lat, G.lonsU[0]], [D.points[D.points.length - 1].lat, G.lonsU[G.lonsU.length - 1]]].map(([la, lo]) => [(lo - lonC) * k, la - latC]);
   const ups = ends.map(([u, v]) => [corner(u, v, 0), corner(u, v, Hs)]);
   const left = ups.reduce((m, c) => c[0][0] < m[0][0] ? c : m), lu = ends[ups.indexOf(left)];
@@ -2808,16 +2836,17 @@ function draw3D(st, own) {
   }
   layers(cruise + 5, 1e9);
   // airports and you, always on top
-  g.fillStyle = css("--ink"); g.font = "600 12px system-ui,sans-serif"; g.textAlign = "left"; g.textBaseline = "alphabetic";
+  g.fillStyle = css("--ink"); g.font = "600 12px B612,system-ui,sans-serif"; g.textAlign = "left"; g.textBaseline = "alphabetic";
   for (const [p, lu, name] of [[P[0], lonU[0], D.from.code], [P[P.length - 1], lonU[lonU.length - 1], D.to.code]]) { const [x, y] = at(p.lat, lu, 0); g.beginPath(); g.arc(x, y, 3.5, 0, 7); g.fill(); g.fillText(name, x + 6, y + 4); }
   { const tv = MV.tv != null ? MV.tv : st.tc, q = youAt(st, tv),
       yf = Math.abs(tv - st.tc) < 0.5 && st.t >= 0 && st.t <= st.dur ? st.fl : plan(tv),   // now: your altitude, as the chart and map (GPS when it has one)
       [x, y] = at(q.lat, q.lon + 360 * Math.round((lonU[0] - q.lon) / 360), yf);
     g.fillStyle = css("--you"); g.strokeStyle = "#fff"; g.lineWidth = 2.5; g.beginPath(); g.arc(x, y, 6, 0, 7); g.stroke(); g.fill(); }
   { const f = $("v3Top"); setProp(f, "min", String(LL[0])); setProp(f, "max", String(top)); setProp(f, "value", String(cutFl));
-    const o = cut ? `Up to ${feet(cutFl)}` : "All heights"; if ($("v3TopOut").textContent !== o) $("v3TopOut").textContent = o;
+    { const o = $("v3TopOut"), a = cut ? (cutFl * 100).toLocaleString() : "All"; if (o.dataset.v !== a) { o.dataset.v = a; const x = document.createElement("span"), y = document.createElement("span"); y.className = "sub"; x.textContent = a; y.textContent = cut ? "ft · top" : "heights"; o.replaceChildren(x, y); } }
+    setProp($("v3All"), "className", "sb" + (cut ? "" : " idle"));
     { const b = $("v3Near"), on = String(v3Near()); if (b.getAttribute("aria-pressed") !== on) b.setAttribute("aria-pressed", on); } }
-  const fl = V3GL.floor, note = (allTab() ? day : clock)(MV.when) + (fl && fl.hmax > 0 && fl.gx > 1.05 ? ` · ground ×${Math.round(fl.gx * 10) / 10}` : ""); if ($("v3Note").textContent !== note) $("v3Note").textContent = note;
+  const fl = V3GL.floor, note = (fl && fl.hmax > 0 && fl.gx > 1.05 ? `Ground ×${Math.round(fl.gx * 10) / 10}` : ""); if ($("v3Note").textContent !== note) $("v3Note").textContent = note;
 }
 {
   const cv = $("v3"), pts = new Map(); let gap = 0, mid = null;
@@ -2833,10 +2862,9 @@ function draw3D(st, own) {
   });
   for (const ev of ["pointerup", "pointercancel", "pointerleave"]) cv.addEventListener(ev, e => { pts.delete(e.pointerId); gap = 0; mid = null; });
   cv.addEventListener("wheel", e => { e.preventDefault(); V3.z = Math.max(0.6, Math.min(8, V3.z * (e.deltaY < 0 ? 1.2 : 1 / 1.2))); v3Soon(); }, { passive: false });
-  $("v3In").addEventListener("click", () => { V3.z = Math.min(8, V3.z * 1.4); v3Soon(); });
-  $("v3Out").addEventListener("click", () => { V3.z = Math.max(0.6, V3.z / 1.4); v3Soon(); });
   $("v3Reset").addEventListener("click", () => { Object.assign(V3, { az: null, el: 0.62, z: 1, px: 0, py: 0 }); v3Soon(); });
-  $("v3Top").addEventListener("input", () => { const LL = D && D.levels_fl, v = Number($("v3Top").value); S.v3top = LL && v >= LL[LL.length - 1] ? null : v; save("wtd:state", S); v3Soon(); });
+  $("v3Top").addEventListener("input", () => { const LL = D && D.levels_fl, v = Number($("v3Top").value); S.v3top = LL && v >= LL[LL.length - 1] ? null : v; save("wtd:state", S); mapSoon(); });
+  $("v3All").addEventListener("click", () => { S.v3top = null; save("wtd:state", S); mapSoon(); });
   $("v3Near").addEventListener("click", () => { S.v3near = !v3Near(); save("wtd:state", S); v3Soon(); });
   $("v3H").addEventListener("click", () => { S.v3h = ((S.v3h != null ? S.v3h : 1) + 1) % V3H.length; save("wtd:state", S); v3Soon(); });
   if ("IntersectionObserver" in window) new IntersectionObserver(es => { if (es.some(x => x.isIntersecting) && V3.stale) v3Soon(); }).observe($("v3Card"));
@@ -3169,7 +3197,7 @@ function showPick(st, when, H) {
     body.textContent = ""; const h = document.createElement("b"); h.textContent = clock(e.ts) + " · " + fromNow(e.ts);
     const sub = document.createElement("div"); sub.className = "sub"; sub.textContent = `+${span(e.t)} · ${HERE_HOW[e.how] || e.how}`;
     body.append(h, sub); box.hidden = false;
-    const low = MV.pxy && MV.pxy[1] > H / 2; box.style.top = low ? "58px" : ""; box.style.bottom = low ? "" : "6px"; return;
+    const low = MV.pxy && MV.pxy[1] > H / 2; box.style.top = low ? "58px" : ""; box.style.bottom = low ? "" : "8px"; return;
   }
   const { lat, lon } = PICK, lay = R && R.world && LAYER ? LAYER : null, k = layerLevel(st), minute = Math.round(when / 60000) * 60000, LL = D.levels_fl;
   let head = "No forecast here", hc = -1; const lines = [];
@@ -3231,14 +3259,14 @@ function showPick(st, when, H) {
   for (const t of lines) { const e = document.createElement("div"); e.textContent = t; if (t.startsWith("Warning")) e.style.fontWeight = "600"; body.appendChild(e); }
   box.hidden = false;
   const low = MV.pxy && MV.pxy[1] > H / 2;   // keep the card off the spot: at the top when the spot is low
-  box.style.top = low ? "58px" : ""; box.style.bottom = low ? "" : "6px";
+  box.style.top = low ? "58px" : ""; box.style.bottom = low ? "" : "8px";
 }
 function drawGlobe(g, W, H, st, o) {
   const P = D.points, live = (st.t >= 0 && st.t <= st.dur) || o.ring;
   if (MV.glon == null) { const c = live ? o.then : trackAt(st.dur / 2); MV.glon = c.lon; MV.glat = c.lat; }
   else if (MV.follow && live) { MV.glon = o.then.lon; MV.glat = o.then.lat; }
   MV.lastMe = o.me;
-  const r = Math.min(W, H) / 2 * 0.94 * (MV.gz || 1), cx = W / 2, cy = H / 2, l0 = MV.glon * rad, sp0 = Math.sin(MV.glat * rad), cp0 = Math.cos(MV.glat * rad);
+  const r = Math.min(W - 16, H - 2 * MTOP - 12) / 2 * (MV.gz || 1), cx = W / 2, cy = H / 2 + MTOP, l0 = MV.glon * rad, sp0 = Math.sin(MV.glat * rad), cp0 = Math.cos(MV.glat * rad);
   MV.gR = r; MV.ginv = { cx, cy, r, l0, sp0, cp0 };
   const pj = (la, lo) => {                 // [x, y, z]; z > 0 on the near side
     const p = la * rad, d = lo * rad - l0, cp = Math.cos(p), sp = Math.sin(p), cd = Math.cos(d);
@@ -3250,8 +3278,8 @@ function drawGlobe(g, W, H, st, o) {
     g.stroke();
   };
   g.clearRect(0, 0, W, H);
-  g.save(); g.beginPath(); g.arc(cx, cy, r, 0, 2 * Math.PI); g.fillStyle = css("--card"); g.fill(); g.clip();
-  const gReach = Math.hypot(W, H) / 2 / r, gRho = gReach >= 1 ? Math.PI / 2 : Math.asin(gReach);   // how far from the centre the screen reaches (radians)
+  g.save(); g.beginPath(); g.arc(cx, cy, r, 0, 2 * Math.PI); g.fillStyle = css("--sea"); g.fill(); g.clip();
+  const gReach = Math.hypot(W, H + 2 * MTOP) / 2 / r, gRho = gReach >= 1 ? Math.PI / 2 : Math.asin(gReach);   // how far from the centre the screen reaches (radians)
   const lay = R && R.world && LAYER ? LAYER : null, kL = layerLevel(st), snap = !lay && snapFits(st, o.when) ? SNAP : null;
   // terrain and the layer as pictures: each screen pixel looked up through the projection
   // zoomed in on the graphics chip, only the cells in view (and a margin) are worked out when the time or level moves
@@ -3457,7 +3485,7 @@ function drawGlobe(g, W, H, st, o) {
   g.fillStyle = css("--ink");
   { // a dot each hour, labelled +Nh where there is room
     const ends = [P[0], P[P.length - 1]].map(p => pj(p.lat, p.lon)); let last = null;
-    g.save(); g.font = "10px system-ui,sans-serif"; g.textBaseline = "middle";
+    g.save(); g.font = "10px B612,system-ui,sans-serif"; g.textBaseline = "middle";
     for (let h = 1; h * 60 < st.dur; h++) {
       const t = trackAt(h * 60), q = pj(t.lat, t.lon); if (q[2] <= 0) continue;
       g.beginPath(); g.arc(q[0], q[1], 2.5, 0, 7); g.fill();
@@ -3466,7 +3494,7 @@ function drawGlobe(g, W, H, st, o) {
       g.fillText(`+${h}h`, lx, ly); last = q;
     }
     g.restore(); }
-  g.font = "600 13px system-ui,sans-serif";
+  g.font = "600 13px B612,system-ui,sans-serif";
   for (const [p, name] of [[P[0], D.from.code], [P[P.length - 1], D.to.code]]) {
     const q = pj(p.lat, p.lon); if (q[2] <= 0) continue; g.beginPath(); g.arc(q[0], q[1], 4, 0, 7); g.fill(); g.fillText(name, q[0] + 8, q[1] + 4);
   }
@@ -3719,7 +3747,7 @@ function showSaved() {
     b.textContent = f.name ? flightNo(f.name) : f.from.code + "→" + f.to.code;
     const sm = document.createElement("small"); sm.textContent = day; b.appendChild(sm);
     b.title = (f.name ? flightNo(f.name) + " " : "") + f.from.code + "→" + f.to.code + ", " + day;
-    b.addEventListener("click", () => { WF = f; save("wtd:wf", WF); fillFind(); showSaved(); buildWorld(); });
+    b.addEventListener("click", () => { jumpTop = true; WF = f; save("wtd:wf", WF); fillFind(); showSaved(); buildWorld(); });
     box.appendChild(b);
   }
   if (WF && all.some(f => wfKey(f) === wfKey(WF))) {
@@ -3736,7 +3764,7 @@ function fillFind() {
   $("qTrack").checked = WF ? WF.follow !== false : true;
   numHide();
 }
-let jumpTop = false;                       // after Look up or Show, go back to the top where the answer is
+let jumpTop = false;                       // after Look up, Show or a tap on a recent flight: close the sheet once the flight is up
 const qSay = (t, bad) => { const m = $("qMsg"); m.textContent = t; m.classList.toggle("err", !!bad); m.setAttribute("role", bad ? "alert" : "status"); };
 const guessDur = (a, b) => Math.round((35 + gcKm(a, b) / 840 * 60) / 5) * 5;
 const soon = () => Math.ceil(Date.now() / 3e5) * 3e5;
@@ -3871,7 +3899,7 @@ async function buildWorld(lead = "") {
     };
     try { localStorage.removeItem("wtd:flight:" + [d.from.code, d.to.code].sort().join("-")); } catch (e) {}
     setData(d); say(how);
-    if (jumpTop) { jumpTop = false; $("findCard").open = false; scrollTo(0, 0); }
+    if (jumpTop) { jumpTop = false; openSheet(""); }
     makeLayer(run).then(() => { if (run === worldRun) mapSoon(); afterLoad(); snapSoon(); });
     addWinds(d, run);                      // the winds follow when they arrive, without reading the turbulence again
     const sw = "serviceWorker" in navigator && navigator.serviceWorker.controller, need = flightFiles(WX), wx = WX;
@@ -3912,7 +3940,7 @@ function quickStart() {
   const wx = load("wtd:wx"); if (!wx || !R || !R.world || !R.sig || !WF) return;
   try { if (pool === null) warmPool(); } catch (e) { pool = false; }
   WX = wx; if (R.sig !== worldSig()) { WX = null; return; }
-  $("findCard").hidden = false; $("findCard").open = false; fillFind(); showSaved(); if (R.how) qSay(R.how);
+  $("findCard").hidden = false; fillFind(); showSaved(); if (R.how) qSay(R.how);
   layerNow();
 }
 // The forecast files a flight needs (from a list of forecast or wind files): every time from 3 h before
@@ -3963,7 +3991,6 @@ async function startWorld() {
   $("findCard").hidden = false; fillFind(); showSaved(); loadWinds(); if (loaded) { loadAirportWx(); loadSigmets(); loadReports(); loadSat(); }   // a check for a new forecast: the small lists again too
   $("dataMsg").textContent = `Forecast to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}.` +
     (stageFailed ? ` A newer forecast didn't finish downloading; using the saved one, copied ${fromNow(Date.parse(WX.generated_utc))}.` : "");
-  $("findCard").open = !(WF && WF.from && WF.to);
   if (WF && WF.from && WF.to) {
     if (R && R.world && R.sig && R.sig === worldSig()) { if (R.how) qSay(R.how); if (layerFor !== WX.generated_utc) layerNow(); }   // nothing new: keep the flight
     else buildWorld();
@@ -4187,7 +4214,7 @@ function hereDraw(g, pt) {
   const Q = E.map(e => [pt(e.lat, e.lon), e]), you = css("--you");
   g.save(); g.strokeStyle = you; g.globalAlpha = 0.7; g.lineWidth = 1.5; g.setLineDash([2, 4]); g.beginPath();
   let on = false; for (const [q] of Q) { if (!q) { on = false; continue; } on ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); on = true; } g.stroke();
-  g.globalAlpha = 1; g.setLineDash([]); g.font = "600 10px system-ui,sans-serif"; g.textBaseline = "middle"; g.lineJoin = "round";
+  g.globalAlpha = 1; g.setLineDash([]); g.font = "600 10px B612,system-ui,sans-serif"; g.textBaseline = "middle"; g.lineJoin = "round";
   const lab = [];
   for (let i = Q.length - 1; i >= 0; i--) {   // newest first, so its label wins the room
     const [q, e] = Q[i]; if (!q) continue; MV.hxy.push([q[0], q[1], e]);
@@ -4247,12 +4274,12 @@ async function ifeFix() {
     if (altTxt) {
       const ft = Number(altTxt) * ($("ifeAltUnit").value === "m" ? 3.28084 : 1);
       if (!(ft >= 1000 && ft <= 50000)) throw new Error("That altitude doesn't look right. Check the number and ft or m.");
-      S.alt = "fixed"; S.fl = Math.max(100, Math.min(450, Math.round(ft / 1000) * 10)); $("alt").value = "fixed"; $("fl").value = String(S.fl);
+      S.alt = "fixed"; S.fl = Math.max(100, Math.min(450, Math.round(ft / 1000) * 10)); $("alt").value = "fixed";
       said.push(`altitude ${feet(S.fl)} until you change or clear it`);
     }
     if (xy || obs.length || leftTxt) hereUse(); else { save("wtd:state", S); render(); }
     msg("Set: " + said.join("; ") + ".");
-    if (document.activeElement) document.activeElement.blur(); $("ifeCard").open = false; scrollTo(0, 0); requestAnimationFrame(() => scrollTo(0, 0)); $("gpsMsg").textContent = "Set by hand: " + said.join("; ") + ".";
+    if (document.activeElement) document.activeElement.blur(); openSheet(""); $("gpsMsg").textContent = "Set by hand: " + said.join("; ") + ".";
   } catch (e) { msg(e.message || "Couldn't work that out."); }
 }
 $("ifeGo").addEventListener("click", ifeFix);
@@ -4273,7 +4300,6 @@ function ifeDefaults() {
   [1, 2].forEach((k, i) => { const el = $("ifeP" + k); if (!el.value.trim() || el.value === was[i]) el.value = want[i]; });
   if (was[0] !== want[0] || was[1] !== want[1]) { S.ife = { ...(S.ife || {}), auto: want }; save("wtd:state", S); }
 }
-$("ifeOpen").addEventListener("click", () => { const c = $("ifeCard"); c.open = true; c.scrollIntoView({ block: "start" }); $("ifeD1").focus({ preventScroll: true }); });
 ["ifeD1", "ifeD2", "ifeD3", "ifeLeft", "ifeAlt"].forEach(id => $(id).addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); ifeFix(); } }));
 
 // ---------- data loading
@@ -4317,7 +4343,6 @@ $("file").addEventListener("change", async ev => {
   } catch (e) { $("dataMsg").textContent = e.message; }
   ev.target.value = "";
 });
-$("refresh").addEventListener("click", async () => { tiles.clear(); if (!await startWorld()) fetchSite(true); });
 
 // ---------- settings
 const bind = (id, key, num) => { const el = $(id); el.value = S[key]; el.addEventListener("input", () => { S[key] = num ? Number(el.value) : el.value; save("wtd:state", S); render(); }); };
@@ -4327,15 +4352,13 @@ function ico(b, name, text, aria) { const k = name + "|" + (text || ""); if (b.d
 // Light or dark: the phone's choice unless one is picked here (S.theme; the head applies it before anything is drawn)
 function darkNow() { return S.theme === "dark" || (S.theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches); }   // hoisted: the colours need it before this line runs
 function applyTheme() {
-  const t = S.theme === "light" || S.theme === "dark" ? S.theme : null, dark = darkNow(), b = $("themeBtn");
+  const t = S.theme === "light" || S.theme === "dark" ? S.theme : null, dark = darkNow();
   if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
-  ico(b, dark ? "sun" : "moon", "", dark ? "Light colours" : "Dark colours");
-  $("theme").value = t || "auto";
-  const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = dark ? "#141517" : "#eceef1";
+  document.querySelectorAll("#themes button").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.t === (t || "auto"))));
+  const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = dark ? "#05080b" : "#f4f7f8";
 }
 const setTheme = t => { S.theme = t; save("wtd:state", S); applyTheme(); render(); };   // render reads the colours again
-$("themeBtn").addEventListener("click", () => setTheme(darkNow() ? "light" : "dark"));
-$("theme").addEventListener("change", () => setTheme($("theme").value));
+document.querySelectorAll("#themes button").forEach(b => b.addEventListener("click", () => setTheme(b.dataset.t)));
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { applyTheme(); render(); });
 applyTheme();
 $("layerFl").addEventListener("input", () => { S.layerFl = Number($("layerFl").value); save("wtd:state", S); mapSoon(); });
@@ -4344,8 +4367,10 @@ $("layerFl").addEventListener("input", () => { S.layerFl = Number($("layerFl").v
 const REPO = (() => { const h = location.hostname, p = location.pathname.split("/").filter(Boolean)[0]; return h.endsWith(".github.io") && p ? `${h.split(".")[0]}/${p}` : "ryanlleung/WTD"; })();
 const WF_FILE = "forecast.yml", GH_API = `https://api.github.com/repos/${REPO}/actions`, GH_PAGE = `https://github.com/${REPO}/actions/workflows/${WF_FILE}`;
 const ghTok = () => { try { return localStorage.getItem("wtd:ghtoken") || ""; } catch (e) { return ""; } };
+let updHide = 0;
 function updSay(text, link) {
-  const m = $("updMsg"); m.textContent = text || ""; m.hidden = !text;
+  const m = $("updMsg"); m.textContent = text || ""; m.hidden = !text; clearTimeout(updHide);
+  if (text && !updating) updHide = setTimeout(() => { m.hidden = true; }, link ? 30000 : 10000);   // an answer goes by itself, so it doesn't keep a line of the screen
   if (text && link) { const a = document.createElement("a"); a.href = GH_PAGE; a.target = "_blank"; a.rel = "noopener"; a.textContent = " Open on GitHub"; m.appendChild(a); }
 }
 async function gh(path, opt = {}) {
@@ -4363,8 +4388,7 @@ async function checkNew() {
     const r = await fetch("data/wafs/index.json", { cache: "no-store" }); if (!r.ok) return false;
     const j = await r.json(); if (!j || !j.generated_utc || (WX && j.generated_utc === WX.generated_utc)) return false;
   } catch (e) { return false; }
-  const open = $("findCard").open, ok = await startWorld(); $("findCard").open = open;   // don't fold the card away under someone typing
-  return ok;
+  return startWorld();
 }
 setInterval(() => { if (document.visibilityState === "visible") checkNew(); }, 10 * 60000);
 addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Date.now() - lastCheck > 5 * 60000) checkNew().then(askFresh); });
@@ -4382,7 +4406,7 @@ async function updateNow() {
   if (updating) return;
   if (!ghTok()) {                          // no token: just fetch what the site has (it updates itself)
     if (!navigator.onLine) { updSay("You're offline."); return; }
-    updSay("Checking…"); const got = await checkNew(), made = WX && Date.parse(WX.generated_utc);
+    updSay("Checking…"); const got = WX ? await checkNew() : (tiles.clear(), await startWorld() || await fetchSite(true)), made = WX && Date.parse(WX.generated_utc);
     updSay((stageFailed ? "A newer forecast didn't finish downloading; still using the saved one." : got ? "New forecast loaded." : "Up to date.") + (made ? ` Copied ${fromNow(made)}.` : ""));
     return;
   }
@@ -4405,7 +4429,7 @@ async function updateNow() {
     tiles.clear(); if (!await startWorld()) await fetchSite(true);
     updSay("Forecast updated.");
   } catch (e) { updSay(e.message, true); }
-  finally { updating = false; $("updNow").disabled = false; }
+  finally { updating = false; $("updNow").disabled = false; updHide = setTimeout(() => { $("updMsg").hidden = true; }, 15000); }
 }
 $("updNow").addEventListener("click", updateNow);
 // Force reload: drop the page's saved copy and its offline helper, then load the newest page from the site.
@@ -4429,22 +4453,18 @@ $("tokSave").addEventListener("click", async () => {
   catch (e) { $("tokMsg").textContent = e.message; }
 });
 $("tokForget").addEventListener("click", () => { try { localStorage.removeItem("wtd:ghtoken"); } catch (e) {} $("tokMsg").textContent = "Forgotten."; });
-bind("mode", "mode"); bind("alt", "alt"); bind("fl", "fl", true); bind("manualT", "manualT", true);
+bind("mode", "mode"); bind("alt", "alt"); bind("manualT", "manualT", true);
 $("tookOff").addEventListener("click", () => { clockReset(); S.takeoff = Date.now(); save("wtd:state", S); render(); });
-$("tookOff2").addEventListener("click", () => $("tookOff").click());
-// Altitude in two taps: the Alt button opens a stepper (±1,000 ft) and the usual cruise levels; each tap applies at once.
+// Altitude: a stepper (±1,000 ft) and the usual cruise levels; each tap applies at once.
 // Auto goes back to GPS, else the plan.
 function altSet(fl) {
   if (fl == null) { S.alt = "auto"; $("alt").value = "auto"; }
-  else { S.alt = "fixed"; S.fl = Math.max(100, Math.min(450, Math.round(fl / 10) * 10)); $("alt").value = "fixed"; $("fl").value = String(S.fl); }
+  else { S.alt = "fixed"; S.fl = Math.max(100, Math.min(450, Math.round(fl / 10) * 10)); $("alt").value = "fixed"; }
   save("wtd:state", S); render();
 }
 const altNow = () => S.alt === "fixed" ? S.fl : D ? Math.round(current().fl / 10) * 10 : S.fl;
 function altPopDraw() {
   const fixed = S.alt === "fixed";
-  ico($("altBtn"), "height", fixed ? `${S.fl / 10}k ft` : "Alt", fixed ? `Altitude set to ${feet(S.fl)}: change` : "Set my altitude");
-  $("altBtn").classList.toggle("on", fixed);
-  if ($("altPop").hidden) return;
   $("altVal").textContent = feet(altNow()); $("altVal").style.opacity = fixed ? "1" : "0.55";
   $("altVal").title = fixed ? "Set by you" : "GPS or plan";
   const q = $("altQuick"), sig = fixed + "|" + S.fl;
@@ -4454,7 +4474,6 @@ function altPopDraw() {
   chip("Auto", !fixed, () => altSet(null), "Back to GPS, else the plan");
   for (const k of [30, 32, 34, 36, 38, 40, 41]) chip(String(k), fixed && S.fl === k * 10, () => altSet(k * 10), feet(k * 10));
 }
-$("altBtn").addEventListener("click", () => { $("altPop").hidden = !$("altPop").hidden; altPopDraw(); });
 $("altUp").addEventListener("click", () => altSet(altNow() + 10));
 $("altDn").addEventListener("click", () => altSet(altNow() - 10));
 $("resetTk").addEventListener("click", () => { clockReset(); save("wtd:state", S); render(); });
@@ -4489,6 +4508,7 @@ if (S.gps) {                               // GPS was left on: start it again on
 setInterval(render, 15000);
 let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(render, 150); });
 // ---------- download for offline: fetch everything the page can use, then check it is really in the phone's store
+const FONTS = ["b612.woff2", "b612-bold.woff2", "b612-mono-bold.woff2"];
 async function keepOffline() {
   const say = t => { $("keepMsg").textContent = t; };
   if (!("serviceWorker" in navigator) || !window.caches) return say("This browser can't keep pages for offline use.");
@@ -4497,7 +4517,7 @@ async function keepOffline() {
   if (!navigator.serviceWorker.controller) return say("The offline helper isn't running yet. Reload the page once and press this again.");
   $("keep").disabled = true;
   try {
-    const want = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", "airports.json", "runways.json", "apinfo.json", "rwgeo.json", "data/wx/airports.json", "data/sigmet/latest.json", "data/pirep/latest.json", "data/sat/index.json", LAND_URL, "geo/borders.json", "geo/regions.json", "geo/cities.json"]);
+    const want = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", ...FONTS, "airports.json", "runways.json", "apinfo.json", "rwgeo.json", "data/wx/airports.json", "data/sigmet/latest.json", "data/pirep/latest.json", "data/sat/index.json", LAND_URL, "geo/borders.json", "geo/regions.json", "geo/cities.json"]);
     if (SAT) want.add("data/sat/now.png?" + encodeURIComponent(SAT.meta.made));
     if (D && AP) for (const e of [D.from, D.to]) { const ap = AP.get(e.code); if (ap && ap.icao && WXR.has(ap.icao[0])) want.add("data/wx/r/" + ap.icao[0] + ".json"); }   // airport weather beyond the main list
     for (const [dir, list] of [["data/wafs/", WX], ["data/wind/", WN]]) if (list) { want.add(dir + "index.json"); list.times.forEach(t => want.add(dir + t.file)); }
@@ -4527,7 +4547,7 @@ async function keepOffline() {
         pick.forEach(k => want.add(`geo/terrain/${L.lv}/${k}.bin?v=${ix.id}`));
       }
     } catch (e) {}
-    const need = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", "airports.json", "data/wafs/index.json", ...flightFiles(WX, LATE).map(f => "data/wafs/" + f)]);
+    const need = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", ...FONTS, "airports.json", "data/wafs/index.json", ...flightFiles(WX, LATE).map(f => "data/wafs/" + f)]);
     const urls = [...want]; let done = 0, bytes = 0; const missing = [];
     const one = async u => {
       try { const r = await fetch(u); if (r.ok) bytes += (await r.blob()).size; } catch (e) {}
@@ -4556,14 +4576,13 @@ async function offCheck() {
 }
 setTimeout(offCheck, 6000);
 function offKey() { return D ? `${D.from.code}-${D.to.code}-${D.sched_utc || D.dep_utc}` : ""; }
-{ // full screen for the map and 3D cards, sliders included (Android Chrome); hidden where the browser can't
-  const pairs = [[$("mapFull"), $("map").closest(".card")], [$("v3Full"), $("v3Card")]];
-  if (document.fullscreenEnabled) for (const [b, c] of pairs) { b.hidden = false;
-    b.addEventListener("click", () => document.fullscreenElement ? document.exitFullscreen().catch(() => {}) : c.requestFullscreen({ navigationUI: "hide" }).catch(() => {})); }
-  document.addEventListener("fullscreenchange", () => { const el = document.fullscreenElement;
-    for (const [b, c] of pairs) ico(b, el === c ? "unfull" : "full", "", el === c ? "Leave full screen" : "Full screen");
-    requestAnimationFrame(render); });
+{ // the whole page full screen (Android Chrome), where the browser can and it isn't already an app
+  const b = $("full"), root = document.documentElement;
+  if (document.fullscreenEnabled && !matchMedia("(display-mode: standalone)").matches) { b.hidden = false;
+    b.addEventListener("click", () => document.fullscreenElement ? document.exitFullscreen().catch(() => {}) : root.requestFullscreen({ navigationUI: "hide" }).then(() => openSheet("")).catch(() => {})); }
+  document.addEventListener("fullscreenchange", () => { const on = !!document.fullscreenElement; ico(b, on ? "unfull" : "full", on ? "Leave full screen" : "Full screen"); });
 }
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { CITYM = null; renderSoon(); });   // the canvases' labels again, once the page's own font is in
 { // Chrome on Android offers to add the page to the home screen; the button shows only when it does
   let ask = null;
   window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); ask = e; $("install").hidden = false; });
@@ -4579,8 +4598,8 @@ if ("serviceWorker" in navigator) {
     if (!updating) return;
     if (!touched && performance.now() < 15000) { location.reload(); return; }
     addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") location.reload(); });   // or quietly the next time it's put away
-    const m = $("updMsg"), b = document.createElement("button"); b.type = "button"; b.className = "chip ib"; b.innerHTML = '<svg class="i" aria-hidden="true"><use href="#i-reload"/></svg><span>New</span>'; b.title = "New version: reload";
-    b.addEventListener("click", () => location.reload()); m.textContent = ""; m.appendChild(b); m.hidden = false;
+    const m = $("updMsg"), b = document.createElement("button"); b.type = "button"; b.className = "ib primary"; b.innerHTML = '<svg class="i" aria-hidden="true"><use href="#i-reload"/></svg><span>New version</span>'; b.title = "New version: reload";
+    b.addEventListener("click", () => location.reload()); clearTimeout(updHide); m.textContent = ""; m.appendChild(b); m.hidden = false;
   });
   // Whatever the page fetched before the offline helper took charge is fetched once more, so it is saved too.
   // Without this, the first visit (and the first after an update) left the lists of forecast images unsaved.

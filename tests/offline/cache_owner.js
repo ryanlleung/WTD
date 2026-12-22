@@ -28,7 +28,7 @@ const look = page => page.evaluate(async () => {
   await page.reload(); await sleep(1500);
   await page.fill("#qFrom", "LHR"); await page.fill("#qTo", "FRA"); await page.click("#qGo");
   await page.waitForFunction(() => /Route|path/.test(document.getElementById("qMsg").textContent), null, { timeout: 20000 }).catch(() => {});
-  await page.click("#keep");
+  await page.click("#fresh"); await page.click("#keep"); // the Setup sheet
   await page.waitForFunction(() => /Saved offline|didn't save/.test(document.getElementById("keepMsg").textContent), null, { timeout: 60000 }).catch(() => {});
   // another app on the same origin (e.g. https://<user>.github.io/OtherRepo/) keeps its own cache
   await page.evaluate(async () => { const c = await caches.open("other-app-v1"); await c.put(new URL("/OtherRepo/data.json", location.origin).href, new Response("{}")); });
@@ -47,7 +47,7 @@ const look = page => page.evaluate(async () => {
     const ok = { "unrelated cache kept": "other-app-v1" in s.caches, "old app cache gone": !(/^wtd-app-v(?!next)/.test(Object.keys(s.caches).join(" "))), "flight reopens offline": s.title === "LHR → FRA" && !/Failed/.test(s.qMsg), "forecast files kept": s.caches["wtd-data"] >= 18 };
     for (const [n, v] of Object.entries(ok)) console.log((v ? "PASS " : "FAIL ") + n);
     process.exitCode = Object.values(ok).every(Boolean) ? 0 : 1;
-    await page.locator("#map").scrollIntoViewIfNeeded(); await page.locator("#map").screenshot({ path: path.join(OUT, "update-offline-map.png") });
+    await page.locator("#map").screenshot({ path: path.join(OUT, "update-offline-map.png") });
     await ctx.close();
   } finally { fs.writeFileSync(swp, sw0); fs.writeFileSync(ixp, ix0); fs.rmSync(PROFILE, { recursive: true, force: true }); }
 })();
