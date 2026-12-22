@@ -21,7 +21,6 @@ import os
 import subprocess
 import sys
 import time
-import urllib.request
 
 SALT, ROUNDS = b"wtd-tracks-1", 200_000     # as in site/app.js
 BRANCH = "state"
@@ -148,11 +147,4 @@ if __name__ == "__main__":
     if len(sys.argv) != 3 or sys.argv[1] != "export":
         raise SystemExit(__doc__)
     sha, n = export(sys.argv[2])
-    if sha is None:                        # until track.yml has moved the openly published routes to the branch, don't deploy without them
-        try:
-            urllib.request.urlopen(os.environ.get("WTD_SITE", "").rstrip("/") + "/data/tracks/index.json", timeout=20)
-        except Exception:
-            pass
-        else:
-            raise SystemExit("The site has past routes that aren't on the state branch yet: track.yml moves them, then starts this again.")
     print(f"past routes: {n} sealed files" if sha else "past routes: nothing saved yet")

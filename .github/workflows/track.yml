@@ -44,7 +44,6 @@ jobs:
           OPENSKY_CLIENT_ID: ${{ secrets.OPENSKY_CLIENT_ID }}
           OPENSKY_CLIENT_SECRET: ${{ secrets.OPENSKY_CLIENT_SECRET }}
           GITHUB_TOKEN: ${{ github.token }}
-          WTD_SITE: https://ryanlleung.github.io/WTD
         run: python tools/tracks.py
       - name: Put them on the site
         if: steps.collect.outputs.changed == 'true'

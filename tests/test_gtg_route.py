@@ -482,8 +482,8 @@ def test_sealed_state():
 
 
 def test_track_run_from_start_to_end():
-    """tools/tracks.py as the workflow runs it, against a made-up OpenSky and site: the openly published routes move to the
-    sealed branch, a look-up is added and collected, and neither the log nor the branch names a flight or an airport."""
+    """tools/tracks.py as the workflow runs it, against a made-up OpenSky: the saved routes are looked at, a look-up is
+    added and collected, and neither the log nor the branch names a flight or an airport."""
     import contextlib, io, subprocess, tempfile, time
     sys.path.insert(0, TOOLS)
     try:
@@ -493,16 +493,12 @@ def test_track_run_from_start_to_end():
         return
     import avoid, tracks as tr, vault as va
     now = int(time.time())
-    open_file = {"flight": "ZY77", "from": "SIN", "to": "BKK", "callsign": "ZYY77", "fetched": now, "flown": [], "seen": [], "levels": [[0, 350]],
-                 "tracks": [{"day": None, "hand": True, "pts": [[5, 102], [10, 101]]}]}
+    saved = {"flight": "ZY77", "from": "SIN", "to": "BKK", "callsign": "ZYY77", "fetched": now, "flown": [], "seen": [], "levels": [[0, 350]],
+             "tracks": [{"day": None, "hand": True, "pts": [[5, 102], [10, 101]]}]}
     asked = []
 
     def http(url, data=None, headers=None, timeout=40):
         asked.append(url)
-        if url.endswith("/data/tracks/index.json"):
-            return 200, json.dumps({"flights": ["ZY77"], "pairs": {"SIN-BKK": "ZY77"}})
-        if url.endswith("/data/tracks/ZY77.json"):
-            return 200, json.dumps(open_file)
         if url == tr.TOKEN_URL:
             return 200, json.dumps({"access_token": "t"})
         if "/flights/departure" in url:
@@ -516,7 +512,7 @@ def test_track_run_from_start_to_end():
         repo, work, event = os.path.join(d, "r.git"), os.path.join(d, "w"), os.path.join(d, "event.json")
         subprocess.run(["git", "init", "-q", "--bare", repo], check=True)
         subprocess.run(["git", "clone", "-q", repo, work], check=True, stderr=subprocess.DEVNULL)
-        os.environ.update(FLIGHTS_KEY="k", OPENSKY_CLIENT_ID="i", OPENSKY_CLIENT_SECRET="s", WTD_SITE="https://example.invalid", GITHUB_EVENT_PATH=event, GITHUB_OUTPUT=os.path.join(d, "out"))
+        os.environ.update(FLIGHTS_KEY="k", OPENSKY_CLIENT_ID="i", OPENSKY_CLIENT_SECRET="s", GITHUB_EVENT_PATH=event, GITHUB_OUTPUT=os.path.join(d, "out"))
         os.environ.pop("GITHUB_ACTIONS", None)
         os.chdir(work)
         try:
@@ -531,8 +527,14 @@ def test_track_run_from_start_to_end():
                 public = text.encode() + b"".join(files.values()) + " ".join(files).encode()
                 assert not any(w in public for w in (b"ZY77", b"ZYY77", b"ZZ235", b"ZZZ235", b"LHR", b"EGLL", b"SIN", b"BKK", b"KJFK")), text
                 return open(os.environ["GITHUB_OUTPUT"]).read(), va.Vault("k", files)
-            changed, v = go({"schedule": "x"})                         # the first run: the published routes move over
-            assert changed == "changed=true\n" and [f["flight"] for f in v.flights] == ["ZY77"] and v.get("SIN-BKK") == {"flight": "ZY77"}
+            changed, v = go({"schedule": "x"})                         # the first run ever: an empty list
+            assert v.flights == []
+            v.flights.append({"flight": "ZY77", "from": "SIN", "to": "BKK", "callsign": "ZYY77"})
+            v.put("ZY77", saved)
+            v.save_list()
+            assert va.push(v.files, va.pull(work)[0], work)
+            changed, v = go({"schedule": "x"})                         # nothing new for it
+            assert changed == "changed=false\n" and [f["flight"] for f in v.flights] == ["ZY77"] and v.get("SIN-BKK") == {"flight": "ZY77"}
             assert v.get("ZY77")["tracks"][0]["hand"] and v.get("ZY77")["levels"] == [[0, 350]]
             changed, v = go({"inputs": {"flight": "zz235", "from": "LHR", "to": "JFK", "callsign": "ZZZ235"}})
             assert changed == "changed=true\n" and len(v.flights) == 2 and len(v.get("ZZ235")["tracks"]) == tr.WANT and v.get("ZZ235")["fetched"] >= now
