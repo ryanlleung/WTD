@@ -506,7 +506,8 @@ def test_track_run_from_start_to_end():
         if "/tracks/all" in url:
             return 200, json.dumps({"path": [[0, 51 + k * 0.1, -k * 2.0, 10000, 0, False] for k in range(30)]})
         return 404, ""
-    real, cwd, env = (tr.http, tr.read_archive, tr.add_archive.__defaults__, avoid.add_avoid), os.getcwd(), dict(os.environ)
+    real, cwd, env = (tr.http, tr.read_archive, tr.add_archive.__defaults__, avoid.add_avoid, tr.read_aircraft), os.getcwd(), dict(os.environ)
+    tr.read_aircraft = lambda wanted: {h: "B77W X-TEST" for h in wanted}
     tr.http, tr.add_archive.__defaults__, avoid.add_avoid = http, (None, lambda day, wanted, deadline: None), lambda *a, **k: None
     with tempfile.TemporaryDirectory() as d:
         repo, work, event = os.path.join(d, "r.git"), os.path.join(d, "w"), os.path.join(d, "event.json")
@@ -525,7 +526,7 @@ def test_track_run_from_start_to_end():
                     assert tr.main() == 0
                 text, files = out.getvalue(), va.pull(work)[1]
                 public = text.encode() + b"".join(files.values()) + " ".join(files).encode()
-                assert not any(w in public for w in (b"ZY77", b"ZYY77", b"ZZ235", b"ZZZ235", b"LHR", b"EGLL", b"SIN", b"BKK", b"KJFK")), text
+                assert not any(w in public for w in (b"ZY77", b"ZYY77", b"ZZ235", b"ZZZ235", b"LHR", b"EGLL", b"SIN", b"BKK", b"KJFK", b"X-TEST")), text
                 return open(os.environ["GITHUB_OUTPUT"]).read(), va.Vault("k", files)
             changed, v = go({"schedule": "x"})                         # the first run ever: an empty list
             assert v.flights == []
@@ -538,6 +539,7 @@ def test_track_run_from_start_to_end():
             assert v.get("ZY77")["tracks"][0]["hand"] and v.get("ZY77")["levels"] == [[0, 350]]
             changed, v = go({"inputs": {"flight": "zz235", "from": "LHR", "to": "JFK", "callsign": "ZZZ235"}})
             assert changed == "changed=true\n" and len(v.flights) == 2 and len(v.get("ZZ235")["tracks"]) == tr.WANT and v.get("ZZ235")["fetched"] >= now
+            assert v.get("ZZ235")["planes"][0][1] == "B77W X-TEST"
             assert len({u for u in asked if "/flights/departure" in u}) == len([u for u in asked if "/flights/departure" in u]) == tr.DAYS_BACK
             changed, v = go({"schedule": "x"})                         # nothing new: the site isn't deployed again
             assert changed == "changed=false\n" and len(v.flights) == 2
@@ -549,7 +551,7 @@ def test_track_run_from_start_to_end():
                     assert "ZZ235" not in str(e) and "LHR" not in str(e)
         finally:
             os.chdir(cwd); os.environ.clear(); os.environ.update(env); tr.HIDE.clear()
-            tr.http, tr.read_archive, tr.add_archive.__defaults__, avoid.add_avoid = real
+            tr.http, tr.read_archive, tr.add_archive.__defaults__, avoid.add_avoid, tr.read_aircraft = real
 
 
 def test_archive_tracks():
@@ -600,6 +602,32 @@ def test_archive_tracks():
     assert kinds == [(True, None), (None, "adsb.lol")]                          # replaces OpenSky's path of that day
     assert files["XX1"]["tracks"][1]["ac"] == "B77W X-TEST"
     tr.add_archive(files, now=first + 2 * 86400, reader=lambda *a: 1 / 0)       # nothing left to fetch
+
+
+def test_planes():
+    """Which aircraft flew a flight: known from the archive or looked up once, kept by day, never another flight's."""
+    import contextlib, io
+    sys.path.insert(0, TOOLS)
+    import tracks as tr
+    asked, real = [], dict(tr.AIRCRAFT)
+    tr.AIRCRAFT.clear(); tr.AIRCRAFT["aaa111"] = "B77W X-ONE"
+    see = lambda *rows: [{"icao24": h, "first": t, "last": None} for h, t in rows]
+    files = {"XX1": {"seen": see(("AAA111", 300), ("bbb222", 200), ("ccc333", 100)), "planes": [[50000, "A359 X-OLD"]]},
+             "XX2": {"seen": see(("ddd444", 300)), "pair": True}}
+
+    def reader(want):
+        asked.append(want)
+        return {"bbb222": "A359 X-TWO"}
+    try:
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            tr.add_planes(files, reader)
+            assert files["XX1"]["planes"] == [[300000, "B77W X-ONE"], [200000, "A359 X-TWO"], [50000, "A359 X-OLD"]]
+            assert asked == [{"bbb222", "ccc333"}] and "planes" not in files["XX2"]
+            files["XX1"]["seen"] = files["XX1"]["seen"][:2]
+            tr.add_planes(files, lambda want: 1 / 0)                            # all known: nothing is fetched
+        assert "X-" not in out.getvalue()                                       # the public log names no aircraft
+    finally:
+        tr.AIRCRAFT.clear(); tr.AIRCRAFT.update(real)
 
 
 def test_avoidance_score():
