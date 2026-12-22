@@ -9,23 +9,25 @@ with a height band. The newest advisory of each volcano from the last 30 hours i
 unless it says no more advisories will follow. Each cloud becomes one entry shaped like a
 SIGMET (hazard "VA", "vaa": true), valid 3 hours either side of its time (the observed
 cloud from its time), so the page shows the cloud nearest the moment it draws.
-Standard library only; prints and returns [] if the site doesn't answer.
+Standard library only; prints and returns None if the site doesn't answer.
 """
 import calendar
 import html
+import os
 import re
+import sys
 import time
-import urllib.request
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import gtg_route as g  # noqa: E402  (its http_get tries again; standard library only at import)
 
 BASE = "https://www.data.jma.go.jp/vaac/data/"
-UA = "wtd-vaac/1.0"
 HOURS = 30
 HALF = 3 * 3600
 
 
 def get(url):
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=40) as r:
-        return r.read().decode("utf-8", "replace")
+    return g.http_get(url, timeout=40, tries=3).decode("utf-8", "replace")
 
 
 def listing(page, now):
@@ -110,7 +112,7 @@ def tokyo_ash(now=None):
         rows = listing(get(BASE + "vaac_list.html"), now)
     except Exception as e:
         print(f"  Tokyo VAAC list didn't load: {e!r}", flush=True)
-        return []
+        return None
     seen, out = set(), []
     for t, volcano, url in rows:
         if volcano in seen:

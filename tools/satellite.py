@@ -22,21 +22,33 @@ import os
 import sys
 import tempfile
 import time
-import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import gtg_route as g  # noqa: E402  (its http_get tries again)
 
 TOP_K = 225.0            # cloud tops colder than this (-48 C) are kept: the tops of storms (high cirrus alone is mostly warmer)
 STEP = 0.5
 NX, NY = int(360 / STEP), int(180 / STEP)
 MAX_ZEN = 75.0           # pixels seen this far off the satellite's nadir are too slanted to use
-UA = "wtd-satellite/1.0"
 
 
 def http(url, timeout=120):
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=timeout) as r:
-        return r.read()
+    return g.http_get(url, timeout=timeout, tries=3)
+
+
+def many(urls):
+    """The files of many addresses, in order, several at once (None where one didn't load)."""
+    def one(u):
+        try:
+            return http(u)
+        except Exception:
+            return None
+    with ThreadPoolExecutor(8) as ex:
+        yield from ex.map(one, urls)
 
 
 def keys(bucket, prefix):
@@ -149,8 +161,11 @@ def himawari(now, work, grid):
     xs = np.full(5500 // 2, np.nan)
     ys = np.full(5500 // 2, np.nan)
     path = os.path.join(work, "h9.nc")
-    for k in ks:
-        open(path, "wb").write(http("https://noaa-himawari9.s3.amazonaws.com/" + k))
+    for body in many("https://noaa-himawari9.s3.amazonaws.com/" + k for k in ks):
+        if body is None:
+            continue
+        with open(path, "wb") as f:
+            f.write(body)
         with h5py.File(path) as f:
             r0, c0 = int(attr(f, "tile_row_offset")), int(attr(f, "tile_column_offset"))
             p = f["fixedgrid_projection"]
@@ -169,25 +184,27 @@ def himawari(now, work, grid):
 
 def lightning(sat, now, work, count, minutes=30):
     import h5py
-    got = 0
+    got, urls = 0, []
     for back in (0, 1):
         t = now - timedelta(hours=back)
         for k in keys(f"noaa-{sat}", f"GLM-L2-LCFA/{t:%Y}/{t:%j}/{t:%H}/"):
             s = k.split("_s")[-1][:13]                # start time YYYYjjjHHMMSS
             when = datetime.strptime(s, "%Y%j%H%M%S").replace(tzinfo=timezone.utc)
-            if not (now - timedelta(minutes=minutes) <= when <= now):
-                continue
-            path = os.path.join(work, "glm.nc")
-            try:
-                open(path, "wb").write(http(f"https://noaa-{sat}.s3.amazonaws.com/{k}"))
-                with h5py.File(path) as f:
-                    la, lo = f["flash_lat"][()], f["flash_lon"][()]
-            except Exception:
-                continue
-            r = np.clip(((90 - la) / STEP).astype(int), 0, NY - 1)
-            c = (((lo + 180) % 360) / STEP).astype(int) % NX
-            np.add.at(count, r * NX + c, 1)
-            got += 1
+            if now - timedelta(minutes=minutes) <= when <= now:
+                urls.append(f"https://noaa-{sat}.s3.amazonaws.com/{k}")
+    path = os.path.join(work, "glm.nc")
+    for body in many(urls):
+        try:
+            with open(path, "wb") as f:
+                f.write(body)
+            with h5py.File(path) as f:
+                la, lo = f["flash_lat"][()], f["flash_lon"][()]
+        except Exception:
+            continue
+        r = np.clip(((90 - la) / STEP).astype(int), 0, NY - 1)
+        c = (((lo + 180) % 360) / STEP).astype(int) % NX
+        np.add.at(count, r * NX + c, 1)
+        got += 1
     return got
 
 
@@ -215,7 +232,7 @@ def main(argv):
                 said.append(f"lightning {sat} failed: {e!r}")
     if not done:
         print("::warning title=Satellite::" + "; ".join(said), flush=True)
-        return 0
+        return 1
     red = np.where(grid < TOP_K, np.clip(np.rint(grid - 150), 1, 255), 0)
     img = np.stack([red, np.clip(count, 0, 255), np.zeros_like(red)], -1).reshape(NY, NX, 3).astype("uint8")
     os.makedirs(argv[1], exist_ok=True)

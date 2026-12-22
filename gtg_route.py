@@ -19,10 +19,10 @@ the open GFS files instead:
 --source wafs keeps the original GTG path for anyone who can still reach the files.
 
 Examples
-  python gtg_route.py --from SYD --to HKG --window-hours 96 --out latest.json
+  python gtg_route.py --from LHR --to SIN --window-hours 96 --out latest.json
       # the whole route for 4 days; pick the flight on the page
-  python gtg_route.py --from SYD --to HKG --dep 2026-12-12T22:20+11:00 \\
-      --duration 9h --flight CX138 --out latest.json       # one flight only
+  python gtg_route.py --from LHR --to SIN --dep 2030-01-15T21:00+00:00 \\
+      --duration 13h --flight XX123 --out latest.json      # one flight only
   python gtg_route.py --list      # WAFS only: show what the newest WAFS file contains
 
 Needs Python 3.10+, numpy and eccodes:  pip install numpy eccodes
@@ -46,7 +46,6 @@ from datetime import datetime, timedelta, timezone
 AIRPORTS = {
     "SYD": (-33.9461, 151.1772, "Sydney", "Australia/Sydney"),
     "HKG": (22.3080, 113.9185, "Hong Kong", "Asia/Hong_Kong"),
-    "KMQ": (36.3946, 136.4067, "Komatsu", "Asia/Tokyo"),
     "LHR": (51.4700, -0.4543, "London Heathrow", "Europe/London"),
     "NRT": (35.7720, 140.3929, "Tokyo Narita", "Asia/Tokyo"),
     "HND": (35.5494, 139.7798, "Tokyo Haneda", "Asia/Tokyo"),
@@ -133,7 +132,8 @@ def log(*a):
 # --------------------------------------------------------------------------- HTTP
 
 def http_get(url, rng=None, timeout=90, tries=4):
-    """GET a URL (optionally a byte range). Retries transient failures."""
+    """GET a URL (optionally a byte range). Tries again after a busy or broken answer, waiting longer
+    each time (or as long as the server asks, up to 30 s)."""
     err = None
     for k in range(tries):
         headers = {"User-Agent": UA}
@@ -149,11 +149,62 @@ def http_get(url, rng=None, timeout=90, tries=4):
         except urllib.error.HTTPError as e:
             if e.code in (403, 404):
                 raise
-            err = e
+            err, ask = e, (e.headers or {}).get("Retry-After") or ""
+            if k + 1 < tries and ask.isdigit():
+                time.sleep(min(30, int(ask)))
         except (urllib.error.URLError, TimeoutError, ConnectionError, OSError, http.client.HTTPException) as e:
             err = e
-        time.sleep(2 * (k + 1))
+        if k + 1 < tries:
+            time.sleep(2 * 2 ** k)
     raise RuntimeError(f"GET {url} failed: {err}")
+
+
+def http_exists(url, tries=3):
+    for k in range(tries):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, method="HEAD", headers={"User-Agent": UA}), timeout=30) as r:
+                return r.status == 200
+        except urllib.error.HTTPError as e:
+            if e.code in (403, 404):
+                return False
+        except Exception:
+            pass
+        if k + 1 < tries:
+            time.sleep(2 * 2 ** k)
+    return False
+
+
+# -------------------------------------------------------- the copy already on the site
+
+def code_id():
+    """This script's own fingerprint: files on the site made by another version aren't mixed with new ones."""
+    import hashlib
+    with open(os.path.abspath(__file__), "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()[:12]
+
+
+def site_index(site, folder):
+    """The index.json the site has published in data/<folder>, or None: no answer, or made by another version."""
+    if not site:
+        return None
+    try:
+        ix = json.loads(http_get(f"{site.rstrip('/')}/data/{folder}/index.json?t={int(time.time())}", timeout=30, tries=2))
+        return ix if ix.get("code") == code_id() else None
+    except Exception:
+        return None
+
+
+def site_file(site, folder, name, out_dir, check=lambda body: True):
+    """Copy one published file as it stands. False if it doesn't arrive whole."""
+    try:
+        body = http_get(f"{site.rstrip('/')}/data/{folder}/{name}", timeout=60, tries=2)
+        if not check(body):
+            return False
+    except Exception:
+        return False
+    with open(os.path.join(out_dir, name), "wb") as f:
+        f.write(body)
+    return True
 
 
 # ------------------------------------------------------------------ file discovery
@@ -600,32 +651,39 @@ def wafs_url(run, fhr, prod):
 
 def fetch_wafs_levels(run, fhr):
     """One run's 8 level maps for one forecast hour: {flight level: EDR, 0 where the image
-    shows nothing}, or None if the run doesn't have them (yet)."""
+    shows nothing}, or None if the run doesn't have them (yet), or has one that can't be read."""
     from concurrent.futures import ThreadPoolExecutor
     try:
         with ThreadPoolExecutor(4) as ex:
-            raw = list(ex.map(lambda prod: http_get(wafs_url(run, fhr, prod), timeout=40, tries=2), WAFS_LEVELS.values()))
+            raw = list(ex.map(lambda prod: http_get(wafs_url(run, fhr, prod), timeout=40, tries=4), WAFS_LEVELS.values()))
     except Exception:
         return None
     edr = {}
     for (fl, prod), data in zip(WAFS_LEVELS.items(), raw):
-        v = decode_wafs_png(data, WAFS_EDR_RAMP, prod)
+        try:
+            v = decode_wafs_png(data, WAFS_EDR_RAMP, prod)
+        except WafsMapError as e:             # one bad image: the run before stands in, and the log says so
+            print(f"::warning title=NOAA map not read::{run:%d %b %HZ} +{fhr} h {e}", flush=True)
+            return None
         edr[fl] = (v + 1) / 100 * (v >= WAFS_MIN * 100 - 0.5)        # the middle of each step of 2
     return edr
 
 
-def fetch_wafs_images(valid, now=None):
+def fetch_wafs_images(valid, now=None, floor=None):
     """The official forecast for one valid time as the maps' own 600x900 pixels:
-    ({flight level: EDR, 0 where the image shows nothing}, storm cover or None, run). None if no run has it."""
+    ({flight level: EDR, 0 where the image shows nothing}, storm cover or None, run). None if no run has it
+    (or none from the run `floor` on)."""
     now = now or datetime.now(timezone.utc)
     for run, fhr in wafs_runs(valid, now):
+        if floor and run < floor:
+            break
         url = lambda prod: wafs_url(run, fhr, prod)
         edr = fetch_wafs_levels(run, fhr)
         if edr is None:
             continue                      # this run doesn't have the hour (yet); try an older one
         cb = None
         try:
-            cb = decode_wafs_png(http_get(url(WAFS_CB), timeout=40, tries=2), WAFS_CB_RAMP, WAFS_CB) / 100
+            cb = decode_wafs_png(http_get(url(WAFS_CB), timeout=40, tries=4), WAFS_CB_RAMP, WAFS_CB) / 100
         except Exception:
             pass                          # the storm image comes later than the others
         return edr, cb, run
@@ -763,38 +821,82 @@ def save_mirror_tile(out_dir, valid, run, edr, cb, prev=None, low=None):
     return name
 
 
-def mirror(out_dir, hours=51, now=None, low=True):
+def parse_run(text):
+    return datetime.strptime(text, "%Y-%m-%dT%HZ").replace(tzinfo=timezone.utc)
+
+
+def improves(valid, now, have=None, exists=http_exists):
+    """Whether NOAA has something better for one valid time than the published copy (its entry in index.json):
+    a newer run, or the storm image or the run before that it still lacked."""
+    first = next(iter(WAFS_LEVELS.values()))
+    for run, fhr in wafs_runs(valid, now):
+        if have and run <= parse_run(have["run"]):
+            return run == parse_run(have["run"]) and (
+                not have["storms"] and exists(wafs_url(run, fhr, WAFS_CB))
+                or not have["prev_run"] and fhr + 6 in WAFS_HOURS and exists(wafs_url(run - timedelta(hours=6), fhr + 6, first)))
+        if exists(wafs_url(run, fhr, first)):
+            return True
+    return False
+
+
+def mirror(out_dir, hours=51, now=None, low=True, site=None):
     """Copy the official forecast for the next two days into out_dir, in a form a web
     page on the same site can read: one file per valid time plus index.json. With low,
-    WTD's estimate below the official maps goes in too (fetch_low), when GFS answers."""
+    WTD's estimate below the official maps goes in too (fetch_low), when GFS answers.
+    With site (the published site's address), times NOAA has nothing newer for are taken from
+    there, so a refresh takes seconds when nothing is new, and a time never goes back to an older run."""
+    import gzip
+    from concurrent.futures import ThreadPoolExecutor
     now = now or datetime.now(timezone.utc)
     t = now.replace(minute=0, second=0, microsecond=0)
     t -= timedelta(hours=t.hour % 3 + 3)
     os.makedirs(out_dir, exist_ok=True)
-    times, valid = [], []
+    valid = []
     while t <= now + timedelta(hours=hours):
         valid.append(t)
         t += timedelta(hours=3)
-    lows, low_run = fetch_low(valid, now) if low else ({}, None)
-    for t in valid:
-        lw = lows.get(t)
-        got = fetch_wafs_images(t, now)
-        if got is not None:
-            edr, cb, run = got
-            pr, pf = run - timedelta(hours=6), int((t - run).total_seconds() // 3600) + 6
-            prev = fetch_wafs_levels(pr, pf) if pf in WAFS_HOURS else None   # the run before, for how sure it is
-            name = save_mirror_tile(out_dir, t, run, edr, cb, prev, lw)
-            times.append({"utc": t.strftime("%Y-%m-%dT%H:%M:%SZ"), "file": name, "run": run.strftime("%Y-%m-%dT%HZ"),
-                          "storms": cb is not None, "prev_run": pr.strftime("%Y-%m-%dT%HZ") if prev is not None else None})
-            log(f"  {t:%d %b %H:%MZ} from the {run:%d %b %HZ} run" + (f", compared with the {pr:%HZ} run" if prev is not None else ""))
+    iso = lambda t: t.strftime("%Y-%m-%dT%H:%M:%SZ")
+    ix = site_index(site, "wafs")            # the published copy, if its files have the same layout as ours will
+    old = {x["utc"]: x for x in ix["times"]} if ix and bool(ix.get("low_run")) == low else {}
+    copy = lambda o: o if o and site_file(site, "wafs", o["file"], out_dir, lambda body: bool(gzip.decompress(body))) else None
+    with ThreadPoolExecutor(6) as ex:
+        better = dict(zip(valid, ex.map(lambda t: improves(t, now, old.get(iso(t))), valid)))
+        kept = dict(zip(valid, ex.map(lambda t: None if better[t] else copy(old.get(iso(t))), valid)))
+    fresh = [t for t in valid if better[t] or not kept[t] and iso(t) in old]   # better at NOAA, or lost on the way from the site
+    lows, low_run = fetch_low(fresh, now) if low and fresh else ({}, None)
+    if old and not fresh:
+        low_run = parse_run(ix["low_run"]) if low else None
+    elif old and low and not lows:           # no GFS today: everything again, without the levels below FL140
+        for o in kept.values():
+            if o:
+                os.remove(os.path.join(out_dir, o["file"]))
+        old, kept, fresh = {}, {}, [t for t in valid if better[t] or kept.get(t)]
+    has_low = bool(lows) or bool(old and low)
+
+    def one(t):
+        o = old.get(iso(t))
+        got = fetch_wafs_images(t, now, parse_run(o["run"]) if o else None)
+        if got is None or o and o["storms"] and got[1] is None and got[2] == parse_run(o["run"]):
+            return copy(o)                   # NOAA didn't answer, or gave less than the site has
+        edr, cb, run = got
+        pr, pf = run - timedelta(hours=6), int((t - run).total_seconds() // 3600) + 6
+        prev = fetch_wafs_levels(pr, pf) if pf in WAFS_HOURS else None   # the run before, for how sure it is
+        name = save_mirror_tile(out_dir, t, run, edr, cb, prev, lows.get(t))
+        log(f"  {t:%d %b %H:%MZ} from the {run:%d %b %HZ} run" + (f", compared with the {pr:%HZ} run" if prev is not None else ""))
+        return {"utc": iso(t), "file": name, "run": run.strftime("%Y-%m-%dT%HZ"),
+                "storms": cb is not None, "prev_run": pr.strftime("%Y-%m-%dT%HZ") if prev is not None else None}
+    with ThreadPoolExecutor(2) as ex:        # two times at once, four images each
+        kept.update(zip(fresh, ex.map(one, fresh)))
+    times = [kept[t] for t in valid if kept.get(t)]
+    log(f"  {len(times)} times, {len(fresh)} of them looked up at NOAA, the rest as already published")
     if not times:
         raise SystemExit("NOAA's WAFS maps had nothing for the next two days.")
-    LV = (list(LOW_LEVELS) if lows else []) + list(WAFS_LEVELS)
+    LV = (list(LOW_LEVELS) if has_low else []) + list(WAFS_LEVELS)
     index = {
-        "version": 2, "generated_utc": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "times": times, "coding": "runs",
+        "version": 2, "code": code_id(), "generated_utc": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "times": times, "coding": "runs",
         "format": "gzip of encode_runs: the 900x600 levels stacked top to bottom, then the storm cover, then the "
                   "previous run's category where it differs (mirror_tile), as runs of equal non-zero values",
-        "planes": 2 * len(LV) + 1 + ((len(WX_LEVELS) + 1) if lows else 0), "prev_planes": len(LV) + 1,
+        "planes": 2 * len(LV) + 1 + ((len(WX_LEVELS) + 1) if has_low else 0), "prev_planes": len(LV) + 1,
         "levels_fl": LV, "size": list(WAFS_SIZE), "lat": WAFS_LAT, "lon": WAFS_LON,
         "min_edr": WAFS_MIN, "no_data": MIRROR_NO_DATA, "thresholds": DEFAULT_THRESHOLDS,
         "note": "Turbulence: the official WAFS forecast from NOAA and the UK Met Office (Turbli uses NOAA's GTG, "
@@ -802,7 +904,7 @@ def mirror(out_dir, hours=51, now=None, low=True):
                 "at 8 flight levels, for about two days ahead; anything lighter counts as smooth. Storm strip: "
                 "storm-cloud cover from the same official maps.",
     }
-    if lows:
+    if has_low:
         index["note"] += (" Below 14,000 ft there is no official forecast: WTD's own estimate from NOAA's GFS (wind near the "
                           "ground, rising air on sunny days, wind shear, mountain waves, showers), with cloud, icing and rain.")
         index.update({"est_below_fl": min(WAFS_LEVELS), "low_run": low_run.strftime("%Y-%m-%dT%HZ"), "wx_planes": 2 * len(LV) + 1,
@@ -897,11 +999,12 @@ def fetch_gfs_winds(url, workdir):
     return fields
 
 
-def mirror_winds(out_dir, hours=51, now=None):
+def mirror_winds(out_dir, hours=51, now=None, site=None):
     """Winds near cruise level for the next two days, from NOAA's GFS forecast, as one
     small image per 3-hourly time plus index.json, for the page's wind arrows and
-    head- and tailwind."""
+    head- and tailwind. With site, times the published copy has from the same GFS run are taken from there."""
     import tempfile
+    from concurrent.futures import ThreadPoolExecutor
     from PIL import Image
     now = now or datetime.now(timezone.utc)
     t0 = now.replace(minute=0, second=0, microsecond=0)
@@ -923,24 +1026,33 @@ def mirror_winds(out_dir, hours=51, now=None):
     if cycle is None:
         raise SystemExit("Couldn't find a complete GFS run for the winds.")
     os.makedirs(out_dir, exist_ok=True)
-    times = []
+    ix = site_index(site, "wind")
+    old = {x["utc"]: x for x in ix["times"]} if ix else {}
+    same = bool(ix) and ix.get("run") == cycle.strftime("%Y-%m-%dT%HZ")
+    copy = lambda o: o if o and site_file(site, "wind", o["file"], out_dir, lambda body: body[:4] == b"\x89PNG") else None
     with tempfile.TemporaryDirectory() as work:
-        for t in valid:
-            fhr = int((t - cycle).total_seconds() // 3600)
+        def one(t):
+            fhr, utc = int((t - cycle).total_seconds() // 3600), t.strftime("%Y-%m-%dT%H:%M:%SZ")
             if fhr < 0:
-                continue
+                return copy(old.get(utc))
+            if same and copy(old.get(utc)):
+                return old[utc]
+            sub = os.path.join(work, t.strftime("%d%H"))
+            os.makedirs(sub, exist_ok=True)
             try:
-                fields = fetch_gfs_winds(base + GFS_FILES[0].format(hh=cycle.strftime("%H"), fhr=fhr), work)
+                fields = fetch_gfs_winds(base + GFS_FILES[0].format(hh=cycle.strftime("%H"), fhr=fhr), sub)
             except Exception as e:
                 log(f"  winds for {t:%d %b %H:%MZ} didn't load: {e}")
-                continue
+                return copy(old.get(utc))    # the run before's, if the site has it
             name = t.strftime("%Y%m%d%H") + ".png"
             Image.fromarray(wind_tile(fields), "RGB").save(os.path.join(out_dir, name), optimize=True)
-            times.append({"utc": t.strftime("%Y-%m-%dT%H:%M:%SZ"), "file": name, "sky": "sky" in fields})
+            return {"utc": utc, "file": name, "sky": "sky" in fields}
+        with ThreadPoolExecutor(3) as ex:
+            times = [x for x in ex.map(one, valid) if x]
     if not times:
         raise SystemExit("No GFS winds could be read.")
     with open(os.path.join(out_dir, "index.json"), "w") as f:
-        json.dump({"version": 1, "run": cycle.strftime("%Y-%m-%dT%HZ"), "times": times, "levels_fl": list(WIND_MIRROR_HPA),
+        json.dump({"version": 1, "code": code_id(), "run": cycle.strftime("%Y-%m-%dT%HZ"), "times": times, "levels_fl": list(WIND_MIRROR_HPA),
                    "levels_hpa": list(WIND_MIRROR_HPA.values()), "size": [360, 181], "knots_per_step": 2, "zero": 128, "sky_fl_per_step": 3,
                    "note": "Winds from NOAA's GFS forecast."}, f, separators=(",", ":"))
     log(f"Mirrored winds for {len(times)} times from the {cycle:%d %b %HZ} GFS run into {out_dir}")
@@ -1838,7 +1950,7 @@ def parse_place(s):
 def parse_time(s):
     t = datetime.fromisoformat(s.strip().replace("Z", "+00:00"))
     if t.tzinfo is None:
-        raise SystemExit("Give --dep with a time zone, e.g. 2026-12-12T22:20+11:00 or 2026-12-12T11:20Z.")
+        raise SystemExit("Give --dep with a time zone, e.g. 2030-01-15T21:00+00:00 or 2030-01-15T21:00Z.")
     return t.astimezone(timezone.utc)
 
 
@@ -1937,11 +2049,11 @@ def cmd_list(args):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--from", dest="origin", default="SYD")
-    ap.add_argument("--to", dest="dest", default="HKG")
-    ap.add_argument("--dep", help="scheduled departure with time zone, e.g. 2026-12-12T22:20+11:00")
+    ap.add_argument("--from", dest="origin", default="LHR")
+    ap.add_argument("--to", dest="dest", default="SIN")
+    ap.add_argument("--dep", help="scheduled departure with time zone, e.g. 2030-01-15T21:00+00:00")
     ap.add_argument("--duration", default="9h", help="flight time, e.g. 9h, 9h05, 545m")
-    ap.add_argument("--flight", default="", help="label shown on the page, e.g. CX138")
+    ap.add_argument("--flight", default="", help="label shown on the page, e.g. XX123")
     ap.add_argument("--cruise-fl", type=float, default=370)
     ap.add_argument("--climb-min", type=float, default=25)
     ap.add_argument("--descent-min", type=float, default=30)
@@ -1959,6 +2071,8 @@ def main(argv=None):
     ap.add_argument("--mirror-winds", metavar="DIR",
                     help="copy GFS winds near cruise level for the next two days into DIR for the page "
                          "(needs pillow and eccodes), then stop")
+    ap.add_argument("--site", default=os.environ.get("WTD_SITE", ""),
+                    help="with --mirror or --mirror-winds: the published site's address, to take over what is still current")
     ap.add_argument("--beyond-official", action="store_true",
                     help="with --window-hours: keep going past the last official map (about two days ahead) "
                          "with an estimate learned from the official forecast. By default the file stops there.")
@@ -1978,10 +2092,10 @@ def main(argv=None):
     if args.list:
         return cmd_list(args)
     if args.mirror_winds:
-        mirror_winds(args.mirror_winds)
+        mirror_winds(args.mirror_winds, site=args.site)
         return 0
     if args.mirror:
-        mirror(args.mirror)
+        mirror(args.mirror, site=args.site)
         return 0
     if args.calibrate:
         return calibrate()

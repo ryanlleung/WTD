@@ -6,10 +6,10 @@ Two **synthetic** flights, replayed through the page's own position code with a 
 node replay/replay.mjs                                    # every scenario: checks and a summary
 node replay/replay.mjs short_intl:no_takeoff_press --timeline 5   # one scenario, events and a row every 5 min
 node replay/replay.mjs --json /tmp/traces                 # full traces as JSON, one file per scenario
-node replay/replay.mjs --check                            # what CI should run: see below
+node replay/replay.mjs --check                            # what runs on every pull request: see below
 node replay/replay.mjs --record                           # accept the current results as the baseline
 node replay/replay.mjs --app /tmp/app_changed.js --check  # try a changed copy of app.js
-node replay/replay.mjs --export /tmp/site --anchor 2031-05-02   # the oceanic flight's past tracks as data/tracks files
+node replay/replay.mjs --export /tmp/site --anchor 2031-05-02   # the oceanic flight's past tracks as sealed data/tracks files
 ```
 
 It needs Node 18 or later and no packages. `--check` exits non-zero when any check differs from `baseline.json` (better or worse), when two runs of the same scenario differ, or when moving the flight to another calendar day changes anything but the clock labels.
@@ -28,21 +28,20 @@ All four airports are in zones without daylight saving, so the flights are the s
 ## How it works
 
 - `lib/fixture.mjs` turns a fixture into a timeline: the true path (the planned great circle pushed sideways by `actual.path`, flown levels from `actual.profile`), GPS fixes with seeded noise (`seed`, splitmix32, the same in every engine), seat-back distances worked out from the true position and rounded to 10 km as the screens do, and WAFS runs every 6 h whose maps come out from 4 h to 7 h after the run time, each run placing the fixture's turbulence patches slightly wrong by an amount that grows with lead time. A refresh gets the newest map for each 3-hourly time, as the workflow's mirror does.
-- `lib/extract.mjs` reads functions out of `site/app.js` by name: `bracket`, `planFl`, `gcPoint`, `densify`, `timing`, `locate`, `nearestOn`, `follow`, `current`, `ifeSolve` and a few constants. They run in a `vm` sandbox whose `Date` is the fake clock (`lib/clock.mjs`). If one of these is renamed, the harness says which.
-- `lib/app.mjs` repeats, line for line, the few steps that sit inside UI handlers: the GPS callback, the Took off now button, `ifeFix` (distances, time to destination, altitude), the route bend in `buildWorld` and the position part of `buildFlight`'s cut. Each is marked "mirrors". These are the copies to delete once the hooks below exist.
+- `lib/extract.mjs` reads functions out of `site/app.js` by name: `bracket`, `planFl`, `gcPoint`, `densify`, `timing`, `locate`, `nearestOn`, `follow`, `fixKind`, `takeFix`, `current`, `ifeSolve`, `leftAt`, `tooFar` and a few constants. They run in a `vm` sandbox whose `Date` is the fake clock (`lib/clock.mjs`). If one of these is renamed, the harness says which.
+- `lib/app.mjs` repeats, line for line, the few steps that sit inside UI handlers: the Took off now button, `ifeFix` (distances, time to destination, altitude), the route bend in `buildWorld` and the position part of `buildFlight`'s cut. Each is marked "mirrors". These are the copies to delete once the hooks below exist.
 - `lib/run.mjs` steps the clock a minute at a time and delivers each event at its moment. Fixes are dropped while the screen is off, because `watchPosition` doesn't call back then. Each row records the truth (place, level, minutes along the plan), what the page would show (`current()`: minutes, level, the "how" line, whether the route is bent) and the error. Both are measured as minutes along the **unbent** plan, so a route bent through a bad fix can't hide its own error.
 - `lib/checks.mjs` turns the T3 exit criteria into checks with limits. Each gives pass, FAIL, or hook (the page doesn't report that yet).
 
-## What the current page does (baseline, app.js?v=48 and v49: same results)
+## What the current page does (baseline of 22 Dec 2026)
 
 `baseline.json` has every result. In short:
 
-- **Passes:** progress with GPS (0 min error); a level typed by hand is kept when GPS altitude differs; without GPS altitude the page says the level is planned; GPS altitude follows a step down; weaving near 40 km switches the bent route on and off only once (the 40/25 km hysteresis works), though the route is rebuilt every 5 min while off track (16 times in 95 min); a 120 km detour is followed and progress is right again on the first fix; the page never calls a clock estimate GPS.
-- **A late departure shows the flight in the air while it is still at the gate:** 35 and 75 min ahead at takeoff.
-- **A fix is frozen for 10 min, then dropped:** the position doesn't move between fixes, so it lags up to 9 min, and the same happens for 10 min after a seat-back fix. Then the page goes back to the clock from the schedule, throwing away what GPS knew: 73 min wrong on the late oceanic flight, 64 min on waking from sleep. With Took off now pressed this stays within 6 to 13 min.
-- **Bad input is taken as given:** the fix 900 km off with 8 km accuracy is accepted and the route bent through it (59 min wrong); distances that disagree by 200 km pass the 300 km limit (21 min); a fix taken before a newer seat-back correction overwrites it (9 min); one distance with the clock 35 min fast picks the wrong one of two places (33 min, and the forecast then misses a moderate patch the aircraft is in).
-- **Time to destination** is subtracted from the planned time in the air, so on a flight 30 min faster than planned it is 15 min off.
-- **Not reported yet (hook):** how sure the position is, a machine-readable source (GPS, seat-back, clock from takeoff, clock from schedule), and where the saved forecast ends (T2).
+- **Passes:** progress with GPS, between fixes and after GPS stops (the position moves on from the last fix, at the pace the fixes show); a level typed by hand is kept when GPS altitude differs; without GPS altitude the page says the level is planned; weaving near 40 km switches the bent route on and off only once; a 120 km detour is followed; a fix 900 km off with 8 km accuracy, an old fix and one taken before a newer seat-back correction are refused; distances that disagree by 200 km are refused; one distance that fits two places picks the one the last GPS fix allows; time to destination is right on a flight faster than planned; the page never calls a clock estimate GPS.
+- **One failure is left, and is accepted:** with a late departure, no GPS and nobody pressing Took off now, the page shows the flight in the air while it is still at the gate (35 and 75 min ahead at takeoff). The phone has nothing to know it by. With GPS on at the gate, or with the button, it is right.
+- **Not reported yet (hook):** how sure the position is, a machine-readable source, and where the saved forecast ends (T2).
+
+Until 22 Dec a fix was frozen for 10 minutes and then dropped for the schedule's clock (up to 73 min wrong), and bad input was taken as given.
 
 ## Hooks the app would need
 
@@ -59,4 +58,3 @@ Listed so the thread that owns `site/app.js` can add them; nothing here edits it
 
 - No browser run: the harness drives the extracted code in Node. A Playwright version would feed the same fix list to `context.setGeolocation` with `page.clock`, and needs synthetic forecast files in the mirror format (`gtg_route.save_mirror_tile`), which `runField` could produce. That belongs with the T0 local copy of the site.
 - The forecast column is a stand-in (turbulence patches, a category at the page's position and at the true one) to show what a position error costs and which run is in use. It is not the page's own forecast reading.
-- `--check` isn't in the workflow (another thread owns it).

@@ -7,15 +7,15 @@ import vm from "node:vm";
 import { extractFunction, extractConst, readApp } from "./extract.mjs";
 import { fakeDate } from "./clock.mjs";
 
-const FUNCS = ["bracket", "planFl", "altFl", "gcPoint", "densify", "timing", "locate", "nearestOn", "follow", "herePace", "current", "ifeSolve"];
-const CONSTS = ["xyz", "angle", "gcKm", "ptKm", "TAXI_OUT", "median"];
+const FUNCS = ["bracket", "planFl", "altFl", "gcPoint", "densify", "timing", "locate", "nearestOn", "follow", "trackAt", "fixKind", "takeFix", "clockReset", "herePace", "hereFit", "leftAt", "tooFar", "current", "ifeSolve"];
+const CONSTS = ["xyz", "angle", "gcKm", "ptKm", "TAXI_OUT", "median", "FRESH", "fixNow", "IFE_RMS"];
 
 export function loadApp(appPath, clock) {
   const src = readApp(appPath);
   const code = [
-    "var D = null, R = null, F = null, S = null, pos = null, WF = null, WX = null, bend = null;",
+    "var D = null, R = null, F = null, S = null, pos = null, WF = null, WX = null, bend = null, fixWas = null;",
     "const rad = Math.PI / 180, pad = n => String(n).padStart(2, '0');",
-    "const fmtDur = m => `${Math.floor(m / 60)}h${pad(Math.round(m % 60))}`;",
+    "const fmtDur = m => { m = Math.round(m); return `${Math.floor(m / 60)}h${pad(m % 60)}`; };",
     ...CONSTS.map(n => extractConst(src, n)),
     ...FUNCS.map(n => extractFunction(src, n)),
   ].join("\n");
@@ -62,23 +62,22 @@ class App {
 
   // ---- what the page does on each kind of event
   gpsFix(fix, ts) {                    // mirrors the watchPosition callback in gpsStart
-    this.c.pos = { lat: fix.lat, lon: fix.lon, alt: fix.alt, acc: fix.acc, ts };
-    this.c.follow();
+    return this.c.takeFix({ latitude: fix.lat, longitude: fix.lon, altitude: fix.alt, accuracy: fix.acc, speed: fix.speed }, ts);
   }
-  tookOff() { const S = this.c.S; S.takeoff = this.clock.now(); S.takeoffHow = null; }   // mirrors the "Took off now" button
+  tookOff() { this.c.clockReset(); this.c.S.takeoff = this.clock.now(); }   // mirrors the "Took off now" button
   seatback(cities) {                   // mirrors ifeFix with distances
     const c = this.c, now = this.clock.now(), obs = cities.map(x => ({ p: { lat: x.lat, lon: x.lon }, km: x.km }));
     const st = c.current(), fix = c.ifeSolve(obs, st.tc), L = c.locate(fix.lat, fix.lon);
-    if (fix.rms > 300) return { rejected: true, rms: Math.round(fix.rms) };
+    if (fix.rms > c.IFE_RMS || c.tooFar(fix.lat, fix.lon)) return { rejected: true, rms: Math.round(fix.rms) };
     c.pos = { lat: fix.lat, lon: fix.lon, alt: null, ts: now, ife: true };
-    c.S.takeoff = now - L.t * 60000; c.S.takeoffHow = "seat-back map distances";
+    c.S.takeoff = now - L.t * 60000; c.S.takeoffHow = "seat-back map distances"; c.S.pace = null;
     c.follow();
     return { rejected: false, rms: Math.round(fix.rms), t: Math.round(L.t), off_km: Math.round(L.d) };
   }
   seatbackLeft(left) {                 // mirrors ifeFix with time to destination
-    const c = this.c, now = this.clock.now(), t = Math.max(0, c.D.duration_min - left);
+    const c = this.c, now = this.clock.now(), t = c.leftAt(left);
     if (c.pos && c.pos.ife) c.pos = null;
-    c.S.takeoff = now - t * 60000; c.S.takeoffHow = "seat-back time to destination";
+    c.S.takeoff = now - t * 60000; c.S.takeoffHow = "seat-back time to destination"; c.S.pace = null;
     return { t };
   }
   setAlt(ft) { const S = this.c.S; S.alt = "fixed"; S.fl = Math.max(100, Math.min(450, Math.round(ft / 1000) * 10)); }   // mirrors ifeFix with an altitude
@@ -87,8 +86,7 @@ class App {
   state() {
     const c = this.c, st = c.current(), P = c.D.points;
     const [i0, i1, w] = c.bracket(P, st.tc, "t"), a = P[i0], b = P[i1], dl = ((b.lon - a.lon + 540) % 360) - 180;
-    const fresh = c.pos && this.clock.now() - c.pos.ts < 10 * 60000;
-    const at = st.off != null && fresh ? { lat: c.pos.lat, lon: c.pos.lon } : { lat: a.lat + (b.lat - a.lat) * w, lon: a.lon + dl * w };
+    const at = st.at || { lat: a.lat + (b.lat - a.lat) * w, lon: a.lon + dl * w };
     return { t: st.t, tc: st.tc, dur: st.dur, how: st.how, off: st.off, fl: st.fl, flHow: st.flHow, at, bent: !!c.R.bend,
       unc: st.unc === undefined ? undefined : st.unc, source: st.source === undefined ? undefined : st.source, coverage: st.coverage === undefined ? undefined : st.coverage };
   }

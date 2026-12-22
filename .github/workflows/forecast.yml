@@ -1,21 +1,22 @@
 name: Turbulence forecast
 
-# Copies NOAA's official WAFS turbulence maps for the next two days to the site, where
-# the page reads them for any flight. Runs by itself every three hours; no inputs.
+# Builds and publishes the site: the page with NOAA's newest turbulence maps, warnings, reports, storm tops, airport
+# weather and past routes (tools/refresh.py). What is still current is taken over from the published site, so a run
+# takes about 3 minutes. Started by watch.yml when NOAA has a new run, by the page (with the token from Settings) when
+# its lists are old, by track.yml when it has new routes, by a push, and a few times a day in case none of those come.
 on:
   schedule:
-    - cron: "23 */3 * * *"
-    - cron: "53 1-23/3 * * *"      # a second slot: GitHub skipped every scheduled run on this repository's first day
+    - cron: "17 1-23/3 * * *"
   workflow_dispatch:
-  repository_dispatch:      # "refresh": sent by watch.yml as soon as NOAA's next run is complete (GitHub runs few of the scheduled slots)
+  repository_dispatch:
     types: [refresh]
   push:
     branches: [main]
-    paths: ["site/**", "gtg_route.py", "tools/**", "flights.txt", "refresh.txt", ".github/workflows/forecast.yml"]
+    paths: ["site/**", "gtg_route.py", "tools/**", "requirements.txt", "refresh.txt", ".github/workflows/forecast.yml"]
 
 permissions:
   contents: read
-  actions: read      # the deploy step looks up the uploaded site among the run's artifacts
+  actions: write     # the deploy step looks up the uploaded site; and GitHub is told the schedules are still wanted
   pages: write
   id-token: write
 
@@ -23,9 +24,13 @@ concurrency:
   group: pages
   cancel-in-progress: false
 
+env:
+  WTD_SITE: https://ryanlleung.github.io/WTD
+
 jobs:
   forecast:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url || steps.deploy_again.outputs.page_url }}
@@ -35,69 +40,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
 
-      - name: Install numpy and pillow
-        run: pip install numpy pillow eccodes
+      - run: pip install -r requirements.txt
 
-      - name: Offline tests
-        run: python tests/test_gtg_route.py
-
-      - name: Copy the official forecast maps for the next two days
-        run: |
-          mkdir -p _site
-          cp -r site/* _site/
-          sed -i "s/__BUILD_UTC__/$(git log -1 --format=%cI)/" _site/app.js   # the page shows when this version was published
-          python gtg_route.py --mirror _site/data/wafs
-
-      - name: Say which NOAA runs the copy used
-        continue-on-error: true
-        run: |
-          python -c '
-          import json, collections
-          ix = json.load(open("_site/data/wafs/index.json")); T = ix["times"]
-          runs = collections.Counter(t["run"] for t in T)
-          import os
-          kb = sum(os.path.getsize("_site/data/wafs/" + t["file"]) for t in T) / 1024
-          import gzip, sys
-          sys.path.insert(0, ".")
-          import gtg_route as G
-          w, h = G.WAFS_SIZE; L = len(ix["levels_fl"]); f0 = T[len(T) // 2]["file"]
-          a = G.decode_runs(gzip.decompress(open("_site/data/wafs/" + f0, "rb").read()), w * h * ix.get("planes", L + 1))
-          base = len(gzip.compress(G.encode_runs(a[:(L + 1) * w * h]), 9)) / 1024
-          print("::notice title=File size::%s: %.0f KB, of which the comparison with the run before and the weather below FL140 %.0f KB" % (f0, os.path.getsize("_site/data/wafs/" + f0) / 1024, os.path.getsize("_site/data/wafs/" + f0) / 1024 - base))
-          print("::notice title=Forecast copied::%d times, %s to %s; runs %s; storm cover on %d; compared with the run before on %d; below FL140 from GFS %s; %.0f KB" % (len(T), T[0]["utc"][5:16], T[-1]["utc"][5:16],
-                ", ".join("%s x%d" % rn for rn in sorted(runs.items(), reverse=True)), sum(t["storms"] for t in T), sum(bool(t.get("prev_run")) for t in T), ix.get("low_run", "missing"), kb))'
-
-      - name: Report the forecast along the coming flights (notices, to check the page and answer from a session)
-        continue-on-error: true
-        run: |
-          python tools/route_report.py _site/data/wafs UO814 --area || true
-          python tools/route_report.py _site/data/wafs UO815 || true
-
-      - name: Collect recent flown paths for the flights in flights.txt
-        continue-on-error: true
-        timeout-minutes: 25
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          OPENSKY_CLIENT_ID: ${{ secrets.OPENSKY_CLIENT_ID }}
-          OPENSKY_CLIENT_SECRET: ${{ secrets.OPENSKY_CLIENT_SECRET }}
-          WTD_SITE: https://ryanlleung.github.io/WTD
-        run: python tools/tracks.py flights.txt _site/data/tracks
-
-      - name: Mirror winds near cruise level (GFS)
-        continue-on-error: true
-        timeout-minutes: 10
-        run: python gtg_route.py --mirror-winds _site/data/wind
-
-      - name: Keep the map overlay files between runs
+      - name: Keep the map outlines between runs
         uses: actions/cache@v4
         with:
           path: .geo
           key: geo-${{ hashFiles('tools/geo.py') }}
-
-      - name: Map overlays (borders, regions, cities from Natural Earth)
-        continue-on-error: true
-        run: python tools/geo.py _site/geo .geo
 
       - name: Keep the terrain heights between runs
         uses: actions/cache@v4
@@ -105,32 +56,16 @@ jobs:
           path: .terrain
           key: terrain-${{ hashFiles('tools/terrain.py') }}
 
-      - name: Terrain heights for the map (AWS open terrain tiles)
-        continue-on-error: true
-        timeout-minutes: 15
-        run: python tools/terrain.py _site/geo/terrain .terrain
-
-      - name: Mirror current SIGMETs
-        continue-on-error: true
-        timeout-minutes: 5
-        run: python tools/sigmets.py _site/data/sigmet
-
-      - name: Mirror turbulence reports from aircraft (pilot reports and AIREPs)
-        continue-on-error: true
-        timeout-minutes: 5
-        run: python tools/pireps.py _site/data/pirep
-
-      - name: Storm tops from satellites and lightning (NOAA open data on AWS)
-        continue-on-error: true
-        timeout-minutes: 8
+      - name: Gather everything the site shows
         run: |
-          pip install h5py
-          python tools/satellite.py _site/data/sat
+          mkdir -p _site
+          cp -r site/* _site/
+          python tools/stamp.py _site "$(git log -1 --format=%cI)"
+          python tools/refresh.py _site
 
-      - name: Mirror airport weather (METAR and TAF)
+      - name: Say what the forecast copy holds
         continue-on-error: true
-        timeout-minutes: 5
-        run: python tools/airport_wx.py flights.txt _site/data/wx
+        run: python tools/copy_report.py _site/data/wafs
 
       - uses: actions/configure-pages@v5
 
@@ -139,10 +74,7 @@ jobs:
           path: _site
 
       # The deploy sometimes can't find the site it was just handed ("No artifacts named
-      # github-pages were found") although the upload succeeded. Give GitHub a moment,
-      # and try once more if it still fails.
-      - run: sleep 15
-
+      # github-pages were found") although the upload succeeded: it is tried once more after a while.
       - id: deploy
         continue-on-error: true
         uses: actions/deploy-pages@v4
@@ -153,3 +85,11 @@ jobs:
       - id: deploy_again
         if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v4
+
+      # GitHub switches off the schedules of a public repository that has had no commits for 60 days.
+      # Switching them on again, as here, starts the count anew.
+      - name: Keep the schedules on
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: for w in forecast watch track; do gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$w.yml/enable"; done

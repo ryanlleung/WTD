@@ -15,6 +15,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", ".."))
 import numpy as np
 import gtg_route as g
+sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
+from stamp import stamp
 
 T0 = datetime(2030, 1, 15, 0, tzinfo=timezone.utc)   # the fixed clock the tests use (synthetic)
 
@@ -55,6 +57,7 @@ def main(out):
     root = os.path.join(out, "WTD")
     shutil.rmtree(out, ignore_errors=True)
     shutil.copytree(os.path.join(HERE, "..", "..", "site"), root)
+    stamp(root, "2030-01-14T00:00:00+00:00")
     runs = {"A": write_run(os.path.join(out, "runs", "A"), T0, T0 - timedelta(hours=6), 0),
             "B": write_run(os.path.join(out, "runs", "B"), T0 + timedelta(hours=6), T0, 12)}
     size = sum(os.path.getsize(os.path.join(out, "runs", k, x["file"])) for k, j in runs.items() for x in j["times"])

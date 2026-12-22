@@ -1,56 +1,53 @@
-name: Collect a looked-up flight's past routes
+name: Collect past routes
 
-# Started by the page (with the token from Settings) when a flight it looks up has no flown paths
-# on the site yet. Adds the flight to flights.txt (tools/add_flight.py) and starts the forecast
-# workflow, whose "Collect recent flown paths" step then fetches them; the page waits for the file.
-run-name: track ${{ inputs.flight || github.event.client_payload.flight }}
+# Collects the paths that followed flights flew on recent days (tools/tracks.py): for all of them a few times a day, and
+# for one flight when the page asks (with the token from Settings) because the site has no routes for it yet. The flights
+# and their routes are kept sealed on the branch "state" (tools/vault.py), and this log is public: the flight asked for is
+# read from the event file, never put in a step's environment, a run name or a message.
 on:
+  schedule:
+    - cron: "37 2,8,14,20 * * *"
   workflow_dispatch:
     inputs:
       flight: { description: "Flight number", required: true }
       from: { description: "From (airport code)", required: true }
       to: { description: "To (airport code)", required: true }
-      callsign: { description: "Radio callsign, if known (CPA235)", required: false }
+      callsign: { description: "Radio callsign, if known", required: false }
   repository_dispatch:
     types: [track]
+  push:
+    branches: [main]
+    paths: ["tools/tracks.py", "tools/vault.py", ".github/workflows/track.yml"]
 
 permissions:
-  contents: write      # commit flights.txt, and send repository_dispatch with the job's token
+  contents: write      # the state branch, and starting the forecast workflow
 
+# A look-up never waits for another one: each saves on top of the newest state.
 concurrency:
-  group: track
-  cancel-in-progress: false
+  group: track-${{ github.event_name == 'schedule' && 'all' || github.run_id }}
 
 jobs:
-  add:
+  collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-        with: { ref: main }
-      - name: Add the flight to flights.txt
-        id: add
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Collect the routes and save them
+        id: collect
         env:
-          FLIGHT: ${{ inputs.flight || github.event.client_payload.flight }}
-          FROM: ${{ inputs.from || github.event.client_payload.from }}
-          TO: ${{ inputs.to || github.event.client_payload.to }}
-          CALLSIGN: ${{ inputs.callsign || github.event.client_payload.callsign }}
-        run: |
-          what=$(python3 tools/add_flight.py flights.txt "$FLIGHT" "$FROM" "$TO" "$CALLSIGN")
-          echo "::notice title=Track::$FLIGHT $FROM $TO: $what"
-          echo "what=$what" >> "$GITHUB_OUTPUT"
-      - name: Commit it
-        if: steps.add.outputs.what == 'added'
+          FLIGHTS_KEY: ${{ secrets.FLIGHTS_KEY || secrets.OPENSKY_CLIENT_SECRET }}
+          OPENSKY_CLIENT_ID: ${{ secrets.OPENSKY_CLIENT_ID }}
+          OPENSKY_CLIENT_SECRET: ${{ secrets.OPENSKY_CLIENT_SECRET }}
+          GITHUB_TOKEN: ${{ github.token }}
+          WTD_SITE: https://ryanlleung.github.io/WTD
+        run: python tools/tracks.py
+      - name: Put them on the site
+        if: steps.collect.outputs.changed == 'true'
         env:
-          FLIGHT: ${{ inputs.flight || github.event.client_payload.flight }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add flights.txt
-          git commit -m "Collect past routes of $FLIGHT (looked up on the page)"
-          for i in 1 2 3; do git push origin HEAD:main && break; sleep 5; git pull --rebase origin main; done
-      - name: Start the forecast run that collects the paths
-        if: steps.add.outputs.what == 'added' || steps.add.outputs.what == 'listed'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh api -X POST "repos/${{ github.repository }}/dispatches" -f event_type=refresh
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=refresh

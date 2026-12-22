@@ -1,6 +1,6 @@
 // Force reload button: loads the newest page even when the open page was touched (no auto reload),
 // keeps the saved forecast, refuses offline. Synthetic data only (make_fixture.py); serve.py with phase A.
-// Edits the fixture copy's sw.js and index.html to publish "version 999" and restores them after.
+// Edits the fixture copy's sw.js and index.html to publish version "next" and restores them after.
 //   node tests/offline/hard_reload.js [http://127.0.0.1:8765] [fixture-dir]
 const { chromium } = require("playwright");
 const fs = require("fs"), path = require("path"), os = require("os");
@@ -35,19 +35,19 @@ const look = page => page.evaluate(async () => {
   await ctx.setOffline(false);
   const swp = path.join(FIX, "WTD", "sw.js"), ixp = path.join(FIX, "WTD", "index.html");
   const sw0 = fs.readFileSync(swp, "utf8"), ix0 = fs.readFileSync(ixp, "utf8");
-  fs.writeFileSync(swp, sw0.replace(/const V = \d+/, "const V = 999"));
-  fs.writeFileSync(ixp, ix0.replace(/app\.js\?v=\d+/, "app.js?v=999"));
+  fs.writeFileSync(swp, sw0.replace(/const V = "\w+"/, `const V = "next"`));
+  fs.writeFileSync(ixp, ix0.replace(/app\.js\?v=\w+/, "app.js?v=next"));
   try {
     await page.click("#hardReload");
-    await page.waitForFunction(() => /v=999/.test(document.getElementById("appjs").getAttribute("src")), null, { timeout: 15000 }).catch(() => {});
+    await page.waitForFunction(() => /v=next/.test(document.getElementById("appjs").getAttribute("src")), null, { timeout: 15000 }).catch(() => {});
     await sleep(6000);
     const s1 = await look(page); console.log("after", JSON.stringify(s1));
-    ok["newest page loaded"] = /v=999/.test(s1.app); ok["address clean"] = !/[?&]r=/.test(s1.url);
+    ok["newest page loaded"] = /v=next/.test(s1.app); ok["address clean"] = !/[?&]r=/.test(s1.url);
     ok["forecast kept"] = s1.caches["wtd-data"] >= 18; ok["flight still there"] = s1.title === "LHR → FRA";
     await ctx.close();
     ({ ctx, page } = await open(true)); await sleep(5000);
     const s2 = await look(page); console.log("offline", JSON.stringify(s2));
-    ok["reopens offline"] = /v=999/.test(s2.app) && s2.title === "LHR → FRA";
+    ok["reopens offline"] = /v=next/.test(s2.app) && s2.title === "LHR → FRA";
     await ctx.close();
   } finally { fs.writeFileSync(swp, sw0); fs.writeFileSync(ixp, ix0); fs.rmSync(PROFILE, { recursive: true, force: true }); }
   for (const [n, v] of Object.entries(ok)) console.log((v ? "PASS " : "FAIL ") + n);

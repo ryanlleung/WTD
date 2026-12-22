@@ -44,7 +44,7 @@ export function replay(fx, anchor, { appPath, stepMin = 1 } = {}) {
     if (asleep && e.type === "fix") { note(ms, "fix dropped: screen off", { id: e.id }); return; }   // watchPosition doesn't call back while asleep
     if (e.type === "fix") { const b = app.rebuilds; app.gpsFix(e.fix, e.ts); if (e.single || e.tag || app.rebuilds > b) note(ms, `fix${e.ts < ms ? ` (${Math.round((ms - e.ts) / M)} min old)` : ""}${app.rebuilds > b ? ", route rebuilt" : ""}`, { id: e.id, tag: e.tag, acc: e.fix.acc }); return; }
     if (e.type === "took_off_button") { app.tookOff(); note(ms, "pressed Took off now", { id: e.id }); return; }
-    if (e.type === "seatback") { const r = app.seatback(e.cities); note(ms, "seat-back distances " + e.cities.map(c => `${c.name} ${c.km} km`).join(", ") + (r.rejected ? `: rejected (off by ${r.rms} km)` : `: set ${r.t} min in, ${r.off_km} km off plan, fit ${r.rms} km`), { id: e.id }); return; }
+    if (e.type === "seatback") { const r = app.seatback(e.cities); note(ms, "seat-back distances " + e.cities.map(c => `${c.name} ${c.km} km`).join(", ") + (r.rejected ? `: rejected (fit ${r.rms} km)` : `: set ${r.t} min in, ${r.off_km} km off plan, fit ${r.rms} km`), { id: e.id }); return; }
     if (e.type === "seatback_left") { const r = app.seatbackLeft(e.left_min); note(ms, `seat-back time to destination ${e.left_min} min: set ${Math.round(r.t)} min in`, { id: e.id }); return; }
     if (e.type === "set_alt") { app.setAlt(e.ft); note(ms, `altitude set by hand: ${e.ft} ft`, { id: e.id }); return; }
   };

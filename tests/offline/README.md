@@ -2,8 +2,11 @@
 
 Everything here uses made-up forecast files (`make_fixture.py`), a fixed clock (2030-01-15 07:00Z) and
 a local server that mimics GitHub Pages under `/WTD/`, so the service worker's scope and relative URLs
-match production. Nothing calls NOAA, GitHub or any other live service. Needs numpy (for the fixture),
-Node and Playwright with Chromium.
+match production. Nothing calls NOAA, GitHub or any other live service. Needs the packages in
+`requirements.txt`, Node and Playwright with Chromium.
+
+`tests/offline/all.sh` runs every check at once, each on its own copy and port (about 90 s), and is what runs on
+pull requests. By hand, one at a time:
 
 ```sh
 python tests/test_gtg_route.py                          # the existing offline suite
@@ -11,10 +14,12 @@ python tests/offline/make_fixture.py /tmp/wtd-offline    # site copy + synthetic
 python tests/offline/serve.py /tmp/wtd-offline 8765 &    # http://127.0.0.1:8765/WTD/
 node tests/offline/refresh_interrupt.js http://127.0.0.1:8765 /tmp/wtd-out      # KEEP=1 or 3, PAIR=LHR-FRA or LAX-NRT
 node tests/offline/cache_owner.js http://127.0.0.1:8765 /tmp/wtd-offline /tmp/wtd-out
-node tests/offline/route_pick.js http://127.0.0.1:8765 /tmp/wtd-offline   # a flight number listed for two routes (adds a synthetic TST123 track file)
+node tests/offline/route_pick.js http://127.0.0.1:8765 /tmp/wtd-offline   # a flight number listed for two routes (adds a synthetic sealed route file (seal.js))
 node tests/offline/here_history.js http://127.0.0.1:8765 /tmp/wtd-out     # entered positions: kept with their time, drawn, pace, delete
 node tests/offline/alt_quick.js http://127.0.0.1:8765 /tmp/wtd-out        # the Alt button: stepper, quick levels, Auto
 node tests/offline/track_ask.js http://127.0.0.1:8765 /tmp/wtd-offline    # a flight with no paths asks GitHub (mocked) to collect them, then follows the file
+node tests/offline/flight_clock.js http://127.0.0.1:8765                  # GPS before, during and after a flight, switching flights, the date line, the age of warnings
+node tests/offline/weak_wifi.js http://127.0.0.1:8765                     # connected but nothing answers: the saved flight opens and is read again
 ```
 
 `refresh_interrupt.js` runs four fresh browser starts on one profile: (1) online with run A, load a
@@ -24,7 +29,7 @@ steps 2 and 4 it opens the All times map at its last time and delays the departu
 page's messages, which caches exist, how many run A and run B files are kept, and writes screenshots.
 
 `cache_owner.js` saves a flight, adds an unrelated cache on the same origin (as another
-`<user>.github.io/<repo>/` page would have), publishes "version 999" of the page in the fixture folder,
+`<user>.github.io/<repo>/` page would have), publishes version "next" of the page in the fixture folder,
 and checks what survives, then reopens offline.
 
 `serve.py` phases: `GET /__ctl?phase=A`, `phase=B`, `phase=cut&keep=N`.

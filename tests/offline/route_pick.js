@@ -3,17 +3,17 @@
 // path bowed north; the public list (mocked) says LAX-HNL. Needs make_fixture.py's copy and serve.py.
 //   node tests/offline/route_pick.js [http://127.0.0.1:8765] [fixture dir]   (prints PASS/FAIL lines)
 const { chromium } = require("playwright");
-const fs = require("fs"), path = require("path");
+const path = require("path"), seal = require("./seal.js");
 const BASE = process.argv[2] || "http://127.0.0.1:8765", DIR = process.argv[3] || "/tmp/wtd-offline";
 const NOW = new Date("2030-01-15T07:00:00Z");
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const tdir = path.join(DIR, "WTD", "data", "tracks"); fs.mkdirSync(tdir, { recursive: true });
+const tdir = path.join(DIR, "WTD", "data", "tracks");
 const day = Date.parse("2030-01-13T20:00:00Z");
 const pts = []; for (let i = 0; i <= 40; i++) { const f = i / 40; pts.push([+(33.9 + (35.8 - 33.9) * f + 22 * Math.sin(Math.PI * f)).toFixed(2), +(-118.4 - (360 - 140.4 - 118.4) * f).toFixed(2)]); }
 const odd = [[33.9, -118.4], [27, -140], [21.3, -157.9]];          // a day the number went to HNL: must not be followed
-fs.writeFileSync(path.join(tdir, "TST123.json"), JSON.stringify({ flight: "TST123", from: "LAX", to: "NRT", callsign: "TST123", levels: [], flown: [],
-  tracks: [{ day: day + 864e5, src: "adsb.lol", pts: odd }, { day, src: "adsb.lol", pts }] }));
-fs.writeFileSync(path.join(tdir, "index.json"), JSON.stringify({ flights: ["TST123"], pairs: { "LAX-NRT": "TST123" } }));
+seal(tdir, "TST123", { flight: "TST123", from: "LAX", to: "NRT", callsign: "TST123", levels: [], flown: [],
+  tracks: [{ day: day + 864e5, src: "adsb.lol", pts: odd }, { day, src: "adsb.lol", pts }] });
+seal(tdir, "LAX-NRT", { flight: "TST123" });
 const pub = { response: { flightroute: { callsign: "TST123", callsign_iata: "TST123", callsign_icao: "TST123",
   origin: { iata_code: "LAX", icao_code: "KLAX", latitude: 33.94, longitude: -118.41, name: "Los Angeles" },
   destination: { iata_code: "HNL", icao_code: "PHNL", latitude: 21.32, longitude: -157.92, name: "Honolulu" } } } };

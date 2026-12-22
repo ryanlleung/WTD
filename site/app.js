@@ -79,7 +79,7 @@ function parseDur(str) {
   m = s.match(/^\d+(?:\.\d+)?$/); if (m) return s * 60;
   return NaN;
 }
-const fmtDur = m => `${Math.floor(m / 60)}h${pad(Math.round(m % 60))}`;
+const fmtDur = m => { m = Math.round(m); return `${Math.floor(m / 60)}h${pad(m % 60)}`; };
 const routeKey = () => "wtd:flight:" + [R.from.code, R.to.code].sort().join("-");
 const depPlace = () => F.rev ? R.to : R.from;
 const depTz = () => { const tz = depPlace().tz; return tz && zoneOk(tz) ? tz : null; };
@@ -116,7 +116,7 @@ function readFlight(changed) {
   if (cr >= 100 && cr <= 500) F.cruise = cr;
   F.name = flightNo($("fName").value).slice(0, 12); delete F.guess;
   swapped = null;
-  S.takeoff = null; S.takeoffHow = null; S.manualT = 0; save("wtd:state", S); save(routeKey(), F);
+  if (changed === "fDir" || changed === "fDep") clockReset(); save("wtd:state", S); save(routeKey(), F);
   if (changed === "fDir") showFlight();
   buildFlight(); render();
 }
@@ -134,7 +134,7 @@ function timing() {
     if (on && on > off) { const a = (on - off) / 60; if (a > sched * 0.6 && a < sched * 1.3) air.push(a); }
   }
   const out = late.length ? Math.round(median(late)) : TAXI_OUT;
-  const up = air.length ? Math.round(median(air)) : Math.max(15, sched - out - TAXI_IN);
+  const up = air.length ? Math.round(median(air)) : Math.max(15, sched - Math.min(out, TAXI_OUT) - TAXI_IN);   // leaving late doesn't make the flight shorter
   const span = a => { const lo = Math.round(Math.min(...a)), hi = Math.round(Math.max(...a)); return lo === hi ? `${lo}` : `${lo}–${hi}`; };
   const note = late.length
     ? `On ${late.length} recent day${late.length > 1 ? "s" : ""} this flight took off ${span(late)} min after its scheduled departure` +
@@ -161,7 +161,7 @@ function buildFlight() {
   // between two recorded points: a straight line when they are close; across a gap where no receiver saw the aircraft
   // (often over the sea), the earlier level is held and the change flown at a usual rate, so that it ends at the later
   // point: climbs at once (PROF_UP FL a minute), descents as late as they can (PROF_DN). Before 19 Dec the level was held
-  // to the next point and then dropped: UO815 fell from FL380 to FL170 in one 5-minute step (Ryan's screenshots).
+  // to the next point and then dropped: from FL380 to FL170 in one 5-minute step.
   const level = f => {
     if (!prof) return F.cruise;
     let i = 0; while (i < prof.length - 1 && prof[i + 1][0] <= f + 1e-9) i++;
@@ -314,11 +314,11 @@ function altFl(t) {
   const ils = D.ils && D.ils.arr && t > D.ils.t1 ? planFl(t) : Infinity;   // on the final approach: the glide path
   return t <= 0 || t >= dur ? 0 : Math.min(S.fl, S.fl * t / climb, S.fl * (dur - t) / descent, ils);
 }
-// Where you are (or were, or will be) at minute tv: the route, shifted by how far a fresh fix is off it now.
+// Where you are (or were, or will be) at minute tv: the route, shifted by how far your position is off it now.
 function youAt(st, tv) {
-  const q = trackAt(tv); if (!(pos && Date.now() - pos.ts < 10 * 60000)) return q;
-  const n = trackAt(st.tc), dlon = (((pos.lon - n.lon) + 540) % 360) - 180;
-  return { lat: q.lat + pos.lat - n.lat, lon: q.lon + dlon };
+  const q = trackAt(tv); if (!st.at) return q;
+  const n = trackAt(st.tc), dlon = (((st.at.lon - n.lon) + 540) % 360) - 180;
+  return { lat: q.lat + st.at.lat - n.lat, lon: q.lon + dlon };
 }
 function trackAt(t) {
   const P = D.points, [i0, i1, w] = bracket(P, t, "t");
@@ -362,7 +362,7 @@ function nearestOn(P, lat, lon) {
 // where you are and closes again by the destination. Works offline from the saved maps.
 let bend = null;
 function follow() {
-  if (!R || !R.world || !WF || !WX || !F || F.rev || !pos || Date.now() - pos.ts > 10 * 60000) return;
+  if (!R || !R.world || !WF || !WX || !F || F.rev || fixNow() !== "air") return;
   const base = R.base || R.route, key = WF.from.code + WF.to.code, mine = bend && bend.key === key;
   const N = nearestOn(base, pos.lat, pos.lon), f = N.x / (base.length - 1);
   if (N.d < (mine ? 25 : 40) || f < 0.02 || f > 0.98) { if (mine && N.d < 25) { bend = null; buildWorld(); } return; }
@@ -372,28 +372,82 @@ function follow() {
   buildWorld();
 }
 
+// ---------- GPS fixes and the flight's clock
+const FRESH = 10 * 60000;                  // a fix is the position for this long, moving on with the clock; after that the clock it set carries on
+let fixWas = null;                         // an earlier fix, for the speed when the phone gives none
+// What a fix says. "air": on this flight. "gate": still at the departure airport. "landed": at the destination, the flight
+// over. null: not on this flight (at home, on a train, on another flight), so the clock is used. One you enter always counts.
+function fixKind(p) {
+  if (!D || !p) return null;
+  if (p.ife) return "air";
+  const dep = Date.parse(D.dep_utc), tk = S.takeoff || dep, dur = D.duration_min * 60000, late = p.ts - dep;
+  const flying = p.v != null && p.v >= 60 || p.alt != null && p.alt > 4500;   // 60 m/s is 216 km/h
+  if (!flying && gcKm(p, D.from) < 12) return S.takeoff ? null : "gate";
+  if (!flying && gcKm(p, D.to) < 15) return p.ts > tk + dur / 2 ? "landed" : null;
+  if (late < (flying ? -3 : -0.5) * 3600e3 || late > dur + 12 * 3600e3 || !flying && p.v != null) return null;
+  return locate(p.lat, p.lon).d > Math.max(500, 0.15 * gcKm(D.from, D.to)) ? null : "air";
+}
+const fixNow = () => pos && Date.now() - pos.ts < FRESH ? fixKind(pos) : null;
+// A fix from the phone (coords as the browser gives them). In the air each one sets the clock (takeoff worked back from its
+// minute on the route) and, once there is half an hour of them, the pace through the plan, so when GPS stops the position
+// moves on from the last fix. Returns fixKind's answer, or "poor" for one that can't be used: a guess from Wi-Fi or phone
+// masts, an old one, or one from before a position you entered.
+function takeFix(c, ts) {
+  if (c.accuracy > 3000 || Date.now() - ts >= FRESH || pos && ts < pos.ts) return "poor";
+  const p = { lat: c.latitude, lon: c.longitude, alt: c.altitude == null ? null : c.altitude, acc: c.accuracy, ts, v: c.speed == null ? null : c.speed };
+  const gap = fixWas ? ts - fixWas.ts : Infinity;
+  if (p.v == null && gap < FRESH) p.v = gap >= 20000 ? gcKm(fixWas, p) * 1e6 / gap : fixWas.v;
+  if (gap >= 20000) fixWas = p;
+  pos = p; const kind = fixKind(p); if (kind !== "air") return kind;
+  follow();
+  const t = locate(p.lat, p.lon).t, climb = (R && R.climb_min) || 25, descent = (R && R.descent_min) || 30;
+  const X = S.fixes = (S.fixes || []).filter(e => e.ts < ts && ts - e.ts < 4 * 3600e3);
+  if (t > climb && t < D.duration_min - descent && !(X.length && ts - X[X.length - 1].ts < 4 * 60000)) X.push({ ts, t: Math.round(t * 10) / 10 });
+  const k = X.length ? hereFit(X) : 1;
+  S.gpsLast = { lat: p.lat, lon: p.lon, ts };
+  S.takeoff = ts - t * 60000; S.takeoffHow = "last position fix"; S.hereTk = null; S.pace = k !== 1 ? { tk: S.takeoff, at: ts, k } : null;
+  return kind;
+}
+function clockReset() { S.takeoff = null; S.takeoffHow = null; S.hereTk = null; S.pace = null; S.fixes = null; S.gpsLast = null; S.manualT = 0; }
+// The clock and a set altitude belong to one flight: put away when another is opened (wtd:clocks), and back when you return to it.
+const CLOCK = ["takeoff", "takeoffHow", "hereTk", "pace", "fixes", "gpsLast", "alt", "fl"];
+function flightClock() {
+  if (!WF || !WF.from || !WF.to) return;
+  const k = wfKey(WF), dep = WF.depMs, was = S.flt, same = e => e.k === k && Math.abs(e.dep - dep) < 12 * 3600e3, off = () => S.takeoff && Math.abs(S.takeoff - dep) > 14 * 3600e3;
+  if (was && same(was) || !was && !off()) { S.flt = { k, dep }; save("wtd:state", S); return; }
+  const all = (load("wtd:clocks") || []).filter(e => e && e.k && !(was && e.k === was.k && Math.abs(e.dep - was.dep) < 12 * 3600e3)), back = all.find(same);
+  if (was && (S.takeoff || S.alt === "fixed")) all.unshift({ ...was, ...Object.fromEntries(CLOCK.map(x => [x, S[x]])) });
+  save("wtd:clocks", all.slice(0, 6));
+  clockReset(); S.alt = "auto"; if (back) CLOCK.forEach(x => { if (x in back) S[x] = back[x]; });
+  if (off()) clockReset();
+  if (S.mode === "manual") S.mode = "auto";
+  for (const [id, v] of [["alt", S.alt], ["fl", String(S.fl)], ["mode", S.mode]]) $(id).value = v;
+  if (pos && pos.ife) pos = null;
+  bend = null; MAPT = null; MAPA = null; HERE_K = null; S.flt = { k, dep }; save("wtd:state", S);
+}
+
 // ---------- current state
 function current() {
-  const dur = D.duration_min, depMs = Date.parse(D.dep_utc), tk = S.takeoff || depMs;
-  const fresh = pos && Date.now() - pos.ts < 10 * 60000;
-  let t, how, off = null;
+  const now = Date.now(), dur = D.duration_min, depMs = Date.parse(D.dep_utc), tk = S.takeoff || depMs, fix = S.mode === "auto" ? fixNow() : null, pc = herePace();
+  let t = pc ? (pc.at - tk) / 60000 + (now - pc.at) / 60000 * pc.k : (now - tk) / 60000, off = null, at = null;   // the clock; two or more fixes far enough apart give the flight's own pace
+  let how = S.takeoff ? (S.takeoffHow || "time since you took off") + (pc ? `, ${pc.k > 1 ? "ahead of" : "behind"} plan ×${pc.k.toFixed(2)}` : "") : "time since expected takeoff";
   if (S.mode === "manual") { t = S.manualT; how = "set by hand"; }
-  else if (S.mode === "auto" && fresh) { const L = locate(pos.lat, pos.lon); t = L.t; off = L.d; how = (pos.ife ? "seat-back map distances" : "GPS") + (R && R.world && R.bend ? "" : `, ${Math.round(L.d)} km from the planned track`); }
-  else {
-    const pc = herePace();                 // two or more entries far enough apart: the flight's own pace through the plan
-    t = pc ? (pc.at - tk) / 60000 + (Date.now() - pc.at) / 60000 * pc.k : (Date.now() - tk) / 60000;
-    how = S.takeoff ? (S.takeoffHow || "time since you took off") + (pc ? `, ${pc.k > 1 ? "ahead of" : "behind"} plan ×${pc.k.toFixed(2)}` : "") : "time since expected takeoff";
-  }
+  else if (fix === "air") {                // where the fix was, moved on along the route by the time since
+    const L = locate(pos.lat, pos.lon), a = trackAt(L.t);
+    t = L.t + Math.max(0, now - pos.ts) / 60000 * (pc ? pc.k : 1); if (L.t < dur) t = Math.min(t, dur); off = L.d;
+    const b = trackAt(Math.max(0, Math.min(dur, t))); at = { lat: pos.lat + b.lat - a.lat, lon: pos.lon + ((b.lon - a.lon + 540) % 360) - 180 };
+    how = (pos.ife ? "seat-back map distances" : "GPS") + (R && R.world && R.bend ? "" : `, ${Math.round(L.d)} km from the planned track`);
+  } else if (fix === "gate") { t = Math.min(t, -1); at = pos; how = "at the airport"; }
+  else if (fix === "landed") { t = Math.max(t, dur + 1); at = pos; how = "landed"; }
   const tc = Math.max(0, Math.min(dur, t));
-  // a minute from a position or set by hand says where the flight is now: takeoff is worked back from it, so every
-  // clock time on the page (the map's label, landing, the forecast's moment) agrees with the phone's clock
-  const tk2 = S.mode === "manual" || off != null || herePace() ? Date.now() - t * 60000 : tk;
   let fl, flHow, gpsFl = null;
-  if (fresh && pos.alt != null && pos.alt > 1500) gpsFl = pos.alt * 3.28084 / 100;
+  if (fix === "air" && pos.alt != null && pos.alt > 1500) gpsFl = pos.alt * 3.28084 / 100;
   if (S.alt === "fixed") { fl = altFl(tc); flHow = "fixed"; }
   else if (S.alt === "auto" && gpsFl != null) { fl = gpsFl; flHow = "GPS altitude"; }
   else { fl = planFl(tc); flHow = "planned"; }
-  return { t, tc, dur, how, off, fl, flHow, gpsFl, depMs, tk: tk2 };
+  // takeoff is worked back from the minute shown, so every clock time on the page (the map's label, landing, the
+  // forecast's moment) agrees with the phone's clock
+  return { t, tc, dur, how, off, at, gate: fix === "gate", fl, flHow, gpsFl, depMs, tk: now - t * 60000 };
 }
 function futureFl(st, tt) {
   if (S.alt === "fixed") return altFl(tt);
@@ -448,12 +502,12 @@ function render() {
   if (ex) {
     const from = ex.depMs + (ex.dur || 0) * 60000 - 42 * 3600e3;   // the maps reach about two days ahead
     exB.textContent = `Example: a flight leaving now. ${ex.name || "Yours"} is covered from about ${day(from)}.`;
-  } else if (R && F && F.guess) exB.textContent = "Example: a flight leaving now. Set your time in “Your flight”.";
+  } else if (R && F && F.guess) exB.textContent = WF && WF.usual ? "Usual departure time. Set yours in “Your flight”." : "Example: a flight leaving now. Set your time in “Your flight”.";
   if (exB.hidden === false && $("flightCard").dataset.nudged !== "1") { $("flightCard").open = true; $("flightCard").dataset.nudged = "1"; }
   $("nowCat").textContent = ex ? "Example only" : st.t < 0 ? "Before takeoff" : st.t > st.dur ? "Flight over" : (c >= 0 ? CATS[c] : "No data here");
-  const src = st.how.startsWith("GPS") || st.how.startsWith("seat-back") ? (st.how.startsWith("GPS") ? "from GPS" : "from the seat-back map") : st.how === "set by hand" ? "set by hand" : S.takeoff ? "from your takeoff time" : "guess from the schedule";
-  $("nowDetail").textContent = ex ? "A flight leaving now, not yours" : st.t < 0 ? `Takes off in ${span(-st.t)}` : st.t > st.dur ? `Landed ${span(st.t - st.dur)} ago` : `${span(st.t)} after takeoff · ${feet(st.fl)}`;
-  const me0 = st.off != null && pos ? pos : trackAt(st.tc), gone = gcKm(D.from, me0), bent = R && R.world && R.bend;
+  const src = st.how.startsWith("GPS") ? "from GPS" : st.how.startsWith("last position") ? "from your last GPS fix" : st.how.startsWith("seat-back") ? "from the seat-back map" : st.how === "set by hand" ? "set by hand" : S.takeoff ? "from your takeoff time" : "guess from the schedule";
+  $("nowDetail").textContent = ex ? "A flight leaving now, not yours" : st.t < 0 ? (st.gate && st.depMs < Date.now() ? `Late: due off at ${clock(st.depMs)}` : `Takes off in ${span(-st.t)}`) : st.t > st.dur ? `Landed ${span(st.t - st.dur)} ago` : `${span(st.t)} after takeoff · ${feet(st.fl)}`;
+  const me0 = st.at || trackAt(st.tc), gone = gcKm(D.from, me0), bent = R && R.world && R.bend;
   $("nowWhere").textContent = !flying ? "" : `${(Math.round(gone / 10) * 10).toLocaleString()} km from ${D.from.name} · ${span(st.dur - st.t)} to go · ${src}` +
     (bent ? " · off the planned route, forecast re-read" : st.off != null && st.off > 150 ? " · well off the planned route" : "");
   $("tookOff2").hidden = !(st.t < 0 && st.t > -180 && !ex);
@@ -1046,7 +1100,9 @@ async function liveViaGitHub(lat, lon, tick) {
     const jobs = await gh(`/runs/${run.id}/jobs`), job = jobs.jobs && jobs.jobs[0]; if (!job) return { err: "no job" };
     const an = await api(`/check-runs/${job.id}/annotations`), a = an.find(x => (x.title || "").endsWith(req));
     if (!a) return { err: "GitHub run " + run.conclusion };
-    const doc = JSON.parse(a.message); return doc.err ? { err: doc.err } : doc;
+    const doc = JSON.parse(a.message); if (doc.err) return { err: doc.err };
+    for (const p of doc.ac) { p[1] += lat; p[2] += lon; }   // positions come as steps from the airport, which the public notice doesn't name
+    return doc;
   } catch (e) { return { err: e.message }; }
 }
 let APSOON = 0;
@@ -1316,7 +1372,7 @@ function drawMap(st, quick) {
   const k0 = Math.cos(((la0 + la1) / 2) * Math.PI / 180), sx = (W - 112) / ((lo1 - lo0) * k0), sy = (H - 16) / (la1 - la0), s1 = Math.min(sx, sy);
   const key = D.from.code + D.to.code; if (MV.key !== key) { MV.key = key; PICK = null; MV.z = 1; MV.lon = null; MV.lat = null; MV.follow = true; MV.auto = false; }
   if (!MV.auto && st.t >= 0 && st.t <= st.dur) { MV.auto = true; MV.z = Math.max(1, Math.min(6, st.dur / 150)); MV.follow = true; }   // in flight the map opens on you, about two and a half hours wide
-  const fresh = pos && Date.now() - pos.ts < 10 * 60000, me = fresh ? { lat: pos.lat, lon: pos.lon } : trackAt(st.tc);
+  const me = st.at || trackAt(st.tc);
   if (MAPT != null && MAPT > st.dur) MAPT = null;
   const mm = mapMoment(st), tv = mm.tv, then = mm.ring ? youAt(st, tv) : me, when = mm.when;   // the moment the map shows
   { const t = $("mapTabs"); setProp(t, "hidden", !(R && R.world && WX)); setProp($("tabFlight"), "ariaSelected", String(!mm.all)); setProp($("tabAll"), "ariaSelected", String(mm.all));
@@ -1481,13 +1537,17 @@ function drawMap(st, quick) {
   const box = $("apWx"); if (box) { box.textContent = ""; box.hidden = !wx.some(x => x); }
   if (box) wx.forEach(x => { if (!x) return; const d = document.createElement("div"); d.style.marginTop = "4px"; const b = document.createElement("b"); b.textContent = x.head; d.append(b, " " + x.text); box.appendChild(d); });
   // warnings on the route, and the wind along it
-  const sm = $("sigMsg"), hits = R && R.world ? sigOnRoute(st) : []; sm.textContent = ""; sm.hidden = !(R && R.world && SG);
-  if (R && R.world && SG) {
+  const sm = $("sigMsg"), hits = R && R.world ? sigOnRoute(st) : []; sm.textContent = ""; sm.hidden = !(R && R.world && (SG || sgTried)) || st.t > st.dur;
+  if (R && R.world && !sm.hidden) {
     const applies = ({ s: sg, t0, t1 }) => (st.t > st.dur || t1 >= st.tc - 2) && st.tk + t0 * 60000 <= sg.to * 1000;
     const live = hits.filter(applies), other = hits.length - live.length;
     const alt = sg => sg.top != null ? `, ${sg.base ? feet(sg.base / 100) + " to " : "up to "}${feet(sg.top / 100)}` : "";
     const kind = sg => HAZ[sg.hazard][0] + (sg.vaa ? ` (${sg.volcano})` : "") + (sg.hazard === "TS" && sg.qual ? " (" + ({ EMBD: "hidden in cloud", FRQ: "frequent", OBSC: "obscured", SQL: "in a line", OCNL: "occasional" }[sg.qual] || sg.qual.toLowerCase()) + ")" : sg.hazard === "VA" && sg.qual ? " (" + sg.qual.toLowerCase().replace("eruption ", "") + ")" : "");
-    const h = document.createElement("b"); h.textContent = live.length ? "Official warnings on your route:" : "No official warnings on your route."; sm.appendChild(h);
+    const h = document.createElement("b"), age = sigAge(), old = age > SIG_OLD, ago = span(age / 60) + " old";
+    // "none" only from a list that is fresh and reaches the flight: warnings come out a few hours ahead at most
+    h.textContent = live.length ? `Official warnings on your route${old ? ` (list ${ago})` : ""}:` : !SG ? "Official warnings didn't load."
+      : old ? `Official warnings unknown: the list is ${ago}.` : st.tk > (SG.fetched + 4 * 3600) * 1000 ? "Official warnings come out in the last hours before takeoff." : "No official warnings on your route.";
+    sm.appendChild(h); if (!live.length && SG && !old) { const a = document.createElement("span"); a.className = "sub"; a.textContent = " " + ago; sm.appendChild(a); }
     live.slice(0, 6).forEach(({ s: sg, t0, t1 }) => {
       const d = document.createElement("div"); d.style.marginTop = "4px";
       d.textContent = `${kind(sg)}${alt(sg)} · ${rel(st, Math.max(t0, st.t > st.dur ? t0 : st.tc))}${t1 > t0 ? " for " + span(t1 - Math.max(t0, st.t > st.dur ? t0 : st.tc)) : ""} · in force until ${clock(sg.to * 1000)}`;
@@ -1496,7 +1556,7 @@ function drawMap(st, quick) {
     if (other) { const f = document.createElement("div"); f.className = "sub"; f.textContent = `${other} other${other > 1 ? "s" : ""} nearby ${other > 1 ? "are" : "is"} behind you or will have ended before you get there.`; sm.appendChild(f); }
     const wt = $("warnTop"); wt.hidden = !live.length; wt.textContent = "";
     if (live.length) { const b2 = document.createElement("b"); b2.textContent = "Official warning: "; const x = live[0]; wt.append(b2, `${kind(x.s).toLowerCase()} ${rel(st, Math.max(x.t0, st.t > st.dur ? x.t0 : st.tc))}${alt(x.s)}.` + (live.length > 1 ? ` ${live.length - 1} more below.` : "")); }
-  } else $("warnTop").hidden = true;
+  } else { const wt = $("warnTop"); wt.hidden = true; wt.textContent = ""; }
   const wm = $("windMsg"), wp = P.filter(p => p.wind && p.fl >= 250); wm.textContent = ""; wm.hidden = wp.length < 3;
   if (wp.length >= 3) {
     let tail = 0, mins = 0, top = null, saved = 0;
@@ -1618,15 +1678,18 @@ function listPatches(st) {
 }
 
 // ---------- GPS
+let gpsSaved = 0;
 function gpsStart() {
   if (!("geolocation" in navigator)) { $("gpsMsg").textContent = "This browser has no GPS access."; return; }
   if (!isSecureContext) { $("gpsMsg").textContent = "GPS needs the https:// version of this page."; return; }
   $("gpsMsg").textContent = "Waiting for GPS… (a window helps)";
   watchId = navigator.geolocation.watchPosition(p => {
-    pos = { lat: p.coords.latitude, lon: p.coords.longitude, alt: p.coords.altitude, acc: p.coords.accuracy, ts: p.timestamp || Date.now() };
-    $("gpsMsg").textContent = `GPS ${clock(pos.ts)}` + (pos.alt != null ? ` · ${(Math.round(pos.alt * 3.28084 / 100) * 100).toLocaleString()} ft` : "");
-    ico($("gpsBtn"), "gps", "GPS", "Stop GPS"); $("gpsBtn").classList.add("on");   // green while fixes come in
-    follow(); render();
+    const ts = p.timestamp || Date.now(), kind = takeFix(p.coords, ts), alt = p.coords.altitude;
+    $("gpsMsg").textContent = kind === "poor" ? "Weak GPS: try a window." : `GPS ${clock(ts)}` + (kind === "air" ? (alt != null ? ` · ${(Math.round(alt * 3.28084 / 100) * 100).toLocaleString()} ft` : "")
+      : kind === "gate" ? ` · at ${D.from.code}` : kind === "landed" ? ` · at ${D.to.code}` : " · not on this flight, so not used");
+    ico($("gpsBtn"), "gps", "GPS", "Stop GPS"); $("gpsBtn").classList.toggle("on", kind === "air" || kind === "gate" || kind === "landed");   // green while fixes are used
+    if (Date.now() - gpsSaved > 30000) { gpsSaved = Date.now(); save("wtd:state", S); }
+    render();
   }, e => {
     $("gpsMsg").textContent = e.code === 1 ? "Location blocked: allow it in Chrome's site settings." :
       e.code === 3 ? "No fix yet: try a window." : "No GPS fix yet.";
@@ -1679,7 +1742,7 @@ function airports() {
 }
 // Airports matching what has been typed so far: the code first, then names that are or
 // start with it, then names with a later word that starts with it.
-const HUBS = new Set("ATL PEK PVG PKX DXB LAX HND NRT ORD LHR LGW HKG CDG AMS DEL CAN FRA DFW ICN IST SIN DEN BKK JFK EWR KUL MAD SFO CTU SZX CGK BCN SEA LAS MCO YYZ YVR YUL MIA CLT MUC SYD MEL BNE PER AKL FCO MNL BOM MEX SHA KIX ITM NGO FUK CTS OKA TPE KHH GRU GIG EZE SCL BOG LIM DOH AUH RUH JED CAI JNB CPT NBO ADD ZRH VIE CPH ARN OSL HEL DUB MAN EDI LIS BRU ATH WAW PRG BUD MXP SVO DME LED SGN HAN DAD DMK HKT DPS CEB PNH RGN DAC CMB KTM MLE BLR MAA HYD CCU ISB KHI LHE TLV AMM BOS IAD DCA PHL PHX IAH MSP DTW SLC SAN HNL ANC YYC BER HAM DUS TXL NCE GVA CMN LOS ACC KMQ TAO XIY CKG KMG WUH HGH NKG XMN TSN MFM".split(" "));   // the large airports, so "Sydney" means SYD first
+const HUBS = new Set("ATL PEK PVG PKX DXB LAX HND NRT ORD LHR LGW HKG CDG AMS DEL CAN FRA DFW ICN IST SIN DEN BKK JFK EWR KUL MAD SFO CTU SZX CGK BCN SEA LAS MCO YYZ YVR YUL MIA CLT MUC SYD MEL BNE PER AKL FCO MNL BOM MEX SHA KIX ITM NGO FUK CTS OKA TPE KHH GRU GIG EZE SCL BOG LIM DOH AUH RUH JED CAI JNB CPT NBO ADD ZRH VIE CPH ARN OSL HEL DUB MAN EDI LIS BRU ATH WAW PRG BUD MXP SVO DME LED SGN HAN DAD DMK HKT DPS CEB PNH RGN DAC CMB KTM MLE BLR MAA HYD CCU ISB KHI LHE TLV AMM BOS IAD DCA PHL PHX IAH MSP DTW SLC SAN HNL ANC YYC BER HAM DUS TXL NCE GVA CMN LOS ACC TAO XIY CKG KMG WUH HGH NKG XMN TSN MFM".split(" "));   // the large airports, so "Sydney" means SYD first
 function suggest(ap, text, max, near) {
   const q = String(text || "").trim().toLowerCase(); if (!q) return [];
   const seen = new Set(), hits = [];
@@ -1905,10 +1968,13 @@ const sunUp = (p, ms) => sunElev(p.lat, p.lon, ms) > (p.fl > 250 ? -3.2 : -0.8);
 const windTileFor = ms => { const x = WN && WN.times.find(t => Date.parse(t.utc) === ms); return x ? x.file : null; };
 
 // ---------- SIGMETs: official warnings to aircraft in force now (mirrored by the site)
-let SG = load("wtd:sigmets");
+let SG = load("wtd:sigmets"), sgTried = false;
 async function loadSigmets() {
-  try { const r = await fetch("data/sigmet/latest.json", { cache: "no-store" }); if (!r.ok) return; const j = await r.json(); if (j && Array.isArray(j.sigmets)) { SG = j; save("wtd:sigmets", j); renderSoon(); } } catch (e) {}
+  try { const r = await fetch("data/sigmet/latest.json", { cache: "no-store" }); if (!r.ok) return; const j = await r.json(); if (j && Array.isArray(j.sigmets) && !(SG && SG.fetched > j.fetched)) { SG = j; save("wtd:sigmets", j); } } catch (e) {}
+  finally { sgTried = true; renderSoon(); }
 }
+const sigAge = () => SG && SG.fetched ? Date.now() / 1000 - SG.fetched : Infinity;   // seconds since the list was read from NOAA
+const SIG_OLD = 2 * 3600;                  // a list older than this can't say there are none: most warnings last 4 h and are replaced as they end
 const HAZ = { TS: ["Thunderstorms", "#8b5cf6", "storms"], TURB: ["Severe turbulence", "#dc2626", "turbulence"], MTW: ["Mountain waves", "#b45309", "mountain waves"], ICE: ["Severe icing", "#0891b2", "icing"], VA: ["Volcanic ash", "#737373", "ash"], TC: ["Tropical cyclone", "#be123c", "cyclone"] };
 function inRing(pts, lat, lon) {           // is a place inside a warning's outline? [[lat, lon]]
   const x = l => ((((l - pts[0][1]) + 540) % 360) - 180); let inside = false; const px = x(lon);
@@ -1918,9 +1984,10 @@ function inRing(pts, lat, lon) {           // is a place inside a warning's outl
   }
   return inside;
 }
-// ms: the moment shown. Volcanic ash clouds from the Tokyo VAAC (vaa) come as the cloud seen and forecast +6, +12 and +18 h,
-// each valid about 3 h either side of its time, so only the one for the moment shows; without ms all of them are kept.
-const sigLive = ms => (SG && SG.sigmets || []).filter(s => HAZ[s.hazard] && s.to * 1000 > Date.now() && (!s.vaa || ms == null || (s.from * 1000 <= ms && ms < s.to * 1000)));
+// ms: the moment shown. Only the warnings in force then (or starting within the hour: they come out early); without ms,
+// all of those not over yet. Volcanic ash clouds from the Tokyo VAAC (vaa) come as the cloud seen and forecast +6, +12 and
+// +18 h, each valid about 3 h either side of its time, so only the one for the moment shows.
+const sigLive = ms => (SG && SG.sigmets || []).filter(s => HAZ[s.hazard] && (ms == null ? s.to * 1000 > Date.now() : (s.from || 0) * 1000 - (s.vaa ? 0 : 3600e3) <= ms && ms < s.to * 1000));
 // ---------- turbulence reports from aircraft (pilot reports and AIREPs, last 6 h, mirrored by tools/pireps.py):
 // [lat, lon, flight level, time s, category 0 smooth..3 severe, raw]. Shown within 3 h of the map's moment, a small
 // triangle in the category's colour (smooth: hollow), faint when more than 4,000 ft from the slider's level.
@@ -2403,6 +2470,8 @@ let V3IMG = { key: "" }, v3q = 0;
 const v3Soon = () => { if (!v3q) v3q = requestAnimationFrame(() => { v3q = 0; if (D) draw3D(current(), true); }); };
 function v3Region(lay) {                  // the cells round the route, columns [x0, x1) and rows [y0, y1) from the south
   const P = D.points, lonsU = [P[0].lon]; for (let i = 1; i < P.length; i++) lonsU.push(lonsU[i - 1] + ((P[i].lon - lonsU[i - 1] + 540) % 360) - 180);
+  // the layer's columns run 360° from lay.lo0: put the route on them (while a flight is turned round, the layer is still the other way's)
+  const turn = 360 * Math.round((lay.lo0 + 180 - (Math.min(...lonsU) + Math.max(...lonsU)) / 2) / 360); if (turn) lonsU.forEach((v, i) => { lonsU[i] = v + turn; });
   const m = 6, lats = P.map(p => p.lat), st = lay.step;
   return { lonsU, x0: Math.max(0, Math.floor((Math.min(...lonsU) - m - lay.lo0) / st)), x1: Math.min(lay.nx, Math.ceil((Math.max(...lonsU) + m - lay.lo0) / st)),
            y0: Math.max(0, Math.floor((Math.min(...lats) - m - lay.la0) / st)), y1: Math.min(lay.ny, Math.ceil((Math.max(...lats) + m - lay.la0) / st)) };
@@ -3540,24 +3609,38 @@ const layerLevel = st => {                 // which flight level the layer shows
   const L = D.levels_fl, clip = v => Math.max(L[0], Math.min(L[L.length - 1], Math.round(v / 2) * 2));   // 200 ft steps, read between the levels
   return clip(S.layerFl != null ? S.layerFl : layerYou(st));
 };
-// Paths this flight flew on recent days. The site's workflow collects them from the
-// OpenSky Network (free, built from volunteers' receivers, so there are gaps over oceans
-// and remote land) for the flights listed in flights.txt, because OpenSky needs a
-// login that a public page can't hold. null if this flight isn't collected.
+// Paths this flight flew on recent days, collected by the site's workflow (tools/tracks.py) from the OpenSky Network and
+// adsb.lol, for the flights someone looked up. The site and its repository are public, so the files don't say which flights
+// they are: the name and the key are both worked out from the flight number typed here (tools/vault.py does the same).
+// A pair of airports ("LHR-JFK") has a file too, with the number of the flight followed on it.
 const flightNo = n => String(n || "").replace(/\s+/g, "").toUpperCase();
-async function trackFile(name) {
-  const r = await fetch(`data/tracks/${encodeURIComponent(flightNo(name))}.json`, { cache: "no-store" });
-  if (r.status === 404) return null;
-  if (!r.ok) throw new Error("HTTP " + r.status);
-  const j = await r.json();
+const TKEY = load("wtd:trkey") || {};      // worked out once per flight: about a tenth of a second
+async function sealed(id) {                // what the site keeps under a flight number or a pair of airports; null when nothing
+  if (!TKEY[id]) {
+    const enc = t => new TextEncoder().encode(t), base = await crypto.subtle.importKey("raw", enc(id), "PBKDF2", false, ["deriveBits"]);
+    const b = new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-512", salt: enc("wtd-tracks-1"), iterations: 200000 }, base, 384));
+    TKEY[id] = [...b].map(x => x.toString(16).padStart(2, "0")).join(""); save("wtd:trkey", TKEY);
+  }
+  const k = TKEY[id], stop = new AbortController(), bell = setTimeout(() => stop.abort(), 8000);
+  try {
+    const r = await fetch(`data/tracks/${k.slice(0, 24)}.bin`, { cache: "no-store", signal: stop.signal });
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const d = new Uint8Array(await r.arrayBuffer()), key = await crypto.subtle.importKey("raw", Uint8Array.from(k.slice(32).match(/../g), x => parseInt(x, 16)), "AES-GCM", false, ["decrypt"]);
+    const zip = await crypto.subtle.decrypt({ name: "AES-GCM", iv: d.subarray(0, 12) }, key, d.subarray(12));
+    return JSON.parse(await new Response(new Blob([zip]).stream().pipeThrough(new DecompressionStream("gzip"))).text());
+  } finally { clearTimeout(bell); }
+}
+async function trackFile(name) {           // null if this flight isn't collected
+  const j = await sealed(flightNo(name));
   return j && j.from && j.to && Array.isArray(j.tracks) ? j : null;
 }
 async function recentTracks(name, from, to) {
   const j = await trackFile(name);
   return j && j.from === from && j.to === to ? j : null;
 }
-// A flight with no paths on the site: GitHub adds it to flights.txt and collects them
-// (.github/workflows/track.yml, then the forecast run; a few minutes), and the page waits for the file.
+// A flight with no paths on the site: GitHub adds it to the sealed list and collects them (.github/workflows/track.yml,
+// then a forecast run puts them on the site; about 5 min), and the page waits for the file.
 // Needs the token from Settings. Asked at most once in 6 h per flight. "asked" | "none".
 const TRK = load("wtd:trkask") || {}, TRKW = new Set();
 async function askTracks(nm, from, to) {
@@ -3581,11 +3664,12 @@ async function trkPoll(k, nm, from, to) {
   const t0 = TRK[k], mine = () => WF && flightNo(WF.name) === nm && WF.from.code === from && WF.to.code === to;
   let p = 0.05, bad = false;
   while (Date.now() - t0 < 25 * 60000 && mine()) {
-    try {                                  // track.yml adds the flight (a fifth), then a forecast run collects (the rest, about 5 min)
+    try {                                  // track.yml collects the paths (half, about 2 min), then a forecast run puts them on the site (about 3 min)
       const j = await gh(`/runs?per_page=10&created=${encodeURIComponent(">=" + new Date(t0 - 60000).toISOString())}`), R = j.workflow_runs || [];
-      const tr = R.find(r => /track\.yml$/.test(r.path || "")), fc = R.find(r => /forecast\.yml$/.test(r.path || "") && Date.parse(r.created_at) >= t0 - 30000);
-      if (tr) { p = Math.max(p, tr.status === "completed" ? 0.2 : 0.1); if (tr.conclusion && tr.conclusion !== "success") bad = true; }
-      if (fc) p = Math.max(p, fc.status === "completed" ? 0.97 : 0.2 + 0.75 * Math.min(1, (Date.now() - Date.parse(fc.run_started_at || fc.created_at)) / 300000));
+      const age = (r, full) => Math.min(1, (Date.now() - Date.parse(r.run_started_at || r.created_at)) / full);
+      const tr = R.find(r => /track\.yml$/.test(r.path || "") && r.event !== "schedule"), done = tr && tr.status === "completed", fc = done && R.find(r => /forecast\.yml$/.test(r.path || "") && Date.parse(r.created_at) >= Date.parse(tr.updated_at) - 60000);
+      if (tr) { p = Math.max(p, done ? 0.5 : 0.1 + 0.4 * age(tr, 150000)); if (tr.conclusion && tr.conclusion !== "success") bad = true; }
+      if (fc) p = Math.max(p, fc.status === "completed" ? 0.97 : 0.5 + 0.45 * age(fc, 200000));
       if (fc && fc.conclusion && fc.conclusion !== "success") bad = true;
     } catch (e) {}
     trkShow(p, bad); if (bad) break;
@@ -3596,8 +3680,7 @@ async function trkPoll(k, nm, from, to) {
   if (!bad) trkShow(null);
 }
 // Which airports a flight number means. One number can be listed for several routes (the
-// public route list has UO814 as Hong Kong to Miyako; it flies Hong Kong to Komatsu), so a
-// flight in flights.txt, whose flown paths the site keeps, wins over the public list.
+// public route list can be out of date), so a flight whose flown paths the site keeps wins over the public list.
 // listed: the site's track file or null; looked: the public list's {from, to} or null (codes).
 function chooseEnds(listed, looked) {
   if (listed && listed.from && listed.to) return { from: listed.from, to: listed.to, src: "listed", other: looked && (looked.from !== listed.from || looked.to !== listed.to) ? looked : null };
@@ -3665,7 +3748,7 @@ function fcDep(T, depMs, dur) {
 }
 async function lookUp() {
   const no = $("qNo").value.replace(/\s+/g, "").toUpperCase();
-  if (!/^[A-Z0-9]{3,8}$/.test(no)) { qSay("Type a flight number such as CX138.", true); return; }
+  if (!/^[A-Z0-9]{3,8}$/.test(no)) { qSay("Type a flight number such as BA117.", true); return; }
   qSay("Looking up " + no + "…");
   try {
     const [fr, listed] = await Promise.all([
@@ -3694,8 +3777,16 @@ async function showPair() {
     jumpTop = true; fillFind(); saveWF(); await buildWorld();
   } catch (e) { jumpTop = false; qSay(e.message, true); }
 }
+// When a flight usually leaves, from its takeoffs on recent days ([[takeoff, landing] in seconds]): the middle time of day,
+// less the taxi, to 5 minutes; the first such time whose flight (dur minutes) hasn't landed yet at ms.
+function usualDep(flown, dur, ms) {
+  const d = 86400e3, t0 = flown[0][0] * 1000, mid = median(flown.map(f => ((f[0] * 1000 - t0) % d + 1.5 * d) % d - d / 2));
+  const dep = Math.round((t0 + mid - TAXI_OUT * 60000) / 3e5) * 3e5;
+  return dep + Math.ceil((ms - dur * 60000 - dep) / d) * d;
+}
 async function buildWorld(lead = "") {
   if (!WX || !WF) return;
+  flightClock();
   const run = ++worldRun, say = (t, bad) => { if (run === worldRun) qSay(lead + t, bad); };
   try {
     const T = WX.times.map(x => Date.parse(x.utc)), t1 = T[T.length - 1];
@@ -3708,17 +3799,21 @@ async function buildWorld(lead = "") {
     // (also when the number typed has no paths on this pair: a typo, or a number the public list knows another way)
     const follow = WF.follow !== false;
     let byPair = null, pairFile = null, waitTr = false;
-    if (follow) try { const ix = await (await fetch("data/tracks/index.json", { cache: "no-store" })).json(); byPair = ix && ix.pairs && ix.pairs[WF.from.code + "-" + WF.to.code] || null; } catch (e) {}
+    const named = follow && WF.name ? trackFile(WF.name) : null; if (named) named.catch(() => {});   // both files at once
+    if (follow) try { byPair = ((await sealed(WF.from.code + "-" + WF.to.code)) || {}).flight || null; } catch (e) {}
     let nm = flightNo(WF.name) || byPair;
     // a flight looked up before the site's own list won (WF.src unset): if the site flies this number on
-    // another route from the same airport, that is the flight meant (UO814 was taken as Hong Kong to Miyako)
-    if (WF.name && !WF.src && follow) try {
-      const f = await trackFile(WF.name);
+    // another route from the same airport, that is the flight meant
+    if (named && !WF.src) try {
+      const f = await named;
       if (f && f.from === WF.from.code && f.to !== WF.to.code) { const g = WF.dur === guessDur(WF.from, WF.to); WF.to = await place(f.to); WF.src = "listed"; if (g) WF.dur = guessDur(WF.from, WF.to); fillFind(); saveWF(); }
     } catch (e) {}
-    if (nm) try { file = await recentTracks(nm, WF.from.code, WF.to.code); } catch (e) { file = undefined; }
+    if (nm) try { file = await (named || trackFile(nm)); if (file && (file.from !== WF.from.code || file.to !== WF.to.code)) file = null; } catch (e) { file = undefined; }
     if (file === null && byPair && byPair !== nm) try { pairFile = await recentTracks(byPair, WF.from.code, WF.to.code); if (pairFile) { file = pairFile; nm = byPair; } } catch (e) {}
     if (file && Array.isArray(file.flown)) flown = file.flown;
+    if (WF.guess && !WF.usual && flown.length) {   // no time given: the time it usually leaves, today's flight if it is still to land, else the next
+      WF.depMs = usualDep(flown, WF.dur, Date.now()); WF.usual = true; saveWF(); return buildWorld(lead);
+    }
     if (follow && !nm) how = "No flight number: shortest path.";
     if (follow && nm) {
       say("Looking for this flight's recent paths…");
@@ -3787,7 +3882,7 @@ async function buildWorld(lead = "") {
 }
 // A change in the "Your flight" card, when the flight came from the maps.
 function worldEdited(id) {
-  if (id === "fDep") delete WF.guess;
+  if (id === "fDep") { delete WF.guess; delete WF.usual; }
   if (id === "fDir" && F.rev) { [WF.from, WF.to] = [WF.to, WF.from]; WF.name = ""; WF.callsign = null; WF.depMs = F.depMs; }
   else if (id === "fDep") WF.depMs = F.depMs;
   else if (id === "fDur") WF.dur = F.dur;
@@ -3910,6 +4005,18 @@ async function ifePlace(text) {
   const P = D.points, near = a => Math.min(...P.filter((_, i) => i % 4 === 0).map(p => gcKm(p, a)));   // of same-named places, the one nearest the route
   return hits.sort((a, b) => (a.name.toLowerCase() === low ? 0 : 1) - (b.name.toLowerCase() === low ? 0 : 1) || near(a) - near(b))[0];
 }
+// The minute of the plan with `left` minutes to go. When takeoff is known, by the share of the flight done: one running
+// ahead of the plan has more of the plan left than the screen's time says.
+function leftAt(left) {
+  const el = S.takeoff ? (Date.now() - S.takeoff) / 60000 : 0, dur = D.duration_min;
+  return Math.max(0, el > 0 && left > 0 ? dur * el / (el + left) : dur - left);
+}
+// Too far from where GPS had you within the last hour to have flown since (km from there), else 0.
+function tooFar(lat, lon) {
+  const e = S.gpsLast, min = e ? (Date.now() - e.ts) / 60000 : Infinity; if (min > 60) return 0;
+  const d = gcKm(e, { lat, lon }); return d > 100 + 16 * min ? d : 0;
+}
+const IFE_RMS = 120;                       // km the distances may disagree by: the screens round to 10 km or so
 function ifeSolve(obs, tGuess) {
   const P = D.points, cost = (lat, lon) => obs.reduce((s, o) => s + (ptKm(lat, lon, o.p) - o.km) ** 2, 0);
   // along the route, in fine steps; keep every dip in the misfit
@@ -4002,7 +4109,7 @@ function hereUse(deleted) {
     const e = E[E.length - 1], k = hereFit(E);
     S.takeoff = e.ts - e.t * 60000; S.takeoffHow = e.how; S.hereTk = S.takeoff;
     S.pace = k !== 1 ? { tk: S.takeoff, at: e.ts, k } : null;
-    if (e.how !== "seat-back time to destination" && Date.now() - e.ts < 10 * 60000) pos = { lat: e.lat, lon: e.lon, alt: null, ts: e.ts, ife: true };
+    if (e.how !== "seat-back time to destination" && Date.now() - e.ts < FRESH) pos = { lat: e.lat, lon: e.lon, alt: null, ts: e.ts, ife: true };
     else if (pos && pos.ife) pos = null;
   }
   save("wtd:state", S); follow(); render();
@@ -4012,7 +4119,7 @@ let HERE_K = null;
 function hereSync() {
   const k = offKey(); if (HERE_K === k) return; HERE_K = k;
   const E = hereList(), e = E[E.length - 1];
-  if (e && !pos && S.hereTk === S.takeoff && e.how !== "seat-back time to destination" && Date.now() - e.ts < 10 * 60000) pos = { lat: e.lat, lon: e.lon, alt: null, ts: e.ts, ife: true };
+  if (e && !pos && S.takeoff && S.hereTk === S.takeoff && e.how !== "seat-back time to destination" && Date.now() - e.ts < FRESH) pos = { lat: e.lat, lon: e.lon, alt: null, ts: e.ts, ife: true };
 }
 // The entries on a map: a dotted line in the order entered, a ring each, the clock time where there is room.
 // pt(lat, lon) gives [x, y] or null when not in view. Their places are kept for taps (MV.hxy).
@@ -4067,13 +4174,14 @@ async function ifeFix() {
       said.push(`${span(L.t)} into the flight, ${span(Math.max(0, D.duration_min - L.t))} to go` + (L.d > 40 ? `, ${Math.round(L.d)} km off the planned route` : ""));
     } else if (obs.length) {
       const st = current(), fix = ifeSolve(obs, st.tc), L = locate(fix.lat, fix.lon);
-      if (fix.rms > 300) throw new Error(`Those distances don't fit together (off by about ${Math.round(fix.rms)} km). Check the cities, the numbers and the unit.`);
+      if (fix.rms > IFE_RMS) throw new Error(`Those distances don't fit together (off by about ${Math.round(fix.rms)} km). Check the cities, the numbers and the unit.`);
+      if (tooFar(fix.lat, fix.lon)) throw new Error(`That is ${Math.round(tooFar(fix.lat, fix.lon) / 10) * 10} km from where GPS last had you. Check the cities, the numbers and the unit.`);
       hereAdd({ lat: fix.lat, lon: fix.lon, t: L.t, how: "seat-back map distances" });
       said.push(`${span(L.t)} into the flight, ${span(Math.max(0, D.duration_min - L.t))} to go` + (obs.length > 1 ? `, ${Math.round(L.d)} km off the planned route (distances agree within ${Math.round(fix.rms)} km)` : ""));
     } else if (leftTxt) {
       const left = parseDur(/^\d+$/.test(leftTxt) ? leftTxt + "m" : leftTxt);   // a bare number is minutes here
       if (!(left >= 0) || left > D.duration_min + 120) throw new Error("Time to destination should look like 5:40 or 45.");
-      const t = Math.max(0, D.duration_min - left);
+      const t = leftAt(left);
       const q = trackAt(t); hereAdd({ lat: q.lat, lon: q.lon, t, how: "seat-back time to destination" });
       said.push(`${span(t)} into the flight, ${span(left)} to go`);
     }
@@ -4092,7 +4200,7 @@ $("ifeGo").addEventListener("click", ifeFix);
 $("ifeClear").addEventListener("click", () => {
   [1, 2, 3].forEach(k => { $("ifeD" + k).value = ""; }); $("ifeLeft").value = ""; $("ifeXY").value = ""; $("ifeAlt").value = "";
   if (pos && pos.ife) pos = null;
-  if (S.takeoffHow) { S.takeoff = null; S.takeoffHow = null; }
+  if (S.takeoffHow) clockReset();
   if (S.alt === "fixed") { S.alt = "auto"; $("alt").value = "auto"; }
   save("wtd:state", S);
   $("ifeMsg").textContent = "Cleared."; $("gpsMsg").textContent = ""; render();
@@ -4200,7 +4308,17 @@ async function checkNew() {
   return ok;
 }
 setInterval(() => { if (document.visibilityState === "visible") checkNew(); }, 10 * 60000);
-addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Date.now() - lastCheck > 5 * 60000) checkNew(); });
+addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Date.now() - lastCheck > 5 * 60000) checkNew().then(askFresh); });
+// The site gathers its data when asked to. With the token saved, opening the page asks for a new copy when the warnings and
+// reports on the site are over half an hour old and the flight is near (from two days before it leaves until it lands).
+function askFresh() {
+  const now = Date.now(); if (!ghTok() || !navigator.onLine || updating || !D || !WF || document.visibilityState !== "visible") return;
+  if (sigAge() < 1800 || now - (load("wtd:asked") || 0) < 20 * 60000 || WF.depMs - now > 48 * 3600e3 || now > WF.depMs + WF.dur * 60000) return;
+  save("wtd:asked", now);
+  gh(`/workflows/${WF_FILE}/dispatches`, { method: "POST", body: JSON.stringify({ ref: "main" }) })
+    .then(() => { for (const min of [3, 4, 6, 10]) setTimeout(checkNew, min * 60000); }).catch(() => {});
+}
+setTimeout(askFresh, 8000);
 async function updateNow() {
   if (updating) return;
   if (!ghTok()) {                          // no token: just fetch what the site has (it updates itself)
@@ -4219,7 +4337,7 @@ async function updateNow() {
       await new Promise(r => setTimeout(r, i < 4 ? 5000 : 20000));
       const j = await gh(`/workflows/${WF_FILE}/runs?event=workflow_dispatch&per_page=5`);
       run = (j.workflow_runs || []).find(x => Date.parse(x.created_at) >= asked - 60000) || null;
-      updSay(!run ? "Waiting for GitHub to start…" : run.status === "completed" ? "" : `Updating · ${span((Date.now() - Date.parse(run.created_at)) / 60000)} so far (usually 2–3 min)`);
+      updSay(!run ? "Waiting for GitHub to start…" : run.status === "completed" ? "" : `Updating · ${span((Date.now() - Date.parse(run.created_at)) / 60000)} so far (usually about 3 min)`);
     }
     if (!run || run.status !== "completed") throw new Error("Still running. Try Update again later.");
     if (run.conclusion !== "success") { updSay("The update didn't finish.", true); return; }
@@ -4253,7 +4371,7 @@ $("tokSave").addEventListener("click", async () => {
 });
 $("tokForget").addEventListener("click", () => { try { localStorage.removeItem("wtd:ghtoken"); } catch (e) {} $("tokMsg").textContent = "Forgotten."; });
 bind("mode", "mode"); bind("alt", "alt"); bind("fl", "fl", true); bind("manualT", "manualT", true);
-$("tookOff").addEventListener("click", () => { S.takeoff = Date.now(); S.takeoffHow = null; save("wtd:state", S); render(); });
+$("tookOff").addEventListener("click", () => { clockReset(); S.takeoff = Date.now(); save("wtd:state", S); render(); });
 $("tookOff2").addEventListener("click", () => $("tookOff").click());
 // Altitude in two taps: the Alt button opens a stepper (±1,000 ft) and the usual cruise levels; each tap applies at once.
 // Auto goes back to GPS, else the plan.
@@ -4280,9 +4398,9 @@ function altPopDraw() {
 $("altBtn").addEventListener("click", () => { $("altPop").hidden = !$("altPop").hidden; altPopDraw(); });
 $("altUp").addEventListener("click", () => altSet(altNow() + 10));
 $("altDn").addEventListener("click", () => altSet(altNow() - 10));
-$("resetTk").addEventListener("click", () => { S.takeoff = null; S.takeoffHow = null; save("wtd:state", S); render(); });
+$("resetTk").addEventListener("click", () => { clockReset(); save("wtd:state", S); render(); });
 
-["fDir", "fDep", "fDur", "fCruise", "fName"].forEach(id => $(id).addEventListener("change", () => { if (!R) return; readFlight(id); if (WX && WF && R.world) worldEdited(id); }));
+["fDir", "fDep", "fDur", "fCruise", "fName"].forEach(id => $(id).addEventListener("change", () => { if (!R) return; try { readFlight(id); } finally { if (WX && WF && R.world) worldEdited(id); } }));   // a drawing that fails mustn't leave the flight half changed
 
 // ---------- coastlines (cached for offline)
 function topoLand(topo) {
@@ -4305,7 +4423,10 @@ async function loadLand() {
 const saved = load("wtd:data");
 if (valid(saved)) { snapPrep(saved); setData(saved); $("dataMsg").textContent = "Loaded the saved forecast."; }
 snapLoad(); quickStart(); startWorld().then(ok => { if (!ok) fetchSite(false); }); loadLand();
-if (S.gps) gpsStart();
+if (S.gps) {                               // GPS was left on: start it again only round the flight
+  const dep = D ? Date.parse(D.dep_utc) : NaN;
+  if (Date.now() > dep - 3 * 3600e3 && Date.now() < dep + (D.duration_min + 180) * 60000) gpsStart(); else { S.gps = false; save("wtd:state", S); }
+}
 setInterval(render, 15000);
 let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(render, 150); });
 // ---------- download for offline: fetch everything the page can use, then check it is really in the phone's store
@@ -4369,6 +4490,12 @@ async function keepOffline() {
   } finally { $("keep").disabled = false; }
 }
 $("keep").addEventListener("click", keepOffline);
+// The green tick is only true while the flight's files are still in the store (the phone may clear it): looked at again on opening.
+async function offCheck() {
+  if (!D || !WX || !WF || load("wtd:offok") !== offKey() || !("serviceWorker" in navigator && navigator.serviceWorker.controller)) return;
+  const need = flightFiles(WX); if (need.length && !await allInStore("data/wafs/", need)) { save("wtd:offok", null); renderSoon(); }
+}
+setTimeout(offCheck, 6000);
 function offKey() { return D ? `${D.from.code}-${D.to.code}-${D.sched_utc || D.dep_utc}` : ""; }
 { // full screen for the map and 3D cards, sliders included (Android Chrome); hidden where the browser can't
   const pairs = [[$("mapFull"), $("map").closest(".card")], [$("v3Full"), $("v3Card")]];
