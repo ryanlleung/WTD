@@ -26,7 +26,7 @@ const look = page => page.evaluate(async () => {
   await page.reload(); await sleep(1500);
   await page.fill("#qFrom", "LHR"); await page.fill("#qTo", "FRA"); await page.click("#qGo");
   await page.waitForFunction(() => /Route|path/.test(document.getElementById("qMsg").textContent), null, { timeout: 20000 }).catch(() => {});
-  await page.click("#keep");
+  await page.click("#fresh"); await page.click("#keep");   // the Setup sheet
   await page.waitForFunction(() => /Saved offline|didn't save/.test(document.getElementById("keepMsg").textContent), null, { timeout: 60000 }).catch(() => {});
   const s0 = await look(page); console.log("before", JSON.stringify(s0)); ok["header fits 360 px"] = !s0.wide;
   // offline: the button must not leave the page

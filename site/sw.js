@@ -1,7 +1,7 @@
 // Keeps the page, the last forecast and the coastline file available offline.
 // The page itself and the data are kept apart, so a new version of the page doesn't throw the saved forecast away.
 const V = "dev", APP = "wtd-app-v" + V, DATA = "wtd-data";   // V: set when the site is published (tools/stamp.py), also in index.html (app.js?v=…)
-const CORE = ["./", "./index.html", "./app.js?v=" + V, "./manifest.webmanifest", "./icon.svg"];   // kept at install, so Chrome also keeps app.js compiled
+const CORE = ["./", "./index.html", "./app.js?v=" + V, "./manifest.webmanifest", "./icon.svg", "./b612.woff2", "./b612-bold.woff2", "./b612-mono-bold.woff2"];   // kept at install, so Chrome also keeps app.js compiled
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(APP).then(c => c.addAll(CORE.map(u => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting()));
@@ -60,8 +60,8 @@ self.addEventListener("fetch", e => {
   const req = e.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
-  if (url.origin === self.location.origin && (/\/data\/wafs\/[^/]+\.gz$/.test(url.pathname) || (/\/(app\.js|geo\/land\/.+\.json|geo\/terrain\/.+\.bin)$/.test(url.pathname) && url.search && url.search !== "?v=dev" && !/index\.json$/.test(url.pathname)))) {
-    // Forecast files are named by run, app.js by version (not in a local preview, ?v=dev) and coastline and terrain tiles by build, so they never change: from the phone when it has them.
+  if (url.origin === self.location.origin && (/\/data\/wafs\/[^/]+\.gz$|\.woff2$/.test(url.pathname) || (/\/(app\.js|geo\/land\/.+\.json|geo\/terrain\/.+\.bin)$/.test(url.pathname) && url.search && url.search !== "?v=dev" && !/index\.json$/.test(url.pathname)))) {
+    // Fonts come new with each version of the page (CORE). Forecast files are named by run, app.js by version (not in a local preview, ?v=dev) and coastline and terrain tiles by build, so they never change: from the phone when it has them.
     e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(res => {
       if (res.ok) keepCopy(req, res, url);
       return res;

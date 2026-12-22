@@ -20,11 +20,11 @@ let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "F
     await ctx.clock.setFixedTime(NOW);
     const page = await ctx.newPage(), errors = []; page.on("pageerror", e => errors.push(String(e)));
     await page.addInitScript(`localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify({ ...wf, name, ...over }))})`);
-    await page.goto(BASE + "/WTD/"); await sleep(4000);
+    await page.goto(BASE + "/WTD/"); await sleep(4000); await page.click("#flyBtn"); await sleep(400);
     const r = await page.evaluate(() => { const c = document.getElementById("acCard"); return { hidden: c.hidden, text: c.innerText.replace(/\s+/g, " "), svg: !!c.querySelector(".acs"), chips: [...c.querySelectorAll(".acr a")].map(a => a.innerText.replace(/\s+/g, " ")),
       href: (c.querySelector(".acr a") || {}).href, wide: document.documentElement.scrollWidth - innerWidth, out: [...c.querySelectorAll("*")].some(e => e.getBoundingClientRect().right > c.getBoundingClientRect().right + 0.5) }; });
     if (!r.hidden) await page.locator("#acCard").screenshot({ path: path.join(OUT, `aircraft_${width}_${dark ? "dark" : "light"}_${r.chips.length}.png`) });
-    if (baro) { await page.click("#altBtn"); await page.fill("#baro", baro); await page.press("#baro", "Enter"); await sleep(300); r.baro = await page.textContent("#baroMsg"); }
+    if (baro) { await page.click("#flyBtn"); await page.click("#posBtn"); await page.fill("#baro", baro); await page.press("#baro", "Enter"); await sleep(300); r.baro = await page.textContent("#baroMsg"); }
     r.errors = errors; await ctx.close(); return r;
   };
   const planes = [["A359 X-AAA"], ["A359 X-AAB"], ["B77W X-WWW"], ["A359 X-AAC"], ["A359 X-AAA"], ["B77W X-WWV"], ["A359 X-AAD"]].map(([a], i) => [d0 - i * DAY, a]);

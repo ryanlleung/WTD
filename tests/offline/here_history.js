@@ -22,8 +22,7 @@ const WF = { name: "", from: { code: "LAX", icao: "KLAX", name: "Los Angeles", l
     rows: document.querySelectorAll("#hereList .row").length, pick: !document.getElementById("pickBox").hidden, del: !document.getElementById("pickDel").hidden,
     hereBtn: !document.getElementById("pickHere").hidden, body: document.getElementById("pickBody").textContent }));
   const entries = s => Object.values(s.here)[0] || [];
-  const tap = async (fx, fy) => { const b = await page.locator("#map").boundingBox(); await page.mouse.click(b.x + b.width * fx, b.y + b.height * fy); await sleep(300); };
-  await page.locator("#map").scrollIntoViewIfNeeded();
+  const tap = async (fx, fy, dy = 0) => { const b = await page.locator("#map").boundingBox(); await page.mouse.click(b.x + b.width * fx, b.y + b.height * fy + dy); await sleep(300); };
   await tap(0.3, 0.45); let s = await st();
   check(s.pick && s.hereBtn && !s.del, "a tap on the map offers I'm here", s);
   await page.click("#pickHere"); await sleep(500); s = await st();
@@ -32,7 +31,7 @@ const WF = { name: "", from: { code: "LAX", icao: "KLAX", name: "Los Angeles", l
   check(e1 && Math.abs(s.S.takeoff - (e1.ts - e1.t * 60000)) < 1, "the clock is worked back from the entry's time", { tk: s.S.takeoff, e1 });
   check(s.rows === 1, "the Seat-back card lists it", s.rows);
   await page.clock.setFixedTime(NOW + 30 * 60000);
-  await page.evaluate(() => { document.getElementById("ifeCard").open = true; });
+  await page.click("#posBtn");
   await page.fill("#ifeXY", `${e1.lat + 1.5}, ${e1.lon - 6}`); await page.click("#ifeGo"); await sleep(600); s = await st();
   const E = entries(s), e2 = E[1];
   check(E.length === 2 && e2.ts === NOW + 30 * 60000 && e2.how === "coordinates", "a second entry, 30 min later, from coordinates", E);
@@ -40,17 +39,17 @@ const WF = { name: "", from: { code: "LAX", icao: "KLAX", name: "Los Angeles", l
   check(Math.abs(k - 1) < 0.03 ? !s.S.pace : s.S.pace && Math.abs(s.S.pace.k - k) < 0.01 && s.S.pace.at === e2.ts, "the two entries' times give the pace", { pace: s.S.pace, k });
   console.log("  pace", JSON.stringify(s.S.pace), "k", k.toFixed(3));
   check(s.rows === 3, "two rows and a delete-all button", s.rows);
-  await page.evaluate(() => { document.getElementById("ifeCard").open = true; }); await page.locator("#ifeCard").screenshot({ path: OUT + "/here_list.png" });
+  await page.click("#posBtn"); await page.locator("#ifeCard").screenshot({ path: OUT + "/here_list.png" });
   await page.reload(); await sleep(3000); s = await st();
   check(entries(s).length === 2 && s.rows === 3, "kept after a reload", s.rows);
-  await page.locator("#map").scrollIntoViewIfNeeded(); await sleep(300);
+  await sleep(300);
   await page.screenshot({ path: OUT + "/here_map.png", clip: await page.locator("#map").boundingBox() });
-  await tap(0.5, 0.5); s = await st();   // following the position: the newest entry is at the middle
+  await tap(0.5, 0.5, 26); s = await st();   // following the position: the newest entry is at the map's middle (MTOP lower, clear of the buttons)
   check(s.pick && s.del && !s.hereBtn && /min/.test(s.body), "tapping an entry shows when it was entered, with Delete", s);
   await page.click("#pickDel"); await sleep(500); s = await st();
   check(entries(s).length === 1 && entries(s)[0].ts === NOW && !s.pick, "Delete removes that entry", entries(s));
   check(Math.abs(s.S.takeoff - (e1.ts - e1.t * 60000)) < 1 && !s.S.pace, "the clock goes back to the remaining entry", s.S);
-  await page.evaluate(() => { document.getElementById("ifeCard").open = true; });
+  await page.click("#posBtn");
   await page.click("#hereList button"); await sleep(500); s = await st();
   check(!entries(s).length && s.rows === 0 && !s.S.takeoff, "the list's × removes the last one and the clock returns to the schedule", s);
   check(!errors.length, "no page errors", errors);

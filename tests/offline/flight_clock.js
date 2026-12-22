@@ -22,15 +22,15 @@ async function open(flight, store = {}, sigmet) {
   await page.addInitScript(FAKE_GPS + `if (!localStorage.getItem("wtd:wf")) for (const [k, v] of ${JSON.stringify(Object.entries({ "wtd:wf": flight, ...store }))}) localStorage.setItem(k, JSON.stringify(v));`);
   await page.goto(BASE + "/WTD/"); await page.waitForFunction(() => document.getElementById("nowDetail").textContent, null, { timeout: 15000 }); await sleep(900); return page;
 }
-const look = p => p.evaluate(() => { const g = i => document.getElementById(i).textContent.replace(/\s+/g, " ").trim(); return { cat: g("nowCat"), det: g("nowDetail"), where: g("nowWhere"), gps: g("gpsMsg"), sig: g("sigMsg"), alt: g("altBtn"), S: JSON.parse(localStorage.getItem("wtd:state") || "{}") }; });
+const look = p => p.evaluate(() => { const g = i => document.getElementById(i).textContent.replace(/\s+/g, " ").trim(); return { cat: document.getElementById("status").dataset.phase, det: g("nowDetail"), where: g("nowWhere"), gps: g("gpsMsg"), sig: g("sigMsg"), alt: document.getElementById("altVal").title === "Set by you" ? g("altVal") : "", S: JSON.parse(localStorage.getItem("wtd:state") || "{}") }; });
 const tests = {
   async clock() {
     const f1 = wf("SYN1", "LHR", "FRA", NOW - 30 * M, 110), f2 = wf("SYN2", "LAX", "NRT", NOW + 20 * H, 640), p = await open(f1, { "wtd:flights": [f1, f2] });
-    const chip = async n => { await p.evaluate(() => { document.getElementById("findCard").open = true; }); await p.click(`#qSaved button.rf:has-text("${n}")`); await sleep(1800); };
-    await p.click("#altBtn"); await p.click('#altQuick button:has-text("32")'); await p.evaluate(() => document.getElementById("tookOff").click()); await sleep(200);
-    let s = await look(p); check(/^0 min after takeoff/.test(s.det) && s.alt === "32k ft", "Took off and an altitude are set on the first flight", s);
-    await chip("SYN2"); s = await look(p); check(s.cat === "Before takeoff" && /^Takes off in 20 h/.test(s.det) && s.alt === "Alt", "another flight starts from its own schedule and plan", s);
-    await chip("SYN1"); s = await look(p); check(/^0 min after takeoff/.test(s.det) && s.alt === "32k ft", "the first flight gets its takeoff time and altitude back", s);
+    const chip = async n => { if (!await p.locator("#sh-fly").isVisible()) await p.click("#flyBtn"); await p.click(`#qSaved button.rf:has-text("${n}")`); await sleep(1800); };
+    await p.click("#posBtn"); await p.click('#altQuick button:has-text("32")'); await p.evaluate(() => document.getElementById("tookOff").click()); await sleep(200);
+    let s = await look(p); check(/^0 min after takeoff/.test(s.det) && s.alt === "32,000 ft", "Took off and an altitude are set on the first flight", s);
+    await chip("SYN2"); s = await look(p); check(s.cat === "before" && /^Takes off in 20 h/.test(s.det) && s.alt === "", "another flight starts from its own schedule and plan", s);
+    await chip("SYN1"); s = await look(p); check(/^0 min after takeoff/.test(s.det) && s.alt === "32,000 ft", "the first flight gets its takeoff time and altitude back", s);
     check(!p.errs.length, "no page errors", p.errs);
   },
   async stale() {                          // a takeoff time left from an earlier flight, saved by a version that didn't know whose it was
@@ -38,20 +38,20 @@ const tests = {
     check(/^Takes off in 20 h/.test(s.det), "an old takeoff time from another day is dropped", s);
   },
   async ground() {
-    let p = await open(wf("SYN1", "LHR", "FRA", NOW + 5 * H, 90)), s; await p.click("#gpsBtn");
+    let p = await open(wf("SYN1", "LHR", "FRA", NOW + 5 * H, 90)), s; await p.click("#posBtn"); await p.click("#gpsBtn");
     await p.evaluate(() => gpsAt(51.9, 0.6, 30, 0)); await sleep(150); s = await look(p);
     check(/^Takes off in 5 h/.test(s.det) && /not on this flight/.test(s.gps) && !s.S.takeoff, "GPS at home, 5 h before: still before takeoff", s);
     await p.evaluate(() => gpsAt(51.471, -0.45, 30, 1)); await sleep(150); s = await look(p);
     check(/^Takes off in 5 h/.test(s.det) && /at LHR/.test(s.gps), "GPS at the departure airport: still before takeoff", s);
-    p = await open(wf("SYN1", "LHR", "FRA", NOW - 60 * M, 90)); await p.click("#gpsBtn");
+    p = await open(wf("SYN1", "LHR", "FRA", NOW - 60 * M, 90)); await p.click("#posBtn"); await p.click("#gpsBtn");
     await p.evaluate(() => gpsAt(51.471, -0.45, 30, 1)); await sleep(150); s = await look(p);
-    check(s.cat === "Before takeoff" && /^Late: due off/.test(s.det), "GPS at the gate 40 min after the due time: late, not flying", s);
-    p = await open(wf("SYN1", "LHR", "FRA", NOW - 6 * H, 90)); await p.click("#gpsBtn");
+    check(s.cat === "before" && /^Late: due off/.test(s.det), "GPS at the gate 40 min after the due time: late, not flying", s);
+    p = await open(wf("SYN1", "LHR", "FRA", NOW - 6 * H, 90)); await p.click("#posBtn"); await p.click("#gpsBtn");
     await p.evaluate(() => gpsAt(50.04, 8.56, 110, 0)); await sleep(150); s = await look(p);
-    check(s.cat === "Flight over", "GPS at the destination hours after landing: flight over", s);
+    check(s.cat === "over", "GPS at the destination hours after landing: flight over", s);
   },
   async air() {
-    const p = await open(wf("SYN2", "LAX", "NRT", NOW - 90 * M, 640)); await p.click("#gpsBtn");
+    const p = await open(wf("SYN2", "LAX", "NRT", NOW - 90 * M, 640)); await p.click("#posBtn"); await p.click("#gpsBtn");
     await p.evaluate(() => gpsAt(36.2, -125, 10600, 240)); await sleep(200); let s = await look(p);   // well behind the schedule's clock
     const t0 = parseInt(s.det) || 0; check(/after takeoff/.test(s.det) && /from GPS/.test(s.where) && s.S.takeoffHow === "last position fix", "GPS in the air sets the position and the clock", s);
     await p.clock.setFixedTime(NOW + 40 * M); await p.evaluate(() => dispatchEvent(new Event("resize"))); await sleep(400); s = await look(p);
@@ -69,7 +69,7 @@ const tests = {
     const card = await p.locator("#apBox").textContent(); check(/last hours before takeoff/.test(s.sig) && !/thunderstorms/i.test(card), "tomorrow's flight: today's warning isn't put on it", { sig: s.sig, card: /thunderstorms/i.test(card) });
   },
   async reverse() {
-    const p = await open(wf("SYN2", "LAX", "NRT", NOW - H, 640)); await p.locator("#v3Card").scrollIntoViewIfNeeded(); await sleep(500);
+    const p = await open(wf("SYN2", "LAX", "NRT", NOW - H, 640)); await p.click('[data-view="3d"]'); await sleep(500);
     await p.evaluate(() => { const s = document.getElementById("fDir"); s.selectedIndex = 1; s.dispatchEvent(new Event("change", { bubbles: true })); }); await sleep(2500);
     const got = await p.evaluate(() => { const w = JSON.parse(localStorage.getItem("wtd:wf")), c = document.getElementById("v3"), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) n += d[i] > 0; return { flight: w.from.code + "-" + w.to.code, drawn: n }; });
     check(got.flight === "NRT-LAX" && got.drawn > 1000 && !p.errs.length, "a flight across the date line turned round: saved and drawn in 3D", { got, errs: p.errs });
