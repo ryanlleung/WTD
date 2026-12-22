@@ -554,6 +554,35 @@ def test_track_run_from_start_to_end():
             tr.http, tr.read_archive, tr.add_archive.__defaults__, avoid.add_avoid, tr.read_aircraft = real
 
 
+def test_collect_keeps_other_numbers_on_the_pair():
+    """Other flight numbers between the same airports are kept as extra routes, marked other; not for timing or aircraft."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+    import tracks as tr
+    now = 1_900_000_000
+    day = [{"icao24": "a1", "callsign": "TST1  ", "firstSeen": now - 5000, "lastSeen": now - 1000, "estArrivalAirport": "XBBB"},
+           {"icao24": "b2", "callsign": "TST2", "firstSeen": now - 4000, "lastSeen": now - 900, "estArrivalAirport": "XBBB"},
+           {"icao24": "c3", "callsign": "TST3", "firstSeen": now - 3000, "lastSeen": now - 800, "estArrivalAirport": "XCCC"}]
+    old_dep, old_http = tr.departures, tr.http
+    try:
+        tr.DEPARTURES.clear()
+        tr.departures = lambda icao, b, e, auth: (200, json.dumps(day)) if e == now else (404, "")
+        tr.http = lambda *a, **k: (404, "")
+        tracks, flown, seen, pair = tr.collect("T1", {"icao": "XAAA"}, {"icao": "XBBB"}, "TST1", "tok", now=now)
+        assert not pair and flown == [[now - 5000, now - 1000]]                       # timing from this number only
+        assert [(s["icao24"], bool(s.get("other"))) for s in seen] == [("a1", False), ("b2", True)]   # c3 went elsewhere
+        tracks, flown, seen, pair = tr.collect("T9", {"icao": "XAAA"}, {"icao": "XBBB"}, "TST9", "tok", now=now)
+        assert pair and flown == [] and [s["icao24"] for s in seen] == ["b2", "a1"] and not any(s.get("other") for s in seen)
+    finally:
+        tr.departures, tr.http = old_dep, old_http
+    files = {"T1": {"tracks": [], "seen": [{"icao24": "a1", "first": now - 5000, "last": now - 1000},
+                                          {"icao24": "b2", "first": now - 4000, "last": now - 900, "other": True}]}}
+    row = lambda t: [t, 22.0 + (t - now + 5000) / 500, 114.0 - (t - now + 5000) / 100, 35000, 0, False]
+    trace = {"a1": [row(t) for t in range(now - 5000, now - 1000, 60)], "b2": [row(t) for t in range(now - 4000, now - 900, 60)]}
+    tr.add_archive(files, now=now + 3 * 86400, reader=lambda d, w, dl: trace)
+    kinds = sorted((t["day"] // 1000, bool(t.get("other"))) for t in files["T1"]["tracks"])
+    assert kinds == [(now - 5000, False), (now - 4000, True)], kinds
+
+
 def test_archive_tracks():
     """The adsb.lol archive reader, on a small made-up archive built here in memory."""
     import gzip, io, json as js, tarfile

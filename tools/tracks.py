@@ -40,6 +40,7 @@ FRESH_H = 20            # reuse the published file if it is newer than this
 ARCHIVE = "https://github.com/adsblol/globe_history_{y}/releases/download/{tag}/{name}"
 ARCHIVE_API = "https://api.github.com/repos/adsblol/globe_history_{y}/releases/tags/{tag}"
 ARCHIVE_KEEP = 7        # archive paths to keep per flight
+OTHERS = 4              # paths of other flight numbers on the same pair (same direction) to keep as well
 ARCHIVE_DAYS = 2        # archive days to read per run; the rest wait for the next run
 ARCHIVE_SECONDS = 900   # stop reading archives after this long
 AIRCRAFT_DB = "https://raw.githubusercontent.com/wiedehopf/tar1090-db/csv/aircraft.csv.gz"   # Mictronics' list, 9 MB: hex;registration;type;...
@@ -154,10 +155,13 @@ def collect(flight, frm, to, callsign, token, now=None):
         if callsign:
             found += pick_flights(day, callsign, to["icao"])
     pair = not found
+    mine = {(f["icao24"], f["firstSeen"]) for f in found}
+    others = [f for f in pair_flights(rows, to["icao"]) if (f["icao24"], f["firstSeen"]) not in mine]
     if pair:                               # the number didn't fly lately (or isn't known): any flight on the pair
-        found = pair_flights(rows, to["icao"])
+        found, others = others, []
         if found:
             log(f"  {flight}: not seen under its callsign; using {len(found)} other flights on the pair")
+    others = others[:OTHERS]               # other numbers between the same airports, same direction: more routes to compare
     tracks = []
     for f in found[:WANT]:
         status, text = http(f"{API}/tracks/all?icao24={f['icao24']}&time={f['firstSeen'] + 900}", headers=auth)
@@ -168,7 +172,8 @@ def collect(flight, frm, to, callsign, token, now=None):
         if len(pts) >= 8:
             tracks.append({"day": f["firstSeen"] * 1000, "pts": pts})
     log(f"  {flight}: {len(found)} recent flights seen, {len(tracks)} paths kept")
-    seen = [{"icao24": f["icao24"], "first": f["firstSeen"], "last": f.get("lastSeen")} for f in found]
+    seen = [{"icao24": f["icao24"], "first": f["firstSeen"], "last": f.get("lastSeen")} for f in found] + \
+        [{"icao24": f["icao24"], "first": f["firstSeen"], "last": f.get("lastSeen"), "other": True} for f in others]
     return tracks, [] if pair else flown_times(found, to["icao"]), seen, pair   # other flights' times say nothing of this one's
 
 
@@ -326,12 +331,15 @@ def add_archive(files, now=None, reader=read_archive):
             continue
         d["tracks"] = [t for t in d["tracks"] if t.get("hand") or t.get("src") == "adsb.lol" or t.get("day") != s["first"] * 1000]
         d["tracks"].append({"day": s["first"] * 1000, "src": "adsb.lol", "pts": pts, "prof": prof})
+        if s.get("other"):
+            d["tracks"][-1]["other"] = True    # another flight number on the same pair
         if AIRCRAFT.get(s["icao24"].lower()):
             d["tracks"][-1]["ac"] = AIRCRAFT[s["icao24"].lower()]
         log(f"  {name}: archive path of {utc_day(s['first'])}: {len(pts)} points")
     for d in files.values():               # by hand first, then the archive's newest, then OpenSky's
         tr = d.get("tracks", [])
-        arch = sorted((t for t in tr if t.get("src") == "adsb.lol"), key=lambda t: -t["day"])[:ARCHIVE_KEEP]
+        arch = sorted((t for t in tr if t.get("src") == "adsb.lol" and not t.get("other")), key=lambda t: -t["day"])[:ARCHIVE_KEEP] + \
+            sorted((t for t in tr if t.get("src") == "adsb.lol" and t.get("other")), key=lambda t: -t["day"])[:OTHERS]
         d["tracks"] = [t for t in tr if t.get("hand")] + arch + [t for t in tr if not t.get("hand") and t.get("src") != "adsb.lol"]
 
 
@@ -354,7 +362,7 @@ def add_planes(files, reader=None):
     new = {}
     for name, d in files.items():
         have = {p[0] for p in d.get("planes") or []}
-        new[name] = [] if d.get("pair") else [s for s in d.get("seen") or [] if s["first"] * 1000 not in have]
+        new[name] = [] if d.get("pair") else [s for s in d.get("seen") or [] if s["first"] * 1000 not in have and not s.get("other")]
     ask = {s["icao24"].lower() for rows in new.values() for s in rows} - set(AIRCRAFT)
     if ask:
         AIRCRAFT.update((reader or read_aircraft)(ask))

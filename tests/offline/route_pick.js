@@ -14,6 +14,10 @@ const odd = [[33.9, -118.4], [27, -140], [21.3, -157.9]];          // a day the 
 seal(tdir, "TST123", { flight: "TST123", from: "LAX", to: "NRT", callsign: "TST123", levels: [], flown: [],
   tracks: [{ day: day + 864e5, src: "adsb.lol", pts: odd }, { day, src: "adsb.lol", pts }] });
 seal(tdir, "LAX-NRT", { flight: "TST123" });
+// a pair whose paths receivers saw only near the ends and once in the middle (as over China): still followed
+const gappy = [[37.7, -122.6], [38.3, -124], [39, -126], [55.5, -172], [56, -175], [56.2, -178], [36, 141.5], [35.9, 140.9], [35.8, 140.5]];
+seal(tdir, "TST456", { flight: "TST456", from: "SFO", to: "NRT", levels: [], flown: [], pair: true, fetched: 1, tracks: [{ day, src: "adsb.lol", pts: gappy }] });
+seal(tdir, "SFO-NRT", { flight: "TST456" });
 const pub = { response: { flightroute: { callsign: "TST123", callsign_iata: "TST123", callsign_icao: "TST123",
   origin: { iata_code: "LAX", icao_code: "KLAX", latitude: 33.94, longitude: -118.41, name: "Los Angeles" },
   destination: { iata_code: "HNL", icao_code: "PHNL", latitude: 21.32, longitude: -157.92, name: "Honolulu" } } } };
@@ -59,5 +63,7 @@ const built = page => page.evaluate(() => { const d = JSON.parse(localStorage.ge
   check(b && b.kind === "direct" && /Straight line/.test(b.sub), "with past routes turned off, the heading says straight line", b);
   b = await run(null, async p => { await p.fill("#qNo", ""); await p.fill("#qFrom", "LAX"); await p.fill("#qTo", "NRT"); await p.click("#qGo"); });
   check(b && b.to === "NRT" && b.kind === "track" && b.maxLat > 50, "typing only the airports follows the listed flight", b);
+  b = await run(null, async p => { await p.fill("#qNo", "TST789"); await p.fill("#qFrom", "SFO"); await p.fill("#qTo", "NRT"); await p.click("#qGo"); });
+  check(b && b.kind === "track" && b.maxLat > 55 && /others on this route/.test(b.how), "a path with long unseen stretches is still followed, joined across the gaps", b);
   await browser.close(); process.exit(bad ? 1 : 0);
 })();
