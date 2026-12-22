@@ -1268,7 +1268,7 @@ const AC_TYPES = {
 // [[day ms, type, registration]], newest first, one per flight; older route files only have the aircraft on their paths.
 function planesOf(file) {
   if (!file || file.pair) return [];
-  const rows = Array.isArray(file.planes) && file.planes.length ? file.planes : (file.tracks || []).filter(t => t.ac && t.day).map(t => [t.day, t.ac]);
+  const rows = Array.isArray(file.planes) && file.planes.length ? file.planes : (file.tracks || []).filter(t => t.ac && t.day && !t.other).map(t => [t.day, t.ac]);
   return rows.map(([day, ac]) => { const [type, ...reg] = String(ac).split(" "); return [day, type, reg.join(" ")]; }).filter(p => /^[A-Z][A-Z0-9]{1,3}$/.test(p[1])).sort((a, b) => b[0] - a[0]);
 }
 // The type seen most on recent days (the newest of equals) and on how many of them: [type, days, of days].
@@ -3777,6 +3777,15 @@ function fitsEnds(t, from, to, km = 150) {
   return gcKm(a, from) <= km && gcKm(b, to) <= km;
 }
 // How much of a flown path OpenSky actually saw: legs shorter than 400 km, as a share of the whole.
+// Can a flown path be followed? Receivers miss long stretches (over China and Central Asia nothing may be seen for
+// 6,000 km), but the points either side still place the corridor far better than the shortest path, so a path is
+// followed, joined across its gaps, unless one gap is most of the way.
+function trackGap(path) {
+  let big = 0, all = 0;
+  for (let i = 1; i < path.length; i++) { const d = gcKm(path[i - 1], path[i]); all += d; if (d >= 400) big = Math.max(big, d); }
+  return all ? big / all : 1;
+}
+const trackOk = path => trackGap(path) <= 0.65;
 function trackCover(path) {
   let seen = 0, all = 0;
   for (let i = 1; i < path.length; i++) { const d = gcKm(path[i - 1], path[i]); all += d; if (d < 400) seen += d; }
@@ -3908,13 +3917,13 @@ async function buildWorld(lead = "") {
         if (file === undefined) throw new Error("no answer");
         const got = file;
         tracks = got ? got.tracks.filter(t => t && Array.isArray(t.pts) && t.pts.length && fitsEnds(t, WF.from, WF.to)) : [];
-        tracks = [...tracks.filter(t => t.hand), ...tracks.filter(t => !t.hand).map(t => [Math.round(trackCover(whole(t)) * 4), t]).sort((a, b) => b[0] - a[0] || b[1].day - a[1].day).map(x => x[1])];   // the fullest first, then the newest
+        tracks = [...tracks.filter(t => t.hand), ...tracks.filter(t => !t.hand).map(t => [(t.other ? 0 : 8) + (trackOk(whole(t)) ? 4 : 0) + Math.round(trackCover(whole(t)) * 4), t]).sort((a, b) => b[0] - a[0] || b[1].day - a[1].day).map(x => x[1])];   // the fullest first, then the newest
         if (tracks.length) {
           const flown = whole(tracks[0]), cover = trackCover(flown);
           if (tracks[0].hand) { path = flown; kind = "track"; throw { sparse: "Route: traced from a recent flight, good to about 100 km. ", done: true }; }
-          if (cover < 0.3) throw { sparse: `Receivers on the ground saw only ${Math.round(cover * 100)}% of this flight's latest path, mostly near the airports, which is too little to follow. ` };
+          if (!trackOk(flown)) throw { sparse: `Receivers on the ground saw only ${Math.round(cover * 100)}% of this flight's latest path, mostly near the airports, which is too little to follow. ` };
           path = flown; kind = "track";
-          how = `Route: as ${file && file.pair ? "others on this route" : nm} flew on ${new Date(tracks[0].day).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}.`;
+          how = `Route: as ${file && file.pair || tracks[0].other ? "others on this route" : nm} flew on ${new Date(tracks[0].day).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}.`;
         } else how = (got && got.fetched ? "No recent path seen yet. " : (waitTr = await askTracks(nm, WF.from.code, WF.to.code) === "asked") ? "Fetching past routes. " : "No past routes: add the GitHub token in Settings to fetch them. ") + how;
       } catch (e) { how = e.done ? e.sparse : (e.sparse || `Couldn't load flown paths (${e.message || "no answer"}). `) + how; }
     }
@@ -3927,7 +3936,7 @@ async function buildWorld(lead = "") {
       how += ` Your position is ${Math.round(bend.d)} km from that, so the forecast is read along a path through where you are.`;
     }
     // every route this flight is known to have flown, for the spread between them
-    const alts = tracks.filter(t => t.hand || trackCover(whole(t)) >= 0.6).slice(0, 7).map(t => ({ day: t.day, hand: !!t.hand, route: densify(whole(t)), edr: [] }));
+    const alts = tracks.filter(t => t.hand || trackOk(whole(t))).slice(0, 10).map(t => ({ day: t.day, hand: !!t.hand, route: densify(whole(t)), edr: [] }));
     const prof = !follow ? null : file && Array.isArray(file.levels) && file.levels.length ? file.levels
       : ((tracks.find(t => Array.isArray(t.prof) && t.prof.length > 3 && trackCover(whole(t)) >= 0.6) || {}).prof || null);
     say("Loading the official forecast…");
