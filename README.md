@@ -11,12 +11,14 @@ The official turbulence forecast along your flight, with every altitude on one c
   - the rough patches at your altitude
 
   It keeps working offline once it has been opened online.
-- **`.github/workflows/forecast.yml`** runs by itself every three hours on GitHub's servers. It copies NOAA's official maps for the next two days to the site (`python gtg_route.py --mirror`), so the page can read them for any flight. You don't need to start it or give it anything.
+- **`.github/workflows/`** keeps the site fresh on GitHub's servers, with nothing to press. `watch.yml` notices when NOAA has a new run (four times a day), `forecast.yml` copies the maps, warnings, reports and airport weather to the site (about 3 minutes), `track.yml` collects past routes, and `tests.yml` checks every pull request.
 
 ## One-time setup
 
 1. Go to **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**.
-2. Go to **Actions → Turbulence forecast → Run workflow** once, to publish the page straight away. After that it refreshes itself. GitHub pauses scheduled workflows after 60 days with no commits; press **Run workflow** again if that happens.
+2. Go to **Actions → Turbulence forecast → Run workflow** once, to publish the page straight away. After that it refreshes itself.
+3. Optional, for past routes: make a free [OpenSky Network](https://opensky-network.org/) API client and save it as the repository secrets `OPENSKY_CLIENT_ID` and `OPENSKY_CLIENT_SECRET`.
+4. Optional, for one-tap updates and past routes of new flights: a fine-grained GitHub token for this repository only (Actions: read and write), saved on the phone under **Settings → GitHub token**.
 
 ## Before a flight
 
@@ -25,7 +27,7 @@ The official forecast reaches about two days ahead, so open the page within two 
 1. Open `https://ryanlleung.github.io/WTD/` in Chrome on your phone.
 2. Under **Find a flight**, type the flight number and tap **Look up**, or type the two airport codes and tap **Show**. The look-up (from [adsbdb](https://www.adsbdb.com/)) is sometimes out of date; correct the airports if so.
 3. Under **Your flight**, enter the scheduled departure (in the departure airport's time), the flight time and the cruise level. The page remembers your flights as buttons.
-4. Optional: tick **Use the paths and altitudes this flight flew on recent days**. The map then shows the flight's recent tracks, the forecast is read along the fullest one instead of the shortest path, and the page says how the forecast differs between the routes. This works only for flights listed in `flights.txt` in the repository: the workflow asks the [OpenSky Network](https://opensky-network.org/) which aircraft flew the flight each day (a free API client in the repository secrets `OPENSKY_CLIENT_ID` and `OPENSKY_CLIENT_SECRET`), then reads that aircraft's path and altitudes from [adsb.lol's daily archive](https://github.com/adsblol/globe_history_2026). Both are built from volunteers' receivers on the ground, so long ocean flights are mostly missing (CX138: about 10% seen; UO814: about 70%). For those, a path and cruise levels can be typed into `flights.txt` by hand (`VIA`, `LEVELS`). In flight, a GPS or seat-back fix more than 40 km off the planned route makes the page read the saved forecast again along a route through where you are.
+4. Optional: tick **Use the paths and altitudes this flight flew on recent days**. The map then shows the flight's recent tracks, the forecast is read along the fullest one instead of the shortest path, and the page says how the forecast differs between the routes. The first time you look a flight up, its routes take about 5 minutes to fetch (this needs the GitHub token): the [OpenSky Network](https://opensky-network.org/) says which aircraft flew it each day, and [adsb.lol's daily archive](https://github.com/adsblol/globe_history_2026) gives that aircraft's path and altitudes. Both are built from volunteers' receivers on the ground, so long ocean flights are mostly missing. In flight, a GPS or seat-back fix more than 40 km off the planned route makes the page read the saved forecast again along a route through where you are.
 5. Tap **Start GPS** and allow location access. Use Chrome's menu → **Add to home screen** to keep it as an app. Open it once more shortly before boarding so the newest forecast is saved for the flight.
 
 In the air:
@@ -37,7 +39,7 @@ In the air:
 How it times the flight:
 
 - You enter the scheduled departure and the gate-to-gate time. The page assumes takeoff 20 minutes after the scheduled departure and landing 10 minutes before the scheduled arrival.
-- For flights in `flights.txt`, it uses what OpenSky recorded on recent days instead: how long after the scheduled time the flight was first seen, and how long it was in the air. The **Your flight** card says which it is using.
+- For flights with past routes, it uses what OpenSky recorded on recent days instead: how long after the scheduled time the flight was first seen, and how long it was in the air. The **Your flight** card says which it is using.
 - It does not have today's live delay. Free flight-status feeds need a key, and you are offline once on board; **Took off now**, GPS or a seat-back map fix correct the clock in the air.
 
 ## Running it on a laptop instead
@@ -45,7 +47,7 @@ How it times the flight:
 ```bash
 conda create -n wtd -c conda-forge python=3.12 numpy eccodes pillow scikit-learn
 conda activate wtd
-python gtg_route.py --from SYD --to HKG --window-hours 48 --out latest.json
+python gtg_route.py --from LHR --to SIN --window-hours 48 --out latest.json
 ```
 
 Leave out `--window-hours` and give `--dep`, `--duration` and `--flight` to write a smaller file for one flight only.
@@ -54,7 +56,11 @@ Copy `latest.json` to your phone and load it with **Choose file** on the page. T
 
 The runway list in `site/runways.json` comes from [OurAirports](https://ourairports.com/data/) (public domain). The airport list in `site/airports.json` comes from [mwgg/Airports](https://github.com/mwgg/Airports) (MIT licence).
 
-Run `python tests/test_gtg_route.py` for the offline tests. `python gtg_route.py --calibrate` and `python tools/fit_to_gtg.py` redo the scaling against current data.
+Run `python tests/test_gtg_route.py` for the offline tests (`pip install -r requirements.txt`), and `tests/offline/all.sh` for the checks of the page in a browser. `python gtg_route.py --calibrate` and `python tools/fit_to_gtg.py` redo the scaling against current data.
+
+## Which flights are followed stays private
+
+The repository, the site and the workflow logs are public, so none of them says which flights are followed. The list and the past routes are kept sealed on the branch `state` (`tools/vault.py`). The list opens only with a repository secret (`FLIGHTS_KEY`, or `OPENSKY_CLIENT_SECRET` if that isn't set), and a flight's routes only with its flight number, which the page has once you type it. Your own times, positions and altitudes never leave the phone.
 
 ## What the numbers mean
 
@@ -63,7 +69,7 @@ Run `python tests/test_gtg_route.py` for the offline tests. `python gtg_route.py
 - **Everything else is WTD's estimate.** That is EDR below 0.14 (so most of the "light" category), and any time the images don't cover. The page says which applies to your flight. The estimate follows the published GTG recipe with the inputs that are public: three of GTG's clear-air indices (Ellrod, Brown and frontogenesis over Richardson number) averaged on a common scale, plus a mountain-wave term (rough terrain under strong 700 hPa wind), taking the larger. Each run rescales it to the official values where both exist.
 - **By default the forecast stops where the official maps end.** Run within two days of the flight. `--beyond-official` keeps going with the estimate described next.
 - **With `--beyond-official`, each run learns the estimate from the official forecast.** The official maps cover about 16 forecast times. For those times the run has both the GFS forecast and the official answer, over the route's own region and in the current weather. It trains a model (boosted trees, scikit-learn) from 14 GFS quantities (the three indices and their parts, wind speed, storm cloud, the mountain-wave input, latitude and level) to the official EDR, and uses it for the times the maps don't reach. Every fourth official time is held back to set the scale and to check the result, and the page shows that check. If the model does no better than the formula there, or scikit-learn isn't installed, the formula is used.
-- **How good that is.** On the SYD–HKG run of 9 Dec 2026, on four held-back official times, the learned estimate found 62% of the official moderate-or-worse (EDR 0.20+) grid points and was right at 59% of the ones it called; the formula found 34% and was right at 42%. In a stricter test, trained on the first 36 hours and compared with the official forecast along the route at 45 and 48 hours, it called light-or-worse over 9.4% and 5.9% of the route cross-section against the official 5.6% and 5.6%; the formula called 21.6% and 19.9%. These checks are all inside the two days where the official forecast exists. Further out the GFS forecast itself is less sure of where the jet streams will be, so read days three and four as "rough air in this area".
+- **How good that is.** On a run along one long route on 9 Dec 2026, on four held-back official times, the learned estimate found 62% of the official moderate-or-worse (EDR 0.20+) grid points and was right at 59% of the ones it called; the formula found 34% and was right at 42%. In a stricter test, trained on the first 36 hours and compared with the official forecast along the route at 45 and 48 hours, it called light-or-worse over 9.4% and 5.9% of the route cross-section against the official 5.6% and 5.6%; the formula called 21.6% and 19.9%. These checks are all inside the two days where the official forecast exists. Further out the GFS forecast itself is less sure of where the jet streams will be, so read days three and four as "rough air in this area".
 - **The formula alone, against the official forecast worldwide** (9 Dec 2026, six forecast times, 70°S–70°N, on times it wasn't fitted to): it called EDR 0.20 or more over 4.5% of the airspace against the official 4.9%, found 47% of the official grid points at that level, and was right at 51% of the ones it called.
 - **The estimate was first built and scored against NOAA's US-only GTG grids.** `tools/fit_to_gtg.py` fits its scale there and scores the result on times it wasn't fitted to. On 8–9 Dec 2026, over 950,000 grid points at FL240–FL440:
   - The estimate called light, moderate and severe as often as GTG did (light or worse: 31% against GTG's 29%; moderate or worse: 2.1% against 2.1%).
@@ -81,6 +87,6 @@ Run `python tests/test_gtg_route.py` for the offline tests. `python gtg_route.py
 
 ## Status
 
-First run against live NOAA data: 9 Dec 2026, for CX138 on 12 Dec. `--source wafs` keeps the original GTG code for anyone with access to the WAFS files. It has never run against real files.
+First run against live NOAA data: 9 Dec 2026. `--source wafs` keeps the original GTG code for anyone with access to the WAFS files. It has never run against real files.
 
 The map's Terrain layer (Layers menu) shades ground height from the open terrain tiles on AWS (Mapzen/Tilezen: SRTM, GMTED2010, ETOPO1 and others; registry.opendata.aws/terrain-tiles). `tools/terrain.py` turns them into small height tiles on each workflow run (kept in the Actions cache), and the page stretches the heights ×5 to ×40 (tap ×N in the menu) so mountains stand out.

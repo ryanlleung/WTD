@@ -1,6 +1,6 @@
 // Keeps the page, the last forecast and the coastline file available offline.
 // The page itself and the data are kept apart, so a new version of the page doesn't throw the saved forecast away.
-const V = 97, APP = "wtd-app-v" + V, DATA = "wtd-data";   // V: bump when the page changes; index.html loads app.js?v=V
+const V = "dev", APP = "wtd-app-v" + V, DATA = "wtd-data";   // V: set when the site is published (tools/stamp.py), also in index.html (app.js?v=…)
 const CORE = ["./", "./index.html", "./app.js?v=" + V, "./manifest.webmanifest", "./icon.svg"];   // kept at install, so Chrome also keeps app.js compiled
 
 self.addEventListener("install", e => {
@@ -55,12 +55,13 @@ const keepCopy = (req, res, url) => {
   if (isData && /\/geo\/(land|terrain)\/index\.json$/.test(url.pathname)) { const again = res.clone(); done.then(() => pruneLand(url, again)).catch(() => {}); }
 };
 
+let stuck = 0;                             // when the network last failed to answer in time: for a minute after that, wait less
 self.addEventListener("fetch", e => {
   const req = e.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
-  if (url.origin === self.location.origin && (/\/data\/wafs\/[^/]+\.gz$/.test(url.pathname) || (/\/(app\.js|geo\/land\/.+\.json|geo\/terrain\/.+\.bin)$/.test(url.pathname) && url.search && !/index\.json$/.test(url.pathname)))) {
-    // Forecast files are named by run, app.js by version and coastline and terrain tiles by build, so they never change: from the phone when it has them.
+  if (url.origin === self.location.origin && (/\/data\/wafs\/[^/]+\.gz$/.test(url.pathname) || (/\/(app\.js|geo\/land\/.+\.json|geo\/terrain\/.+\.bin)$/.test(url.pathname) && url.search && url.search !== "?v=dev" && !/index\.json$/.test(url.pathname)))) {
+    // Forecast files are named by run, app.js by version (not in a local preview, ?v=dev) and coastline and terrain tiles by build, so they never change: from the phone when it has them.
     e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(res => {
       if (res.ok) keepCopy(req, res, url);
       return res;
@@ -75,12 +76,18 @@ self.addEventListener("fetch", e => {
       return net.catch(() => Response.error());
     }));
   } else if (url.origin === self.location.origin) {
-    // Network first so new forecasts arrive; fall back to the cache in the air.
-    e.respondWith(fetch(req).then(res => {
-      if (res.ok) keepCopy(req, res, url);
-      return res;
-    }).catch(() => caches.match(req, { ignoreSearch: true })
-      .then(hit => hit || (req.mode === "navigate" ? caches.match("./index.html") : Response.error()))));
+    // Network first so new forecasts arrive; the phone's copy in the air, when the site has trouble (5xx), or when the
+    // connection is there but nothing comes back (weak Wi-Fi on board): then after 4 s (1 s while it lasts), and a late answer is
+    // kept for next time. With no copy it waits five times as long before saying so.
+    const saved = () => caches.match(req, { ignoreSearch: true });
+    const net = fetch(req).then(res => { stuck = 0; if (res.ok) keepCopy(req, res, url); return res; });
+    e.waitUntil(net.catch(() => {}));
+    const wait = Date.now() - stuck < 60000 ? 1000 : 4000, late = ms => new Promise(r => setTimeout(() => r("late"), ms));
+    e.respondWith(Promise.race([net.catch(() => null), late(wait)]).then(async res => {
+      if (res === "late") { stuck = Date.now(); res = null; }
+      if (res && res.status < 500) return res;
+      return await saved() || res || Promise.race([net.catch(() => "late"), late(4 * wait)]).then(r => r === "late" ? Response.error() : r);
+    }));
   } else if (url.hostname === "cdn.jsdelivr.net") {
     e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(res => {
       if (res.ok) keepCopy(req, res, url);

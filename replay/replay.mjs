@@ -9,14 +9,16 @@
 //   node replay/replay.mjs --check                 fail if anything differs from replay/baseline.json,
 //                                                  if two runs differ, or if the day changes the result
 //   node replay/replay.mjs --record                write replay/baseline.json from this run
-//   node replay/replay.mjs --export out/ --anchor 2031-05-02   the oceanic past tracks as data/tracks files
+//   node replay/replay.mjs --export out/ --anchor 2031-05-02   the oceanic past tracks as sealed data/tracks files
 import { readdirSync, writeFileSync, readFileSync, mkdirSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
 import { loadFixture, scenario, materialize, localIso } from "./lib/fixture.mjs";
 import { replay } from "./lib/run.mjs";
 import { runChecks } from "./lib/checks.mjs";
 
+const seal = createRequire(import.meta.url)("../tests/offline/seal.js");
 const here = dirname(fileURLToPath(import.meta.url)), root = join(here, "..");
 const args = process.argv.slice(2), opt = k => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; }, flag = k => args.includes(k);
 const appPath = opt("--app") || join(root, "site", "app.js");
@@ -34,7 +36,7 @@ if (!jobs.length) { console.error("No such fixture or scenario. Have: " + fixtur
 
 if (opt("--export")) {                     // synthetic data/tracks files, for a local copy of the site
   const dir = opt("--export"); mkdirSync(join(dir, "data", "tracks"), { recursive: true });
-  for (const fx of fixtures) { const m = materialize(fx, anchor); if (m.tracks) writeFileSync(join(dir, "data", "tracks", fx.flight.name + ".json"), JSON.stringify(m.tracks)); }
+  for (const fx of fixtures) { const m = materialize(fx, anchor); if (m.tracks) seal(join(dir, "data", "tracks"), fx.flight.name, m.tracks); }
   console.log(`Wrote synthetic tracks for ${anchor} to ${dir}/data/tracks`);
   process.exit(0);
 }

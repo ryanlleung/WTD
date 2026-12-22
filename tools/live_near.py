@@ -4,12 +4,16 @@ A phone's browser can't read the free ADS-B feeds (no CORS header, or refused), 
 asks GitHub to run .github/workflows/live.yml, which runs this and prints the answer as a
 notice (annotation) that the page reads back through api.github.com. Nothing is stored.
 
-    python tools/live_near.py LAT LON REQ     # prints ::notice title=wtd-live REQ::{json}
+    python tools/live_near.py                 # lat, lon and req from the run's event file ($GITHUB_EVENT_PATH)
+    python tools/live_near.py LAT LON REQ     # by hand; prints ::notice title=wtd-live REQ::{json}
 
 The json: {"src": feed, "t": unix time, "ac": [[id, lat, lon, ft or null, ground 0/1, kt, track, fpm, age s]]},
-only aircraft below 8,000 ft or on the ground, within about 12 km.
+only aircraft below 8,000 ft or on the ground, within about 12 km. The run is public, so it doesn't say which airport
+was asked about: positions are given from the airport (degrees north and east of it) and the ids are scrambled.
 """
+import hashlib
 import json
+import os
 import sys
 import time
 import urllib.request
@@ -53,7 +57,7 @@ def main(lat, lon, req):
         except Exception as e:  # try the next feed
             why.append(f"{name}: {e}")
             continue
-        keep = [[a[0], round(a[1], 5), round(a[2], 5), None if a[3] is None else round(a[3]), a[4],
+        keep = [[hashlib.sha256(f"wtd {a[0]}".encode()).hexdigest()[:8], round(a[1] - lat, 5), round(a[2] - lon, 5), None if a[3] is None else round(a[3]), a[4],
                  None if a[5] is None else round(a[5]), None if a[6] is None else round(a[6]),
                  None if a[7] is None else round(a[7]), round(a[8] or 0)]
                 for a in ac if a[1] is not None and a[2] is not None and (a[4] or (a[3] is not None and a[3] < 8000))][:150]
@@ -67,4 +71,10 @@ def main(lat, lon, req):
 
 
 if __name__ == "__main__":
-    main(float(sys.argv[1]), float(sys.argv[2]), sys.argv[3] if len(sys.argv) > 3 else "x")
+    if len(sys.argv) > 2:
+        main(float(sys.argv[1]), float(sys.argv[2]), sys.argv[3] if len(sys.argv) > 3 else "x")
+    else:
+        with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+            ev = json.load(f)
+        q = ev.get("inputs") or ev.get("client_payload") or {}
+        main(float(q["lat"]), float(q["lon"]), q["req"])

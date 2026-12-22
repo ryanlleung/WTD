@@ -1,6 +1,6 @@
 // Does a new app version keep the saved flight, and leave caches that aren't WTD's alone?
 // Synthetic data only (make_fixture.py). Needs serve.py running with phase A. Edits the served
-// copy's sw.js and index.html (in the fixture folder, not the repository) to publish "version 999".
+// copy's sw.js and index.html (in the fixture folder, not the repository) to publish version "next".
 //   node tests/offline/cache_owner.js [http://127.0.0.1:8765] [fixture-dir] [out-dir]
 const { chromium } = require("playwright");
 const fs = require("fs"), path = require("path"), os = require("os");
@@ -33,18 +33,18 @@ const look = page => page.evaluate(async () => {
   // another app on the same origin (e.g. https://<user>.github.io/OtherRepo/) keeps its own cache
   await page.evaluate(async () => { const c = await caches.open("other-app-v1"); await c.put(new URL("/OtherRepo/data.json", location.origin).href, new Response("{}")); });
   console.log("before update", JSON.stringify(await look(page)));
-  // publish version 999 of the page
+  // publish version "next" of the page
   const swp = path.join(FIX, "WTD", "sw.js"), ixp = path.join(FIX, "WTD", "index.html");
   const sw0 = fs.readFileSync(swp, "utf8"), ix0 = fs.readFileSync(ixp, "utf8");
-  fs.writeFileSync(swp, sw0.replace(/const V = \d+/, "const V = 999"));
-  fs.writeFileSync(ixp, ix0.replace(/app\.js\?v=\d+/, "app.js?v=999"));
+  fs.writeFileSync(swp, sw0.replace(/const V = "\w+"/, `const V = "next"`));
+  fs.writeFileSync(ixp, ix0.replace(/app\.js\?v=\w+/, "app.js?v=next"));
   try {
     await page.reload(); await sleep(8000);   // the old page opens, the new worker takes over, the page reloads into it
     console.log("after update", JSON.stringify(await look(page)));
     await ctx.close();
     ({ ctx, page } = await open(true)); await sleep(5000);
     const s = await look(page); console.log("offline after update", JSON.stringify(s));
-    const ok = { "unrelated cache kept": "other-app-v1" in s.caches, "old app cache gone": !(/^wtd-app-v(?!999)/.test(Object.keys(s.caches).join(" "))), "flight reopens offline": s.title === "LHR → FRA" && !/Failed/.test(s.qMsg), "forecast files kept": s.caches["wtd-data"] >= 18 };
+    const ok = { "unrelated cache kept": "other-app-v1" in s.caches, "old app cache gone": !(/^wtd-app-v(?!next)/.test(Object.keys(s.caches).join(" "))), "flight reopens offline": s.title === "LHR → FRA" && !/Failed/.test(s.qMsg), "forecast files kept": s.caches["wtd-data"] >= 18 };
     for (const [n, v] of Object.entries(ok)) console.log((v ? "PASS " : "FAIL ") + n);
     process.exitCode = Object.values(ok).every(Boolean) ? 0 : 1;
     await page.locator("#map").scrollIntoViewIfNeeded(); await page.locator("#map").screenshot({ path: path.join(OUT, "update-offline-map.png") });

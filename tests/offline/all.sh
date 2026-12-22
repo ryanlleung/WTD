@@ -1,0 +1,18 @@
+#!/bin/bash
+# Every browser check at once, each on its own copy of the synthetic site. Prints one line per check and what failed.
+#   tests/offline/all.sh [work folder]      (about 90 s; needs playwright, numpy, pillow and cryptography)
+cd "$(dirname "$0")" || exit 1
+W=${1:-$(mktemp -d)}; mkdir -p "$W/out"; python3 make_fixture.py "$W/site" >/dev/null || exit 1
+one() {   # name, port, then the script and its arguments (@ is the site's address, % its folder, + a scratch folder)
+  local n=$1 port=$2; shift 2
+  cp -r "$W/site" "$W/$n"; python3 serve.py "$W/$n" "$port" >/dev/null 2>&1 & local srv=$!
+  sleep 1; local t=$SECONDS args=(); for a in "$@"; do a=${a//@/http://127.0.0.1:$port}; a=${a//%/$W/$n}; args+=("${a//+/$W/out/$n}"); done
+  timeout 300 node "${args[@]}" >"$W/out/$n.txt" 2>&1; local rc=$?
+  kill $srv; echo "$n: $([ $rc = 0 ] && echo ok || echo FAILED), $((SECONDS - t)) s"; echo $rc >"$W/out/$n.rc"
+}
+one refresh 8801 refresh_interrupt.js @ + & one cache 8802 cache_owner.js @ % + & one hard 8803 hard_reload.js @ % &
+one here 8804 here_history.js @ + & one pick 8805 route_pick.js @ % & one track 8806 track_ask.js @ % &
+one weak 8807 weak_wifi.js @ &
+( one clock 8808 flight_clock.js @; one alt 8809 alt_quick.js @ + ) &
+wait
+if grep -qv '^0$' "$W"/out/*.rc; then for f in "$W"/out/*.rc; do [ "$(cat "$f")" = 0 ] || { echo "--- $(basename "$f" .rc)"; cut -c1-600 "${f%.rc}.txt"; }; done; exit 1; fi

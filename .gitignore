@@ -230,3 +230,7 @@ latest.json
 !/site/
 
 !replay/lib/
+
+# kept between workflow runs
+.geo/
+.terrain/

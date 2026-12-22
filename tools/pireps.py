@@ -7,7 +7,8 @@ Writes OUT_DIR/latest.json: every report of the last 6 hours, worldwide, that sa
 bumpy it was (smooth included), from NOAA's public aviationweather.gov data API (no CORS
 header, so a browser can't read it). The API gives at most 400 reports per request, so a
 box that comes back full is split in four. Reports are mostly over the US and the North
-Atlantic; East Asia and Australia have almost none. Standard library only.
+Atlantic; East Asia and Australia have almost none. Standard library only. If a box gets no
+answer, the published site's (WTD_SITE) reports still under 6 hours old stay.
 
 Each report: [lat, lon, flight level, time (epoch s), category 0 smooth .. 3 severe, raw text].
 """
@@ -15,10 +16,11 @@ import json
 import os
 import sys
 import time
-import urllib.request
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import gtg_route as g  # noqa: E402  (its http_get tries again; standard library only at import)
 
 API = "https://aviationweather.gov/api/data/pirep?format=json&age={age}&bbox={bbox}"
-UA = "wtd-pireps/1.0"
 CAP = 400
 AGE = 6
 # worst word in an intensity -> the page's categories
@@ -27,8 +29,7 @@ WORDS = [("EXTM", 3), ("SEV", 3), ("MOD", 2), ("LGT", 1), ("SMTH", 0), ("NEG", 0
 
 def get(bbox):
     url = API.format(age=AGE, bbox=",".join(f"{v:g}" for v in bbox))
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=60) as r:
-        text = r.read().decode("utf-8", "replace")
+    text = g.http_get(url, timeout=60).decode("utf-8", "replace")
     return json.loads(text) if text.strip() else []
 
 
@@ -51,12 +52,16 @@ def category(*words):
     return best
 
 
+MISSED = []             # boxes that got no answer
+
+
 def collect(fetch=get, box=(-90, -180, 90, 180), depth=0, out=None):
     out = {} if out is None else out
     try:
         rows = fetch(box)
     except Exception as e:
         print(f"  reports for {box} didn't load: {e!r}", flush=True)
+        MISSED.append(box)
         return out
     if len(rows) >= CAP and depth < 5:
         la0, lo0, la1, lo1 = box
@@ -79,7 +84,17 @@ def collect(fetch=get, box=(-90, -180, 90, 180), depth=0, out=None):
 def main(argv):
     if len(argv) != 2:
         raise SystemExit(__doc__)
-    reps = sorted(collect().values(), key=lambda x: x[3])
+    reps, site = list(collect().values()), os.environ.get("WTD_SITE", "").rstrip("/")
+    if MISSED and not reps:
+        return 1                           # nothing at all: tools/refresh.py keeps the published file
+    if MISSED and site:
+        try:
+            was = json.loads(g.http_get(f"{site}/data/pirep/latest.json", timeout=30, tries=2))["reports"]
+            have = {tuple(r) for r in reps}
+            reps += [r for r in was if tuple(r) not in have and time.time() - r[3] < AGE * 3600]
+        except Exception:
+            pass
+    reps.sort(key=lambda x: x[3])
     os.makedirs(argv[1], exist_ok=True)
     json.dump({"fetched": int(time.time()), "source": "aviationweather.gov pilot reports and AIREPs", "hours": AGE, "reports": reps},
               open(os.path.join(argv[1], "latest.json"), "w"), separators=(",", ":"))

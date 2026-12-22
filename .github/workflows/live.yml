@@ -26,8 +26,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { sparse-checkout: tools/live_near.py, sparse-checkout-cone-mode: false }
-      - run: python3 tools/live_near.py "$LAT" "$LON" "$REQ"
-        env:
-          LAT: ${{ inputs.lat || github.event.client_payload.lat }}
-          LON: ${{ inputs.lon || github.event.client_payload.lon }}
-          REQ: ${{ inputs.req || github.event.client_payload.req }}
+      - run: python3 tools/live_near.py      # reads the airport from the event file, so the public log doesn't show it

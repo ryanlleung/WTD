@@ -1,28 +1,33 @@
 #!/usr/bin/env python3
-"""Collect the paths that listed flights flew on recent days.
+"""Collect the paths that followed flights flew on recent days.
 
-    OPENSKY_CLIENT_ID=... OPENSKY_CLIENT_SECRET=... python tools/tracks.py flights.txt OUT_DIR
+    FLIGHTS_KEY=... OPENSKY_CLIENT_ID=... OPENSKY_CLIENT_SECRET=... python tools/tracks.py
 
-Writes OUT_DIR/<FLIGHT>.json for each flight in the list, for the page to draw and to
-read the forecast along. The OpenSky Network (a free account's API client) says which
-aircraft flew the flight each day and when, and gives a partial path. The fuller path
-and the flown altitudes then come from adsb.lol's public daily archive
-(github.com/adsblol/globe_history_YYYY, a few GB a day, read as a stream), a couple of
-new days per run. Standard library only. It never raises on a network problem: it
-prints what happened and moves on, so the forecast still deploys.
+Run by .github/workflows/track.yml, twice a day for every flight followed, and for one flight when the page
+asks (its event says which). The list and the routes are kept sealed on the branch "state" (tools/vault.py).
+The OpenSky Network (a free account's API client) says which aircraft flew the flight each day and when, and
+gives a partial path. The fuller path and the flown altitudes then come from adsb.lol's public daily archive
+(github.com/adsblol/globe_history_YYYY, a few GB a day, read as a stream), a couple of new days per run.
+
+The log is public, so flights are "flight 1", "flight 2" in it, never their number or airports.
 """
 import calendar
+import copy
 import gzip
 import io
 import json
 import math
 import os
+import re
 import sys
 import tarfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import vault  # noqa: E402
 
 TOKEN_URL = "https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token"
 API = "https://opensky-network.org/api"
@@ -37,10 +42,26 @@ ARCHIVE_API = "https://api.github.com/repos/adsblol/globe_history_{y}/releases/t
 ARCHIVE_KEEP = 7        # archive paths to keep per flight
 ARCHIVE_DAYS = 2        # archive days to read per run; the rest wait for the next run
 ARCHIVE_SECONDS = 900   # stop reading archives after this long
+AUTO_KEEP = 25          # flights added by a look-up: the newest this many are kept, so OpenSky's daily allowance lasts
+FLIGHT_RE = re.compile(r"^[A-Z0-9]{2}[A-Z]?\d{1,4}[A-Z]?$")
+HIDE = {}               # {flight number or callsign: what the log says instead}
 
 
 def log(*a):
-    print(*a, flush=True)
+    text = " ".join(str(x) for x in a)
+    for word in sorted(HIDE, key=len, reverse=True):
+        text = text.replace(word, HIDE[word])
+    print(text, flush=True)
+
+
+def hide(flights):
+    """Keep the flights out of the public log: by name here, and GitHub masks them as well."""
+    for i, f in enumerate(flights, 1):
+        for word in (f["flight"], f.get("callsign")):
+            if word and word not in HIDE:
+                HIDE[word] = f"flight {i}"
+                if os.environ.get("GITHUB_ACTIONS"):
+                    print(f"::add-mask::{word}", flush=True)
 
 
 def http(url, data=None, headers=None, timeout=40):
@@ -59,60 +80,9 @@ def get_token(client_id, secret):
     body = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": client_id, "client_secret": secret}).encode()
     status, text = http(TOKEN_URL, body, {"Content-Type": "application/x-www-form-urlencoded"})
     if status != 200:
-        log(f"OpenSky login failed: HTTP {status}: {text[:200]}")
+        log(f"OpenSky login failed: HTTP {status}")
         return None
     return json.loads(text).get("access_token")
-
-
-def parse_list(text):
-    """[(flight, from, to, callsign or None, via, levels, when)] from the lines of flights.txt.
-    when is [takeoff, landing] in unix seconds for a hand-entered path, from a word such
-    as FLOWN 2026-12-08T11:36/20:13 (UTC), or None.
-    via is the hand-entered path, [[lat, lon]], from the words after VIA. levels is the
-    hand-entered altitude profile, [[share of the flight, flight level]], from words such
-    as 320@0 340@0.37 after LEVELS. Each is [] if it isn't given."""
-    out = []
-    for line in text.splitlines():
-        w = line.split("#")[0].upper().split()
-        via, levels, when = [], [], None
-        if "FLOWN" in w:
-            k = w.index("FLOWN")
-            try:
-                start, end = w[k + 1].split("/")
-                t0 = calendar.timegm(time.strptime(start, "%Y-%m-%dT%H:%M"))
-                t1 = calendar.timegm(time.strptime(start[:11] + end, "%Y-%m-%dT%H:%M"))
-                when = [t0, t1 if t1 > t0 else t1 + 86400]
-            except (ValueError, IndexError):
-                when = None
-            w = w[:k] + w[k + 2:]
-        if "NEXT" in w:                  # a flight still to come, for tools/route_report.py
-            k = w.index("NEXT")
-            w = w[:k] + w[k + 2:]
-        if "LEVELS" in w:
-            k = w.index("LEVELS")
-            j = w.index("VIA") if "VIA" in w[k:] else len(w)
-            for word in w[k + 1:j]:
-                try:
-                    fl, at = (float(x) for x in word.split("@"))
-                except ValueError:
-                    continue
-                if 50 <= fl <= 600 and 0 <= at < 1:
-                    levels.append([round(at, 3), int(fl)])
-            levels.sort()
-            w = w[:k] + w[j:]
-        if "VIA" in w:
-            k = w.index("VIA")
-            for word in w[k + 1:]:
-                try:
-                    la, lo = (float(x) for x in word.split(","))
-                except ValueError:
-                    continue
-                if abs(la) <= 90 and abs(lo) <= 180:
-                    via.append([round(la, 2), round(lo, 2)])
-            w = w[:k]
-        if len(w) >= 3:
-            out.append((w[0], w[1], w[2], w[3] if len(w) > 3 else None, via, levels, when))
-    return out
 
 
 def km(a, b):
@@ -153,6 +123,16 @@ def flown_times(found, to_icao):
             for f in sorted(found, key=lambda f: -f["firstSeen"])]
 
 
+DEPARTURES = {}         # OpenSky's answers of this run, so flights from one airport ask once
+
+
+def departures(icao, begin, end, auth):
+    k = (icao, begin, end)
+    if k not in DEPARTURES:
+        DEPARTURES[k] = http(f"{API}/flights/departure?airport={icao}&begin={begin}&end={end}", headers=auth)
+    return DEPARTURES[k]
+
+
 def collect(flight, frm, to, callsign, token, now=None):
     """(the newest flown paths of one flight, [{"day": ms, "pts": [[lat, lon]]}];
     when it was first and last seen on each recent day, [[takeoff, landing or None]] in seconds)."""
@@ -161,11 +141,11 @@ def collect(flight, frm, to, callsign, token, now=None):
     found, rows = [], []
     for k in range(DAYS_BACK):
         end = now - k * 86400
-        status, text = http(f"{API}/flights/departure?airport={frm['icao']}&begin={end - 86400}&end={end}", headers=auth)
+        status, text = departures(frm["icao"], end - 86400, end, auth)
         if status == 404:
             continue                       # OpenSky's way of saying "none that day"
         if status != 200:
-            log(f"  {flight}: departures from {frm['icao']} answered HTTP {status}: {text[:160]}")
+            log(f"  {flight}: departures answered HTTP {status}")
             break
         day = json.loads(text)
         rows += day
@@ -175,17 +155,17 @@ def collect(flight, frm, to, callsign, token, now=None):
     if pair:                               # the number didn't fly lately (or isn't known): any flight on the pair
         found = pair_flights(rows, to["icao"])
         if found:
-            log(f"  {flight}: none as {callsign or 'its callsign'}; using {len(found)} other flights {frm['icao']}-{to['icao']}")
+            log(f"  {flight}: not seen under its callsign; using {len(found)} other flights on the pair")
     tracks = []
     for f in found[:WANT]:
         status, text = http(f"{API}/tracks/all?icao24={f['icao24']}&time={f['firstSeen'] + 900}", headers=auth)
         if status != 200:
-            log(f"  {flight}: track of {f['icao24']} answered HTTP {status}: {text[:160]}")
+            log(f"  {flight}: a track answered HTTP {status}")
             continue
         pts = thin_path(json.loads(text).get("path"))
         if len(pts) >= 8:
             tracks.append({"day": f["firstSeen"] * 1000, "pts": pts})
-    log(f"  {flight} ({callsign}): {len(found)} recent flights seen, {len(tracks)} paths kept")
+    log(f"  {flight}: {len(found)} recent flights seen, {len(tracks)} paths kept")
     seen = [{"icao24": f["icao24"], "first": f["firstSeen"], "last": f.get("lastSeen")} for f in found]
     return tracks, [] if pair else flown_times(found, to["icao"]), seen, pair   # other flights' times say nothing of this one's
 
@@ -274,7 +254,7 @@ def read_archive(day, wanted, deadline):
                 if len(out) == len(names):
                     break
     except Exception as e:
-        log(f"  archive {day}: stopped after {src.got / 1e9:.1f} GB: {e!r}")
+        log(f"  archive {day}: stopped after {src.got / 1e9:.1f} GB: {type(e).__name__}")
         return None
     log(f"  archive {day}: read {src.got / 1e9:.1f} GB, found {len(out)} of {len(names)} aircraft")
     return out
@@ -353,44 +333,50 @@ def add_archive(files, now=None, reader=read_archive):
         d["tracks"] = [t for t in tr if t.get("hand")] + arch + [t for t in tr if not t.get("hand") and t.get("src") != "adsb.lol"]
 
 
-def main(argv):
-    if len(argv) != 3:
-        raise SystemExit(__doc__)
-    listing, out_dir = argv[1], argv[2]
-    here = os.path.dirname(os.path.abspath(__file__))
-    ap = json.load(open(os.path.join(here, "..", "site", "airports.json"), encoding="utf-8"))
-    airports = {a[0]: {"code": a[0], "icao": a[1], "name": a[2]} for a in ap["airports"]}
-    flights = parse_list(open(listing, encoding="utf-8").read())
-    os.makedirs(out_dir, exist_ok=True)
-    cid, secret = os.environ.get("OPENSKY_CLIENT_ID"), os.environ.get("OPENSKY_CLIENT_SECRET")
-    site = os.environ.get("WTD_SITE", "").rstrip("/")
-    token, files = None, {}
-    for flight, a, b, callsign, via, levels, when in flights:
-        if a not in airports or b not in airports:
-            log(f"  {flight}: unknown airport in {a} {b}; skipped")
-            continue
-        d = None
-        if site:                           # what the site already has, to save OpenSky's daily allowance
-            status, text = http(f"{site}/data/tracks/{flight}.json", timeout=20)
-            if status == 200:
-                try:
-                    d = json.loads(text)
-                except ValueError:
-                    d = None
-        if not (d and d.get("from") == a and d.get("to") == b and isinstance(d.get("tracks"), list)):
-            d = {"flight": flight, "from": a, "to": b, "fetched": 0, "tracks": []}
-        old_hand = [t for t in d["tracks"] if t.get("hand")]
-        d["tracks"] = [t for t in d["tracks"] if not t.get("hand")]
-        if via:                            # a path entered by hand goes first and is followed as it stands
-            hand = {"day": when[0] * 1000 if when else None, "hand": True, "pts": via}
-            if when:
-                hand["end"] = when[1]
-            if old_hand and "avoid" in old_hand[0] and all(old_hand[0].get(k) == hand.get(k) for k in ("day", "pts", "end")) and d.get("levels") == levels:
-                hand["avoid"] = old_hand[0]["avoid"]
-            d["tracks"].insert(0, hand)
-        d["levels"] = levels
-        d["source"] = "OpenSky Network; adsb.lol archive"
-        files[flight] = d
+def asked(event):
+    """The flight a run was started for: {flight, from, to, callsign, via, levels, flown} from the page's
+    workflow_dispatch or a repository_dispatch, or None for a scheduled run."""
+    q = event.get("inputs") or event.get("client_payload") or {}
+    return q if q.get("flight") else None
+
+
+def add(flights, q, codes):
+    """Put a looked-up flight on the list: "added", "listed" (already there), "route" (the number is followed on
+    another pair of airports) or "bad". Only the newest AUTO_KEEP looked-up flights stay; returns (what, dropped)."""
+    flight, frm, to, callsign = (str(q.get(k) or "").replace(" ", "").upper() for k in ("flight", "from", "to", "callsign"))
+    if not FLIGHT_RE.match(flight) or frm not in codes or to not in codes or frm == to:
+        return "bad", []
+    old = next((f for f in flights if f["flight"] == flight), None)
+    if old:
+        return ("listed" if (old["from"], old["to"]) == (frm, to) else "route"), []
+    f = {"flight": flight, "from": frm, "to": to, "auto": True}
+    if re.match(r"^[A-Z]{3}[0-9]{1,4}[A-Z]{0,2}$", callsign):
+        f["callsign"] = callsign
+    flights.append(f)
+    auto = [x for x in flights if x.get("auto")]
+    gone = auto[:max(0, len(auto) - AUTO_KEEP)]
+    flights[:] = [x for x in flights if x not in gone]
+    return "added", gone
+
+
+def by_hand(d, q):
+    """A path given with the request ("via": [[lat, lon]], "levels": [[share, flight level]], "flown": [takeoff,
+    landing] in seconds), for a flight the free networks can't see. It goes first and is followed as it stands."""
+    if q.get("levels"):
+        d["levels"] = [[float(a), int(fl)] for a, fl in q["levels"]]
+    if q.get("via"):
+        when = q.get("flown")
+        t = {"day": int(when[0]) * 1000 if when else None, "hand": True, "pts": [[round(float(a), 2), round(float(b), 2)] for a, b in q["via"]]}
+        if when:
+            t["end"] = int(when[1])
+        d["tracks"] = [t] + [x for x in d["tracks"] if not x.get("hand")]
+
+
+def fetch(flights, routes, airports):
+    """Bring the routes of these flights up to date, in place. routes is {flight number: its file}."""
+    cid, secret, token = os.environ.get("OPENSKY_CLIENT_ID"), os.environ.get("OPENSKY_CLIENT_SECRET"), None
+    for f in flights:
+        flight, d = f["flight"], routes[f["flight"]]
         if "flown" in d and "seen" in d and time.time() - d.get("fetched", 0) < FRESH_H * 3600:
             log(f"  {flight}: keeping what OpenSky said {((time.time() - d['fetched']) / 3600):.0f} h ago")
             continue
@@ -400,7 +386,7 @@ def main(argv):
         token = token or get_token(cid, secret)
         if not token:
             continue
-        callsign = callsign or d.get("callsign")
+        callsign = f.get("callsign") or d.get("callsign")
         if not callsign:
             status, text = http(ADSBDB + flight, timeout=20)
             try:
@@ -410,10 +396,11 @@ def main(argv):
                 callsign = None
         if callsign:
             d["callsign"] = callsign
+            hide([{**f, "callsign": callsign}])
         try:
-            tracks, flown, seen, pair = collect(flight, airports[a], airports[b], callsign, token)
+            tracks, flown, seen, pair = collect(flight, airports[f["from"]], airports[f["to"]], callsign, token)
         except Exception as e:
-            log(f"  {flight}: {e!r}")
+            log(f"  {flight}: {type(e).__name__}")
             continue
         if seen:
             d["flown"], d["seen"], d["fetched"], d["pair"] = flown, seen, int(time.time()), pair
@@ -422,26 +409,94 @@ def main(argv):
             got = {t["day"] for t in keep}
             d["tracks"] = keep + [t for t in tracks if t["day"] not in got]
     try:
-        add_archive(files)
+        add_archive(routes)
     except Exception as e:
-        log(f"  archive: {e!r}")
+        log(f"  archive: {type(e).__name__}")
+
+
+def blank(f):
+    return {"flight": f["flight"], "from": f["from"], "to": f["to"], "fetched": 0, "tracks": [], "levels": [], "flown": [], "source": "OpenSky Network; adsb.lol archive"}
+
+
+def main():
+    secret = os.environ.get("FLIGHTS_KEY")
+    if not secret:
+        raise SystemExit("No FLIGHTS_KEY (or OPENSKY_CLIENT_SECRET) among the repository's secrets, so the list of flights can't be kept.")
+    here = os.path.dirname(os.path.abspath(__file__))
+    ap = json.load(open(os.path.join(here, "..", "site", "airports.json"), encoding="utf-8"))["airports"]
+    airports, coords = {a[0]: {"code": a[0], "icao": a[1]} for a in ap}, {a[0]: (a[3], a[4]) for a in ap}
+    path = os.environ.get("GITHUB_EVENT_PATH")
+    q = asked(json.load(open(path, encoding="utf-8"))) if path and os.path.exists(path) else None
+    if q:
+        hide([{k: str(q.get(k) or "").replace(" ", "").upper() for k in ("flight", "callsign")}])
+    sha, files = vault.pull()
+    v = vault.Vault(secret, files)
+    if sha is None:
+        migrate(v)
+    if v.lost:
+        log("::warning title=Flights::The saved list doesn't open with this secret (has it changed?), so it starts again. The routes stay.")
+    todo, what, gone = v.flights, None, []
+    if q:
+        what, gone = add(v.flights, q, airports)
+        if what in ("bad", "route"):
+            raise SystemExit("That number is already followed on another pair of airports." if what == "route" else "That doesn't look like a flight.")
+        todo = [f for f in v.flights if f["flight"] == str(q["flight"]).replace(" ", "").upper()]
+    hide(v.flights)
+    routes = {f["flight"]: v.get(f["flight"]) or blank(f) for f in todo if f["from"] in airports and f["to"] in airports}
+    todo = [f for f in todo if f["flight"] in routes]
+    before = copy.deepcopy(routes)
+    if q:
+        by_hand(routes[todo[0]["flight"]], q)
+    fetch(todo, routes, airports)
     try:                                   # did each path go round the rough air? (needs numpy and pillow)
         import avoid
-        coords = {a[0]: (a[3], a[4]) for a in ap["airports"]}
-        avoid.add_avoid(files, coords, time.time(), log)
+        avoid.add_avoid(routes, coords, time.time(), log)
     except Exception as e:
-        log(f"  avoid: {e!r}")
-    for flight, d in files.items():
-        d.setdefault("flown", [])
-        json.dump(d, open(os.path.join(out_dir, flight + ".json"), "w"), separators=(",", ":"))
-    # pairs: which listed flight flies each pair of airports, so the page can follow its flown paths when only
-    # the airports are typed (the first listed for a pair wins)
-    pairs = {}
-    for f in flights:
-        pairs.setdefault(f"{f[1]}-{f[2]}", f[0])
-    json.dump({"flights": [f[0] for f in flights], "pairs": pairs}, open(os.path.join(out_dir, "index.json"), "w"))
+        log(f"  avoid: {type(e).__name__}")
+    for _ in range(5):                     # save: again on top of the newest state if another run saved meanwhile
+        for f in gone:
+            v.drop(f)
+        for f in todo:
+            v.put(f["flight"], routes[f["flight"]])
+        v.save_list()
+        if vault.push(v.files, sha):
+            break
+        sha, files = vault.pull()
+        v = vault.Vault(secret, files)
+        if q:
+            gone = add(v.flights, q, airports)[1]
+    else:
+        raise SystemExit("The routes couldn't be saved to the state branch.")
+    n = sum(len(d["tracks"]) for d in routes.values())
+    log(f"::notice title=Past routes::{len(todo)} of {len(v.flights)} flights looked at, {n} paths kept" + (f"; {what}" if what else ""))
+    if os.environ.get("GITHUB_OUTPUT"):    # a new deploy only when the site would show something new
+        with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+            f.write(f"changed={'true' if q or sha is None or routes != before else 'false'}\n")
     return 0
 
 
+def migrate(v):
+    """The first run: take over the flights and routes the site published openly until 22 Dec 2026."""
+    site = os.environ.get("WTD_SITE", "").rstrip("/")
+    status, text = http(f"{site}/data/tracks/index.json", timeout=20) if site else (0, "")
+    if not site or status == 404:
+        return
+    if status != 200:
+        raise SystemExit(f"The published list of routes answered HTTP {status}; nothing was changed.")
+    names = json.loads(text)["flights"]
+    hide([{"flight": n} for n in names])
+    for name in names:
+        status, text = http(f"{site}/data/tracks/{name}.json", timeout=20)
+        if status != 200:
+            raise SystemExit(f"A published route file answered HTTP {status}; nothing was changed.")
+        d = json.loads(text)
+        f = {"flight": name, "from": d["from"], "to": d["to"], "auto": not any(t.get("hand") for t in d["tracks"])}
+        if d.get("callsign"):
+            f["callsign"] = d["callsign"]
+        v.flights.append(f)
+        v.put(name, d)
+    log(f"::notice title=Past routes moved::{len(names)} flights taken over from the published site")
+
+
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    sys.exit(main())
