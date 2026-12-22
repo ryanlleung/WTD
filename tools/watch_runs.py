@@ -1,11 +1,10 @@
-"""Starts the forecast workflow as soon as NOAA's next run is complete.
+"""Starts the forecast workflow when the site could show something newer.
 
-NOAA's images for a run come out over several hours, the last (the storm cover at F48) about 4 h 45 min after the run's
-own time (04:47, 10:47, 16:48 and 22:49 UTC on 21 Dec 2026). The schedule in .github/workflows/watch.yml starts this many
-times around those moments, because GitHub drops many scheduled starts, and once an hour otherwise. Each time it looks
-once: if the site already has the newest run, whole, and the next isn't due within WAIT minutes, it ends in seconds. Otherwise
-it stays, looks again every few minutes and asks for a refresh (repository_dispatch "refresh") when NOAA is ahead, until
-the site has caught up.
+.github/workflows/watch.yml runs this about once an hour. It asks for a refresh (repository_dispatch "refresh") when the
+site's warnings and reports are over LISTS_OLD minutes old, or when NOAA has a newer or fuller forecast run than the site.
+NOAA's images for a run come out over several hours, the last (the storm cover at F48) about 4 h 45 min after the run's own
+time (04:47, 10:47, 16:48 and 22:49 UTC on 21 Dec 2026): if that moment is within WAIT minutes this stays and looks every few
+minutes until the site has caught up, otherwise it ends in seconds.
 
     python tools/watch_runs.py --site https://<owner>.github.io/<repo>/ --repo owner/repo [--minutes 100]
 Needs GITHUB_TOKEN in the environment to send the dispatches. --once looks one time and exits (0 = the site is behind).
@@ -24,7 +23,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import gtg_route as g  # noqa: E402  (stdlib only at import)
 
 READY = timedelta(hours=4, minutes=35)      # the earliest a run has been complete after its own time
-WAIT = 45                                   # minutes before that moment it is worth waiting for
+WAIT = 55                                   # minutes before that moment it is worth staying for: the next look is an hour away
+LISTS_OLD = 50                              # minutes; the page calls a warnings list over 2 hours old unknown
 
 
 def newest_complete(now: datetime, exists=g.http_exists) -> datetime | None:
@@ -38,12 +38,17 @@ def newest_complete(now: datetime, exists=g.http_exists) -> datetime | None:
     return None
 
 
-def site_index(site: str) -> dict | None:
+def site_json(site: str, path: str) -> dict | None:
     try:
-        with urllib.request.urlopen(site.rstrip("/") + f"/data/wafs/index.json?t={int(time.time())}", timeout=30) as r:
+        with urllib.request.urlopen(site.rstrip("/") + f"/data/{path}?t={int(time.time())}", timeout=30) as r:
             return json.load(r)
     except Exception:
         return None
+
+
+def lists_age(sigmets: dict | None, now: datetime) -> float:
+    """Minutes since the site's warnings were fetched (0 when the site doesn't answer)."""
+    return max(0, now.timestamp() - sigmets["fetched"]) / 60 if sigmets and sigmets.get("fetched") else 0
 
 
 def lacking(index: dict | None, noaa: datetime | None) -> int:
@@ -92,21 +97,22 @@ def main() -> int:
     while True:
         now = datetime.now(timezone.utc)
         noaa = newest_complete(now)
-        n, wait = lacking(site_index(a.site), noaa), due(now, noaa)
+        n, wait = lacking(site_json(a.site, "wafs/index.json"), noaa), due(now, noaa)
+        age = lists_age(site_json(a.site, "sigmet/latest.json"), now)
         stamp, run = f"{now:%H:%MZ}", f"{noaa:%d %HZ}" if noaa else "none"
         if a.once:
-            print(f"NOAA's newest complete run {run}, times the site could improve: {n}")
-            return 0 if n else 1
-        if n:
-            if asked is None or asked[0] != noaa or time.time() - asked[1] > 25 * 60:   # a refresh takes a few minutes to go live
-                ok = dispatch(a.repo, "refresh")
-                print(f"::notice title=Watch::{stamp} NOAA {run} is out, {n} times to renew " + ("-> refresh asked" if ok else "-> refresh failed"), flush=True)
-                if ok:
-                    asked = (noaa, time.time())
-        elif wait > WAIT:
-            print(f"::notice title=Watch::{stamp} up to date with NOAA {run}; the next is due in {wait / 60:.1f} h", flush=True)
+            print(f"NOAA's newest complete run {run}, times the site could improve: {n}; its warnings are {age:.0f} min old")
+            return 0 if n or age > LISTS_OLD else 1
+        if (n or age > LISTS_OLD) and (asked is None or n and asked[0] != noaa or time.time() - asked[1] > 25 * 60):   # a refresh takes a few minutes to go live
+            ok = dispatch(a.repo, "refresh")
+            print(f"::notice title=Watch::{stamp} " + (f"NOAA {run} is out, {n} times to renew" if n else f"warnings and reports {age:.0f} min old")
+                  + (" -> refresh asked" if ok else " -> refresh failed"), flush=True)
+            if ok:
+                asked = (noaa, time.time())
+        if not n and wait > WAIT:
+            print(f"::notice title=Watch::{stamp} has NOAA {run}; the next is due in {wait / 60:.1f} h", flush=True)
             return 0
-        else:
+        if not n:
             print(f"{stamp} the site has NOAA {run}; the next is due in {wait:.0f} min", flush=True)
         if time.time() + a.every * 60 > end:
             return 0

@@ -861,6 +861,37 @@ def test_watch_runs():
     assert w.lacking({"times": T[:-2]}, run) == 1 and w.lacking(None, run) == 1 and w.lacking(None, None) == 0
     assert w.lacking({"times": T}, run - timedelta(hours=6)) == 0
     assert 180 < w.due(now, run) < 190                             # the 06Z run is due about 10:35Z
+    assert w.lists_age({"fetched": now.timestamp() - 3000}, now) == 50 and w.lists_age(None, now) == 0
+
+    def look(at, site, warnings_min):                      # one start of the watcher on a clock of its own: (what it asked for, minutes it stayed)
+        clock, asked = [at], []
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return clock[0]
+
+        def published(_, path):                                    # a refresh is live 6 min after it's asked for
+            live = [t for t in asked if clock[0] - t >= timedelta(minutes=6)]
+            if path.startswith("sigmet"):
+                return {"fetched": (live[-1] if live else at - timedelta(minutes=warnings_min)).timestamp()}
+            return {"times": T if live and live[-1] >= run + timedelta(hours=4, minutes=47) else site}
+        keep = w.datetime, w.newest_complete, w.site_json, w.dispatch, w.time, sys.argv
+        w.datetime, w.site_json = Clock, published
+        w.newest_complete = lambda n: run if n >= run + timedelta(hours=4, minutes=47) else run - timedelta(hours=6)
+        w.dispatch = lambda repo, kind: asked.append(clock[0]) or True
+        w.time = type("t", (), {"time": staticmethod(lambda: clock[0].timestamp()), "sleep": staticmethod(lambda s: clock.__setitem__(0, clock[0] + timedelta(seconds=s)))})
+        sys.argv = ["watch_runs.py", "--site", "x", "--repo", "y"]
+        try:
+            assert w.main() == 0
+        finally:
+            w.datetime, w.newest_complete, w.site_json, w.dispatch, w.time, sys.argv = keep
+        return [a.strftime("%H:%M") for a in asked], (clock[0] - at).total_seconds() / 60
+    older = [dict(t, utc=(run + timedelta(hours=h - 6)).strftime("%Y-%m-%dT%H:%M:%SZ"), run="2030-01-14T18Z") for h, t in zip(range(0, 49, 3), T)]
+    at = lambda h, m: run + timedelta(hours=h, minutes=m)
+    assert look(at(2, 0), older, 20) == ([], 0)                 # nothing new and nothing due: it ends at once
+    assert look(at(2, 0), older, 70) == (["02:00"], 0)          # old warnings: asks, and ends
+    asked, stayed = look(at(3, 45), older, 20)                  # the run is due within the hour: stays until the site has it
+    assert asked == ["04:17", "04:49"] and stayed == 72, (asked, stayed)   # and asks once on the way, when the warnings get old
 
 
 def test_copy_takes_over_what_is_current():
