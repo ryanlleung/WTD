@@ -32,6 +32,27 @@ const WF = { name: "", from: { code: "LAX", icao: "KLAX", name: "Los Angeles", l
     check(s.S.fl === 390 && s.own === "Set by you" && s.val === "39,000 ft", `${width}: kept after a reload`, s);
     await page.click("#posBtn"); await page.click("#altQuick button:has-text('Auto')"); await sleep(300); s = await st();
     check(s.S.alt === "auto" && s.sel === "auto" && s.own === "GPS or plan", `${width}: Auto goes back to GPS or plan`, s);
+    const baro = async v => { await page.fill("#baro", v); await page.press("#baro", "Enter"); await sleep(300); return { ...await st(), msg: await page.textContent("#baroMsg") }; };
+    s = await baro("1010");
+    check(s.S.alt === "auto" && /fit/.test(s.msg), `${width}: a ground-level pressure sets nothing`, s);
+    s = await baro("790"); const fl = s.S.fl;
+    check(s.S.alt === "fixed" && fl >= 330 && fl <= 390 && /≈/.test(s.val) && /^±\d,000 ft/.test(s.msg), `${width}: 790 hPa gives an estimate (FL${fl}, ${s.msg})`, s);
+    if (width === 360) await page.locator("#altPop").evaluate(e => e.scrollIntoView());
+    if (width === 360) await page.screenshot({ path: OUT + "/alt_baro.png" });
+    s = await baro("23.33");
+    check(s.S.fl === fl, `${width}: the same in inHg`, s);
+    await page.click("#altUp"); await sleep(300); s = { ...await st(), msg: await page.textContent("#baroMsg") };
+    check(!/≈/.test(s.val) && s.msg === "", `${width}: a level set by hand is no longer an estimate`, s);
+    await page.click("#altQuick button:has-text('Auto')");
+    // GPS with an altitude: the reading calibrates, and GPS stays in charge; without GPS the next reading uses it
+    await ctx.grantPermissions(["geolocation"]);
+    await page.evaluate(now => { navigator.geolocation.watchPosition = ok => { ok({ timestamp: now, coords: { latitude: 41.5, longitude: -139.5, accuracy: 20, altitude: 11278, speed: 240, heading: 290 } }); return 1; }; }, NOW);
+    await page.click("#gpsBtn"); await sleep(500); s = await baro("800");
+    check(s.S.alt === "auto" && s.S.baro && s.S.baro.cal > 8 && s.S.baro.cal < 9 && /Calibrated/.test(s.msg), `${width}: with GPS the reading only calibrates`, s);
+    await ctx.clock.setFixedTime(NOW + 40 * 60000); await page.reload(); await sleep(2500);
+    await page.click("#posBtn");
+    s = await baro("800");
+    check(s.S.fl === 370 && /calibrated/.test(s.msg), `${width}: without GPS, the same reading gives the calibrated level`, s);
     check(!s.wide && !errors.length, `${width}: no sideways scroll, no page errors`, { wide: s.wide, errors });
     await ctx.close();
   }
