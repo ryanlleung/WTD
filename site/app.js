@@ -3734,6 +3734,7 @@ function showSaved() {
 function fillFind() {
   $("qNo").value = WF ? WF.name || "" : ""; $("qFrom").value = WF ? WF.from.code : ""; $("qTo").value = WF ? WF.to.code : "";
   $("qTrack").checked = WF ? WF.follow !== false : true;
+  numHide();
 }
 let jumpTop = false;                       // after Look up or Show, go back to the top where the answer is
 const qSay = (t, bad) => { const m = $("qMsg"); m.textContent = t; m.classList.toggle("err", !!bad); m.setAttribute("role", bad ? "alert" : "status"); };
@@ -3767,13 +3768,15 @@ async function lookUp() {
     await buildWorld(`${name}: ${from.code} → ${to.code}` + (ch.other ? ` (as flown; also listed ${ch.other.from} → ${ch.other.to}). ` : ". "));
   } catch (e) { jumpTop = false; qSay(e.message, true); }
 }
-async function showPair() {
+// cs: the radio callsign, when the number was picked from the suggestions for this pair.
+async function showPair(cs) {
   try {
     const from = await place($("qFrom").value), to = await place($("qTo").value);
     if (from.code === to.code) throw new Error("Those are the same airport.");
     const no = $("qNo").value.replace(/\s+/g, "").toUpperCase(), same = WF && WF.from.code === from.code && WF.to.code === to.code;
-    WF = { name: no || (same ? WF.name : ""), callsign: same ? WF.callsign : null, from, to, depMs: WF && same ? WF.depMs : soon(),
+    WF = { name: no || (same ? WF.name : ""), callsign: cs || (same && (!no || flightNo(WF.name) === no) ? WF.callsign : null), from, to, depMs: WF && same ? WF.depMs : soon(),
            dur: same ? WF.dur : guessDur(from, to), cruise: WF ? WF.cruise : 370, follow: $("qTrack").checked, guess: same ? !!WF.guess : true };
+    if (cs) WF.src = "pair";               // these airports are the ones meant, whatever else the number flies
     jumpTop = true; fillFind(); saveWF(); await buildWorld();
   } catch (e) { jumpTop = false; qSay(e.message, true); }
 }
@@ -3968,7 +3971,7 @@ async function startWorld() {
   return true;
 }
 $("qLook").addEventListener("click", lookUp);
-$("qGo").addEventListener("click", showPair);
+$("qGo").addEventListener("click", () => showPair());
 $("qNo").addEventListener("keydown", e => { if (e.key === "Enter") lookUp(); });
 ["qFrom", "qTo"].forEach(id => autoComplete(id, a => a.code));
 [1, 2, 3].forEach(k => autoComplete("ifeP" + k, a => `${a.name} (${a.code})`, () => {
@@ -3987,6 +3990,62 @@ function prefetchPair() {
   WX.times.forEach((x, i) => { if (T[i] >= dep - 3 * 3600e3 && T[i] <= arr + 3 * 3600e3) loadTile(x.file).catch(() => {}); });
 }
 ["qFrom", "qTo"].forEach(id => ["input", "change"].forEach(ev => $(id).addEventListener(ev, prefetchPair)));
+// Flight numbers for the two airports typed (tools/flight_numbers.py; from a public list, so some no longer fly).
+// With many, the airlines come first and a tap on one, or typing in the number box, narrows them down. The flight
+// the site keeps past routes for comes first. Hidden once a flight is shown.
+const FNO = new Map(), FN_MAX = 12; let numSeq = 0, numList = null;
+const numHide = () => { numSeq++; numList = null; $("qNums").hidden = true; };
+function numFile(letter) {
+  if (!FNO.has(letter)) {
+    const p = fetch(`data/flights/${letter}.json`).then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); });
+    p.catch(() => FNO.delete(letter)); FNO.set(letter, p);
+  }
+  return FNO.get(letter);
+}
+// [{no: "BA117", cs: "BAW117", al: "BA", name}], an airline's four-figure numbers (mostly freight and extra flights) after the rest.
+function numParse(j, from, to) {
+  const s = ((j.from || {})[from] || {})[to]; if (!s) return [];
+  return s.split("|").map(p => {
+    const [al, name] = j.airlines[p.slice(0, 3)], n = p.slice(3).split(",").map(Number).sort((a, b) => (a > 999) - (b > 999) || a - b);
+    return { usual: n.filter(x => x < 1000).length, list: n.map(x => ({ no: al + x, cs: p.slice(0, 3) + x, al, name })) };
+  }).sort((a, b) => b.usual - a.usual).flatMap(a => a.list);
+}
+async function numPair(ev) {
+  const my = ++numSeq; let ap; try { ap = await airports(); } catch (e) { return; }
+  const end = async v => ap.get(v.trim().toUpperCase()) || (ev.type === "change" && v.trim() ? place(v).catch(() => null) : null);   // a name counts once the box is left
+  const a = await end($("qFrom").value), b = await end($("qTo").value);
+  if (my !== numSeq) return;
+  if (!a || !b || a.code === b.code) return numHide();
+  if (numList && numList.from === a.code && numList.to === b.code) return;
+  $("qNums").hidden = true; numList = null;
+  const [list, kept] = await Promise.all([numFile(a.code[0]).then(j => numParse(j, a.code, b.code)).catch(() => []), sealed(a.code + "-" + b.code).then(j => j && flightNo(j.flight)).catch(() => null)]);
+  if (my !== numSeq) return;
+  if (kept) { const i = list.findIndex(f => f.no === kept), f = i < 0 ? { no: kept, al: "", name: "" } : list.splice(i, 1)[0]; list.unshift({ ...f, kept: true }); }
+  numList = { from: a.code, to: b.code, list }; numDraw(true);
+  if (list.length && ap.get(document.activeElement.value ? document.activeElement.value.trim().toUpperCase() : "")) $("sug").style.display = "none";   // a full code typed: the place list would cover the flights
+}
+// pair: the airports just changed, so a number left over from another flight doesn't empty the list
+function numDraw(pair) {
+  const box = $("qNums"); if (!numList) return;
+  const q = flightNo($("qNo").value), all = numList.list; let hit = all.filter(f => f.no.startsWith(q)), by = q;
+  if (!hit.length && pair) { hit = all; by = ""; }
+  box.textContent = ""; box.hidden = !hit.length; box.scrollLeft = 0;
+  const chip = (text, small, title, go) => {
+    const b = document.createElement("button"); b.type = "button"; b.className = "rf"; b.textContent = text; b.title = title; b.setAttribute("aria-label", title);
+    if (small) { const s = document.createElement("small"); s.textContent = small; b.append(s); }
+    b.addEventListener("click", go); box.append(b); return b;
+  };
+  const narrow = v => { $("qNo").value = v; numDraw(); };
+  if (all.some(f => f.al === by) && all.some(f => f.al !== by)) ico(chip("", "", "All airlines", () => narrow("")), "x", "", "All airlines");
+  const one = f => { const b = chip(f.no, "", (f.name ? f.name + " " : "") + f.no, () => { $("qNo").value = f.no; showPair(f.cs || flightNo(f.no)); });
+    if (f.kept) b.insertAdjacentHTML("afterbegin", '<svg class="i" aria-hidden="true"><use href="#i-track"/></svg>'); };
+  const als = [...new Set(hit.map(f => f.al).filter(Boolean))];
+  if (hit.length <= FN_MAX || als.length < 2) return hit.forEach(one);
+  hit.filter(f => f.kept).forEach(one);
+  for (const al of als) { const fs = hit.filter(f => f.al === al); if (fs.length === 1) { if (!fs[0].kept) one(fs[0]); } else chip(al, fs[0].name, fs[0].name + ": " + fs.length + " flights", () => narrow(al)); }
+}
+["qFrom", "qTo"].forEach(id => ["input", "change"].forEach(ev => $(id).addEventListener(ev, numPair)));
+$("qNo").addEventListener("input", e => numList ? numDraw() : numPair(e));
 $("qTrack").addEventListener("change", () => { if (WF) { WF.follow = $("qTrack").checked; saveWF(); buildWorld(); } });
 
 // ---------- position from the seat-back map's distances to cities

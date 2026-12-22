@@ -935,6 +935,29 @@ def test_copy_takes_over_what_is_current():
         g.fetch_wafs_levels, g.http_get, g.http_exists, g.improves.__defaults__ = saved
 
 
+def test_flight_numbers():
+    """Suggested numbers: each leg of a route counts, freight airlines, letters and unknown airports are left out, and the published copy is taken over for a week."""
+    import io
+    import tarfile
+    import flight_numbers as fn
+    air = "\ufeffCode,Name,ICAO,IATA,PositioningFlightPattern,CharterFlightPattern\nTST,Test Air,TST,ZZ,,\nUPS,Parcels,UPS,5X,,\nNOI,No code,NOI,,,\n"
+    head, rows = "\ufeffCallsign,Code,Number,AirlineCode,AirportCodes\n", [("TST", "20", "EGLL-EDDF-KJFK"), ("TST", "3", "EGLL-EDDF"), ("TST", "31B", "EGLL-EDDF"),
+        ("UPS", "9", "EGLL-EDDF"), ("NOI", "9", "EGLL-EDDF"), ("TST", "4", "EGLL-XXXX")]
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, text in (("airlines/schema-01/airlines.csv", air), ("routes/schema-01/T/TST-all.csv", head + "".join(f"{a}{n},{a},{n},{a},{r}\n" for a, n, r in rows)), ("aircraft/x.csv", "a\n1\n")):
+            m = tarfile.TarInfo("standing-data-main/" + name); m.size = len(text.encode()); tar.addfile(m, io.BytesIO(text.encode()))
+    files = fn.by_pair(*fn.read_tar(buf.getvalue()), {"EGLL": "LHR", "EDDF": "FRA", "KJFK": "JFK"})
+    assert files == {"L": {"airlines": {"TST": ["ZZ", "Test Air"]}, "from": {"LHR": {"FRA": "TST3,20"}}}, "F": {"airlines": {"TST": ["ZZ", "Test Air"]}, "from": {"FRA": {"JFK": "TST20"}}}}, files
+    index, get = {"fetched": 1000, "code": fn.CODE, "letters": ["L"]}, fn.g.http_get
+    fn.g.http_get = lambda url, **k: json.dumps(index if url.endswith("index.json") else files["L"]).encode()
+    try:
+        assert fn.published("https://example.invalid", 2000) == (index, {"L": files["L"]})
+        assert fn.published("https://example.invalid", 1000 + fn.KEEP_S) is None and fn.published("", 2000) is None
+    finally:
+        fn.g.http_get = get
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
