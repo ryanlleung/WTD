@@ -1,12 +1,17 @@
 name: Watch for new forecasts
 
-# Starts the forecast workflow as soon as NOAA's next run is complete (tools/watch_runs.py), about 4 h 45 min after 00, 06,
-# 12 and 18 UTC. Most starts end in seconds; around those times one stays for up to an hour or so. There are many starts
-# because GitHub drops a good part of a repository's scheduled runs.
+# Once an hour: starts the forecast workflow if the warnings and reports on the site are old, and as soon as NOAA's next
+# run is complete, about 4 h 45 min after 00, 06, 12 and 18 UTC (tools/watch_runs.py; it stays only for the hour before).
+#
+# Each run starts the next one itself, an hour later, because GitHub drops most scheduled starts (none in the 4 hours after
+# this workflow relied on them, 22 Dec 2026). The hour is waited by the environment "pause", whose wait timer (60 minutes,
+# set under Settings > Environments) holds no machine. Without the timer the job waits the hour itself. The schedule only
+# starts the chain again if it ever breaks, and the concurrency group keeps it to one chain.
 on:
+  repository_dispatch:
+    types: [watch]
   schedule:
-    - cron: "5-55/10 4,10,16,22 * * *"
-    - cron: "15 0-3,5-9,11-15,17-21,23 * * *"
+    - cron: "15 */2 * * *"
   workflow_dispatch:
   push:
     branches: [main]
@@ -23,9 +28,34 @@ jobs:
   watch:
     runs-on: ubuntu-latest
     timeout-minutes: 110
+    outputs:
+      ended: ${{ steps.end.outputs.ended }}
     steps:
       - uses: actions/checkout@v4
       - name: Watch NOAA and refresh the site when a new run is out
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 tools/watch_runs.py --site https://ryanlleung.github.io/WTD --repo "$GITHUB_REPOSITORY" --minutes 100
+      - id: end
+        if: always()
+        run: echo "ended=$(date +%s)" >> "$GITHUB_OUTPUT"
+
+  again:
+    needs: watch
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    environment: pause
+    steps:
+      - name: Start the next one, an hour after the last
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENDED: ${{ needs.watch.outputs.ended }}
+        run: |
+          left=$(( ${ENDED:-$(date +%s)} + 3540 - $(date +%s) ))
+          if [ "$left" -gt 0 ]; then echo "No wait timer on the environment: waiting $left s here"; sleep "$left"; fi
+          for wait in 20 60 0; do
+            gh api -X POST "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=watch && exit 0
+            sleep "$wait"
+          done
+          exit 1
