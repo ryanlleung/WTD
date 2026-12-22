@@ -3,12 +3,11 @@
 The official turbulence forecast along your flight, with every altitude on one chart and your GPS position in flight, without clicking through altitudes or screenshotting before you board.
 
 - **`gtg_route.py`** reads the official WAFS turbulence forecast, the one NOAA and the UK Met Office make for airlines and the one Turbli uses, from the public map images on [aviationweather.gov/wafs](https://aviationweather.gov/wafs/). The forecast stops where those images end, about two days ahead. Below the lightest value the images show (EDR 0.14) it fills in with its own estimate from NOAA's GFS forecast, which never counts as more than smooth. It samples the result along the great-circle route for every flight level and every official forecast time, and writes a small JSON file.
-- **`site/`** is the phone page. It shows:
+- **`site/`** is the phone page: one screen, nothing to scroll. It shows:
   - turbulence by flight time and altitude for the whole flight
-  - the route map
+  - the same turbulence on a map, a globe or in 3D, at the time and altitude of the two sliders
   - your position from GPS, which works in airplane mode
-  - what's coming in the next hour
-  - the rough patches at your altitude
+  - what it is now, for how long, and what comes next
 
   It keeps working offline once it has been opened online.
 - **`.github/workflows/`** keeps the site fresh on GitHub's servers, with nothing to press. `watch.yml` notices when NOAA has a new run (four times a day), `forecast.yml` copies the maps, warnings, reports and airport weather to the site (about 3 minutes), `track.yml` collects past routes, and `tests.yml` checks every pull request.
@@ -18,28 +17,28 @@ The official turbulence forecast along your flight, with every altitude on one c
 1. Go to **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**.
 2. Go to **Actions → Turbulence forecast → Run workflow** once, to publish the page straight away. After that it refreshes itself.
 3. Optional, for past routes: make a free [OpenSky Network](https://opensky-network.org/) API client and save it as the repository secrets `OPENSKY_CLIENT_ID` and `OPENSKY_CLIENT_SECRET`.
-4. Optional, for one-tap updates and past routes of new flights: a fine-grained GitHub token for this repository only (Actions: read and write), saved on the phone under **Settings → GitHub token**.
+4. Optional, for one-tap updates and past routes of new flights: a fine-grained GitHub token for this repository only (Actions: read and write), saved on the phone under **Setup → GitHub token**.
 
 ## Before a flight
 
 The official forecast reaches about two days ahead, so open the page within two days of departure.
 
 1. Open `https://ryanlleung.github.io/WTD/` in Chrome on your phone.
-2. Under **Find a flight**, type the flight number and tap **Look up**, or type the two airport codes and tap **Show**. The look-up (from [adsbdb](https://www.adsbdb.com/)) is sometimes out of date; correct the airports if so.
-3. Under **Your flight**, enter the scheduled departure (in the departure airport's time), the flight time and the cruise level. The page remembers your flights as buttons.
-4. Optional: tick **Use the paths and altitudes this flight flew on recent days**. The map then shows the flight's recent tracks, the forecast is read along the fullest one instead of the shortest path, and the page says how the forecast differs between the routes. The first time you look a flight up, its routes take about 5 minutes to fetch (this needs the GitHub token): the [OpenSky Network](https://opensky-network.org/) says which aircraft flew it each day, and [adsb.lol's daily archive](https://github.com/adsblol/globe_history_2026) gives that aircraft's path and altitudes. Both are built from volunteers' receivers on the ground, so long ocean flights are mostly missing. In flight, a GPS or seat-back fix more than 40 km off the planned route makes the page read the saved forecast again along a route through where you are.
-5. Tap **Start GPS** and allow location access. Use Chrome's menu → **Add to home screen** to keep it as an app. Open it once more shortly before boarding so the newest forecast is saved for the flight.
+2. Tap the route at the top. Type the flight number, or the two airports, and tap the arrow next to them. The look-up (from [adsbdb](https://www.adsbdb.com/)) is sometimes out of date; correct the airports if so.
+3. Under **This flight**, enter the scheduled departure (in the departure airport's time), the flight time and the cruise level. The page remembers your flights as buttons.
+4. Optional: tick **Follow past routes**. The map then shows the flight's recent tracks, the forecast is read along the fullest one instead of the shortest path, and the page says how the forecast differs between the routes. The first time you look a flight up, its routes take about 5 minutes to fetch (this needs the GitHub token): the [OpenSky Network](https://opensky-network.org/) says which aircraft flew it each day, and [adsb.lol's daily archive](https://github.com/adsblol/globe_history_2026) gives that aircraft's path and altitudes. Both are built from volunteers' receivers on the ground, so long ocean flights are mostly missing. In flight, a GPS or seat-back fix more than 40 km off the planned route makes the page read the saved forecast again along a route through where you are.
+5. Tap the position button at the top right, then **GPS**, and allow location access. **Setup** has the buttons to add the page to the home screen and to save the forecast for offline. Open it once more shortly before boarding so the newest forecast is saved for the flight.
 
 In the air:
 
 - Airplane mode leaves GPS on. The page uses your position to find where you are along the route, and GPS altitude for your flight level when the phone reports it.
-- **No GPS fix?** Under **Position from the seat-back map**, type the distance the in-flight map shows to one, two or three cities (city name or airport code). One distance places you along the planned route. Two or more also show how far off it you are. The page then sets its clock from that fix, so the position keeps moving.
-- Without either, it goes by the clock. Tap **Took off now** when the wheels leave the ground.
+- **No GPS fix?** Under **Position → Seat-back screen**, type the distance the in-flight map shows to one, two or three cities (city name or airport code). One distance places you along the planned route. Two or more also show how far off it you are. The page then sets its clock from that fix, so the position keeps moving.
+- Without either, it goes by the clock. Tap **Position → Took off now** when the wheels leave the ground.
 
 How it times the flight:
 
 - You enter the scheduled departure and the gate-to-gate time. The page assumes takeoff 20 minutes after the scheduled departure and landing 10 minutes before the scheduled arrival.
-- For flights with past routes, it uses what OpenSky recorded on recent days instead: how long after the scheduled time the flight was first seen, and how long it was in the air. The **Your flight** card says which it is using.
+- For flights with past routes, it uses what OpenSky recorded on recent days instead: how long after the scheduled time the flight was first seen, and how long it was in the air. **Timing and levels** in the Flight sheet says which it is using.
 - It does not have today's live delay. Free flight-status feeds need a key, and you are offline once on board; **Took off now**, GPS or a seat-back map fix correct the clock in the air.
 
 ## Running it on a laptop instead
@@ -52,7 +51,7 @@ python gtg_route.py --from LHR --to SIN --window-hours 48 --out latest.json
 
 Leave out `--window-hours` and give `--dep`, `--duration` and `--flight` to write a smaller file for one flight only.
 
-Copy `latest.json` to your phone and load it with **Choose file** on the page. This route also gives the GFS-based fill below EDR 0.14 and, with `--beyond-official`, the estimate past two days; the page's own flight finder shows the official maps only.
+Copy `latest.json` to your phone and load it under **Setup → Load a file**. This route also gives the GFS-based fill below EDR 0.14 and, with `--beyond-official`, the estimate past two days; the page's own flight finder shows the official maps only.
 
 The runway list in `site/runways.json` comes from [OurAirports](https://ourairports.com/data/) (public domain). The airport list in `site/airports.json` comes from [mwgg/Airports](https://github.com/mwgg/Airports) (MIT licence).
 
