@@ -26,9 +26,16 @@ const look = page => page.evaluate(async () => {
   await page.reload(); await sleep(1500);
   await page.fill("#qFrom", "LHR"); await page.fill("#qTo", "FRA"); await page.click("#qGo");
   await page.waitForFunction(() => /Route|path/.test(document.getElementById("qMsg").textContent), null, { timeout: 20000 }).catch(() => {});
-  await page.click("#fresh"); await page.click("#keep");   // the Setup sheet
+  await page.click('nav [data-go="set"]:visible'); await page.click("#keep");   // the Setup sheet
   await page.waitForFunction(() => /Saved offline|didn't save/.test(document.getElementById("keepMsg").textContent), null, { timeout: 60000 }).catch(() => {});
   const s0 = await look(page); console.log("before", JSON.stringify(s0)); ok["header fits 360 px"] = !s0.wide;
+  // the header's refresh button: nothing new, then offline (a new page version is tried at the end)
+  await page.click('nav [data-go=""]:visible'); await page.click("#fresh"); await page.waitForFunction(() => /Up to date/.test(document.getElementById("updMsg").textContent), null, { timeout: 15000 }).catch(() => {});
+  const sr = await look(page); ok["refresh: nothing new, says so"] = /Up to date/.test(sr.upd) && sr.url === s0.url && !sr.wide;
+  await page.waitForFunction(() => !document.getElementById("fresh").dataset.busy, null, { timeout: 5000 }).catch(() => {});
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  await ctx.setOffline(true); await page.click("#fresh"); await sleep(300); ok["refresh offline: says so"] = /offline/i.test((await look(page)).upd); await ctx.setOffline(false);
+  await page.click('nav [data-go="set"]:visible');
   // offline: the button must not leave the page
   await ctx.setOffline(true); await page.click("#hardReload"); await sleep(1500);
   const so = await look(page); ok["offline: stays, says so"] = so.url === s0.url && /offline/i.test(so.upd);
@@ -38,7 +45,7 @@ const look = page => page.evaluate(async () => {
   fs.writeFileSync(swp, sw0.replace(/const V = "\w+"/, `const V = "next"`));
   fs.writeFileSync(ixp, ix0.replace(/app\.js\?v=\w+/, "app.js?v=next"));
   try {
-    await page.click("#hardReload");
+    await page.click(process.env.HARD ? "#hardReload" : "#fresh");   // both load a new version of the page; HARD=1 tries Setup's
     await page.waitForFunction(() => /v=next/.test(document.getElementById("appjs").getAttribute("src")), null, { timeout: 15000 }).catch(() => {});
     await sleep(6000);
     const s1 = await look(page); console.log("after", JSON.stringify(s1));

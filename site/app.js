@@ -473,7 +473,7 @@ function openSheet(k) {
 }
 document.querySelectorAll("nav button").forEach(b => b.addEventListener("click", () => openSheet(b.dataset.go === SHEET ? "" : b.dataset.go)));
 document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => openSheet("")));
-for (const [id, k] of [["flyBtn", "fly"], ["posBtn", "pos"], ["fresh", "set"], ["exBanner", "fly"], ["warnTop", "wx"]]) $(id).addEventListener("click", () => openSheet(SHEET === k ? "" : k));
+for (const [id, k] of [["flyBtn", "fly"], ["posBtn", "pos"], ["exBanner", "fly"], ["warnTop", "wx"]]) $(id).addEventListener("click", () => openSheet(SHEET === k ? "" : k));
 if (!("CloseWatcher" in window)) addEventListener("keydown", e => { if (e.key === "Escape" && SHEET && $("sug").style.display !== "block") openSheet(""); });
 const viewNow = () => S.view3 ? "3d" : S.globe ? "globe" : "flat";
 function viewSync() {
@@ -509,8 +509,8 @@ function render() {
     const h = (name ? `<span title="Flight">${String(name).replace(/[<&]/g, "")}</span>` : "") + u("takeoff", (off < 12 ? clock : off < 120 ? wkClock : day)(st.depMs), (ex ? "Example leaving" : D.sched_utc ? "Takeoff" : "Departs") + ", phone time") + u("time", hm(D.duration_min), "Flight time") + k;
     const r = $("route"); if (r.dataset.h !== h) { r.dataset.h = h; r.innerHTML = h; } }
   const runMs = Date.parse(D.source.run_utc.replace(/Z$/, ":00Z")), ageH = (Date.now() - runMs) / 3.6e6;
-  { const ok = load("wtd:offok") === offKey(), known = isFinite(ageH) && ageH >= 0, f = $("fresh"), age = known ? `${Math.round(ageH)} h` : "—";   // the forecast's age, and a green tick once this flight is saved for offline
-    ico(f, ok ? "check" : "download", age, `Forecast ${known ? age + " old" : ""}${ok ? ", saved offline" : ", not saved offline"}${navigator.onLine ? "" : ". You're offline"}`);
+  { const ok = load("wtd:offok") === offKey(), known = isFinite(ageH) && ageH >= 0, f = $("fresh"), age = known ? `${Math.round(ageH)} h` : "—";   // the refresh button: the forecast's age, and a green tick once this flight is saved for offline
+    ico(f, "refresh", age, `Refresh. Forecast ${known ? age + " old" : ""}${ok ? ", saved offline" : ", not saved offline"}${navigator.onLine ? "" : ". You're offline"}`);
     f.className = "ib" + (ok ? " ok" : "") + (ageH > 24 ? " warn" : ""); setProp(f, "hidden", false);
     $("freshOut").textContent = known ? `${wkClock(runMs)}, ${age} old` : "";
     ico($("keep"), ok ? "check" : "download", "Offline", ok ? "Saved for offline (tap to save again)" : "Download for offline"); $("keep").classList.toggle("good", ok); }
@@ -4497,11 +4497,29 @@ async function updateNow() {
   finally { updating = false; $("updNow").disabled = false; updHide = setTimeout(() => { $("updMsg").hidden = true; }, 15000); }
 }
 $("updNow").addEventListener("click", updateNow);
+// The refresh button in the header: a newer version of the page if there is one, else a newer forecast from the site; when the
+// site has nothing newer and its copy is over 20 minutes old, a new copy from NOAA (with the token saved). It turns while busy.
+let refreshing = false;
+async function refreshNow() {
+  if (refreshing || updating) return;
+  if (!navigator.onLine) { updSay("You're offline."); return; }
+  const f = $("fresh"); refreshing = true; f.dataset.busy = "1";
+  try {
+    const t = await fetch("sw.js", { cache: "no-store", signal: AbortSignal.timeout(8000) }).then(r => r.ok ? r.text() : "").catch(() => ""), v = /const V = "(\w+)"/.exec(t);   // sw.js: the page itself would come from the phone's copy
+    if (v && !$("appjs").getAttribute("src").endsWith("?v=" + v[1])) { await hardReload(); return; }
+    if (ghTok() && WX) {
+      const got = await checkNew(), made = Date.parse(WX.generated_utc);
+      if (got || Date.now() - made < 20 * 60000) { updSay(`${got ? "New forecast loaded" : "Up to date"}. Copied ${fromNow(made)}.`); return; }
+    }
+    await updateNow();
+  } finally { refreshing = false; delete f.dataset.busy; }
+}
+$("fresh").addEventListener("click", refreshNow);
 // Force reload: drop the page's saved copy and its offline helper, then load the newest page from the site.
 // Saved forecasts (wtd-data) stay. Only when the site answers, so it can't strand the page offline.
 async function hardReload() {
   const b = $("hardReload"); b.disabled = true;
-  try { const r = await fetch("sw.js?r=" + Date.now(), { cache: "no-store" }); if (!r.ok) throw 0; }
+  try { const r = await fetch("sw.js?r=" + Date.now(), { cache: "no-store", signal: AbortSignal.timeout(8000) }); if (!r.ok) throw 0; }
   catch (e) { updSay("You're offline."); b.disabled = false; return; }
   try { for (const g of await navigator.serviceWorker.getRegistrations()) await g.unregister(); } catch (e) {}
   try { for (const k of await caches.keys()) if (/^wtd-app-/.test(k)) await caches.delete(k); } catch (e) {}

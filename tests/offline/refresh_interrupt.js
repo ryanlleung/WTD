@@ -83,7 +83,7 @@ async function probe(page, label) {
   await page.fill("#qFrom", FROM); await page.fill("#qTo", TO); await page.click("#qGo");
   await page.waitForFunction(() => /Route|path/.test(document.getElementById("qMsg").textContent), null, { timeout: 20000 }).catch(() => {});
   await sleep(2500);
-  await page.click("#fresh"); await page.click("#keep");
+  await page.click('nav [data-go="set"]:visible'); await page.click("#keep");
   await page.waitForFunction(() => /Saved offline|didn't save|can't|isn't running/.test(document.getElementById("keepMsg").textContent), null, { timeout: 60000 }).catch(() => {});
   res.push(await state(page, "1-online-run-A-saved", errors));
   await ctx.close();
