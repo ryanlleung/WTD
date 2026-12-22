@@ -17,7 +17,7 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
     await ctx.route("**/data/sigmet/latest.json", r => r.fulfill({ json: SIG })); await ctx.route("https://**", r => r.abort());
     const page = await ctx.newPage(); page.errs = []; page.on("pageerror", e => page.errs.push(String(e)));
     if (flight) await page.addInitScript(`localStorage.getItem("wtd:wf") || localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify(flight))})`);
-    await page.goto(BASE + "/WTD/"); await sleep(3000); return page;
+    await page.goto(BASE + "/WTD/"); if (flight) await page.waitForSelector("#stage", { state: "visible", timeout: 60000 }); await sleep(3000); return page;
   };
   const size = page => page.evaluate(() => {
     const r = s => document.querySelector(s).getBoundingClientRect(), nav = r("nav"), e = document.documentElement;
