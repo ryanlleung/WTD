@@ -19,6 +19,7 @@ node tests/offline/here_history.js http://127.0.0.1:8765 /tmp/wtd-out     # ente
 node tests/offline/alt_quick.js http://127.0.0.1:8765 /tmp/wtd-out        # the Alt button: stepper, quick levels, Auto
 node tests/offline/track_ask.js http://127.0.0.1:8765 /tmp/wtd-offline    # a flight with no paths asks GitHub (mocked) to collect them, then follows the file
 node tests/offline/flight_clock.js http://127.0.0.1:8765                  # GPS before, during and after a flight, switching flights, the date line, the age of warnings
+node tests/offline/flight_numbers.js http://127.0.0.1:8765 /tmp/wtd-offline /tmp/wtd-out   # flight numbers suggested for two airports
 node tests/offline/weak_wifi.js http://127.0.0.1:8765                     # connected but nothing answers: the saved flight opens and is read again
 ```
 
