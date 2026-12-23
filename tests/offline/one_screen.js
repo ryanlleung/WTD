@@ -42,13 +42,21 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
     check(s[0] === "fly" && !s[1] && s[2] === 2, "no flight yet: the Flight sheet and Setup only", s);
     await p.click('nav [data-go="set"]:visible'); check(await p.locator("#updNow").isVisible(), "Setup opens without a flight"); await p.context().close();
   })());
+  jobs.push((async () => {   // no takeoff time given: a small mark on the time in the header, no bar; a tap on it opens Flight
+    const p = await open(412, 820, "dark", { ...WF, guess: true }), g = p.locator("#route .guess"), m = await p.evaluate(() => { const x = s => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left, innerWidth - r.right]; };
+      return [x("#flyBtn")[0], x("#fresh")[1], x("#dial")[0], x(".ctl")[0], x("#mapCtl")[1], x("#mapTG")[0], x("#mapTG")[1], x("#mapNow")[1]]; });
+    check(/\?$/.test(await g.innerText()) && !/example/i.test(await p.innerText("main")), "a guessed takeoff time is marked in the header only");
+    check(m.every(v => Math.abs(v - m[0]) < .6), "one margin for the header, status, map buttons and sliders", m);
+    if (OUT) await p.screenshot({ path: `${OUT}/guess.png` });
+    await g.click(); check(await p.locator(".f.guess #fDep").isVisible(), "a tap on it opens Flight, the time marked"); await p.context().close();
+  })());
   await Promise.all(jobs);
 
   const page = await fits(412, 820, "dark");
   const set = (id, f) => page.$eval("#" + id, (e, f) => { e.value = +e.min + (e.max - e.min) * f; e.dispatchEvent(new Event("input", { bubbles: true })); }, f);
   await page.click('nav [data-go="prof"]'); await sleep(300); await set("mapT", 0.4); await set("layerFl", 0.5); await sleep(400);
   const al = await page.evaluate(() => { const r = i => document.getElementById(i).getBoundingClientRect(), t = r("mapTG"), a = r("layerFlG"), x = r("xsT"), h = r("xsA");
-    return { line: x.left + x.width / 2 - (t.left + 0.4 * t.width), left: h.left - t.left, right: h.right - t.right, same: [a.left - t.left, a.width - t.width], ends: r("mapNow").width - r("layerMine").width }; });
+    return { line: x.left + x.width / 2 - (t.left + 0.4 * t.width), left: h.left, right: h.right - innerWidth, same: [a.left - t.left, a.width - t.width], ends: r("mapNow").width - r("layerMine").width }; });
   check(Math.abs(al.line) < 1.5 && Math.abs(al.left) < 1 && Math.abs(al.right) < 1 && !al.same[0] && !al.same[1] && !al.ends, "the chart's time line stands over the slider's thumb, and the tracks match", al);
   const col = await page.evaluate(() => ["mapTG", "layerFlG"].map(i => (document.getElementById(i).style.background.match(/rgb/g) || []).length)); check(col.every(n => n > 2), "the tracks are coloured by turbulence", col);
   await page.click("#mapNow"); await page.click("#layerMine"); await sleep(300);

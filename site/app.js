@@ -103,6 +103,7 @@ function showFlight() {
   [[R.from, R.to], [R.to, R.from]].forEach(([a, b], i) => { const o = document.createElement("option"); o.value = String(i); o.textContent = `${a.code} → ${b.code}`; sel.appendChild(o); });
   const f = swapped || F;                   // while your flight is too far ahead, the form keeps showing it, not the example
   sel.value = f.rev ? "1" : "0";
+  $("fDep").parentNode.classList.toggle("guess", !!F.guess);   // nobody set it: marked here and in the header
   $("fDepLabel").textContent = `Departs (${depTz() ? depPlace().name + " time" : "UTC"})`;
   $("fDep").value = utcToWall(f.depMs, depTz());
   setProp($("fNameRow"), "hidden", !!R.world);   // a flight from the maps has its number in the box above
@@ -115,7 +116,7 @@ function readFlight(changed) {
   if (isFinite(ms)) F.depMs = ms;
   if (dur >= 20 && dur <= 1440) F.dur = dur;
   if (cr >= 100 && cr <= 500) F.cruise = cr;
-  F.name = flightNo($("fName").value).slice(0, 12); delete F.guess;
+  F.name = flightNo($("fName").value).slice(0, 12); delete F.guess; $("fDep").parentNode.classList.remove("guess");
   swapped = null;
   if (changed === "fDir" || changed === "fDep") clockReset(); save("wtd:state", S); save(routeKey(), F);
   if (changed === "fDir") showFlight();
@@ -475,7 +476,7 @@ function openSheet(k) {
 }
 document.querySelectorAll("nav button").forEach(b => b.addEventListener("click", () => openSheet(b.dataset.go === SHEET ? "" : b.dataset.go)));
 document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => openSheet("")));
-for (const [id, k] of [["flyBtn", "fly"], ["posBtn", "pos"], ["exBanner", "fly"], ["warnTop", "wx"]]) $(id).addEventListener("click", () => openSheet(SHEET === k ? "" : k));
+for (const [id, k] of [["flyBtn", "fly"], ["posBtn", "pos"], ["warnTop", "wx"]]) $(id).addEventListener("click", () => openSheet(SHEET === k ? "" : k));
 if (!("CloseWatcher" in window)) addEventListener("keydown", e => { if (e.key === "Escape" && SHEET && $("sug").style.display !== "block") openSheet(""); });
 const viewNow = () => S.view3 ? "3d" : S.globe ? "globe" : "flat";
 function viewSync() {
@@ -505,10 +506,10 @@ function render() {
   { const xs = D.points.find(p => p.xt), xi = $("xtIco"), sh = D.shift_min || 0;   // past the forecast: a mark, the details in its title
     setProp(xi, "hidden", !xs);
     if (xs) xi.title = (sh ? `Beyond the forecast: shown leaving ${span(sh)} earlier, at its last time. ` : "") + `From +${span(xs.t)} extrapolated, less sure.`; }
-  { const u = (i, t, tl) => `<span title="${tl}" aria-label="${tl}"><svg class="i" aria-hidden="true"><use href="#i-${i}"/></svg>${t}</span>`;   // short tokens, each kept on one line; words in the titles
+  { const guess = !!(R && F && F.guess), u = (i, t, tl, q) => `<span${q ? ' class="guess"' : ""} title="${tl}" aria-label="${tl}"><svg class="i" aria-hidden="true"><use href="#i-${i}"/></svg>${t}${q ? "?" : ""}</span>`;   // short tokens, each kept on one line; words in the titles
     const k = R && R.world ? (R.route_kind === "track" ? u("track", "", "Flown route") : u("line", "", "Straight line")) : "";
     const name = (ex && ex.name) || D.flight, off = Math.abs(st.depMs - Date.now()) / 36e5;
-    const h = (name ? `<span title="Flight">${String(name).replace(/[<&]/g, "")}</span>` : "") + u("takeoff", (off < 12 ? clock : off < 120 ? wkClock : day)(st.depMs), (ex ? "Example leaving" : D.sched_utc ? "Takeoff" : "Departs") + ", phone time") + u("time", hm(D.duration_min), "Flight time") + k;
+    const h = (name ? `<span title="Flight">${String(name).replace(/[<&]/g, "")}</span>` : "") + u("takeoff", (off < 12 ? clock : off < 120 ? wkClock : day)(st.depMs), (ex ? "Example leaving" : D.sched_utc ? "Takeoff" : "Departs") + ", phone time" + (guess ? ". A guess: tap to set yours" : ""), guess) + u("time", hm(D.duration_min), "Flight time") + k;
     const r = $("route"); if (r.dataset.h !== h) { r.dataset.h = h; r.innerHTML = h; } }
   const runMs = Date.parse(D.source.run_utc.replace(/Z$/, ":00Z")), ageH = (Date.now() - runMs) / 3.6e6;
   { const ok = load("wtd:offok") === offKey(), known = isFinite(ageH) && ageH >= 0, f = $("fresh"), age = known ? `${Math.round(ageH)} h` : "—";   // the refresh button: the forecast's age, and a green tick once this flight is saved for offline
@@ -523,10 +524,6 @@ function render() {
 
   const flying = st.t >= 0 && st.t <= st.dur, late = st.t < 0 && st.gate && st.depMs < Date.now();
   $("status").dataset.phase = ex ? "example" : st.t < 0 ? "before" : flying ? "air" : "over";
-  if (ex) {
-    const from = ex.depMs + (ex.dur || 0) * 60000 - 42 * 3600e3;   // the maps reach about two days ahead
-    note("exBanner", "time", `Example, leaving now. Yours: from ${day(from)}`);
-  } else note("exBanner", "time", !(R && F && F.guess) ? "" : WF && WF.usual ? "Usual departure time: check it" : "Example, leaving now: set your time");
   { // in flight: how it is now and for how long. Before: the worst of the flight, when and for how long
     const at = t => cat(edrAt(t, futureFl(st, t))), lc = c => c < 0 ? "no data" : CATS[c].toLowerCase(); let c, line;
     if (flying) {
@@ -592,10 +589,11 @@ function groundAlong() {
   GALONG = { key, v, g: TGEN }; return v;
 }
 // The chart's axes: it is as wide as the slider tracks (--pad in index.html either side), and along it runs the time slider's
-// own stretched scale, so a place on the slider is right under the same time on the chart. The altitudes stand inside it.
-const XPAD = 10;
+// own stretched scale, so a place on the slider is right under the same time on the chart. The shading runs on to the screen's
+// edges, as the map does; the altitudes stand inside it.
+const XPAD = 12;
 function xsAxes(W, H) {
-  const L = D.levels_fl, dur = D.duration_min, step = L.length > 1 ? (L[L.length - 1] - L[0]) / (L.length - 1) : 50, w = W - 2 * XPAD, t = 13, b = 17, gs = 24, pb = H - b - gs;   // gs: the ground strip under the chart
+  const L = D.levels_fl, dur = D.duration_min, step = L.length > 1 ? (L[L.length - 1] - L[0]) / (L.length - 1) : 50, w = W - 2 * XPAD, t = 0, b = 17, gs = 24, pb = H - b - gs;   // gs: the ground strip under the chart
   const f0 = L[0] <= 30 ? 0 : L[0] - step / 2, f1 = L[L.length - 1] + step / 2;   // with the levels below FL140, from the ground
   return { l: XPAD, r: XPAD, t, b, gs, pb, f0, f1, dur, X: m => XPAD + tsFrac(m, dur) * w, T: x => tsMin((x - XPAD) / w * TS_N, dur), Y: f => t + (1 - (f - f0) / (f1 - f0)) * (pb - t) };
 }
@@ -610,7 +608,7 @@ function tracks(st, mm) {
   $("layerFlG").style.background = $("v3TopG").style.background = grad(48, f => col(mm.all && !mm.ring ? -1 : mm.tv, lo + f * (hi - lo)));
   const W = $("xs").clientWidth, H = $("xs").clientHeight, A = xsAxes(W, H), a = $("xsT"), b = $("xsA"), at = mm.set && mm.ring ? A.X(mm.tv) : null, fl = S.view3 ? S.v3top : set;
   setProp(a, "hidden", at == null); if (at != null) a.style.cssText = `transform:translate(${at.toFixed(1)}px,${A.t}px);height:${H - A.b - A.t}px`;
-  setProp(b, "hidden", fl == null); if (fl != null) b.style.cssText = `transform:translate(${A.l}px,${A.Y(Math.max(A.f0, fl)).toFixed(1)}px);width:${W - A.l - A.r}px`;
+  setProp(b, "hidden", fl == null); if (fl != null) b.style.cssText = `transform:translate(0,${A.Y(Math.max(A.f0, fl)).toFixed(1)}px);width:${W}px`;
 }
 let XSH = null;
 function xsHatch(g, col) {                 // diagonal lines, one tile repeated, made once per colour
@@ -648,8 +646,9 @@ function xsWxIcon(g, c, x, y) {
 function drawSection(st) {
   const [g, W, H] = sizeCanvas($("xs")), P = D.points, L = D.levels_fl, dur = D.duration_min;
   const ink = css("--ink"), sub = css("--sub"), line = css("--line"), { l, r, t, b, gs, pb, f0, f1, X, Y, T: Tx } = xsAxes(W, H);
+  const xa = i => i ? X((P[i - 1].t + P[i].t) / 2) : 0, xb = i => i < P.length - 1 ? X((P[i].t + P[i + 1].t) / 2) : W;   // a point's column; the first and last reach the edges
   g.clearRect(0, 0, W, H);
-  g.globalAlpha = .28; g.fillStyle = catColor(0); g.fillRect(l, t, W - l - r, pb - t); g.globalAlpha = 1;
+  g.globalAlpha = .28; g.fillStyle = catColor(0); g.fillRect(0, t, W, pb - t); g.globalAlpha = 1;
   // cloud and icing below the official maps, under the turbulence: soft shapes, read between the wx levels every
   // 250 ft into a small picture (a column per route point) that is drawn stretched and smoothed
   const WL = D.wx_levels_fl, seen = { cloud: false, ice: false, storm: false, gnd: new Set() }, ICE = [], PB = D.base || P;   // the cloud picture: a column per plain route point (evenly spaced)
@@ -673,9 +672,10 @@ function drawSection(st) {
     }
     x.putImageData(im, 0, 0); iceTop = top;
     g.save(); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
-    g.beginPath(); g.rect(l, t, W - l - r, pb - t); g.clip();
+    g.beginPath(); g.rect(0, t, W, pb - t); g.clip();
     const e = tsEnds(dur), cuts = e ? [0, e[0], dur - e[1], dur] : [0, dur], cx = m => .5 + m / dur * (PB.length - 1);   // the scale is straight between these
     for (let i = 0; i < cuts.length - 1; i++) g.drawImage(c, cx(cuts[i]), 0, cx(cuts[i + 1]) - cx(cuts[i]), nr, X(cuts[i]), Y(top), X(cuts[i + 1]) - X(cuts[i]) + .5, Y(0) - Y(top));
+    g.drawImage(c, 0, 0, 1, nr, 0, Y(top), l, Y(0) - Y(top)); g.drawImage(c, PB.length - 1, 0, 1, nr, W - r, Y(top), r, Y(0) - Y(top));
     g.restore();
   }
   let none = false; const hatch = xsHatch(g, sub);   // no forecast for that time: hatched, not a colour
@@ -687,7 +687,7 @@ function drawSection(st) {
     if (a == null || b2 == null || j0 === j1 || wj === 0) return a == null ? b2 : a;
     return (a > 0 ? a : CALM) * (1 - wj) + (b2 > 0 ? b2 : CALM) * wj; };
   for (let i = 0; i < P.length; i++) {
-    const x0 = X(i ? (P[i - 1].t + P[i].t) / 2 : 0), x1 = X(i < P.length - 1 ? (P[i].t + P[i + 1].t) / 2 : dur);
+    const x0 = xa(i), x1 = xb(i);
     // every 500 ft, read between the forecast's levels, shaded by strength; paler where the forecast before this one
     // had it smoother, faint where it could be bumpy (within about 100 km or 2,000 ft, or in the forecast before);
     // rows that look the same are drawn as one bar
@@ -719,7 +719,7 @@ function drawSection(st) {
       g.beginPath(); g.moveTo(x, Y(f1)); g.lineTo(x, Y(f0)); g.stroke(); g.restore(); } }
   if (D.est_below_fl && D.est_below_fl > f0) {   // below this line: WTD's estimate, not the official forecast
     const y = Math.round(Y(D.est_below_fl)) + .5; g.save(); g.setLineDash([2, 3]); g.strokeStyle = sub; g.globalAlpha = .7; g.lineWidth = 1;
-    g.beginPath(); g.moveTo(l, y); g.lineTo(W - r, y); g.stroke(); g.restore();
+    g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); g.restore();
   }
   if (seen.ice) {                            // icing: snowflakes on a grid wherever the cloud is icy
     const nr = ICE.find(Boolean).length, dark = darkNow();
@@ -733,20 +733,20 @@ function drawSection(st) {
   const cbMax = Math.max(0, ...P.map(p => p.cb || 0)), cbScale = cbMax > 1.5 ? 100 : 1;
   for (let i = 0; i < P.length; i++) {
     const v = (P[i].cb || 0) / cbScale; if (v <= 0) continue;
-    const x0 = X(i ? (P[i - 1].t + P[i].t) / 2 : 0), x1 = X(i < P.length - 1 ? (P[i].t + P[i + 1].t) / 2 : dur);
-    g.globalAlpha = Math.min(1, .25 + v); g.fillStyle = "#8b5cf6"; g.fillRect(x0, 3, x1 - x0 + .6, 8); seen.storm = true;
+    const x0 = xa(i), x1 = xb(i);
+    g.globalAlpha = Math.min(1, .25 + v); g.fillStyle = "#8b5cf6"; g.fillRect(x0, 0, x1 - x0 + .6, 7); seen.storm = true;
   }
   g.globalAlpha = 1;
   // axes
   g.font = "12px B612,system-ui,sans-serif"; g.fillStyle = sub; g.strokeStyle = line; g.lineWidth = 1;
-  for (let f = 100; f <= f1; f += 100) { g.beginPath(); g.moveTo(l, Y(f)); g.lineTo(W - r, Y(f)); g.globalAlpha = .6; g.stroke(); g.globalAlpha = 1; }
+  for (let f = 100; f <= f1; f += 100) { g.beginPath(); g.moveTo(0, Y(f)); g.lineTo(W, Y(f)); g.globalAlpha = .6; g.stroke(); g.globalAlpha = 1; }
   g.textAlign = "center"; g.textBaseline = "top";
   { let last = -99; const end = X(dur); g.textAlign = "left"; g.fillText("0", l, H - b + 4); g.textAlign = "center";   // hours, where there is room
     for (let h = 1; h * 60 < dur; h++) { const x = X(h * 60); if (x - Math.max(last, l) < 30 || x > end - 8) continue; g.fillText(`+${h}h`, x, H - b + 4); last = x; } }
   // storm-cloud tops (purple marks), the tropopause (dotted) and night (dark strip under the chart)
   const depMs = Date.parse(D.dep_utc);
   for (let i = 0; i < P.length; i++) {
-    const x0 = X(i ? (P[i - 1].t + P[i].t) / 2 : 0), x1 = X(i < P.length - 1 ? (P[i].t + P[i + 1].t) / 2 : dur);
+    const x0 = xa(i), x1 = xb(i);
     if (P[i].top >= 250) { seen.storm = true; g.fillStyle = "#8b5cf6"; g.fillRect(x0, Y(Math.min(f1, P[i].top)) - 1.5, x1 - x0 + .6, 3); }
     if (!sunUp(P[i], depMs + P[i].t * 60000)) { g.fillStyle = ink; g.globalAlpha = .55; g.fillRect(x0, pb, x1 - x0 + .6, 3); g.globalAlpha = 1; }
   }
@@ -772,10 +772,10 @@ function drawSection(st) {
   // the ground along the route, in a strip of its own under the chart, stretched to fill it (the forecast starts
   // far above most ground, so at the chart's scale it would be a hairline)
   { const G = ov("terrain") ? groundAlong() : null, y1 = pb + 5, y2 = H - b - 1;
-    g.strokeStyle = line; g.beginPath(); g.moveTo(l, y2 + .5); g.lineTo(W - r, y2 + .5); g.stroke();
+    g.strokeStyle = line; g.beginPath(); g.moveTo(0, y2 + .5); g.lineTo(W, y2 + .5); g.stroke();
     if (G && G.max > 0) {
       const top = Math.max(1500, G.max), gy = m => y2 - m / top * (y2 - y1), n = G.h.length, dark = darkNow();
-      g.beginPath(); g.moveTo(l, y2); for (let i = 0; i < n; i++) g.lineTo(X(i / (n - 1) * dur), gy(G.h[i])); g.lineTo(W - r, y2); g.closePath();
+      g.beginPath(); g.moveTo(0, y2); g.lineTo(0, gy(G.h[0])); for (let i = 0; i < n; i++) g.lineTo(X(i / (n - 1) * dur), gy(G.h[i])); g.lineTo(W, gy(G.h[n - 1])); g.lineTo(W, y2); g.closePath();
       g.fillStyle = dark ? "#9c8462" : "#a08058"; g.globalAlpha = .85; g.fill(); g.globalAlpha = 1;
       const im = G.im, xm = X(im / (n - 1) * dur), lab = (Math.round(G.max * 3.28084 / 100) * 100).toLocaleString() + " ft";
       g.font = "11px B612,system-ui,sans-serif"; g.fillStyle = sub; g.textBaseline = "middle";
@@ -789,7 +789,7 @@ function drawSection(st) {
       const band = {};
       for (let i = 0; i < P.length; i++) {
         const c = P[i].wx ? P[i].wx[WL.length] : 0; if (!c || !GND[c]) continue;
-        const x0 = X(i ? (P[i - 1].t + P[i].t) / 2 : 0), x1 = X(i < P.length - 1 ? (P[i].t + P[i + 1].t) / 2 : dur);
+        const x0 = xa(i), x1 = xb(i);
         (band[c] = band[c] || new Path2D()).rect(Math.round(x0), y1 - 3, Math.round(x1) - Math.round(x0), 16); seen.gnd.add(GND[c][2]);
       }
       g.globalAlpha = .3; for (const c in band) { g.fillStyle = GND[c][1]; g.fill(band[c]); } g.globalAlpha = 1;
@@ -803,7 +803,7 @@ function drawSection(st) {
   g.stroke(); g.setLineDash([]);
   // altitudes, on top of the shading at the left edge
   g.save(); g.font = "12px B612,system-ui,sans-serif"; g.textAlign = "left"; g.textBaseline = "middle"; g.lineWidth = 3.5; g.lineJoin = "round"; g.strokeStyle = css("--bg"); g.fillStyle = ink;
-  for (let f = 100; f <= f1 - 10; f += 100) if (f % 200 === 0 || Y(0) - Y(100) > 13) { g.strokeText(f / 10 + "k", l + 3, Y(f)); g.fillText(f / 10 + "k", l + 3, Y(f)); }
+  for (let f = 100; f <= f1 - 10; f += 100) if (f % 200 === 0 || Y(0) - Y(100) > 13) { g.strokeText(f / 10 + "k", l, Y(f)); g.fillText(f / 10 + "k", l, Y(f)); }
   g.restore();
   // you
   if (st.t >= 0 && st.t <= dur) {
