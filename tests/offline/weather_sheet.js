@@ -33,8 +33,8 @@ const avoid = (l, m, dl, dm) => ({ flown: { light: l, moderate: m }, direct: { l
     await page.click('nav [data-go="wx"]'); await sleep(500);
     const t = (await page.innerText("#sh-wx")).replace(/\s+/g, " "), n = await page.evaluate(() => ({ strips: document.querySelectorAll("#wxFig .wxs").length, jet: document.querySelectorAll(".wxj").length, storm: document.querySelectorAll(".wxs1").length, ice: document.querySelectorAll(".wxi").length, now: !!document.querySelector(".wxnow"), bars: document.querySelectorAll(".avb").length }));
     if (OUT) await page.screenshot({ path: path.join(OUT, `weather_${width}.png`) });
-    check(n.strips === 4 && n.jet && n.storm && n.ice && n.now, w + "daylight, wind, cloud and warnings along the flight, with where you are", n);
-    check(/headwind/.test(t) && /jet stream/.test(t) && /Storm cloud to/.test(t) && /Tropopause/.test(t) && /Severe turbulence/.test(t) && !/NaN|undefined|null/.test(t), w + "what they say", t);
+    check(n.strips === 6 && n.jet && n.storm && n.ice && n.now, w + "daylight, wind, cloud, the view down, temperature and warnings along the flight, with where you are", n);
+    check(/headwind/.test(t) && /jet stream/.test(t) && /Storm cloud to/.test(t) && /Tropopause/.test(t) && /Clear view down about/.test(t) && /In cloud/.test(t) && /−\d+°C outside/.test(t) && /Severe turbulence/.test(t) && !/NaN|undefined|null/.test(t), w + "what they say", t);
     check(n.bars === 6, w + "past flights as bars", n); const o = await inside("sh-wx"); check(!o.length, w + "Weather: nothing overflows", o);
     await page.click('nav [data-go="air"]'); await sleep(700);
     const a = await page.evaluate(() => { const [p, q] = [...document.querySelectorAll("#apBox > div")].map(e => e.getBoundingClientRect()); return { below: q.top >= p.bottom, left: p.left === q.left, wide: document.documentElement.scrollWidth - innerWidth }; });

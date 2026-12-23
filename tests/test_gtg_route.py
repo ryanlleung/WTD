@@ -687,6 +687,9 @@ def test_wind_tile_and_sigmets():
     top = np.full((721, 1440), np.nan); top[2, 5] = 20000.0               # one storm top inside the first 1 degree box
     sky = g.wind_tile({**{h: (u, v) for h in g.WIND_MIRROR_HPA.values()}, "sky": (np.full((721, 1440), 11000.0), top)})
     assert sky.shape == (181 * 4, 360, 3) and sky[543, 0, 0] == 120 and sky[543, 1, 1] == 129 and sky[543, 0, 1] == 0 and sky[544, 1, 1] == 0
+    lv, full = list(g.WIND_MIRROR_HPA.values()), lambda v: np.full((721, 1440), float(v))
+    air = g.wind_tile({**{h: (u, v) for h in lv}, "sky": (full(11000), top), "air": ({h: full(273.15 - 40 - 10 * i) for i, h in enumerate(lv)}, {h: full(33 * i) for i, h in enumerate(lv)}, full(96))})
+    assert air.shape == (181 * 7, 360, 3) and tuple(air[181 * 4, 0]) == (60, 0, 100) and tuple(air[181 * 6, 5]) == (40, 60, 0)
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
     import sigmets as sg
     ring = [{"lat": 1, "lon": 2}, {"lat": 3, "lon": 4}, {"lat": 5, "lon": 6}]

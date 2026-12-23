@@ -937,7 +937,11 @@ def wind_tile(fields):
     green = northward wind likewise. fields is {hPa: (u, v)} in m/s on the 0.25 degree grid.
     If fields has "sky" = (tropopause height in standard-atmosphere metres, convective
     cloud top pressure in Pa with NaN where there is none), a fourth block follows:
-    red = tropopause flight level / 3, green = storm-cloud top flight level / 3 (0 = none)."""
+    red = tropopause flight level / 3, green = storm-cloud top flight level / 3 (0 = none).
+    If it has "air" = ({hPa: temperature in K}, {hPa: cloud cover %}, cover % of the low and middle
+    cloud, below about FL270) as well, a block per level follows: red = temperature in C + 100,
+    green = cloud cover there, blue = the cover below (first of these blocks only); 2 C and 20% steps,
+    which pack smaller."""
     import numpy as np
     rows = []
     for hpa in WIND_MIRROR_HPA.values():
@@ -952,20 +956,26 @@ def wind_tile(fields):
         peak = pad.reshape(181, 4, 360, 4).max(axis=(1, 3))
         t = np.clip(np.rint(trop[::4, ::4] * 3.28084 / 100 / 3), 0, 255)
         rows.append(np.stack([t, np.clip(np.rint(peak / 3), 0, 255), np.zeros_like(t)], axis=-1))
+        if "air" in fields:
+            temp, cloud, under = fields["air"]
+            step = lambda x: np.clip(np.rint(np.nan_to_num(np.asarray(x)[::4, ::4]) / 20) * 20, 0, 100)
+            for i, hpa in enumerate(WIND_MIRROR_HPA.values()):
+                rows.append(np.stack([np.clip(np.rint((np.asarray(temp[hpa])[::4, ::4] - 273.15) / 2) * 2 + 100, 0, 255), step(cloud[hpa]), step(under) * (i == 0)], axis=-1))
     return np.concatenate(rows).astype("uint8")
 
 
 def fetch_gfs_winds(url, workdir):
-    """{hPa: (u, v)} for the mirror's levels from one GFS file, whole globe, m/s."""
+    """{hPa: (u, v)} for the mirror's levels from one GFS file, whole globe, m/s, with "sky" and "air" as wind_tile takes them."""
     import eccodes
     import numpy as np
     want = {f"{h} mb": h for h in WIND_MIRROR_HPA.values()}
     recs = [r for r in parse_idx(http_get(url + ".idx", timeout=60).decode("utf-8", "replace"))
-            if (r.var in ("UGRD", "VGRD") and r.level in want)
+            if (r.var in ("UGRD", "VGRD", "TMP", "TCDC") and r.level in want)
+            or ((r.var, r.level) in (("LCDC", "low cloud layer"), ("MCDC", "middle cloud layer")) and "ave" not in r.desc)
             or (r.var, r.level) in (("ICAHT", "tropopause"), ("PRES", "convective cloud top level"))]
     if sum(r.var in ("UGRD", "VGRD") for r in recs) != 2 * len(want):
         raise WafsMapError(f"{len(recs)} wind records in {url}")
-    path, out, sky = os.path.join(workdir, "wind.sub"), {}, {}
+    path, out, sky, under = os.path.join(workdir, "wind.sub"), {}, {}, []
     with open(path, "wb") as f:
         for se in merged_ranges(recs):
             f.write(http_get(url, rng=se, timeout=180))
@@ -988,12 +998,17 @@ def fetch_gfs_winds(url, workdir):
                     sky["trop"] = grid
                 elif kind.startswith("convectiveCloud"):
                     sky["top"] = grid
+                elif kind != "isobaricInhPa":
+                    under.append(grid)
                 else:
                     out.setdefault(hpa, {})[name] = grid
             finally:
                 eccodes.codes_release(gid)
     os.remove(path)
     fields = {h: (d["u"], d["v"]) for h, d in out.items()}
+    cover = lambda d: next((v for k, v in d.items() if k not in ("u", "v", "t")), None)   # the cloud cover: eccodes names it tcc, cc or ccl by version
+    if len(under) == 2 and all("t" in d and cover(d) is not None for d in out.values()):
+        fields["air"] = ({h: d["t"] for h, d in out.items()}, {h: cover(d) for h, d in out.items()}, np.fmax(*under))
     if "trop" in sky and "top" in sky:
         fields["sky"] = (sky["trop"], sky["top"])
     return fields
@@ -1046,7 +1061,7 @@ def mirror_winds(out_dir, hours=51, now=None, site=None):
                 return copy(old.get(utc))    # the run before's, if the site has it
             name = t.strftime("%Y%m%d%H") + ".png"
             Image.fromarray(wind_tile(fields), "RGB").save(os.path.join(out_dir, name), optimize=True)
-            return {"utc": utc, "file": name, "sky": "sky" in fields}
+            return {"utc": utc, "file": name, "sky": "sky" in fields, "air": "sky" in fields and "air" in fields}
         with ThreadPoolExecutor(3) as ex:
             times = [x for x in ex.map(one, valid) if x]
     if not times:
