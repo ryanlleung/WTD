@@ -172,7 +172,7 @@ function buildFlight() {
   };
   const ownRamp = !!prof && prof[0][1] < 100;   // a recorded profile already has its climb and descent
   const steps = Math.max(2, Math.ceil(dur / 5));
-  const cut = (route, edr, cb, wind, sky, hi, pc, wx) => {
+  const cut = (route, edr, cb, wind, sky, hi, pc, wx, air) => {
     const n = route.length, pts = [], xp = extrapolator(route, edr, hi, T);
     for (let q = 0; q <= steps; q++) {
       const t = Math.min(dur, q * 5), f = t / dur, x = (F.rev ? 1 - f : f) * (n - 1);
@@ -191,6 +191,7 @@ function buildFlight() {
         pc: xv ? xv.map(() => 0) : (() => { const k = wk < 0.5 ? k0 : k1, a = inside && pc && pc[k] && pc[k][i0], b = a && pc[k][i1]; return a && b ? a.map((v, j) => Math.max(v, b[j])) : null; })(),
         trop: inside && sky && sky[k0] && sky[k1] ? Math.round(mix((k, i) => sky[k][i][0], i0, i1, wi, k0, k1, wk)) : null,
         top: inside && sky && sky[k0] && sky[k1] ? Math.max(sky[k0][i0][1], sky[k0][i1][1], sky[k1][i0][1], sky[k1][i1][1]) : null,   // storm tops: the highest nearby
+        air: inside && air && air[k0] && air[k1] ? air[k0][i0].map((_, j) => Math.round(mix((k, i) => air[k][i][j], i0, i1, wi, k0, k1, wk))) : null,   // airPx
         wind: (() => {                     // [east, north] kt at the planned level
           if (!wind || !inside || !WN || !wind[k0] || !wind[k1]) return null;
           const lv = WN.levels_fl.map((_, j) => [0, 1].map(c => mix((k, i) => wind[k][i][j][c], i0, i1, wi, k0, k1, wk)));
@@ -200,7 +201,7 @@ function buildFlight() {
     }
     return pts;
   };
-  const pts = cut(R.route, R.edr, R.cb, R.world && !F.rev ? R.wind : null, R.world && !F.rev ? R.sky : null, R.hi, R.pc, R.wx);
+  const pts = cut(R.route, R.edr, R.cb, R.world && !F.rev ? R.wind : null, R.world && !F.rev ? R.sky : null, R.hi, R.pc, R.wx, R.world && !F.rev ? R.air : null);
   const alts = R.world && !F.rev && Array.isArray(R.alts) ? R.alts.map(a => ({ day: a.day, hand: a.hand, points: cut(a.route, a.edr, null) })) : [];
   const levelNote = prof ? ` Altitudes from past flights: ${[...new Set(prof.map(q => "FL" + q[1]))].slice(0, 5).join(", ")}.` : "";
   D = {
@@ -1320,6 +1321,20 @@ function drawWeather(st) {
       out.push(key);
     }
   }
+  { // what is under you at cruise (the ground, broken cloud, cloud, or you are in it), and the temperature outside
+    const A = P.map(p => airAt(p, altFl(p.t))), sum = { v0: 0, v1: 0, v2: 0, v3: 0 }, b = [];
+    for (let i = 0; i < P.length - 1; i++) { const a = A[i]; if (!a) continue; const c = a.cloud >= 60 ? "v3" : a.under >= 70 ? "v2" : a.under >= 30 ? "v1" : "v0"; sum[c] += P[i + 1].t - P[i].t; b.push(`<rect ${xw(P[i].t, P[i + 1].t)} height="16" class="wx${c}"/>`); }
+    const tot = sum.v0 + sum.v1 + sum.v2 + sum.v3, g = sum.v0 + sum.v1;
+    if (tot >= 15) {
+      const words = sum.v0 >= tot - 5 ? "Clear below all the way" : g < 10 ? "Cloud below all the way" : `Clear view down about ${span(Math.round((sum.v0 + sum.v1 / 2) / 10) * 10)}`;
+      strip("eye", words, 16, b.join(""), words + (sum.v3 ? `, in cloud ${span(sum.v3)}` : ""));
+      out.push(`<div class="wxn">${[["v0", "Clear below"], ["v1", "Broken"], ["v2", "Cloud below"], ["v3", "In cloud"]].filter(([c]) => sum[c]).map(([c, n]) => `<span><i class="k wx${c}"></i>${n}</span>`).join("")}</div>`);
+      const T = P.map((p, i) => A[i] && [p.t, A[i].temp]).filter(Boolean), lo = Math.min(...T.map(q => q[1])), hi = Math.max(...T.map(q => q[1])), y = v => 7 + (hi - v) / Math.max(6, hi - lo) * 22, deg = v => `${Math.round(v)}°C`.replace("-", "\u2212");
+      const cold = T.find(q => q[1] === lo), avg = T.reduce((s, q) => s + q[1], 0) / T.length, tw = `${deg(avg)} outside` + (hi - lo >= 4 ? ` · coldest ${deg(lo)}` : "");
+      let d = "", was = null; for (const [t, v] of T) { d += (was != null && t - was <= 6 ? "L" : "M") + f1(X(t)) + " " + f1(y(v)); was = t; }
+      strip("temp", tw, 36, `<path d="${d}" class="wxtl"/>` + (hi - lo >= 4 ? `<circle cx="${f1(X(cold[0]))}" cy="${f1(y(lo))}" r="3" fill="var(--c1)"/>` : ""), tw);
+    }
+  }
   if (WXHITS.length) {   // warnings: a bar each, over the part of the flight they cover
     const hs = WXHITS.slice(0, 6), body = hs.map(({ s, t0, t1 }, i) => { const w = Math.max(6, X(t1) - X(t0)), x = Math.min(W - w, X(t0)), y = i * 20, txt = s.top == null ? "" : `${s.base ? Math.round(s.base / 1000) + "–" : "to "}${Math.round(s.top / 1000)}k`, right = x + w + 60 < W;
       return `<rect x="${f1(x)}" y="${y + 2}" width="${f1(w)}" height="15" rx="2" fill="${HAZ[s.hazard][1]}"/><text x="${f1(right ? x + w + 5 : x - 5)}" y="${y + 14}" class="wxt" text-anchor="${right ? "start" : "end"}">${txt}</text>`; }).join("");
@@ -2077,6 +2092,8 @@ async function addWinds(d, run) {
     let sky = px.map(p => p && WN.sky_fl_per_step ? d.route.map(q => skyPx(p, q.lat, q.lon)) : null);
     if (sky.some(x => x && x.some(y => !y))) sky = sky.map(() => null);
     d.wind = px.map(p => p ? d.route.map(q => WN.levels_fl.map((_, k) => windPx(p, k, q.lat, q.lon))) : null);
+    const has = T.map(t => { const x = WN.times.find(q => Date.parse(q.utc) === t); return !!(x && x.air); });
+    d.air = px.map((p, i) => p && has[i] ? d.route.map(q => airPx(p, q.lat, q.lon)) : null);
     d.sky = sky; d.wind_levels_fl = WN.levels_fl; d.wind_run = WN.run;
     setData(d);
   } catch (e) {}
@@ -2108,6 +2125,17 @@ function windMix(levels, fl) {
 function skyPx(px, lat, lon) {
   const [w, h] = WN.size, r = Math.min(h - 1, Math.max(0, Math.round(90 - lat))), c = ((Math.round(lon) % 360) + 360) % 360, i = ((WN.levels_fl.length * h + r) * w + c) * 4;
   return i + 1 < px.length ? [px[i] * WN.sky_fl_per_step, px[i + 1] * WN.sky_fl_per_step] : null;
+}
+// From the image's last blocks, one per wind level: [temperature C at each level, cloud cover % at each, cover % below about FL270].
+function airPx(px, lat, lon) {
+  const [w, h] = WN.size, n = WN.levels_fl.length, r = Math.min(h - 1, Math.max(0, Math.round(90 - lat))), c = ((Math.round(lon) % 360) + 360) % 360, at = j => (((n + 1 + j) * h + r) * w + c) * 4;
+  return [...WN.levels_fl.map((_, j) => px[at(j)] - 100), ...WN.levels_fl.map((_, j) => px[at(j) + 1]), px[at(0) + 2]];
+}
+// Outside at a cruise altitude: { temp C, cloud % there, under % below you }; null where the forecast has nothing (below about FL290).
+function airAt(p, fl) {
+  if (!p.air || !WN || fl < 290) return null;
+  const L = WN.levels_fl, n = L.length, [a, b, w] = bracket(L, fl), at = o => p.air[o + a] * (1 - w) + p.air[o + b] * w;
+  return { temp: at(0), cloud: at(n), under: Math.max(p.air[2 * n], ...L.map((l, j) => l <= fl - 20 ? p.air[n + j] : 0)) };
 }
 // The sun's height above the horizon in degrees (good to a fraction of a degree).
 function sunElev(lat, lon, ms) {
@@ -4066,7 +4094,7 @@ function worldEdited(id) {
 }
 // What a built flight depends on: the forecast files and the flight. The same again means
 // the saved flight is still right and only the map layer needs reading.
-const BUILD = 7;                           // bump when buildWorld changes what it makes, so saved flights are built again
+const BUILD = 8;                           // bump when buildWorld changes what it makes, so saved flights are built again
 const worldSig = () => JSON.stringify([BUILD, WX && WX.generated_utc, WX && WX.times.map(x => x.file).join(), WF]);
 let layerFor = null, loaded = false;
 function layerNow() {                      // the map layer for the saved flight, without building it again

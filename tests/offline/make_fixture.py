@@ -54,11 +54,13 @@ def write_winds(dst, made):
     fields = {hpa: (big(u), big(u * 0)) for hpa in g.WIND_MIRROR_HPA.values()}
     top = np.where((abs(lo - 175) < 6) & (la > 30) & (la < 52), 19000.0, np.where(abs(lo - 200) < 5, 30000.0, np.nan))
     fields["sky"] = (big(np.where(la > 45, 11000.0, 12800.0)), big(top))
+    cloud = np.where((abs(lo - 215) < 12) | (abs(lo - 160) < 10), 90.0, np.where(abs(lo - 190) < 8, 50.0, 0.0))
+    fields["air"] = ({h: big(np.full(la.shape, 273.15 - t) - (lo - 180) / 20) for h, t in zip(g.WIND_MIRROR_HPA.values(), (42, 52, 57))}, {h: big(np.where(abs(lo - 160) < 4, 100.0, 0.0)) for h in g.WIND_MIRROR_HPA.values()}, big(cloud))
     img, times = Image.fromarray(g.wind_tile(fields), "RGB"), []
     for k in range(17):
         t = made + timedelta(hours=3 * k)
         img.save(os.path.join(dst, t.strftime("%Y%m%d%H") + ".png"))
-        times.append({"utc": t.strftime("%Y-%m-%dT%H:%M:%SZ"), "file": t.strftime("%Y%m%d%H") + ".png", "sky": True})
+        times.append({"utc": t.strftime("%Y-%m-%dT%H:%M:%SZ"), "file": t.strftime("%Y%m%d%H") + ".png", "sky": True, "air": True})
     with open(os.path.join(dst, "index.json"), "w") as f:
         json.dump({"version": 1, "run": made.strftime("%Y-%m-%dT%HZ"), "times": times, "levels_fl": list(g.WIND_MIRROR_HPA), "size": [360, 181],
                    "knots_per_step": 2, "zero": 128, "sky_fl_per_step": 3, "note": "SYNTHETIC test winds, not a real forecast."}, f)

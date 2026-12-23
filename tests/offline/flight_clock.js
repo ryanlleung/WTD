@@ -20,7 +20,7 @@ async function open(flight, store = {}, sigmet) {
   const page = await ctx.newPage(); page.errs = []; page.on("pageerror", e => page.errs.push(String(e)));
   await ctx.route("**/data/sigmet/latest.json", r => sigmet ? r.fulfill({ json: sigmet }) : r.fulfill({ status: 404, body: "" }));
   await page.addInitScript(FAKE_GPS + `if (!localStorage.getItem("wtd:wf")) for (const [k, v] of ${JSON.stringify(Object.entries({ "wtd:wf": flight, ...store }))}) localStorage.setItem(k, JSON.stringify(v));`);
-  await page.goto(BASE + "/WTD/"); await page.waitForFunction(() => document.getElementById("nowDetail").textContent, null, { timeout: 15000 }); await sleep(900); return page;
+  await page.goto(BASE + "/WTD/"); await page.waitForFunction(() => document.getElementById("nowDetail").textContent, null, { timeout: 15000 }); await page.waitForFunction(() => document.getElementById("sigMsg").textContent, null, { timeout: 5000 }).catch(() => {}); await sleep(900); return page;   // the warnings load last (none once a flight is over)
 }
 const look = p => p.evaluate(() => { const g = i => document.getElementById(i).textContent.replace(/\s+/g, " ").trim(); return { cat: document.getElementById("status").dataset.phase, det: g("nowDetail"), where: g("nowWhere"), gps: g("gpsMsg"), sig: g("sigMsg"), alt: document.getElementById("altVal").title === "Set by you" ? g("altVal") : "", S: JSON.parse(localStorage.getItem("wtd:state") || "{}") }; });
 const tests = {
