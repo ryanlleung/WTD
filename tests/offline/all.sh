@@ -14,5 +14,6 @@ one refresh 8801 refresh_interrupt.js @ + & one cache 8802 cache_owner.js @ % + 
 one here 8804 here_history.js @ + & one pick 8805 route_pick.js @ % & one track 8806 track_ask.js @ % &
 one weak 8807 weak_wifi.js @ & one screen 8811 one_screen.js @ + &
 ( one clock 8808 flight_clock.js @; one alt 8809 alt_quick.js @ +; one nums 8810 flight_numbers.js @ % +; one plane 8812 aircraft.js @ % +; one wx 8813 weather_sheet.js @ % + ) &
+one globe 8814 globe_warnings.js @ + &
 wait
 if grep -qv '^0$' "$W"/out/*.rc; then for f in "$W"/out/*.rc; do [ "$(cat "$f")" = 0 ] || { echo "--- $(basename "$f" .rc)"; cut -c1-600 "${f%.rc}.txt"; }; done; exit 1; fi

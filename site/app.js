@@ -1629,8 +1629,8 @@ function drawMap(st, quick) {
     g.closePath(); g.stroke(); g.globalAlpha = 0.08; g.fill(); g.globalAlpha = 1;
     g.restore();
   }
-  for (const [sg, x, y] of sigMarks(sigs, (la, lo) => [X(lo), Y(la)]))   // icons chosen the same way wherever the map is moved
-    if (x > -20 && x < W + 20 && y > -20 && y < H + 20) hazIcon(g, sg.hazard, x, y, HAZ[sg.hazard][1]);
+  for (const sg of sigMarks(sigs, s, () => k0)) {   // icons chosen the same way wherever the map is moved
+    const x = X(sg._c[1]), y = Y(sg._c[0]); if (x > -20 && x < W + 20 && y > -20 && y < H + 20) hazIcon(g, sg.hazard, x, y, HAZ[sg.hazard][1]); }
   drawBolts(g, when, (la, lo) => [X(lo), Y(la)], W, H);
   { const kR = layerLevel(st); for (const r of repLive(when)) { const x = X(r[1]), y = Y(r[0]); if (x > -8 && x < W + 8 && y > -8 && y < H + 8) repMark(g, x, y, r, kR); } }
   if (ov("cities")) {                       // chosen at a zoom a quarter-step below this one, so a pinch only spreads them
@@ -2601,14 +2601,37 @@ function sigCentre(pts) {
   let x = 0, y = 0, z = 0; for (const [la, lo] of pts) { const c = Math.cos(la * rad); x += c * Math.cos(lo * rad); y += c * Math.sin(lo * rad); z += Math.sin(la * rad); }
   return [Math.atan2(z, Math.hypot(x, y)) / rad, Math.atan2(y, x) / rad];
 }
-function sigMarks(sigs, at) {
-  const placed = [], out = [];
-  for (const sg of sigs) {
-    const c = sg._c || (sg._c = sigCentre(sg.pts)), q = at(c[0], c[1]); if (!q) continue;
-    if (placed.some(p => p.h === sg.hazard && Math.abs(p.x - q[0]) < 60 && Math.abs(p.y - q[1]) < 26)) continue;
-    placed.push({ h: sg.hazard, x: q[0], y: q[1] }); out.push([sg, q[0], q[1]]);
+// Which warnings get an icon where several of a kind crowd: worked out on the ground at this zoom (px a degree of
+// latitude, and the share of it a degree of longitude takes at a latitude), never from what is on screen, so turning
+// or moving the map can't swap them. Built up from the whole world inwards, so zooming in only adds icons.
+let SIGMK = { key: "" }, sigIds = 0;
+function sigMarks(sigs, ky, kx) {
+  const top = Math.floor(Math.log2(ky) * 4), key = top + ":" + sigs.map(s => s._i || (s._i = ++sigIds)).join();
+  if (SIGMK.key === key) return SIGMK.list;
+  const out = new Set(), byAge = sigs.slice().sort((a, b) => (a.from || 0) - (b.from || 0));   // the longest in force first: a new one doesn't push it out
+  for (let z = Math.min(-2, top); z <= top; z++) {
+    const k = Math.pow(2, z / 4);
+    for (const s of byAge) {
+      if (out.has(s)) continue;
+      const c = s._c || (s._c = sigCentre(s.pts));
+      if (![...out].some(o => o.hazard === s.hazard && Math.abs(o._c[0] - c[0]) * k < 26 && Math.abs(((o._c[1] - c[1] + 540) % 360) - 180) * kx((o._c[0] + c[0]) / 2) * k < 60)) out.add(s);
+    }
   }
-  return out;
+  SIGMK = { key, list: [...out] }; return SIGMK.list;
+}
+// A warning's edge for the globe, as [cos lat, sin lat, cos lon, sin lon] a point: every degree or two for the fill, and
+// the two ends of each dash, fixed to the ground so the dashes don't crawl as the globe turns.
+function sigEdge(sg, k) {
+  const q = Math.floor(Math.log2(k) * 2); if (sg._e && sg._e.q === q) return sg._e;
+  const P = sg.pts, n = P.length, at = [0], d = [];
+  P.forEach(([la, lo], i) => { const b = P[(i + 1) % n], dl = ((b[1] - lo + 540) % 360) - 180; d.push([b[0] - la, dl]); at.push(at[i] + Math.hypot(b[0] - la, dl * Math.cos((la + b[0]) / 2 * rad))); });
+  const L = at[n], vec = u => { let i = 0; while (i < n - 1 && at[i + 1] < u) i++; const f = Math.min(1, (u - at[i]) / (at[i + 1] - at[i] || 1)), la = (P[i][0] + d[i][0] * f) * rad, lo = (P[i][1] + d[i][1] * f) * rad;
+    return [Math.cos(la), Math.sin(la), Math.cos(lo), Math.sin(lo)]; };
+  const fill = []; P.forEach((p, i) => { const m = Math.max(1, Math.ceil((at[i + 1] - at[i]) / 1.5)); for (let j = 0; j < m; j++) fill.push(vec(at[i] + (at[i + 1] - at[i]) * j / m)); });
+  const nd = Math.max(6, Math.min(600, Math.round(L * Math.pow(2, q / 2 + 0.25) / 8))), dash = []; for (let i = 0; i < nd; i++) dash.push(vec(L * i / nd), vec(L * (i + 0.62) / nd));
+  const c = sg._c || (sg._c = sigCentre(sg.pts)), cc = Math.cos(c[0] * rad), sc = Math.sin(c[0] * rad), c0 = Math.cos(c[1] * rad), s0 = Math.sin(c[1] * rad);
+  const reach = Math.max(...fill.map(v => Math.acos(Math.max(-1, Math.min(1, v[1] * sc + v[0] * cc * (v[2] * c0 + v[3] * s0))))));
+  return sg._e = { q, fill, dash, reach };
 }
 function hazIcon(g, kind, x, y, col) {
   g.save(); g.setLineDash([]); g.translate(x, y); g.fillStyle = col; g.strokeStyle = css("--card"); g.lineWidth = 1.5;
@@ -3583,14 +3606,21 @@ function drawGlobe(g, W, H, st, o) {
     g.restore();
   }
   { const sigs = R && R.world && ov("warn") ? sigLive(o.when) : [];   // warnings in force now: outlines, a faint fill and an icon, as on the flat map
+    const c0 = Math.cos(l0), s0 = Math.sin(l0), pv = v => { const cd = v[2] * c0 + v[3] * s0; return [v[0] * (v[3] * c0 - v[2] * s0), cp0 * v[1] - sp0 * v[0] * cd, sp0 * v[1] + cp0 * v[0] * cd]; };
     for (const sg of sigs) {
-      const hz = HAZ[sg.hazard]; g.save(); g.strokeStyle = hz[1]; g.fillStyle = hz[1]; g.lineWidth = 1.5; g.setLineDash([5, 3]); line([...sg.pts, sg.pts[0]]);
-      const vis = sg.pts.map(([la, lo]) => pj(la, lo)).filter(q => q[2] > 0);
-      if (vis.length === sg.pts.length) { g.beginPath(); vis.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); g.closePath(); g.globalAlpha = 0.08; g.fill(); g.globalAlpha = 1; }
+      const E = sigEdge(sg, r * rad), c = sg._c; if (Math.acos(Math.max(-1, Math.min(1, pj(c[0], c[1])[2]))) > gRho + E.reach + 0.02) continue;   // round the back or off screen
+      g.save(); g.strokeStyle = g.fillStyle = HAZ[sg.hazard][1]; g.lineWidth = 1.5; g.beginPath();
+      for (let i = 0; i < E.dash.length; i += 2) { const a = pv(E.dash[i]), b = pv(E.dash[i + 1]); if (a[2] > 0 && b[2] > 0) { g.moveTo(cx + r * a[0], cy - r * a[1]); g.lineTo(cx + r * b[0], cy - r * b[1]); } }
+      g.stroke(); g.beginPath(); let seen = false;
+      E.fill.forEach((v, i) => { const q = pv(v), n = q[2] > 0 ? 1 : Math.hypot(q[0], q[1]) || 1; if (q[2] > 0) seen = true;   // what is round the back is folded onto the rim, so the area slides out of view
+        const x = cx + r * q[0] / n, y = cy - r * q[1] / n; i ? g.lineTo(x, y) : g.moveTo(x, y); });
+      if (seen) { g.closePath(); g.globalAlpha = 0.08; g.fill(); }
       g.restore();
     }
-    for (const [sg, x, y] of sigMarks(sigs, (la, lo) => { const q = pj(la, lo); return q[2] > 0.05 ? q : null; }))
-      if (x > -20 && x < W + 20 && y > -20 && y < H + 20) hazIcon(g, sg.hazard, x, y, HAZ[sg.hazard][1]);
+    for (const sg of sigMarks(sigs, r * rad, la => Math.cos(la * rad))) {
+      const [x, y, z] = pj(sg._c[0], sg._c[1]); if (z <= 0.05 || x < -20 || x > W + 20 || y < -20 || y > H + 20) continue;
+      g.save(); g.globalAlpha = Math.min(1, (z - 0.05) / 0.2); hazIcon(g, sg.hazard, x, y, HAZ[sg.hazard][1]); g.restore();   // fades towards the rim
+    }
     drawBolts(g, o.when, (la, lo) => { const q = pj(la, lo); return q[2] > 0.05 ? q : null; }, W, H);
     for (const r of repLive(o.when)) { const q = pj(r[0], r[1]); if (q[2] > 0.05) repMark(g, q[0], q[1], r, kL); } }
   { const thin = (pts, dash) => { g.save(); g.strokeStyle = css("--sub"); g.lineWidth = 1.5; g.globalAlpha = 0.7; g.setLineDash(dash); line(pts); g.restore(); };

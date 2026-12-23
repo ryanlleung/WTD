@@ -22,6 +22,7 @@ node tests/offline/flight_clock.js http://127.0.0.1:8765                  # GPS 
 node tests/offline/one_screen.js http://127.0.0.1:8765 /tmp/wtd-out        # the one-screen layout at five sizes, views, sheets, every control pressed
 node tests/offline/flight_numbers.js http://127.0.0.1:8765 /tmp/wtd-offline /tmp/wtd-out   # flight numbers suggested for two airports
 node tests/offline/aircraft.js http://127.0.0.1:8765 /tmp/wtd-offline /tmp/wtd-out   # the aircraft card
+node tests/offline/globe_warnings.js http://127.0.0.1:8765 /tmp/wtd-out     # 60 made-up warnings: none blinks while the globe is still, turned or zoomed
 node tests/offline/weak_wifi.js http://127.0.0.1:8765                     # connected but nothing answers: the saved flight opens and is read again
 ```
 
