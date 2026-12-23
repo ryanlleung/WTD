@@ -1,5 +1,5 @@
-// The Weather and Airports sheets with everything they can show: strips along the flight (daylight, wind, cloud, warnings),
-// the sky at both ends, past flights as bars; takeoff's airport above landing's. Synthetic only (make_fixture.py's "extra").
+// The Weather and Airports sheets with everything they can show: the flight as a scene, tiles of one fact each and the detail
+// a tap opens, past flights as bars; takeoff's airport above landing's. Synthetic only (make_fixture.py's "extra").
 //   node tests/offline/weather_sheet.js [http://127.0.0.1:8765] [fixture dir] [out dir]   (prints PASS/FAIL lines)
 const { chromium } = require("playwright");
 const path = require("path"), fs = require("fs"), seal = require("./seal.js");
@@ -31,15 +31,25 @@ const avoid = (l, m, dl, dm) => ({ flown: { light: l, moderate: m }, direct: { l
     await page.goto(BASE + "/WTD/"); await page.waitForSelector("#stage", { state: "visible", timeout: 60000 }); await sleep(3500);
     const w = width + " px: ", inside = id => page.evaluate(id => { const s = document.getElementById(id), r = s.getBoundingClientRect(); return [...s.querySelectorAll("*")].filter(e => !e.ownerSVGElement && (e.getBoundingClientRect().right > r.right + 1 || e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display === "block" && e.clientWidth)).map(e => e.className.baseVal || e.className || e.tagName).slice(0, 5); }, id);
     await page.click('nav [data-go="wx"]'); await sleep(500);
-    const t = (await page.innerText("#sh-wx")).replace(/\s+/g, " "), n = await page.evaluate(() => ({ strips: document.querySelectorAll("#wxFig .wxs").length, jet: document.querySelectorAll(".wxj").length, storm: document.querySelectorAll(".wxs1").length, ice: document.querySelectorAll(".wxi").length, now: !!document.querySelector(".wxnow"), bars: document.querySelectorAll(".avb").length }));
+    // at a glance: the scene (storm walls, warnings, you) and six tiles; a tap on a tile opens its detail, the next one closes it
+    const text = async s => (await page.innerText(s)).replace(/\s+/g, " "), clean = t => !/NaN|undefined|null|Infinity/.test(t);
+    const t = await text("#wxFig"), n = await page.evaluate(() => ({ tiles: [...document.querySelectorAll("#wxFig .tl")].map(e => e.dataset.t).join(), bolts: document.querySelectorAll('.wxsc [fill="#ffd34d"]').length, you: document.querySelectorAll(".wxsc .wxyou").length, det: document.querySelectorAll("#wxFig .det").length }));
     if (OUT) await page.screenshot({ path: path.join(OUT, `weather_${width}.png`) });
-    check(n.strips === 6 && n.jet && n.storm && n.ice && n.now, w + "daylight, wind, cloud, the view down, temperature and warnings along the flight, with where you are", n);
-    check(/headwind/.test(t) && /jet stream/.test(t) && /Storm cloud to/.test(t) && /Tropopause/.test(t) && /Clear view down about/.test(t) && /In cloud/.test(t) && /−\d+°C outside/.test(t) && /Severe turbulence/.test(t) && !/NaN|undefined|null/.test(t), w + "what they say", t);
-    check(n.bars === 6, w + "past flights as bars", n); const o = await inside("sh-wx"); check(!o.length, w + "Weather: nothing overflows", o);
+    check(n.tiles === "wind,storm,view,temp,sun,warn" && n.bolts && n.you === 1 && !n.det && !await page.locator("#sigMsg").isVisible(), w + "a picture and six tiles, no detail", n);
+    check(/Headwind/.test(t) && /Your height/.test(t) && /View down/.test(t) && /\u2212\d+°C/.test(t) && /2 ahead/.test(t) && clean(t), w + "what they say", t);
+    const cut = await page.evaluate(() => [...document.querySelectorAll("#wxFig .tl > b, #wxFig .tl > small")].filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.textContent)); check(!cut.length, w + "no tile is cut short", cut);
+    for (const [k, re] of [["wind", /Jet stream.*Strongest wind/], ["storm", /Tropopause.*Highest cloud/], ["view", /In cloud/], ["temp", /°C/], ["sun", /Takeoff.*Landing/], ["warn", null]]) {
+      await page.click(`#wxFig [data-t=${k}]`); await sleep(80); const d = re ? await text("#wxFig .det") : await text("#sigMsg"), o = await inside("sh-wx");
+      check((re || /Severe turbulence/).test(d) && clean(d) && !o.length && await page.locator("#wxFig [aria-expanded=true]").count() === 1, w + k + ": its detail", [d, o]);
+    }
+    await page.click("#wxFig [data-t=warn]"); check(!await page.locator("#sigMsg").isVisible(), w + "a second tap closes it");
+    await page.click("#avoidWrap summary"); check(await page.locator(".avb:visible").count() === 6, w + "past flights as bars");
     await page.click('nav [data-go="air"]'); await sleep(700);
     const a = await page.evaluate(() => { const [p, q] = [...document.querySelectorAll("#apBox > div")].map(e => e.getBoundingClientRect()); return { below: q.top >= p.bottom, left: p.left === q.left, wide: document.documentElement.scrollWidth - innerWidth }; });
     if (OUT) await page.screenshot({ path: path.join(OUT, `airports_${width}.png`) });
     check(a.below && a.left && a.wide <= 0, w + "landing's airport under takeoff's", a); const oa = await inside("sh-air"); check(!oa.length, w + "Airports: nothing overflows", oa);
+    const ta = await text("#sh-air"); check(/Fair/.test(ta) && /Rain/.test(ta) && /cross \d+ kt/.test(ta) && /into wind/.test(ta) && clean(ta), w + "sky, wind and runway at both ends", ta);
+    for (const [e, k, re] of [[0, "sky", /At takeoff.*Sunrise.*Elevation/], [1, "wind", /Gusts 34 kt/], [1, "rwy", /Why.* ft/]]) { await page.click(`[data-end="${e}"] [data-t=${k}]`); await sleep(80); const d = await text(`[data-end="${e}"] .det`), o = await inside("sh-air"); check(re.test(d) && clean(d) && !o.length, w + k + ": its detail", [d, o]); }
     await page.click("#flyBtn"); await sleep(300); check(/A350/.test(await page.innerText("#acCard")), w + "the aircraft is on the Flight sheet"); if (OUT) await page.screenshot({ path: path.join(OUT, `flight_${width}.png`) });
     check(!errs.length, w + "no page errors", errs); await ctx.close();
   }
