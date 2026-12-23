@@ -1,5 +1,5 @@
-// The Weather and Airports sheets with everything they can show: the flight as a scene, tiles of one fact each and the detail
-// a tap opens, past flights as bars; takeoff's airport above landing's. Synthetic only (make_fixture.py's "extra").
+// The Weather and Airports sheets with everything they can show: where you land and its next hours, a line each for the way
+// there, past flights as bars; airports as tiles of one fact each and the detail a tap opens, takeoff's airport above landing's. Synthetic only (make_fixture.py's "extra").
 //   node tests/offline/weather_sheet.js [http://127.0.0.1:8765] [fixture dir] [out dir]   (prints PASS/FAIL lines)
 const { chromium } = require("playwright");
 const path = require("path"), fs = require("fs"), seal = require("./seal.js");
@@ -15,6 +15,7 @@ const AWX = { fetched: sec - 600, airports: {
   LAX: { obs: { obsTime: sec - 1800, temp: 17, dewp: 9, altim: 1016, ...sky(null, [["FEW", 2500]]) }, taf: { from: sec - 6 * H, to: sec + 24 * H, fcsts: [{ timeFrom: sec - 6 * H, timeTo: sec + 24 * H, ...sky(null, [["SCT", 3000]]) }] } },
   NRT: { obs: { obsTime: sec - 1800, temp: 6, dewp: 5, altim: 1008, ...sky("-RA", [["OVC", 1800]]) }, taf: { from: sec - 6 * H, to: sec + 24 * H, fcsts: [{ timeFrom: sec - 6 * H, timeTo: sec + 24 * H, ...sky("RA", [["OVC", 1500]], { wdir: 20, wspd: 22, wgst: 34 }) },
     { timeFrom: sec, timeTo: sec + 20 * H, fcstChange: "TEMPO", ...sky("+TSRA", [["BKN", 900]]) }] } } } };
+const CITY = { t0: sec, a: { NRT: [Array.from({ length: 40 }, (_, i) => 14 - i), Array.from({ length: 40 }, (_, i) => i < 11 ? "5" : i < 13 ? "3" : i < 15 ? "1" : "0").join(""), Array(40).fill(55)] } };   // made up: a degree colder an hour
 const avoid = (l, m, dl, dm) => ({ flown: { light: l, moderate: m }, direct: { light: dl, moderate: dm }, extra_km: 210, off_km: 420 });
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
@@ -27,22 +28,18 @@ const avoid = (l, m, dl, dm) => ({ flown: { light: l, moderate: m }, direct: { l
     await ctx.route("https://**", r => r.abort());
     await ctx.route(/\/data\/(wafs|wind)\/[^?]*/, r => { const [, d, f] = new URL(r.request().url()).pathname.match(/\/data\/(wafs|wind)\/(.*)/); r.fulfill({ path: path.join(DIR, "extra", d, f), contentType: f.endsWith("json") ? "application/json" : f.endsWith("png") ? "image/png" : "application/octet-stream" }); });
     await ctx.route("**/data/sigmet/latest.json", r => r.fulfill({ json: SIG })); await ctx.route("**/data/wx/airports.json", r => r.fulfill({ json: AWX }));
-    await page.addInitScript(`localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify(WF))})`);
+    await ctx.route("**/data/city/N.json", r => r.fulfill({ json: CITY })); await page.addInitScript(`localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify(WF))})`);
     await page.goto(BASE + "/WTD/"); await page.waitForSelector("#stage", { state: "visible", timeout: 60000 }); await sleep(3500);
     const w = width + " px: ", inside = id => page.evaluate(id => { const s = document.getElementById(id), r = s.getBoundingClientRect(); return [...s.querySelectorAll("*")].filter(e => !e.ownerSVGElement && (e.getBoundingClientRect().right > r.right + 1 || e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display === "block" && e.clientWidth)).map(e => e.className.baseVal || e.className || e.tagName).slice(0, 5); }, id);
     await page.click('nav [data-go="wx"]'); await sleep(500);
-    // at a glance: the scene (storm walls, warnings, you) and six tiles; a tap on a tile opens its detail, the next one closes it
+    // where you land on top with its next hours, then a line each for the way there
     const text = async s => (await page.innerText(s)).replace(/\s+/g, " "), clean = t => !/NaN|undefined|null|Infinity/.test(t);
-    const t = await text("#wxFig"), n = await page.evaluate(() => ({ tiles: [...document.querySelectorAll("#wxFig .tl")].map(e => e.dataset.t).join(), bolts: document.querySelectorAll('.wxsc [fill="#ffd34d"]').length, you: document.querySelectorAll(".wxsc .wxyou").length, det: document.querySelectorAll("#wxFig .det").length }));
+    const title = await text("#wxTitle"), top = await text("#wxFig .wxh"), hrs = await page.evaluate(() => [...document.querySelectorAll("#wxFig .wxhr > div")].map(e => e.innerText.replace(/\s+/g, " "))), way = await text("#wxFig .wxls"), o = await inside("sh-wx");
     if (OUT) await page.screenshot({ path: path.join(OUT, `weather_${width}.png`) });
-    check(n.tiles === "wind,storm,view,temp,sun,warn" && n.bolts && n.you === 1 && !n.det && !await page.locator("#sigMsg").isVisible(), w + "a picture and six tiles, no detail", n);
-    check(/Headwind/.test(t) && /Your height/.test(t) && /View down/.test(t) && /\u2212\d+°C/.test(t) && /2 ahead/.test(t) && clean(t), w + "what they say", t);
-    const cut = await page.evaluate(() => [...document.querySelectorAll("#wxFig .tl > b, #wxFig .tl > small")].filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.textContent)); check(!cut.length, w + "no tile is cut short", cut);
-    for (const [k, re] of [["wind", /Jet stream.*Strongest wind/], ["storm", /Tropopause.*Highest cloud/], ["view", /In cloud/], ["temp", /°C/], ["sun", /Takeoff.*Landing/], ["warn", null]]) {
-      await page.click(`#wxFig [data-t=${k}]`); await sleep(80); const d = re ? await text("#wxFig .det") : await text("#sigMsg"), o = await inside("sh-wx");
-      check((re || /Severe turbulence/).test(d) && clean(d) && !o.length && await page.locator("#wxFig [aria-expanded=true]").count() === 1, w + k + ": its detail", [d, o]);
-    }
-    await page.click("#wxFig [data-t=warn]"); check(!await page.locator("#sigMsg").isVisible(), w + "a second tap closes it");
+    check(/^Tokyo when you land, 12:30 AM$/.test(title) && /^6\u00b0 Heavy rain, windy$/.test(top), w + "where you land, big", [title, top]);   // landing 15:30Z: between 6 and 5 degrees
+    check(hrs.length === 7 && hrs[0] === "1 AM 5\u00b0" && hrs[1] === "2 4\u00b0" && hrs[6] === "9 \u22123\u00b0", w + "its next hours, on its own clock", hrs);
+    check(/Storms at your height in /.test(way) && /Severe turbulence .*30\u201340k ft/.test(way) && /Thunderstorms/.test(way) && /(Sunrise|Sunset|Daylight|Night)/.test(way) && /below/.test(way) && /(Head|Tail)wind .*(quicker|slower)/.test(way) && !/Los Angeles/.test(way) && clean(way), w + "the way there", way);
+    const lines = await page.evaluate(() => [...document.querySelectorAll(".wxl b")].filter(e => e.getClientRects().length && e.offsetHeight > 30).map(e => e.textContent)); check(!o.length && !lines.length, w + "nothing overflows, a line each", [o, lines]);
     await page.click("#avoidWrap summary"); check(await page.locator(".avb:visible").count() === 6, w + "past flights as bars");
     await page.click('nav [data-go="air"]'); await sleep(700);
     const a = await page.evaluate(() => { const [p, q] = [...document.querySelectorAll("#apBox > div")].map(e => e.getBoundingClientRect()); return { below: q.top >= p.bottom, left: p.left === q.left, wide: document.documentElement.scrollWidth - innerWidth }; });

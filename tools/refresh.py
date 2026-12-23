@@ -33,6 +33,7 @@ JOBS = [
     ("outlines", ["tools/geo.py", "{}", ".geo"], "geo", 10, []),
     ("terrain", ["tools/terrain.py", "{}", ".terrain"], "geo/terrain", 15, []),
     ("flight numbers", ["tools/flight_numbers.py", "{}"], "data/flights", 3, ["index.json"] + [f"{c}.json" for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"]),
+    ("weather in town", ["tools/city_wx.py", "{}"], "data/city", 5, ["index.json"] + [f"{c}.json" for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"]),
     ("past routes", ["tools/vault.py", "export", "{}"], "data/tracks", 2, None),
 ]
 

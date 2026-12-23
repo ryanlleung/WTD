@@ -1030,6 +1030,29 @@ def test_flight_numbers():
         fn.g.http_get = get
 
 
+def test_city_weather():
+    """Weather in town: the sky's digit, the records taken (the hour itself, not an average), files by letter, the published copy kept for its run."""
+    try:
+        import numpy as np
+    except ImportError:
+        return
+    import city_wx as cw
+    v = lambda *a: np.array(a, float)
+    #               clear cloud light heavy storm snow  ice
+    got = cw.sky(v(10, 90, 90, 90, 90, 90, 90), v(0, 0, .2, 6, 3, .5, .5), v(0, 2000, 0, 0, 1500, 0, 0), v(0, 1, 0, 0, 0, 1, 0), v(0, 0, 0, 0, 0, 0, 1))
+    assert [cw.SKY[k] for k in got] == ["clear", "cloud", "drizzle", "heavy", "storm", "snow", "ice"], got
+    idx = "1:0:d=2030010100:PRATE:surface:6-9 hour ave fcst:\n2:50:d=2030010100:PRATE:surface:9 hour fcst:\n3:90:d=2030010100:TCDC:entire atmosphere:9 hour fcst:\n4:120:d=2030010100:TMP:2 m above ground:9 hour fcst:\n"
+    assert {k: r.start for k, r in cw.pick(cw.g.parse_idx(idx)).items()} == {"r": 50, "c": 90, "t": 120}
+    files = cw.by_letter(["AAA", "ABB", "ZZZ"], 3600, [([1, 2, -3], [0, 5, 9], [10, 20, 30]), ([2, 2, -4], [1, 5, 9], [11, 21, 31])])
+    assert files["A"] == {"t0": 3600, "a": {"AAA": [[1, 2], "01", [10, 11]], "ABB": [[2, 2], "55", [20, 21]]}} and files["Z"]["a"]["ZZZ"][0] == [-3, -4]
+    index, get = {"code": cw.CODE, "run": "r1", "letters": ["A"]}, cw.g.http_get
+    cw.g.http_get = lambda url, **k: json.dumps(index if url.endswith("index.json") else files["A"]).encode()
+    try:
+        assert cw.published("https://example.invalid", "r1") == (index, {"A": files["A"]}) and cw.published("https://example.invalid", "r2") is None
+    finally:
+        cw.g.http_get = get
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

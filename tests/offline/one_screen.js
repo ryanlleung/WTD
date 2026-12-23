@@ -63,7 +63,7 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
   check(await page.evaluate(() => document.getElementById("xsT").hidden && document.getElementById("xsA").hidden), "back to now and my altitude: the lines go");
   await page.keyboard.press("Escape"); await sleep(300); check(await page.locator("#map").isVisible() && !await page.locator("#xs").isVisible(), "Escape (Android's back) goes from the profile to the map");
   check(/turbulence/i.test(await page.locator("#warnTop").textContent()) && await page.locator("#warnTop").isVisible(), "a warning ahead shows on the screen", await page.locator("#warnTop").textContent());
-  await page.click("#warnTop"); check(await page.locator("#sigMsg").isVisible(), "a tap on it opens Weather");
+  await page.click("#warnTop"); check(await page.locator("#wxFig .wxl.hot").first().waitFor({ timeout: 2000 }).then(() => true, () => false), "a tap on it opens Weather");
   await page.keyboard.press("Escape"); await sleep(200); check(await page.locator("#stage").isVisible() && !await page.locator(".sheet:visible").count(), "Escape (Android's back) closes the sheet");
   // 2 days: the whole route, and moving the time leaves the view and the altitude alone
   const spot = async () => { await page.mouse.click(150, 420); await sleep(150); const t = await page.locator("#pickBox").innerText(); await page.click("#pickX"); return { off: (t.match(/[\d,]+ km off your route|on your route/) || [t])[0], fl: await page.inputValue("#layerFl"), alt: await page.innerText("#layerOut") }; };
