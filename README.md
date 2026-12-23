@@ -4,7 +4,7 @@ The official turbulence forecast along your flight, with every altitude on one c
 
 - **`gtg_route.py`** reads the official WAFS turbulence forecast, the one NOAA and the UK Met Office make for airlines and the one Turbli uses, from the public map images on [aviationweather.gov/wafs](https://aviationweather.gov/wafs/). The forecast stops where those images end, about two days ahead. Below the lightest value the images show (EDR 0.14) it fills in with its own estimate from NOAA's GFS forecast, which never counts as more than smooth. It samples the result along the great-circle route for every flight level and every official forecast time, and writes a small JSON file.
 - **`site/`** is the phone page: one screen, nothing to scroll. It shows:
-  - turbulence by flight time and altitude for the whole flight
+  - turbulence by flight time and altitude for the whole flight (**Profile**)
   - the same turbulence on a map, a globe or in 3D, at the time and altitude of the two sliders
   - your position from GPS, which works in airplane mode
   - what it is now, for how long, and what comes next

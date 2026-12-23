@@ -36,11 +36,12 @@ let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "F
     check(/\/X-AAA$/.test(r.href), w + "a tap opens photos of the aircraft", r.href);
     check(r.wide <= 0 && !r.out && !r.errors.length, w + "nothing overflows, no page errors", r);
   }
+  const none = r => !r.chips.length && !r.svg && (r.hidden || /Not known yet/.test(r.text));
   let r = await run(file({})); check(!r.hidden && /Boeing 787-9/.test(r.text) && r.chips.length === 1 && !/of \d+ days/.test(r.text), "an older route file: the aircraft on its paths", r);
   r = await run(file({ planes: [[d0, "ZZ9 X-<b>"]] })); check(!r.hidden && /ZZ9/.test(r.text) && !r.svg && /X-<b>/.test(r.text), "an unknown type shows its code", r);
-  r = await run(file({ planes, pair: true })); check(r.hidden, "other flights' aircraft on the pair aren't shown as this one's", r);
-  r = await run(file({ planes }), { name: "TST999" }); check(r.hidden, "nor for another number followed on the pair's paths", r);
-  r = await run(file({ tracks: [{ day: d0, src: "adsb.lol", pts }] })); check(r.hidden, "nothing known: no card", r);
+  r = await run(file({ planes, pair: true })); check(none(r), "other flights' aircraft on the pair aren't shown as this one's", r);
+  r = await run(file({ planes }), { name: "TST999" }); check(none(r), "nor for another number followed on the pair's paths", r);
+  r = await run(file({ tracks: [{ day: d0, src: "adsb.lol", pts }] })); check(none(r), "nothing known: says so", r);
   const air = { baro: "800", over: { depMs: +NOW - 3 * 3600e3 } };
   r = await run(file({ planes }), air); check(/· A359$/.test(r.baro) && !r.errors.length, "an altitude from cabin pressure uses the card's type", r);
   r = await run(file({ planes, pair: true }), air); check(/^±[\d,]+ ft$/.test(r.baro), "and no type when the aircraft are another flight's", r);

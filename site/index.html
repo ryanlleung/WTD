@@ -12,9 +12,9 @@
 <script>try { const t = (JSON.parse(localStorage.getItem("wtd:state")) || {}).theme; if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
 try { const u = localStorage.getItem("wtd:snapimg"); if (u) { const i = new Image(); i.src = u; window.WTD_SNAP = i; if (i.decode) i.decode().catch(() => {}); } } catch (e) {}</script>
 <style>
-/* Glass cockpit, one screen: header, status, the map (flat, globe or 3D), the altitude chart on the time slider's own scale,
-   two sliders, the bottom bar. Everything else is a sheet over the screen. The page itself never scrolls.
-   --lab and --end (and --pad) are the columns either side of the slider tracks; the chart uses the same (XL, XR in app.js). */
+/* Glass cockpit, one screen: header, status, the map (flat, globe or 3D),
+   two sliders, the bottom bar; the altitude profile, on the time slider's own scale, takes the map's place on its own screen. Everything else is a sheet over the screen. The page itself never scrolls.
+   The chart and the slider tracks run the width of the screen less --pad either side (XPAD in app.js), so their places match. */
 @font-face{font-family:B612;src:url(b612.woff2) format("woff2");font-weight:400;font-display:swap}
 @font-face{font-family:B612;src:url(b612-bold.woff2) format("woff2");font-weight:600 700;font-display:swap}
 @font-face{font-family:"B612 Mono";src:url(b612-mono-bold.woff2) format("woff2");font-weight:700;font-display:swap}
@@ -22,7 +22,7 @@ try { const u = localStorage.getItem("wtd:snapimg"); if (u) { const i = new Imag
 --sub:light-dark(#4b616b,#8aa1ab);--line:light-dark(#cdd8dd,#1d2a32);--edge:light-dark(#b4c3ca,#2b4652);--btn:light-dark(#ffffff,#101a21);--sea:light-dark(#e9eff2,#071017);
 --acc:light-dark(#00756c,#2ee6d6);--onacc:light-dark(#ffffff,#00201d);--you:light-dark(#c01a93,#ff4fd8);--land:light-dark(#d5dfe4,#1c2a32);--good:light-dark(#1a7a45,#5fd08f);
 --c0:light-dark(#3a9d5d,#2f8f5b);--c1:light-dark(#2f7fd1,#3ea3ff);--c2:light-dark(#e0701a,#ff8f2b);--c3:light-dark(#b3261e,#ff4d4d);--na:light-dark(#c9d2d7,#2a3942);
---pad:10px;--lab:60px;--end:54px;--mono:"B612 Mono",ui-monospace,monospace}
+--pad:10px;--mono:"B612 Mono",ui-monospace,monospace}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
@@ -61,11 +61,15 @@ h1{font:700 21px/1.15 var(--mono);white-space:nowrap;overflow:hidden;text-overfl
 .note{flex:none;display:flex;align-items:center;gap:8px;width:100%;min-height:32px;padding:5px 12px;border:0;border-top:1px solid var(--line);border-radius:0;background:var(--card);font-size:13px;text-align:left}
 .note .i{width:17px;height:17px;color:var(--c2)}.note>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #updMsg button{min-height:34px;margin-left:auto}
-.prog{flex:none;display:flex;gap:8px;align-items:center;color:var(--sub);padding:3px 12px}.prog .i{width:15px;height:15px}.prog span{flex:1;height:4px;border-radius:2px;background:var(--line);overflow:hidden}.prog i{display:block;height:100%;width:0;background:var(--acc);transition:width .8s}.prog.bad i{background:var(--c3)}
-main:not([data-sheet=""]) #warnTop,main:not([data-sheet=""]) #exBanner{display:none}
+.prog{flex:none;display:flex;gap:8px;align-items:center;color:var(--sub);padding:3px 12px}.prog .i{width:15px;height:15px}.prog span{flex:1;height:4px;border-radius:2px;background:var(--line);overflow:hidden}.prog b{font-size:12px;font-weight:400}.prog i{display:block;height:100%;width:0;background:var(--acc);transition:width .8s}.prog.bad i{background:var(--c3)}
+main:not([data-sheet=""],[data-sheet=prof]) :is(#warnTop,#exBanner){display:none}
 #stage[data-v=globe],#stage[data-v="3d"]{background:var(--bg)}
 #body{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
 #home{flex:1;min-height:0;display:flex;flex-direction:column}
+/* the altitude profile has a screen of its own (Profile in the bar), in the map's place; on a wide screen it is beside the map too */
+main:not([data-sheet=prof]) #chart{display:none}
+main[data-sheet=prof] #home{display:flex}main[data-sheet=prof] #stage{position:absolute;inset:0;visibility:hidden}main[data-sheet=prof] #stage *{visibility:hidden!important}
+main[data-sheet=prof] #chart{flex:1;height:auto;min-height:0}
 /* status */
 #status{flex:none;display:flex;align-items:center;gap:11px;padding:3px 12px 8px}
 #dial{flex:none;display:flex;gap:4px;align-items:flex-end;height:34px}#dial i{width:9px;border-radius:2px;background:var(--na)}#dial i:nth-child(1){height:13px}#dial i:nth-child(2){height:23px}#dial i:nth-child(3){height:34px}
@@ -91,18 +95,18 @@ main:not([data-sheet=""]) #warnTop,main:not([data-sheet=""]) #exBanner{display:n
 #chart{position:relative;flex:none;height:clamp(124px,21.5dvh,210px);margin-top:4px}
 #chart canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block}
 #xsT,#xsA{position:absolute;left:0;top:0;pointer-events:none}#xsT{width:2px;margin-left:-1px;background:var(--acc)}#xsA{height:0;border-top:1.5px dashed var(--ink);opacity:.7}
-.legend{position:absolute;right:0;top:12px;width:calc(var(--end) + var(--pad));display:flex;flex-direction:column;align-items:center;gap:7px;font-size:11px;line-height:1.2;color:var(--sub)}
-.legend span{display:flex;flex-direction:column;align-items:center;gap:2px}.legend i{width:18px;height:7px;border-radius:2px}
+.legend{position:absolute;right:calc(var(--pad) + 52px);top:0;height:27px;display:flex;align-items:center;gap:9px;font-size:11px;color:var(--sub);pointer-events:none}.legend.l2{top:52px}
+.legend span{display:flex;align-items:center;gap:4px}.legend i{width:11px;height:8px;border-radius:2px}
 .legend i.hatch{background:repeating-linear-gradient(135deg,var(--sub) 0 1.5px,transparent 1.5px 4px)}
-#sliders{flex:none;padding:1px 0 4px}
-.srow{display:flex;align-items:center;height:45px;padding:0 var(--pad)}
-.sl{flex:none;width:var(--lab);line-height:1.2;white-space:nowrap}.sl span{display:block;overflow:hidden;text-overflow:ellipsis}.sl span:first-child{font-size:14px;font-weight:700}.sl .sub{font-size:11px}
-.tr{position:relative;flex:1;height:44px}.tr>div{position:absolute;left:0;right:0;top:18px;height:8px;border-radius:2px;background:var(--na)}
-.tr>input{position:absolute;left:-10px;top:0;width:calc(100% + 20px);height:44px;margin:0;-webkit-appearance:none;appearance:none;background:transparent;cursor:pointer}
-.tr>input::-webkit-slider-runnable-track{height:44px;background:transparent}
-.tr>input::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:30px;margin-top:7px;border-radius:4px;background:var(--bg);border:3px solid var(--ink)}
-.tr>input::-moz-range-thumb{width:20px;height:30px;box-sizing:border-box;border-radius:4px;background:var(--bg);border:3px solid var(--ink)}
-.sb{flex:none;width:44px;min-height:40px;height:40px;padding:0;margin-left:10px}.sb.idle{opacity:.45}
+#sliders{position:relative;flex:none;padding:0 0 3px}
+.srow{position:relative;height:52px;padding:0 var(--pad)}
+.sl{display:flex;align-items:center;gap:7px;height:27px;white-space:nowrap}.sl span:first-child{font-size:14px;font-weight:700}.sl .sub{font-size:12px}
+.tr{position:relative;height:25px}.tr>div{position:absolute;left:0;right:0;top:9px;height:8px;border-radius:2px;background:var(--na)}
+.tr>input{position:absolute;left:-10px;top:0;width:calc(100% + 20px);height:25px;margin:0;-webkit-appearance:none;appearance:none;background:transparent;cursor:pointer}
+.tr>input::-webkit-slider-runnable-track{height:25px;background:transparent}
+.tr>input::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:25px;border-radius:4px;background:var(--bg);border:3px solid var(--ink)}
+.tr>input::-moz-range-thumb{width:20px;height:25px;box-sizing:border-box;border-radius:4px;background:var(--bg);border:3px solid var(--ink)}
+.sb{position:absolute;right:var(--pad);top:0;width:44px;min-height:26px;height:26px;padding:0}.sb::before{content:"";position:absolute;inset:-6px -10px -2px}.sb .i{width:17px;height:17px}.sb.idle{opacity:.45}
 /* bottom bar and sheets */
 nav{flex:none;display:flex;border-top:1px solid var(--line);background:var(--card)}
 nav button{flex:1;height:54px;padding:0;border:0;border-radius:0;background:none;font-size:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--sub)}nav .i{width:22px;height:22px}
@@ -124,8 +128,21 @@ input[type=file]{font:inherit;font-size:13px;color:var(--sub);max-width:100%}inp
 #hereList .row{gap:6px}#hereList button{border-color:var(--line)}
 #sug{position:absolute;z-index:20;display:none;background:var(--card);border:1px solid var(--edge);border-radius:4px;overflow:hidden}
 #sug div{padding:0 12px;min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px solid var(--line);cursor:pointer}#sug div:first-child{border-top:0}#sug div.on{background:var(--line)}#sug small{color:var(--sub);white-space:nowrap}
-.apg{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 12px}.apg>*{min-width:0;overflow-wrap:anywhere}
-@media (max-width:359px){.apg{grid-template-columns:1fr}}
+/* airports: takeoff's above landing's, the facts beside the runway drawing */
+.apg{display:flex;flex-direction:column;gap:14px}.apg>*{min-width:0;overflow-wrap:anywhere}.apg>*+*{border-top:1px solid var(--line);padding-top:12px}
+.apx{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:0 14px}.apx>*{min-width:0}
+/* weather: strips along the flight, takeoff on the left */
+.wxe{display:flex;gap:10px;justify-content:space-between}.wxa{display:flex;gap:8px;align-items:center;min-width:0}.wxp{width:50px;height:50px;flex:none}.wxa>div{white-space:nowrap}.wxa b{font-size:17px}.wxa .sub{font-size:12px;white-space:nowrap}
+.wxv{display:flex;gap:9px;font-size:15px;white-space:nowrap}.wxv span{display:flex;align-items:center;gap:3px}.wxv .i{width:17px;height:17px;color:var(--c2)}.wxw{width:14px;height:14px;color:var(--c1)}
+#wxFig{display:flex;flex-direction:column;gap:12px}.wxr{position:relative;display:flex;flex-direction:column;gap:9px}.wxr svg:not(.i){display:block;max-width:100%}
+.wxh{display:flex;align-items:center;gap:7px;font-size:13px;margin-bottom:3px}.wxh .i{width:16px;height:16px;color:var(--sub)}
+.wxt{font-size:11px;fill:var(--ink);paint-order:stroke;stroke:var(--bg);stroke-width:3px;stroke-linejoin:round}.wxt.b{font-weight:700}
+.wxl{stroke:var(--sub);stroke-width:1;fill:none}.wxg{stroke:var(--line);fill:none}.wxb{fill:var(--sea)}.wxj{fill:#8b5cf6;opacity:.3}.wxc{fill:light-dark(#aebcc4,#52646e)}.wxi{fill:light-dark(#7cc4ea,#3a7ea6)}.wxs1{fill:#a855f7;opacity:.75}
+.wxf{fill:none;stroke:var(--ink);stroke-width:1.6;stroke-dasharray:4 3}.wxtr{fill:none;stroke:var(--sub);stroke-width:1.6;stroke-dasharray:1 3;stroke-linecap:round}
+.wxjk,.wxsk,.wxck,.wxik{white-space:nowrap}.wxjk::before,.wxsk::before,.wxck::before,.wxik::before{content:"";display:inline-block;width:10px;height:8px;border-radius:2px;margin-right:4px;background:#8b5cf6}.wxsk::before{background:#a855f7}.wxck::before{background:light-dark(#aebcc4,#52646e)}.wxik::before{background:light-dark(#7cc4ea,#3a7ea6)}
+.wxn{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:12px;color:var(--sub);margin-top:-5px}.wxn span{display:flex;align-items:center}.wxn i{width:16px;margin-right:5px;border-top:2px dashed var(--ink)}.wxn i.d{border-top:2px dotted var(--sub)}
+.wxnow{stroke:var(--acc);stroke-width:2}.wxs rect{shape-rendering:crispEdges}
+.avr{display:flex;gap:10px;align-items:center;margin-top:7px}.avr>b{width:52px;flex:none}.avr>div{flex:1;display:flex;flex-direction:column;gap:2px}.avb{display:flex;align-items:center;height:12px;font-size:11px}.avb i{height:9px}.avb span{margin-left:5px}
 .aph{font-size:20px;font-weight:700;line-height:1.1}
 .aph small{display:block;font-size:12px;font-weight:400;color:var(--sub);line-height:1.3}
 .apr{display:flex;gap:6px;align-items:flex-start;font-size:13px;line-height:1.3;margin-top:5px}
@@ -149,8 +166,8 @@ input[type=file]{font:inherit;font-size:13px;color:var(--sub);max-width:100%}inp
 /* on its side: the map on the left, the rest on the right */
 @media (orientation:landscape) and (max-height:600px),(min-width:900px){
 #home{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto}
-#stage{grid-row:1/4;min-height:0}#status{grid-column:2;grid-row:1}#chart{grid-column:2;grid-row:2;height:auto}#sliders{grid-column:2;grid-row:3}}
-@media (orientation:landscape) and (max-height:480px){.top{padding-top:0;padding-bottom:0}nav button{height:44px;flex-direction:row;gap:7px}.srow{height:41px}#status{padding-bottom:3px}}
+main #home #chart{display:block}#stage{grid-row:1/4;min-height:0}#status{grid-column:2;grid-row:1}#chart{grid-column:2;grid-row:2;height:auto}#sliders{grid-column:2;grid-row:3}}
+@media (orientation:landscape) and (max-height:480px){.top{padding-top:0;padding-bottom:0}nav button{height:44px;flex-direction:row;gap:7px}#status{padding-bottom:3px}main[data-sheet=prof] :is(#layerBox,#v3Box,.l2){display:none}}
 @media (max-width:379px){.seg button{padding:0 7px}.top>.ib{padding:0 8px}h1{font-size:19px}#route [title=Flight]{display:none}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 #acBox .ac1{display:flex;gap:12px;align-items:center;margin-top:4px}
@@ -182,6 +199,7 @@ input[type=file]{font:inherit;font-size:13px;color:var(--sub);max-width:100%}inp
 <symbol id="i-check" viewBox="0 0 24 24"><path d="M4.5 12.5 9.5 17.5 19.5 6.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="i-unfull" viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-prof" viewBox="0 0 24 24"><path d="M3 4v16h18M5.5 16.5 10 9h6l4.5 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="i-plane" viewBox="0 0 24 24"><path d="M21 15.5v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0v5l-8 5v2l8-2.5v5l-2 1.5v1.5l3.5-1 3.5 1v-1.5L13 18v-5z" fill="currentColor"/></symbol>
 <symbol id="i-near" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round"><path d="M3 17C8 17 9 7 21 7" stroke-width="2"/><path d="M3 13C7 13 8 3 21 3M3 21C9 21 10 11 21 11" stroke-width="1.2" stroke-dasharray="2 2.5"/></g></symbol>
 <symbol id="i-height" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M8 6.5 12 3l4 3.5M8 17.5l4 3.5 4-3.5"/><path d="M3 21h4M17 21h4"/></g></symbol>
@@ -213,7 +231,7 @@ input[type=file]{font:inherit;font-size:13px;color:var(--sub);max-width:100%}inp
 <div class="note" id="updMsg" hidden role="status"></div>
 <button type="button" class="note needs-flight" id="exBanner" hidden></button>
 <button type="button" class="note needs-flight" id="warnTop" hidden></button>
-<div id="trkProg" class="prog" hidden role="progressbar" aria-label="Fetching past routes" title="Fetching past routes" aria-valuemin="0" aria-valuemax="100"><svg class="i" aria-hidden="true"><use href="#i-track"/></svg><span><i></i></span></div>
+<div id="trkProg" class="prog" hidden role="progressbar" aria-label="Fetching past routes" title="Fetching past routes" aria-valuemin="0" aria-valuemax="100"><svg class="i" aria-hidden="true"><use href="#i-track"/></svg><b></b><span><i></i></span></div>
 <div id="body">
 <div id="home" class="needs-flight">
   <section id="status" aria-label="Turbulence now">
@@ -246,9 +264,10 @@ input[type=file]{font:inherit;font-size:13px;color:var(--sub);max-width:100%}inp
     <div id="pickBox" role="status" hidden><button type="button" id="pickX" class="ib" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button><div id="pickBody"></div>
       <button type="button" id="pickHere" class="ib" aria-label="I'm here: set my position to this spot"><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg><span>I'm here</span></button><button type="button" id="pickDel" class="ib" aria-label="Delete this entered position" hidden><svg class="i" aria-hidden="true"><use href="#i-x"/></svg><span>Delete</span></button></div>
   </section>
-  <section id="chart"><canvas id="xs" role="img" aria-label="Turbulence by flight time and altitude"></canvas><div id="xsT" hidden></div><div id="xsA" hidden></div>
-    <div class="legend"><span title="Stay strapped in"><i style="background:var(--c3)"></i>Severe</span><span title="Hard to walk"><i style="background:var(--c2)"></i>Mod</span><span title="Drinks ripple"><i style="background:var(--c1)"></i>Light</span><span id="lgStorm" hidden title="Storm cloud"><i style="background:#8b5cf6"></i>Storm</span><span id="lgNone" hidden title="No forecast for this time"><i class="hatch"></i>No data</span></div></section>
+  <section id="chart"><canvas id="xs" role="img" aria-label="Turbulence by flight time and altitude"></canvas><div id="xsT" hidden></div><div id="xsA" hidden></div></section>
   <section id="sliders">
+    <div class="legend"><span title="Stay strapped in"><i style="background:var(--c3)"></i>Severe</span><span title="Hard to walk"><i style="background:var(--c2)"></i>Mod</span><span title="Drinks ripple"><i style="background:var(--c1)"></i>Light</span></div>
+    <div class="legend l2"><span id="lgStorm" hidden title="Storm cloud"><i style="background:#8b5cf6"></i>Storm</span><span id="lgNone" hidden title="No forecast for this time"><i class="hatch"></i>No data</span></div>
     <div class="srow"><span id="mapTOut" class="sl"></span><div class="tr"><div id="mapTG"></div><input type="range" id="mapT" min="0" max="540" step="1" aria-label="Time shown"></div><button type="button" id="mapNow" class="sb" aria-label="Back to now and my position" title="Now"><svg class="i" aria-hidden="true"><use href="#i-me"/></svg></button></div>
     <div class="srow" id="layerBox" hidden><span id="layerOut" class="sl"></span><div class="tr"><div id="layerFlG"></div><input type="range" id="layerFl" min="140" max="450" step="2" aria-label="Altitude shown on the map"></div><button type="button" id="layerMine" class="sb" aria-label="Back to my altitude" title="My altitude"><svg class="i" aria-hidden="true"><use href="#i-plane"/></svg></button></div>
     <div class="srow" id="v3Box" hidden><span id="v3TopOut" class="sl"></span><div class="tr"><div id="v3TopG"></div><input type="range" id="v3Top" min="140" max="450" step="2" aria-label="Hide the turbulence above this altitude in the 3D view"></div><button type="button" id="v3All" class="sb" aria-label="Show all heights" title="All heights"><svg class="i" aria-hidden="true"><use href="#i-height"/></svg></button></div>
@@ -264,6 +283,7 @@ input[type=file]{font:inherit;font-size:13px;color:var(--sub);max-width:100%}inp
 <div class="sub" id="qMsg" role="status"></div>
 <div class="row" id="qSaved"></div>
 </div>
+<div class="needs-flight" id="acCard" hidden><h2>Aircraft</h2><div id="acBox"></div></div>
 <div class="set needs-flight" id="flightCard" hidden>
 <div class="row"><h2 style="flex:1">This flight</h2><select id="fDir" aria-label="Direction"></select></div>
 <div class="sub" id="fDepLabel" style="margin-bottom:-5px">Departs</div>
@@ -273,7 +293,6 @@ input[type=file]{font:inherit;font-size:13px;color:var(--sub);max-width:100%}inp
 <div class="sub" id="fMsg"></div>
 <details class="sub"><summary><svg class="i" aria-hidden="true"><use href="#i-info"/></svg>Timing and levels</summary><div id="fMore"></div></details>
 </div>
-<div class="needs-flight" id="acCard" hidden><h2>Aircraft</h2><div id="acBox"></div></div>
 </div></section>
 <section class="sheet" id="sh-pos" aria-label="Position" tabindex="-1" hidden><div>
 <div class="sh"><b>Position</b><button type="button" class="ib x" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
@@ -305,8 +324,8 @@ input[type=file]{font:inherit;font-size:13px;color:var(--sub);max-width:100%}inp
 </div></section>
 <section class="sheet" id="sh-wx" aria-label="Weather" tabindex="-1" hidden><div>
 <div class="sh"><b>Weather</b><button type="button" class="ib x" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+<div id="wxFig"></div>
 <div id="sigMsg" class="lines" hidden></div>
-<div id="moreCard" class="lines"><div id="windMsg" class="wl" hidden></div><div id="skyMsg" class="lines" hidden></div></div>
 <div id="avoidWrap" class="set" hidden><h2>Past flights</h2><div id="avoidBox" class="sub" hidden></div></div>
 </div></section>
 <section class="sheet" id="sh-set" aria-label="Setup" tabindex="-1" hidden><div>
@@ -325,7 +344,7 @@ input[type=file]{font:inherit;font-size:13px;color:var(--sub);max-width:100%}inp
 <div class="sub">A forecast only. Follow the seatbelt sign.<br><span id="build" title="When this version of the page was published"></span></div>
 </div></section>
 </div>
-<nav aria-label="Pages"><button type="button" data-go="" class="needs-flight"><svg class="i" aria-hidden="true"><use href="#i-plane"/></svg><span>Flight</span></button><button type="button" data-go="fly" class="only-empty"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><span>Flight</span></button><button type="button" data-go="air" class="needs-flight"><svg class="i" aria-hidden="true"><use href="#i-tower"/></svg><span>Airports</span></button><button type="button" data-go="wx" class="needs-flight"><svg class="i" aria-hidden="true"><use href="#i-cloud"/></svg><span>Weather</span></button><button type="button" data-go="set"><svg class="i" aria-hidden="true"><use href="#i-gear"/></svg><span>Setup</span></button></nav>
+<nav aria-label="Pages"><button type="button" data-go="" class="needs-flight"><svg class="i" aria-hidden="true"><use href="#i-flat"/></svg><span>Map</span></button><button type="button" data-go="prof" class="needs-flight"><svg class="i" aria-hidden="true"><use href="#i-prof"/></svg><span>Profile</span></button><button type="button" data-go="fly" class="only-empty"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><span>Flight</span></button><button type="button" data-go="air" class="needs-flight"><svg class="i" aria-hidden="true"><use href="#i-tower"/></svg><span>Airports</span></button><button type="button" data-go="wx" class="needs-flight"><svg class="i" aria-hidden="true"><use href="#i-cloud"/></svg><span>Weather</span></button><button type="button" data-go="set"><svg class="i" aria-hidden="true"><use href="#i-gear"/></svg><span>Setup</span></button></nav>
 <div hidden><h2 id="patchH"></h2><div id="patches"></div></div>   <!-- rough patches: hidden at the user's request (11 Dec); still filled, so it can come back -->
 </main>
 
