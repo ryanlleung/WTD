@@ -129,44 +129,24 @@ input[type=file]{font:inherit;font-size:13px;color:var(--sub);max-width:100%}inp
 #hereList .row{gap:6px}#hereList button{border-color:var(--line)}
 #sug{position:absolute;z-index:20;display:none;background:var(--card);border:1px solid var(--edge);border-radius:4px;overflow:hidden}
 #sug div{padding:0 12px;min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px solid var(--line);cursor:pointer}#sug div:first-child{border-top:0}#sug div.on{background:var(--line)}#sug small{color:var(--sub);white-space:nowrap}
-/* weather and airports: a picture, then tiles of one fact each; a tapped tile's detail under them */
-.tls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.tls.two{grid-template-columns:repeat(2,minmax(0,1fr))}
-.tl{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;min-width:0;min-height:74px;padding:7px 9px;border:1px solid var(--line);border-radius:4px;background:var(--card);text-align:left;line-height:1.2}
-.tl>*{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tl b{font-size:17px}.tl small{font-size:12px;color:var(--sub)}.tl.hot b{color:var(--c2)}
-.tlh{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--sub);height:18px}.tlh .i{width:16px;height:16px;flex:none}.tlh .art{width:20px;height:20px;flex:none}.tlh .wxw{width:16px;height:16px;flex:none;color:var(--c1)}
-.tl[aria-expanded=true]{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}
-button.tl{position:relative}button.tl::after{content:"";position:absolute;right:9px;top:11px;width:6px;height:6px;border-right:1.5px solid var(--sub);border-bottom:1.5px solid var(--sub);transform:rotate(45deg)}button.tl[aria-expanded=true]::after{top:14px;transform:rotate(-135deg)}
-.det{position:relative;border-left:2px solid var(--acc);padding:2px 0 2px 10px;display:flex;flex-direction:column;gap:7px}
-dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;font-size:14px;line-height:1.35}dt{color:var(--sub)}dd{margin:0}
-/* airports: takeoff's above landing's, the runway drawing beside the tiles */
-.apg{display:flex;flex-direction:column;gap:14px}.apg>*{min-width:0}.apg>*+*{border-top:1px solid var(--line);padding-top:12px}.apg>div{display:flex;flex-direction:column;gap:8px}
-.apx{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:0 10px;align-items:center}.apx>*{min-width:0}
-.aph{display:flex;align-items:center;gap:10px;font-size:15px;line-height:1.25}.aph>b{font:700 24px/1 var(--mono)}.aph>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.aph>.r{flex:none;text-align:right;font-weight:700}
-.aph small{display:block;font-size:12px;font-weight:400;color:var(--sub);overflow:hidden;text-overflow:ellipsis}.apw{display:flex;gap:7px;align-items:center;font-size:14px;color:var(--c2)}.apw .i{width:17px;height:17px}
 /* weather: where you land, its next hours, then a line each for the way there */
 #sigMsg{display:none}#wxTitle{font-size:16px;font-weight:400;color:var(--sub);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wxh{display:flex;align-items:center;justify-content:space-between;gap:12px}.wxh b{display:block;font-size:76px;line-height:1}.wxh span{display:block;font-size:20px;line-height:1.25;margin-top:8px}.wxh span.big{font-size:30px;font-weight:700;margin:0}.wxh svg{width:min(32vw,128px);height:min(32vw,128px);flex:none}
 .wxhr{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);margin-top:16px;padding:12px 0;border-top:1px solid var(--line)}.wxhr>div{display:flex;flex-direction:column;align-items:center;gap:6px}.wxhr small{font-size:13px;color:var(--sub);white-space:nowrap}.wxhr svg{width:32px;height:32px}
 #wxFig h2{font-family:inherit;font-size:16px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--sub);margin:10px 0 8px}.wxl{display:flex;align-items:center;gap:14px;min-height:62px;padding:8px 0;border-top:1px solid var(--line);line-height:1.3}.wxl .i{width:26px;height:26px;flex:none}.wxl>div{min-width:0}.wxl b{display:block;font-size:17px}.wxl small{font-size:14px;color:var(--sub)}.wxl.hot .i,.wxl.hot b{color:var(--c2)}
 .avr{display:flex;gap:10px;align-items:center;margin-top:7px}.avr>b{width:52px;flex:none}.avr>div{flex:1;display:flex;flex-direction:column;gap:2px}.avb{display:flex;align-items:center;height:12px;font-size:11px}.avb i{height:9px}.avb span{margin-left:5px}
-.rwbox{font-size:13px;line-height:1.4;position:relative}
-.rwlive{position:absolute;left:0;top:0;z-index:1;display:inline-flex;align-items:center;gap:3px;font-size:12px;padding:3px 7px;min-height:28px;border-radius:4px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
-.rwlive svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}.rwlive[disabled]{opacity:.5}
-.rwlvt{margin:2px 0 4px}.rwt.lv{fill:var(--lv);font-weight:700}.rwlv{stroke:var(--lv);stroke-width:1.6;opacity:.85}.rwlh,.rwp{fill:var(--lv)}.rwp{stroke:var(--bg);stroke-width:.5}.rwbox{--lv:light-dark(#13804a,#3fc27a)}
-.rwils{fill:var(--ink);opacity:.13}.rwilc{stroke:var(--ink);stroke-width:1;stroke-dasharray:3 2;opacity:.8}.rwilh{fill:var(--ink)}
-.rwd{display:block;width:100%;max-width:190px;margin:0 auto 4px;overflow:visible}
-.rwo{fill:none;stroke:var(--line);stroke-width:.6}
-.rwl{stroke:var(--sub);stroke-linecap:butt}.rwl.on{stroke:var(--ink)}
-.rwt{font-size:6px;fill:var(--sub);text-anchor:middle;paint-order:stroke;stroke:var(--bg);stroke-width:1.6px;stroke-linejoin:round}.rwt.on{fill:var(--ink);font-weight:700}
-.rww{stroke:var(--c1);stroke-width:5;opacity:.35}.rwh{fill:var(--c1);opacity:.55}
-.rws{stroke:var(--sub);stroke-width:.8}.rwk{font-size:5px;fill:var(--sub)}.rwn{fill:var(--sub)}
-.x2{color:var(--c2)}.x3{color:var(--c3);font-weight:600}
+/* airports: the runway ahead at each end, half the sheet each; the scene is dark enough for white words in either theme */
+#sh-air{border-top:0}#sh-air>div,#apCard{max-width:none;height:100%;padding:0}.apg{height:100%;min-height:520px;display:grid;grid-template-rows:repeat(2,minmax(0,1fr));gap:1px;background:var(--line)}.apg>div{position:relative;overflow:hidden;color:#fff;background:#05080b}.apg>div>svg{display:block;position:absolute;inset:0}
+.aph{position:absolute;left:var(--pad);top:9px;right:104px;font-size:14px;line-height:1.3;text-shadow:0 1px 3px #000a}.sheet .aph h2{margin:0;font:700 20px/1.2 inherit;font-family:inherit;font-size:20px;letter-spacing:0;text-transform:none;color:#fff}.aph>span{display:block}.aph .apw{display:flex;gap:6px;align-items:center;color:#ffb066}.rwlvt{display:-webkit-box!important;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.apw .i{width:16px;height:16px;flex:none}
+.rwlive{position:absolute;right:var(--pad);top:10px;display:inline-flex;align-items:center;gap:6px;font-size:14px;padding:0 12px;min-height:44px;border-radius:4px;border:1px solid #33464f;background:#0b1116;color:#fff}.rwlive svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}.rwlive[disabled]{opacity:.6}
+.apf{position:absolute;inset:auto 0 0;height:66px;padding:0 max(var(--pad),calc(50% - 310px));display:flex;align-items:center;justify-content:space-between;gap:8px;background:#05080bd9;color-scheme:dark}.apf>div{display:flex;align-items:center;gap:8px;min-width:0}.apf svg{width:28px;height:28px;flex:none}.apf .i{width:24px;height:24px}.apf span{min-width:0;line-height:1.25;white-space:nowrap}.apf b{display:block;font-size:16px}.apf small{font-size:13px;color:#a9bcc6}
 /* on its side: the map on the left, the rest on the right */
 @media (orientation:landscape) and (max-height:600px),(min-width:900px){
 #home{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto}
 main #home #chart{display:block}#stage{grid-row:1/4;min-height:0}#status{grid-column:2;grid-row:1}#chart{grid-column:2;grid-row:2;height:auto}#sliders{grid-column:2;grid-row:3}}
 @media (orientation:landscape) and (max-height:480px){.top{padding-top:0;padding-bottom:0}nav button{height:44px;flex-direction:row;gap:7px}#status{padding-bottom:3px}main[data-sheet=prof] :is(#layerBox,#v3Box,.l2){display:none}}
-@media (max-width:379px){.tl{padding:7px}.tl b{font-size:15.5px}button.tl::after{display:none}.tls.two .tl b{font-size:14.5px}.seg button{padding:0 7px}.top>.ib{padding:0 8px}h1{font-size:19px}#route [title=Flight]{display:none}}
+@media (orientation:landscape) and (max-height:480px){.apg{min-height:240px;grid-template-rows:none;grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:379px){.seg button{padding:0 7px}.top>.ib{padding:0 8px}h1{font-size:19px}#route [title=Flight]{display:none}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 #acBox .acn{font-size:20px;font-weight:700;line-height:1.1}.apk{display:inline-flex;align-items:flex-start;gap:3px}.apk svg{width:14px;height:14px;flex:none;color:var(--sub);margin-top:2px}.apc{display:flex;flex-wrap:wrap;align-items:center;gap:3px 10px;font-size:13px;line-height:1.3;margin-top:5px}
 .tag{font-size:11px;font-weight:600;color:var(--sub);background:light-dark(#eef0f3,#24272b);border-radius:3px;padding:1px 5px}
@@ -320,7 +300,6 @@ main #home #chart{display:block}#stage{grid-row:1/4;min-height:0}#status{grid-co
 </div></details>
 </div></section>
 <section class="sheet" id="sh-air" aria-label="Airports" tabindex="-1" hidden><div>
-<div class="sh"><b>Airports</b><button type="button" class="ib x" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
 <div id="apCard" hidden><div id="apBox" class="apg"></div></div>
 </div></section>
 <section class="sheet" id="sh-wx" aria-label="Weather" tabindex="-1" hidden><div>
