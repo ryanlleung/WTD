@@ -1,0 +1,46 @@
+// The altitude profile's turbulence picture (xsField), on a made-up flight. Run: node tests/profile.mjs (prints PASS lines).
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+import { extractFunction, readApp } from "../replay/lib/extract.mjs";
+
+const src = readApp(fileURLToPath(new URL("../site/app.js", import.meta.url)));
+const line = s => { const i = src.indexOf(s); return src.slice(i, src.indexOf("\n", i)); };
+const COL = { 1: [0, 0, 255], 2: [255, 160, 0], 3: [255, 0, 0] };
+const L = [10, 30, 60, 100, 140, 180, 240, 270, 300, 340, 390, 450], T = { light: .14, moderate: .2, severe: .45 }, dur = 500;
+const ctx = { Math, Float32Array, Float64Array, Uint8Array, Array, JSON, console, catColor: q => q, rgbOf: q => COL[q] || [9, 9, 9], css: () => "", darkNow: () => true, ov: () => false,
+  edrLut: () => ({ key: 1, rgb: Array.from({ length: 256 }, () => COL[3]) }),
+  document: { createElement: () => { const c = {}; c.getContext = () => ({ createImageData: (w, h) => (c.im = { data: new Uint8ClampedArray(w * h * 4) }), putImageData() {} }); return c; } } };
+vm.createContext(ctx);
+vm.runInContext(["let D = null; const CALM = 0.10; let XSF = null;", line("const xsOn ="), ...["bracket", "edrFl", "cat", "xsCurve", "xsField", "xsBlur"].map(f => extractFunction(src, f)),
+  "this.go = (d, W, A) => { D = d; XSF = null; return xsField(W, A); };"].join("\n"), ctx);
+let bad = 0;
+const check = (ok, what) => { console.log((ok ? "PASS " : "FAIL ") + what); if (!ok) bad++; };
+
+const W = 412, hgt = 600, f0 = 0, f1 = 470, A = { t: 0, pb: hgt, f0, f1, X: t => t / dur * W, T: x => x / W * dur };
+const run = edr => { const points = []; for (let t = 0; t <= dur; t += 5) { const e = edr(t); points.push({ t, edr: e, pc: L.map(() => 9) }); }
+  const f = ctx.go({ points, levels_fl: L, duration_min: dur, thresholds: T }, W, A), d = f.c.im.data, w = f.c.width, h = f.c.height;
+  return { points, f, w, h, at: (x, r) => { const k = (r * w + x) * 4; return d[k + 3] ? (d[k + 2] === 255 ? 1 : d[k + 1] === 160 ? 2 : 3) : 0; } }; };
+const rowOf = (q, fl) => Math.max(0, Math.min(q.h - 1, Math.floor((f1 - fl) / (f1 - f0) * q.h)));
+
+// a layer of rough air whose top climbs along the flight: its edge must climb with it, not in steps the width of a bar
+const slope = run(t => L.map(l => { const v = .3 - Math.abs(l - 200 - t * .3) / 400; return v < .14 ? 0 : v; }));
+const top = x => { for (let r = 0; r < slope.h; r++) if (slope.at(x, r)) return r; return slope.h; };
+let big = 0, ups = 0; for (let x = 41; x < W - 60; x++) { const d = Math.abs(top(x) - top(x - 1)); big = Math.max(big, d); if (d) ups++; }
+check(big <= 6 && ups > 25, `the edge of a sloping layer moves gradually (largest step ${big * 2} px, moves at ${ups} places)`);
+
+// no rough air may be lost: each route point's own category shows within a few px of its place
+let lost = 0, all = 0; const spots = [[100, 340, .5], [200, 240, .16], [205, 100, .22], [300, 30, .3], [400, 390, .46], [500, 60, .15]];
+const spike = run(t => L.map(l => (spots.find(s => s[0] === t && s[1] === l) || [0, 0, 0])[2]));
+for (const [t, l, v] of spots) { all++; const want = v >= .45 ? 3 : v >= .2 ? 2 : 1, x0 = Math.min(W - 1, Math.round(A.X(t))), r0 = rowOf(spike, l); let m = 0;
+  for (let x = Math.max(0, x0 - 2); x <= Math.min(W - 1, x0 + 2); x++) for (let r = Math.max(0, r0 - 2); r <= Math.min(spike.h - 1, r0 + 2); r++) m = Math.max(m, spike.at(x, r) === 0 ? 0 : spike.at(x, r));
+  if (m < want) { lost++; console.log("  lost", t, l, v, m); } }
+check(!lost, `single rough points of 5 minutes all show (${all - lost} of ${all})`);
+
+// and none made up: nothing shows where the forecast is calm
+const calm = run(() => L.map(() => 0)); let any = 0; for (let x = 0; x < W; x++) for (let r = 0; r < calm.h; r++) if (calm.at(x, r)) any++;
+let far = 0; for (let x = 0; x < W; x++) for (let r = 0; r < spike.h; r++) if (spike.at(x, r) && !spots.some(s => Math.abs(A.X(s[0]) - x) < 12)) far++;
+check(!any && !far, "calm air stays clear");
+
+const gap = run(t => t > 200 && t < 300 ? null : L.map(() => .16)), g = gap.f.none;
+check(g.length === 1 && Math.abs(g[0][0] - A.X(202.5)) < 3 && Math.abs(g[0][1] - A.X(297.5)) < 3 && !gap.at(Math.round(A.X(250)), 50), "a stretch without a forecast is left for the hatching");
+process.exit(bad ? 1 : 0);
