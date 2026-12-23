@@ -1562,7 +1562,7 @@ function drawMap(st, quick) {
   }
   for (const sg of sigMarks(sigs, s, () => k0)) {   // icons chosen the same way wherever the map is moved
     const x = X(sg._c[1]), y = Y(sg._c[0]); if (x > -20 && x < W + 20 && y > -20 && y < H + 20) hazIcon(g, sg.hazard, x, y, HAZ[sg.hazard][1]); }
-  drawBolts(g, when, (la, lo) => [X(lo), Y(la)], W, H);
+  drawBolts(g, when, s, (la, lo) => [X(lo), Y(la), 1], W, H);
   { const kR = layerLevel(st); for (const r of repLive(when)) { const x = X(r[1]), y = Y(r[0]); if (x > -8 && x < W + 8 && y > -8 && y < H + 8) repMark(g, x, y, r, kR); } }
   if (ov("cities")) {                       // chosen at a zoom a quarter-step below this one, so a pinch only spreads them
     const sb = Math.pow(2, Math.floor(Math.log2(s) * 4) / 4), sp = W / (k0 * sb), rk = sp > 140 ? 1 : sp > 70 ? 2 : sp > 30 ? 3 : sp > 12 ? 4 : 5;
@@ -2264,13 +2264,24 @@ function satPlane(lay, ms) {            // cold tops per layer cell (kelvin - 15
 function boltAt(g, x, y) {               // a small lightning bolt
   g.beginPath(); g.moveTo(x + 1.5, y - 5); g.lineTo(x - 2.5, y + 0.8); g.lineTo(x, y + 0.8); g.lineTo(x - 1.5, y + 5); g.lineTo(x + 2.5, y - 0.8); g.lineTo(x, y - 0.8); g.closePath(); g.fill(); g.stroke();
 }
-function drawBolts(g, ms, at, W, H) {    // at(lat, lon) -> [x, y] or null; at most one bolt per 10 px square
-  if (!satOn(ms) || !SAT.fl.length) return;
-  g.save(); g.fillStyle = "#facc15"; g.strokeStyle = "rgba(0,0,0,.55)"; g.lineWidth = 0.8; const seen = new Set();
+// Which flashes get a bolt where they crowd: the strongest in each square of the ground, 11 to 22 px wide at this zoom (ky, px
+// a degree) and halving as it grows. Never from what is on screen, so moving the map can't swap them, and zooming in only adds.
+let BOLTS = { key: "" };
+function boltPick(ky) {
+  const z = Math.floor(Math.log2(ky / 11)), key = SGEN + "|" + z; if (BOLTS.key === key) return BOLTS.list;
+  const c = Math.pow(2, -z), best = new Map();
   for (let k = 0; k < SAT.fl.length; k += 2) {
-    const i = SAT.fl[k], la = 90 - (Math.floor(i / SAT.w) + 0.5) * SAT.step, lo = -180 + (i % SAT.w + 0.5) * SAT.step, q = at(la, lo);
-    if (!q || q[0] < -6 || q[0] > W + 6 || q[1] < -6 || q[1] > H + 6) continue;
-    const key = Math.round(q[0] / 10) + "," + Math.round(q[1] / 10); if (seen.has(key)) continue; seen.add(key); boltAt(g, q[0], q[1]);
+    const i = SAT.fl[k], n = SAT.fl[k + 1], la = 90 - (Math.floor(i / SAT.w) + 0.5) * SAT.step, lo = -180 + (i % SAT.w + 0.5) * SAT.step, q = Math.floor(la / c) + "," + Math.floor(lo / c), b = best.get(q);
+    if (!b || n > b[2]) best.set(q, [la, lo, n]);
+  }
+  BOLTS = { key, list: [...best.values()] }; return BOLTS.list;
+}
+function drawBolts(g, ms, ky, at, W, H) {   // at(lat, lon) -> [x, y, how solid 0-1]
+  if (!satOn(ms) || !SAT.fl.length) return;
+  g.save(); g.fillStyle = "#facc15"; g.strokeStyle = "rgba(0,0,0,.55)"; g.lineWidth = 0.8;
+  for (const [la, lo] of boltPick(ky)) {
+    const [x, y, a] = at(la, lo); if (a <= 0 || x < -6 || x > W + 6 || y < -6 || y > H + 6) continue;
+    g.globalAlpha = Math.min(1, a); boltAt(g, x, y);
   }
   g.restore();
 }
@@ -3553,7 +3564,7 @@ function drawGlobe(g, W, H, st, o) {
       const [x, y, z] = pj(sg._c[0], sg._c[1]); if (z <= 0.05 || x < -20 || x > W + 20 || y < -20 || y > H + 20) continue;
       g.save(); g.globalAlpha = Math.min(1, (z - 0.05) / 0.2); hazIcon(g, sg.hazard, x, y, HAZ[sg.hazard][1]); g.restore();   // fades towards the rim
     }
-    drawBolts(g, o.when, (la, lo) => { const q = pj(la, lo); return q[2] > 0.05 ? q : null; }, W, H);
+    drawBolts(g, o.when, r * rad, (la, lo) => { const q = pj(la, lo); return [q[0], q[1], (q[2] - 0.05) / 0.2]; }, W, H);   // fading towards the rim
     for (const r of repLive(o.when)) { const q = pj(r[0], r[1]); if (q[2] > 0.05) repMark(g, q[0], q[1], r, kL); } }
   { const thin = (pts, dash) => { g.save(); g.strokeStyle = css("--sub"); g.lineWidth = 1.5; g.globalAlpha = 0.7; g.setLineDash(dash); line(pts); g.restore(); };
     const flown = o.flown || [];
