@@ -455,18 +455,19 @@ function futureFl(st, tt) {
   return p;
 }
 
-// ---------- one screen: the map (flat, globe or 3D), chart and sliders; everything else is a sheet over them
-let SHEET = "", watcher = null;            // the sheet open now ("" = none): fly, pos, air, wx, set
+// ---------- one screen: the map (flat, globe or 3D) and sliders, or the altitude profile in the map's place; everything else is a sheet over them
+let SHEET = "", watcher = null;            // the sheet open now ("" = none: the map): prof (not a sheet: the profile's screen), fly, pos, air, wx, set
 function sheetSync() {                     // with no flight yet the Flight sheet stands in for the screen
   const m = document.querySelector("main"), on = SHEET || (D ? "" : "fly");
   if (m.dataset.sheet !== on) m.dataset.sheet = on;
   for (const el of document.querySelectorAll(".sheet")) setProp(el, "hidden", el.id !== "sh-" + on);
   for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-current", String(b.dataset.go === on));
-  setProp($("home"), "inert", !!on);
+  setProp($("home"), "inert", !!on && on !== "prof");
 }
 function openSheet(k) {
   const was = SHEET; SHEET = k || ""; sheetSync();
-  if (SHEET && SHEET !== was) { const el = $("sh-" + SHEET); el.scrollTop = 0; el.focus({ preventScroll: true }); }
+  if (D && SHEET !== was && (SHEET === "prof" || was === "prof" || SHEET === "wx")) renderSoon();   // the weather picture is drawn only while open; the map and the profile are sized to the screen they get
+  if (SHEET && SHEET !== was && SHEET !== "prof") { const el = $("sh-" + SHEET); el.scrollTop = 0; el.focus({ preventScroll: true }); }
   if (SHEET && !watcher && "CloseWatcher" in window) {   // Android's back gesture (and Escape) closes the sheet, not the page
     try { watcher = new CloseWatcher(); watcher.onclose = () => { watcher = null; openSheet(""); }; } catch (e) { watcher = null; }
   } else if (!SHEET && watcher) { const w = watcher; watcher = null; w.onclose = null; w.destroy(); }
@@ -573,7 +574,7 @@ function sizeCanvas(cv) {                  // a fresh drawing surface; the memor
 // The altitude chart, drawn only while it is on screen (again as it comes into view).
 let XS_STALE = false;
 function sectionIfSeen(st) {
-  const r = $("xs").getBoundingClientRect(); if (r.height && (r.bottom < -80 || r.top > innerHeight + 80)) { XS_STALE = true; return; }
+  const r = $("xs").getBoundingClientRect(); if (!r.height || (r.bottom < -80 || r.top > innerHeight + 80)) { XS_STALE = true; return; }
   XS_STALE = false; drawSection(st);
 }
 if ("IntersectionObserver" in window) new IntersectionObserver(es => { if (XS_STALE && D && es.some(x => x.isIntersecting)) { XS_STALE = false; drawSection(current()); } }).observe($("xs"));
@@ -589,13 +590,13 @@ function groundAlong() {
   const v = TIX === false ? null : { h, max, im, ok };
   GALONG = { key, v, g: TGEN }; return v;
 }
-// The chart's axes: its columns are the sliders' (--pad, --lab and --end in index.html), and along it runs the time
-// slider's own stretched scale, so a place on the slider is right under the same time on the chart.
-const XL = 70, XR = 64;
+// The chart's axes: it is as wide as the slider tracks (--pad in index.html either side), and along it runs the time slider's
+// own stretched scale, so a place on the slider is right under the same time on the chart. The altitudes stand inside it.
+const XPAD = 10;
 function xsAxes(W, H) {
-  const L = D.levels_fl, dur = D.duration_min, step = L.length > 1 ? (L[L.length - 1] - L[0]) / (L.length - 1) : 50, w = W - XL - XR, t = 15, b = 17, gs = 24, pb = H - b - gs;   // gs: the ground strip under the chart
+  const L = D.levels_fl, dur = D.duration_min, step = L.length > 1 ? (L[L.length - 1] - L[0]) / (L.length - 1) : 50, w = W - 2 * XPAD, t = 13, b = 17, gs = 24, pb = H - b - gs;   // gs: the ground strip under the chart
   const f0 = L[0] <= 30 ? 0 : L[0] - step / 2, f1 = L[L.length - 1] + step / 2;   // with the levels below FL140, from the ground
-  return { l: XL, r: XR, t, b, gs, pb, f0, f1, dur, X: m => XL + tsFrac(m, dur) * w, T: x => tsMin((x - XL) / w * TS_N, dur), Y: f => t + (1 - (f - f0) / (f1 - f0)) * (pb - t) };
+  return { l: XPAD, r: XPAD, t, b, gs, pb, f0, f1, dur, X: m => XPAD + tsFrac(m, dur) * w, T: x => tsMin((x - XPAD) / w * TS_N, dur), Y: f => t + (1 - (f - f0) / (f1 - f0)) * (pb - t) };
 }
 // The sliders' tracks, coloured by the turbulence along them, and their lines on the chart: the time shown, an altitude set by hand.
 let TRACKS = "";
@@ -604,7 +605,7 @@ function tracks(st, mm) {
   if (TRACKS === key) return; TRACKS = key;
   const grad = (n, f) => { const out = []; let was = null, i0 = 0; for (let i = 0; i <= n; i++) { const c = i < n ? f((i + .5) / n) : null; if (c !== was) { if (was) out.push(`${was} ${i0 / n * 100}% ${i / n * 100}%`); was = c; i0 = i; } } return `linear-gradient(90deg,${out.join()})`; };
   const col = (t, fl) => { const c = t < 0 || t > st.dur ? -1 : cat(edrAt(t, fl)); return c < 0 ? css("--na") : catColor(c); };
-  $("mapTG").style.background = grad(90, f => { const t = mm.all ? (mm.T0 + f * (mm.T1 - mm.T0) - st.tk) / 60000 : tsMin(f * TS_N, st.dur); return col(t, set != null ? set : futureFl(st, Math.max(0, Math.min(st.dur, t)))); });
+  $("mapTG").style.background = grad(90, f => { const t = mm.all ? (mm.T0 + f * (mm.T1 - mm.T0) - st.tk) / 60000 : tsMin(f * TS_N, st.dur); return col(t, set != null ? set : mm.all ? layerLevel(st) : futureFl(st, Math.max(0, Math.min(st.dur, t)))); });
   $("layerFlG").style.background = $("v3TopG").style.background = grad(48, f => col(mm.all && !mm.ring ? -1 : mm.tv, lo + f * (hi - lo)));
   const W = $("xs").clientWidth, H = $("xs").clientHeight, A = xsAxes(W, H), a = $("xsT"), b = $("xsA"), at = mm.set && mm.ring ? A.X(mm.tv) : null, fl = S.view3 ? S.v3top : set;
   setProp(a, "hidden", at == null); if (at != null) a.style.cssText = `transform:translate(${at.toFixed(1)}px,${A.t}px);height:${H - A.b - A.t}px`;
@@ -737,10 +738,9 @@ function drawSection(st) {
   g.globalAlpha = 1;
   // axes
   g.font = "12px B612,system-ui,sans-serif"; g.fillStyle = sub; g.strokeStyle = line; g.lineWidth = 1;
-  g.textAlign = "right"; g.textBaseline = "middle";
-  for (let f = 100; f <= f1; f += 100) { if (f % 200 === 0 || Y(0) - Y(100) > 13) g.fillText(f / 10 + "k", l - 6, Y(f)); g.beginPath(); g.moveTo(l, Y(f)); g.lineTo(W - r, Y(f)); g.globalAlpha = .6; g.stroke(); g.globalAlpha = 1; }
+  for (let f = 100; f <= f1; f += 100) { g.beginPath(); g.moveTo(l, Y(f)); g.lineTo(W - r, Y(f)); g.globalAlpha = .6; g.stroke(); g.globalAlpha = 1; }
   g.textAlign = "center"; g.textBaseline = "top";
-  { let last = -99; const end = X(dur); g.fillText("0", l, H - b + 4);   // hours, where there is room
+  { let last = -99; const end = X(dur); g.textAlign = "left"; g.fillText("0", l, H - b + 4); g.textAlign = "center";   // hours, where there is room
     for (let h = 1; h * 60 < dur; h++) { const x = X(h * 60); if (x - Math.max(last, l) < 30 || x > end - 8) continue; g.fillText(`+${h}h`, x, H - b + 4); last = x; } }
   // storm-cloud tops (purple marks), the tropopause (dotted) and night (dark strip under the chart)
   const depMs = Date.parse(D.dep_utc);
@@ -798,8 +798,12 @@ function drawSection(st) {
   setProp($("lgStorm"), "hidden", !seen.storm);
   // planned profile
   g.setLineDash([5, 4]); g.strokeStyle = ink; g.lineWidth = 1.5; g.beginPath();
-  P.forEach((p, i) => { const y = Y(Math.max(f0, p.fl)); i ? g.lineTo(X(p.t), y) : g.moveTo(X(p.t), y); });
+  P.forEach((p, i) => { const y = Y(Math.max(f0, altFl(p.t))); i ? g.lineTo(X(p.t), y) : g.moveTo(X(p.t), y); });
   g.stroke(); g.setLineDash([]);
+  // altitudes, on top of the shading at the left edge
+  g.save(); g.font = "12px B612,system-ui,sans-serif"; g.textAlign = "left"; g.textBaseline = "middle"; g.lineWidth = 3.5; g.lineJoin = "round"; g.strokeStyle = css("--bg"); g.fillStyle = ink;
+  for (let f = 100; f <= f1 - 10; f += 100) if (f % 200 === 0 || Y(0) - Y(100) > 13) { g.strokeText(f / 10 + "k", l + 3, Y(f)); g.fillText(f / 10 + "k", l + 3, Y(f)); }
+  g.restore();
   // you
   if (st.t >= 0 && st.t <= dur) {
     const x = X(st.t), y = Y(Math.max(f0, Math.min(f1, st.fl)));
@@ -1199,8 +1203,8 @@ function drawAirports(st) {
   const worst = (a, b) => { let c = -1; for (let t = a; t <= b; t += 2) c = Math.max(c, cat(edrAt(t, altFl(t)))); return c; };
   const html = [[D.from, off, "Takeoff", worst(0, 30), "Climb"], [D.to, land, "Landing", worst(Math.max(0, D.duration_min - 30), D.duration_min), "Descent"]].map(([a, when, what, bump, phase]) => {
     if (!AP) airports().then(renderSoon).catch(() => {});
-    const info = apInfo(a.code), ap = AP && AP.get(a.code), tz = ap && ap.tz, row = (k, t) => `<div class="apr">${apIco(k)}<div>${t}</div></div>`, out = [];
-    out.push(`<div class="aph">${esc(a.code)}<small>${esc(ap ? ap.name : a.name || "")}${info && info[1] && (!ap || info[1] !== ap.name) ? " · " + esc(info[1]) : ""}${info && info[2] !== info[1] && !(ap && ap.name.startsWith(info[2])) ? ", " + esc(info[2]) : ""}${ap && ap.icao ? " · " + esc(ap.icao) : ""}</small></div>`);
+    const info = apInfo(a.code), ap = AP && AP.get(a.code), tz = ap && ap.tz, row = (k, t) => `<div class="apr">${apIco(k)}<div>${t}</div></div>`, out = []; let rwb = "";
+    const head = (`<div class="aph">${esc(a.code)}<small>${esc(ap ? ap.name : a.name || "")}${info && info[1] && (!ap || info[1] !== ap.name) ? " · " + esc(info[1]) : ""}${info && info[2] !== info[1] && !(ap && ap.name.startsWith(info[2])) ? ", " + esc(info[2]) : ""}${ap && ap.icao ? " · " + esc(ap.icao) : ""}</small></div>`);
     const tag = t => `<span class="tag">${t}</span>`, chips = h => `<div class="apc">${h}</div>`;
     if (tz) out.push(row("clock", `<b>${tzClock(when, tz)}</b> <span class="sub">${tzOff(when, tz)} · now ${tzClock(now, tz)}</span>`));
     { const s = sunTimes(a.lat, a.lon, when), f = ms => tz ? tzClock(ms, tz) : clock(ms), c = [];
@@ -1231,17 +1235,102 @@ function drawAirports(st) {
       else if (lv && lv.L.t) live = lv.ends.length ? lv.ends.map(([e, c]) => `<b>${esc(e)}</b>` + [c.arr ? ` ↓${c.arr}` : "", c.dep ? ` ↑${c.dep}` : "", c.roll ? ` →${c.roll}` : ""].join("")).join(" · ") + ` <span class="sub">${fromNow(lv.L.t)}${lv.since < lv.L.t - 60000 ? ", since " + span((lv.L.t - lv.since) / 60000) : ""} · ${esc(lv.L.src)}</span>`
         : `No landings or takeoffs <span class="sub">${fromNow(lv.L.t)} · ${lv.L.n} nearby · ${esc(lv.L.src)}</span>`;
       const btn = `<button type="button" class="rwlive" data-live="${esc(a.code)}" aria-label="Which runway is in use now, from live aircraft" title="Runway in use now (live aircraft)"${lv && lv.L.busy ? " disabled" : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19a10 10 0 0 1 0-14M19 5a10 10 0 0 1 0 14M8.5 15.5a5 5 0 0 1 0-7M15.5 8.5a5 5 0 0 1 0 7"/><circle cx="12" cy="12" r="1.6"/></svg>Live</button>`;
-      out.push(`<div class="rwbox">${btn}${d.svg}${live ? `<div class="rwlvt">${live}</div>` : ""}${lines.join("")}</div>`);
+      rwb = (`<div class="rwbox">${btn}${d.svg}${live ? `<div class="rwlvt">${live}</div>` : ""}${lines.join("")}</div>`);
       out.push(row("rwy", lens.slice(0, 4).map(([r, l]) => `${esc(r[0])}/${esc(r[1])} <span class="sub">${l.toLocaleString()}</span>`).join(" · ") + (lens.length > 4 ? ` +${lens.length - 4}` : "") + ` <span class="sub">ft</span>`));
     } else if (rl && rl.length) out.push(row("rwy", rl.slice(0, 4).map(r => `${esc(r[0])}/${esc(r[1])} <span class="sub">${(r[3] || 0).toLocaleString()} ft</span>`).join(" · ") + (rl.length > 4 ? ` +${rl.length - 4}` : "") + (() => { const t = runwayLine(a.code, fc ? fc.base : obs).trim(); return t ? "<br>" + esc(t) : ""; })()));
     if (bump >= 0) out.push(row("bump", `<b>${CATS[bump]}</b> <span class="sub">${phase.toLowerCase()}</span>`));
     const sg = sigLive(when).filter(x => x.pts && inRing(x.pts, a.lat, a.lon));
     if (sg.length) out.push(row("warn", esc([...new Set(sg.map(x => HAZ[x.hazard][0].toLowerCase()))].join(", "))));
-    return "<div>" + out.join("") + "</div>";
+    return `<div>${head}<div class="${rwb ? "apx" : ""}"><div>${out.join("")}</div>${rwb}</div></div>`;
   }).join("");
   if (card.dataset.h !== html) { card.dataset.h = html; $("apBox").innerHTML = html; }
   if (!card.dataset.live) { card.dataset.live = 1; $("apBox").addEventListener("click", e => { const b = e.target.closest("[data-live]"); if (b) liveRunway(b.dataset.live); }); }
   card.hidden = false;
+}
+// ---------- the Weather sheet's picture: the sky at both airports, then the flight from takeoff (left) to landing (right):
+// daylight, wind along the route, storm cloud and cloud below 15,000 ft against the planned altitude, warnings on the way
+let WXHITS = [];                           // the warnings ahead on the route, as listed under the picture (sigOnRoute)
+const WX_ART = (() => {
+  const cl = (x, y, k = 1) => `<path transform="translate(${x} ${y}) scale(${k})" d="M7 18h10a4 4 0 0 0 0-8 6 6 0 0 0-11.5 1.5A3.3 3.3 0 0 0 7 18z" fill="light-dark(#9db0ba,#8aa1ab)"/>`;
+  const sun = '<g stroke="#f0b429" stroke-width="2" stroke-linecap="round"><circle cx="16" cy="16" r="6" fill="#f0b429"/><path d="M16 3v3M16 26v3M3 16h3M26 16h3M6.8 6.8l2.1 2.1M23.1 23.1l2.1 2.1M6.8 25.2l2.1-2.1M23.1 8.9l2.1-2.1"/></g>';
+  const moon = '<path d="M25 19.5A10.5 10.5 0 0 1 12.5 6a10.5 10.5 0 1 0 12.5 13.5z" fill="#c9d4ea" stroke="#7c8db0"/>';
+  const drops = (c, d) => `<path d="${d}" stroke="${c}" stroke-width="2.2" stroke-linecap="round" fill="none"/>`;
+  return { sun, moon, cloud: cl(2, 1, 1.2), partday: `<g transform="translate(9 -3) scale(.75)">${sun}</g>` + cl(0, 5, 1.1), partnight: `<g transform="translate(10 -2) scale(.7)">${moon}</g>` + cl(0, 5, 1.1),
+    rain: cl(2, -4, 1.2) + drops("var(--c1)", "M10 21l-2 6M16 21l-2 6M22 21l-2 6"), snow: cl(2, -4, 1.2) + drops("var(--c1)", "M9 22v.1M16 22v.1M23 22v.1M12 27v.1M19 27v.1"),
+    fog: cl(2, -4, 1.2) + drops("light-dark(#9db0ba,#8aa1ab)", "M6 22h20M9 27h14"), storm: cl(2, -4, 1.2) + '<path d="M17 17l-6 7h4l-2 6 7-8h-4l3-5z" fill="#f0b429"/>' };
+})();
+function wxArt(f, day) {                   // the picture for one observation or forecast period
+  const w = f.wxString || "", c = (f.clouds || []).map(q => q[0]);
+  return /TS/.test(w) ? "storm" : /SN|SG|PL|GS|IC/.test(w) ? "snow" : /RA|DZ|SH|GR/.test(w) ? "rain" : /FG|BR|HZ|FU|DU|SA|VA/.test(w) ? "fog"
+    : c.some(q => q === "BKN" || q === "OVC" || q === "VV") ? "cloud" : c.some(q => q === "FEW" || q === "SCT") ? (day ? "partday" : "partnight") : day ? "sun" : "moon";
+}
+function drawWeather(st) {
+  const box = $("wxFig"), P = D.points, W = Math.round(box.clientWidth); if (!W || P.length < 3) return;
+  const dur = P[P.length - 1].t || 1, X = t => t / dur * W, f1 = v => v.toFixed(1), xw = (a, b) => `x="${Math.round(X(a))}" width="${Math.max(1, Math.round(X(b)) - Math.round(X(a)))}"`, at = p => st.tk + p.t * 60000, out = [], k = fl => Math.round(fl / 10) + "k";
+  const now = st.t > 0 && st.t < st.dur ? `<path d="M${f1(X(st.tc))} 0V999" class="wxnow"/>` : "";   // where you are, across every strip
+  const ico = n => `<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+  const strip = (icon, words, h, body, label) => out.push(`<div class="wxs"><div class="wxh">${ico(icon)}<span>${words}</span></div><svg viewBox="0 0 ${W} ${h}" width="${W}" height="${h}" role="img" aria-label="${esc(label)}">${body}${now}</svg></div>`);
+  // the airports: what the sky does at takeoff and at landing (the forecast, else the latest report)
+  const wx = AWX && AWX.airports;
+  const ends = [[D.from, st.tk], [D.to, st.tk + dur * 60000]].map(([a, when], i) => {
+    const w = wx && wx[a.code], fc = w && w.taf && tafAt(w.taf, when / 1000), obs = w && w.obs, f = fc ? fc.base : obs, day = sunElev(a.lat, a.lon, when) > -0.833;
+    const t = obs && obs.temp != null && Math.abs(obs.obsTime * 1000 - when) < 3 * 3600e3 ? obs.temp : null, wd = f && f.wspd, vr = f && (f.wdir === "VRB" || f.wdir == null), tz = AP && AP.get(a.code) && AP.get(a.code).tz;
+    const worse = fc && fc.temp.find(q => /TS/.test(q.wxString || ""));
+    return `<div class="wxa"><svg viewBox="0 0 32 32" class="wxp" role="img" aria-label="${f ? esc(wxLine(f)) : "no report"}">${f ? WX_ART[wxArt(f, day)] : ""}</svg><div><b>${esc(a.code)}</b> <span class="sub">${tz ? tzClock(when, tz) : clock(when)}</span><div class="wxv">${f ? "" : '<span class="sub">no report</span>'}${t != null ? `<span title="Temperature, latest report">${Math.round(t)}°</span>` : ""}` +
+      (wd ? `<span title="Wind">${vr ? "" : `<svg viewBox="0 0 24 24" class="wxw" style="transform:rotate(${(+f.wdir + 180) % 360}deg)" aria-hidden="true"><path d="M12 2l6 9h-4v11h-4V11H6z" fill="currentColor"/></svg>`}${wd}${f.wgst ? "G" + f.wgst : ""} kt</span>` : f && wd === 0 ? "<span>calm</span>" : "") + (worse ? `<span title="Thunderstorms at times">${ico("storm")}</span>` : "") + `</div></div></div>`; });
+  if (wx) out.push(`<div class="wxe">${ends.join("")}</div>`);
+  { // daylight: night, twilight and day as seen from the aircraft, with sunrise and sunset
+    const el = P.map(p => sunElev(p.lat, p.lon, at(p)) + (p.fl > 250 ? 2.4 : 0)), up = P.map(p => sunUp(p, at(p))), ev = [];
+    for (let i = 1; i < P.length; i++) if (up[i] !== up[i - 1]) ev.push(`${up[i] ? "sunrise" : "sunset"} ${clock(at(P[i]))}`);
+    const mix = (a, b, w) => a.map((v, i) => Math.round(v + (b[i] - v) * w)), N = [22, 32, 66], T = [226, 120, 60], Y = [128, 190, 240];
+    const col = e => `rgb(${e < -8 ? N : e < 0 ? mix(N, T, (e + 8) / 8) : e < 7 ? mix(T, Y, e / 7) : Y})`, gr = P.map((p, i) => `<stop offset="${f1(p.t / dur * 100)}%" stop-color="${col(el[i])}"/>`).join("");
+    const words = ev.length ? ev.slice(0, 3).join(", ").replace(/^./, c => c.toUpperCase()) : up[0] ? "Daylight all the way" : "Dark all the way";
+    strip(up[0] ? "sun" : "moon", words, 16, `<defs><linearGradient id="wxday">${gr}</linearGradient></defs><rect width="${W}" height="16" rx="3" fill="url(#wxday)"/>`, words);
+  }
+  { // wind along the route at the planned altitude: up = pushing, down = against; a jet stream (100 kt or more) as a violet band
+    const seg = []; let tail = 0, mins = 0, saved = 0, top = null;
+    for (let i = 0; i < P.length - 1; i++) {
+      const p = P[i], q = P[i + 1]; if (!p.wind || p.fl < 250) continue;
+      const dl = ((((q.lon - p.lon) + 540) % 360) - 180) * Math.cos(p.lat * rad), b = Math.atan2(dl, q.lat - p.lat), tw = p.wind[0] * Math.sin(b) + p.wind[1] * Math.cos(b), m = q.t - p.t, sp = Math.hypot(p.wind[0], p.wind[1]);
+      tail += tw * m; mins += m; saved += m * tw / 485; if (!top || sp > top.sp) top = { sp, t: p.t }; seg.push([p.t, q.t, tw, sp]);
+    }
+    if (seg.length >= 3) {
+      const big = Math.max(40, ...seg.map(s => Math.abs(s[2]))), mid = 30, y = v => mid - v / big * 26, avg = tail / mins, kmh = v => Math.round(Math.abs(v) * 1.852 / 5) * 5;
+      const jet = seg.filter(s => s[3] >= 100).map(s => `<rect ${xw(s[0], s[1])} height="60" class="wxj"/>`).join("");
+      const bars = seg.map(s => `<rect ${xw(s[0], s[1])} y="${f1(Math.min(mid, y(s[2])))}" height="${f1(Math.max(0.5, Math.abs(y(s[2]) - mid)))}" fill="var(--${s[2] >= 0 ? "c0" : "c2"})"/>`).join("");
+      const hi = seg.reduce((a, s) => Math.abs(s[2]) > Math.abs(a[2]) ? s : a), hx = Math.max(38, Math.min(W - 38, X(hi[0])));
+      const words = `${Math.abs(avg) < 5 ? "Little head- or tailwind" : `${kmh(avg)} km/h ${avg > 0 ? "tailwind" : "headwind"}`}${Math.abs(saved) >= 3 ? ` · ${Math.round(Math.abs(saved))} min ${saved > 0 ? "quicker" : "slower"}` : ""}${top.sp >= 100 ? ' · <span class="wxjk">jet stream</span>' : ""}`;
+      strip("wind", words, 60, jet + bars + `<path d="M0 ${mid}H${W}" class="wxl"/>` + (Math.abs(hi[2]) >= 10 ? `<text x="${f1(hx)}" y="${hi[2] > 0 ? 53 : 15}" class="wxt" text-anchor="middle">${kmh(hi[2])} km/h</text>` : ""), words.replace(/<[^>]+>/g, "") + `, strongest wind ${kmh(top.sp)} km/h ${rel(st, top.t)}`);
+    }
+  }
+  { // cloud: storm tops and the cloud below 15,000 ft, the planned altitude over them, the tropopause dotted
+    const WL = D.wx_levels_fl, sky = P.some(p => p.top != null), low = WL && P.some(p => p.wx);
+    if (sky || low) {
+      const H = 92, big = Math.max(450, ...P.map(p => p.trop || 0)) + 20, y = fl => H - fl / big * H, b = []; let icy = false, any = false;
+      for (let i = 0; i < P.length; i++) {
+        const p = P[i], x0 = i ? (P[i - 1].t + p.t) / 2 : 0, x1 = i < P.length - 1 ? (p.t + P[i + 1].t) / 2 : dur, R4 = (lo, hi, c) => b.push(`<rect ${xw(x0, x1)} y="${f1(y(hi))}" height="${f1(y(lo) - y(hi))}" class="${c}"/>`);
+        if (low && p.wx) WL.forEach((fl, j) => { const v = p.wx[j]; if (!v) return; any = true; if (v === 2) icy = true; R4(j ? (WL[j - 1] + fl) / 2 : 0, j < WL.length - 1 ? (fl + WL[j + 1]) / 2 : fl + 10, v === 2 ? "wxi" : "wxc"); });
+        if (p.top >= 200) R4(0, p.top, "wxs1");
+      }
+      const line = (v, c) => { let d = "", on = false; for (const p of P) { const q = v(p); if (q == null) { on = false; continue; } d += (on ? "L" : "M") + f1(X(p.t)) + " " + f1(y(q)); on = true; } return d ? `<path d="${d}" class="${c}"/>` : ""; };
+      const tops = P.filter(p => p.top >= 200), hi = tops.length ? Math.max(...tops.map(p => p.top)) : 0, over = P.filter(p => p.fl >= 250 && p.top >= p.fl - 20), near = P.filter(p => p.fl >= 250 && p.trop != null && Math.abs(p.trop - p.fl) <= 20);
+      const words = (!sky ? "" : !hi ? "No storm cloud" : `<span class="wxsk">Storm cloud</span> to ${feet(hi)}${over.length ? `, at your altitude ${rel(st, over[0].t)}` : ", below you"}`) || "Cloud";
+      const key = `<div class="wxn"><span><i></i>You</span>${P.some(p => p.trop != null) ? `<span${near.length ? ' title="Bumps are likelier near it"' : ""}><i class="d"></i>Tropopause${near.length ? `, close ${rel(st, near[0].t)}` : ""}</span>` : ""}${any ? '<span class="wxck">Cloud</span>' : ""}${icy ? '<span class="wxik">Icing</span>' : ""}</div>`;
+      strip("storm", words, H, `<rect width="${W}" height="${H}" class="wxb"/>` + b.join("") + [200, 400].map(fl => `<path d="M0 ${f1(y(fl))}H${W}" class="wxg"/><text x="3" y="${f1(y(fl) - 3)}" class="wxt">${k(fl)}</text>`).join("") + line(p => p.trop, "wxtr") + line(p => altFl(p.t), "wxf"), words.replace(/<[^>]+>/g, ""));
+      out.push(key);
+    }
+  }
+  if (WXHITS.length) {   // warnings: a bar each, over the part of the flight they cover
+    const hs = WXHITS.slice(0, 6), body = hs.map(({ s, t0, t1 }, i) => { const w = Math.max(6, X(t1) - X(t0)), x = Math.min(W - w, X(t0)), y = i * 20, txt = s.top == null ? "" : `${s.base ? Math.round(s.base / 1000) + "–" : "to "}${Math.round(s.top / 1000)}k`, right = x + w + 60 < W;
+      return `<rect x="${f1(x)}" y="${y + 2}" width="${f1(w)}" height="15" rx="2" fill="${HAZ[s.hazard][1]}"/><text x="${f1(right ? x + w + 5 : x - 5)}" y="${y + 14}" class="wxt" text-anchor="${right ? "start" : "end"}">${txt}</text>`; }).join("");
+    strip("warn", "Warnings", hs.length * 20, body, `${WXHITS.length} official warnings on the route, listed below`);
+  }
+  { // the hours, and where you are
+    const step = dur > 600 ? 120 : dur > 150 ? 60 : 30, t = []; for (let m = step; m < dur - step * 0.4; m += step) t.push(`<path d="M${f1(X(m))} 0v4" class="wxl"/><text x="${f1(X(m))}" y="15" class="wxt" text-anchor="middle">${step < 60 ? `+${m} min` : `+${m / 60}h`}</text>`);
+    out.push(`<svg class="wxx" viewBox="0 0 ${W} 18" width="${W}" height="18" aria-hidden="true"><text x="0" y="15" class="wxt b">${esc(D.from.code)}</text>${t.join("")}<text x="${W}" y="15" class="wxt b" text-anchor="end">${esc(D.to.code)}</text></svg>`);
+  }
+  const html = `${wx ? out.shift() : ""}<div class="wxr">${out.join("")}</div>`;
+  if (box.dataset.h !== html) { box.dataset.h = html; box.innerHTML = html; }
 }
 // ---------- the aircraft card: what flew this flight on recent days (tools/tracks.py, add_planes)
 // ICAO type: [name, length m, span m, largest takeoff weight t, engines (p: propellers)]; makers' figures, the heaviest version.
@@ -1286,7 +1375,7 @@ function planeShape(len, span, eng, prop) {   // from above, to scale: the drawi
 }
 function drawAircraft() {
   const card = $("acCard"), P = R && R.world && !F.rev && Array.isArray(R.planes) ? R.planes : [], u = usualPlane(P);
-  if (!u) { setProp(card, "hidden", true); return; }
+  if (!u) { const none = '<div class="sub">Not known yet: no recent flights of this number seen.</div>'; if (card.dataset.h !== none) { card.dataset.h = none; $("acBox").innerHTML = none; } setProp(card, "hidden", !(R && R.world)); return; }
   const [type, n, of] = u, t = AC_TYPES[type], chip = (k, v, title) => `<span class="apk" title="${title}">${apIco(k)}${v}</span>`;
   const html = `<div class="ac1">${t ? planeShape(...t.slice(1, 3), t[4], t[5]) : ""}<div><div class="aph">${esc(t ? t[0] : type)}</div><div class="apc">` +
     (n < of ? `<span class="tag" title="Days on this type, of the recent flights seen">${n} of ${of} days</span>` : "") +
@@ -1357,7 +1446,7 @@ function zoomBy(f, px, py) {
   const zMax = MV.s && MV.W ? Math.max(12, MV.W / 0.4 / (MV.s / MV.z * (MV.k0 || 1))) : 12;   // in to 12x the route, or to about 40 km across (an airport's approach)
   const z = Math.max(MV.zMin || 1, Math.min(zMax, MV.z * f)); if (z === MV.z) return;   // out to the whole world
   const st = D ? current() : null, flying = st && st.t >= 0 && st.t <= st.dur, M = MV.inv, r = z / MV.z;
-  if (!flying) MV.follow = false;
+  if (!flying || allTab()) MV.follow = false;
   if (!MV.follow && M && MV.W) {
     if (z <= 1 && r < 1) { MV.lon = null; MV.lat = null; }   // back out to the whole route or the world: centred again
     else {                                 // the place under the point stays under it
@@ -1409,7 +1498,9 @@ function panBy(dx, dy) {
     ovShow(false); render();
   }));
   $("zWorld").addEventListener("click", () => { MV.z = MV.zMin || 1; MV.lon = null; MV.lat = null; MV.follow = true; mapSoon(); });
-  $("zMe").addEventListener("click", () => { MV.follow = true; if (S.globe && MV.lastMe) { MV.glon = MV.lastMe.lon; MV.glat = MV.lastMe.lat; } mapSoon(); });
+  $("zMe").addEventListener("click", () => {
+    if (allTab()) { const st = current(), me = st.at || trackAt(st.tc); if (S.globe) { MV.glon = me.lon; MV.glat = me.lat; } else { MV.lon = MV.mLon + ((me.lon - MV.mLon + 540) % 360) - 180; MV.lat = me.lat; } mapSoon(); return; }   // there once, without following
+    MV.follow = true; if (S.globe && MV.lastMe) { MV.glon = MV.lastMe.lon; MV.glat = MV.lastMe.lat; } mapSoon(); });
   $("layerMine").addEventListener("click", () => { S.layerFl = null; save("wtd:state", S); mapSoon(); });
   // the layers menu: icons that turn map overlays on and off (saved)
   // which views each layer reaches (data-v in index.html: f flat map, g globe, d 3D view, c the altitude chart, which
@@ -1438,7 +1529,14 @@ function panBy(dx, dy) {
     else { playStop(); MAPT = tsMin(Number($("mapT").value), current().dur); }
     mapSoon();
   });
-  const tab = all => { ovShow(false); S.mapAll = all; save("wtd:state", S); playStop(); MAPA = null; render(); };
+  let was = null;                          // the Flight tab's zoom, while the 2 days tab shows the whole route
+  const tab = all => {
+    if (all !== !!S.mapAll) {              // 2 days: the map stays put, and a view that followed you opens out to the route
+      if (all && MV.follow) { was = { z: MV.z, key: MV.key }; MV.z = Math.min(1, MV.z); MV.lon = MV.lat = null; MV.follow = false; }
+      else if (!all && was && was.key === MV.key) { MV.z = was.z; MV.follow = true; was = null; }
+    }
+    ovShow(false); S.mapAll = all; save("wtd:state", S); playStop(); MAPA = null; render();
+  };
   $("tabFlight").addEventListener("click", () => tab(false));
   $("tabAll").addEventListener("click", () => tab(true));
   // back to the present: the slider returns to now and the map goes to where the clock (or GPS) puts you
@@ -1459,7 +1557,7 @@ function drawMap(st, quick) {
   const la0 = Math.min(...lats) - m, la1 = Math.max(...lats) + m, lo0 = Math.min(...lonsU) - m, lo1 = Math.max(...lonsU) + m;
   const k0 = Math.cos(((la0 + la1) / 2) * Math.PI / 180), sx = (W - 88) / ((lo1 - lo0) * k0), sy = Math.max(60, H - 2 * MTOP - 24) / (la1 - la0), s1 = Math.min(sx, sy);
   const key = D.from.code + D.to.code; if (MV.key !== key) { MV.key = key; PICK = null; MV.z = 1; MV.lon = null; MV.lat = null; MV.follow = true; MV.auto = false; }
-  if (!MV.auto && st.t >= 0 && st.t <= st.dur) { MV.auto = true; MV.z = Math.max(1, Math.min(6, st.dur / 150)); MV.follow = true; }   // in flight the map opens on you, about two and a half hours wide
+  if (!MV.auto && !allTab() && st.t >= 0 && st.t <= st.dur) { MV.auto = true; MV.z = Math.max(1, Math.min(6, st.dur / 150)); MV.follow = true; }   // in flight the map opens on you, about two and a half hours wide
   const me = st.at || trackAt(st.tc);
   if (MAPT != null && MAPT > st.dur) MAPT = null;
   const mm = mapMoment(st), tv = mm.tv, then = mm.ring ? youAt(st, tv) : me, when = mm.when;   // the moment the map shows
@@ -1476,7 +1574,7 @@ function drawMap(st, quick) {
   // zooming out below 1 goes as far as the whole world (the maps reach WX.lat north and south)
   const wLat = WX ? WX.lat : 80, sW = Math.min((W - 16) / (360 * k0), (H - 16) / (2 * wLat));
   MV.zMin = Math.min(1, sW / s1); if (MV.z < MV.zMin) MV.z = MV.zMin;
-  if (MV.z > 1 && MV.follow) { MV.lon = then.lon + 360 * Math.round(((lo0 + lo1) / 2 - then.lon) / 360); MV.lat = then.lat; }
+  if (MV.z > 1 && MV.follow && !mm.all) { MV.lon = then.lon + 360 * Math.round(((lo0 + lo1) / 2 - then.lon) / 360); MV.lat = then.lat; }
   const wf = MV.z < 1 && MV.zMin < 1 ? (MV.z - MV.zMin) / (1 - MV.zMin) : 1;   // 1 at the route's view, 0 at the world's
   const s = s1 * MV.z, cLon = MV.lon == null ? (lo0 + lo1) / 2 : MV.lon, cLat = MV.lat == null ? ((la0 + la1) / 2) * wf : MV.lat;
   MV.s = s; MV.k0 = k0; MV.cLon = cLon; MV.cLat = cLat; MV.mLon = (lo0 + lo1) / 2;
@@ -1492,7 +1590,7 @@ function drawMap(st, quick) {
   if (lay) {
     const k = layerLevel(st), LL = D.levels_fl, f = $("layerFl"); setProp(f, "min", String(LL[0])); setProp(f, "max", String(LL[LL.length - 1])); setProp(f, "value", String(k));
     const yf = S.layerFl == null ? layerYou(st) : null, low = yf != null && yf < LL[0] - 5;   // under the lowest forecast level: say where you are
-    { const a = (k * 100).toLocaleString(), b = "ft" + (S.layerFl != null ? "" : low ? " · lowest" : !mm.set || mm.ring ? " · you" : " · cruise"), o = $("layerOut");
+    { const a = (k * 100).toLocaleString(), b = "ft" + (S.layerFl != null ? "" : low ? " · lowest" : !mm.all && (!mm.set || mm.ring) ? " · you" : " · cruise"), o = $("layerOut");
       if (o.dataset.v !== a + "|" + b) { o.dataset.v = a + "|" + b; const x = document.createElement("span"), y = document.createElement("span"); y.className = "sub"; x.textContent = a; y.textContent = b; o.title = a + " " + b; o.replaceChildren(x, y); } }
     setProp($("layerMine"), "className", "sb" + (S.layerFl == null ? " idle" : ""));
   }
@@ -1613,10 +1711,8 @@ function drawMap(st, quick) {
     }
     g.restore();
   }
-  g.fillStyle = css("--ink"); g.font = "600 13px B612,system-ui,sans-serif";
-  for (const [p, lu, name] of [[P[0], lonsU[0], D.from.code], [P[P.length - 1], lonsU[lonsU.length - 1], D.to.code]]) {
-    g.beginPath(); g.arc(Xraw(lu), Y(p.lat), 4, 0, 7); g.fill(); g.fillText(name, Xraw(lu) + 8, Y(p.lat) + 4);
-  }
+  { const at = (p, i) => [Xraw(lonsU[i]), Y(p.lat)];
+    for (const [i, name] of [[0, D.from.code], [P.length - 1, D.to.code]]) apLabel(g, ...at(P[i], i), ...leaves(P, at, i > 0), name, W, H); }
   }
   if (!quick) {
   drawAircraft();
@@ -1637,57 +1733,26 @@ function drawMap(st, quick) {
       : old ? `Official warnings unknown: the list is ${ago}.` : st.tk > (SG.fetched + 4 * 3600) * 1000 ? "Official warnings come out in the last hours before takeoff." : "No official warnings on your route.";
     sm.appendChild(h); if (!live.length && SG && !old) { const a = document.createElement("span"); a.className = "sub"; a.textContent = " " + ago; sm.appendChild(a); }
     live.slice(0, 6).forEach(({ s: sg, t0, t1 }) => {
-      const d = document.createElement("div"); d.style.marginTop = "4px";
-      d.textContent = `${kind(sg)}${alt(sg)} · ${rel(st, Math.max(t0, st.t > st.dur ? t0 : st.tc))}${t1 > t0 ? " for " + span(t1 - Math.max(t0, st.t > st.dur ? t0 : st.tc)) : ""} · in force until ${clock(sg.to * 1000)}`;
+      const d = document.createElement("div");
+      d.innerHTML = '<svg class="i" aria-hidden="true"><use href="#i-warn"/></svg><span></span>'; d.firstChild.style.color = HAZ[sg.hazard][1];
+      d.lastChild.textContent = `${kind(sg)}${alt(sg)} · ${rel(st, Math.max(t0, st.t > st.dur ? t0 : st.tc))}${t1 > t0 ? " for " + span(t1 - Math.max(t0, st.t > st.dur ? t0 : st.tc)) : ""} · in force until ${clock(sg.to * 1000)}`;
       sm.appendChild(d);
     });
     if (other) { const f = document.createElement("div"); f.className = "sub"; f.textContent = `${other} other${other > 1 ? "s" : ""} nearby ${other > 1 ? "are" : "is"} behind you or will have ended before you get there.`; sm.appendChild(f); }
     const x = live[0]; note("warnTop", "warn", x ? `${kind(x.s)} ${rel(st, Math.max(x.t0, st.t > st.dur ? x.t0 : st.tc))}${x.s.top == null ? "" : `, ${x.s.base ? Math.round(x.s.base / 1000) + "–" : "to "}${Math.round(x.s.top / 1000)}k ft`}` + (live.length > 1 ? ` +${live.length - 1}` : "") : "");
   } else note("warnTop", "warn", "");
-  const wm = $("windMsg"), wp = P.filter(p => p.wind && p.fl >= 250); wm.textContent = ""; wm.hidden = wp.length < 3;
-  if (wp.length >= 3) {
-    let tail = 0, mins = 0, top = null, saved = 0;
-    for (let i = 0; i < P.length - 1; i++) {
-      const p = P[i], q = P[i + 1]; if (!p.wind || p.fl < 250) continue;
-      const dl = ((((q.lon - p.lon) + 540) % 360) - 180) * Math.cos(p.lat * rad), b = Math.atan2(dl, q.lat - p.lat), tw = p.wind[0] * Math.sin(b) + p.wind[1] * Math.cos(b), m = q.t - p.t, sp = Math.hypot(p.wind[0], p.wind[1]);
-      tail += tw * m; mins += m; saved += m * tw / 485; if (!top || sp > top.sp) top = { sp, t: p.t, dir: (Math.atan2(-p.wind[0], -p.wind[1]) / rad + 360) % 360 };
-    }
-    const avg = tail / mins, tx = document.createElement("div"); wm.innerHTML = '<svg class="i" aria-hidden="true"><use href="#i-wind"/></svg>'; wm.append(tx);
-    tx.append(`${Math.abs(avg) < 5 ? "Little head- or tailwind" : `${Math.round(Math.abs(avg) * 1.852 / 5) * 5} km/h ${avg > 0 ? "tailwind" : "headwind"}`}` +
-      (Math.abs(saved) >= 3 ? ` (${Math.round(Math.abs(saved))} min ${saved > 0 ? "quicker" : "slower"})` : "") +
-      `. Strongest ${Math.round(top.sp * 1.852 / 10) * 10} km/h, ${rel(st, top.t)}` + (top.sp >= 100 ? ", a jet stream: bumps likeliest at its edges" : "") + ".");
-  }
-  // storm tops, the tropopause and daylight along the route
-  const sk = $("skyMsg"), depAt = Date.parse(D.dep_utc), cr = P.filter(p => p.fl >= 250), parts = []; sk.textContent = "";
-  const tops = cr.filter(p => p.top >= 250);
-  if (cr.some(p => p.top != null)) {
-    if (!tops.length) parts.push("Storm clouds: none up at cruise level.");
-    else {
-      const hi = tops.reduce((a, p) => p.top > a.top ? p : a), over = tops.filter(p => p.top >= p.fl - 20), at = p => clock(st.tk + p.t * 60000), when = a => at(a[0]) + (a.length > 1 ? "–" + at(a[a.length - 1]) : "");
-      parts.push(`Storm clouds: tops to ${feet(hi.top)}` + (over.length ? `; up at your altitude ${over.length > 1 ? "at times " + when(over) : "around " + when(over)} (${span(over.length * 5)} in all)` : ", all below you") + ".");
-    }
-  }
-  const tr = cr.filter(p => p.trop != null);
-  if (tr.length) {
-    const lo = Math.min(...tr.map(p => p.trop)), hi = Math.max(...tr.map(p => p.trop)), near = tr.filter(p => Math.abs(p.trop - p.fl) <= 20);
-    if (near.length) parts.push(`Top of the weather layer: you fly close to it ${rel(st, near[0].t)}, where bumps are more likely.`);
-  }
-  if (P.length > 2) {
-    const up = P.map(p => sunUp(p, depAt + p.t * 60000)), ev = [];
-    for (let i = 1; i < P.length; i++) if (up[i] !== up[i - 1]) ev.push(`${up[i] ? "sunrise" : "sunset"} ${clock(depAt + P[i].t * 60000)}`);
-    parts.push(ev.length ? `Daylight: ${ev.slice(0, 3).join(", ")}.` : `Daylight: ${up[0] ? "daylight" : "dark"} all the way.`);
-  }
-  sk.hidden = !parts.length; const up0 = sunUp(P[0], depAt);
-  parts.forEach(t => { const d = document.createElement("div"), x = document.createElement("span"); d.innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-${t[0] === "S" ? "storm" : t[0] === "T" ? "trop" : up0 ? "sun" : "moon"}"/></svg>`; x.textContent = t.replace(/^Daylight: (.)/, (_, c) => c.toUpperCase()); d.append(x); sk.appendChild(d); });
+  WXHITS = sm.hidden ? [] : hits.filter(h => (st.t > st.dur || h.t1 >= st.tc - 2) && st.tk + h.t0 * 60000 <= h.s.to * 1000);
+  if (SHEET === "wx") drawWeather(st);
   // did earlier flights go round the rough air? (scored by the site against the forecast issued before each)
   const av = (R && R.world && R.tracks ? R.tracks : []).filter(t => t.avoid && t.day), ab = $("avoidBox"); ab.textContent = ""; ab.hidden = !av.length; $("avoidWrap").hidden = !av.length;
   if (av.length) {
-    let better = 0, worse = 0;
+    let better = 0, worse = 0; const most = Math.max(1, ...av.slice(0, 7).flatMap(t => [t.avoid.flown.light, t.avoid.direct.light])) * 1.35;   // leaves room for the minutes after the longest bar
+    ab.innerHTML = '<div>Bumpy minutes forecast: on the path flown (top) and the straight line (bottom)</div>';
     av.slice(0, 7).forEach(t => {
       const a = t.avoid, score = x => x.light + 2 * x.moderate, diff = score(a.direct) - score(a.flown); if (diff >= 15) better++; else if (diff <= -15) worse++;
-      const d = document.createElement("div"); d.style.marginTop = "4px";
-      d.textContent = `${new Date(t.day).toLocaleDateString([], { day: "numeric", month: "short", timeZone: "UTC" })}: flew ${a.extra_km} km further than the straight line, up to ${a.off_km} km from it. Forecast before departure, light or worse: ${a.flown.light} min on the path flown against ${a.direct.light} on the straight line` +
-        (a.flown.moderate || a.direct.moderate ? `; moderate or worse: ${a.flown.moderate} against ${a.direct.moderate}` : "") + `. ${diff >= 15 ? "Smoother than the straight line." : diff <= -15 ? "Rougher than the straight line." : "About the same."}`;
+      const d = document.createElement("div"), bar = x => `<div class="avb"><i style="width:${x.moderate / most * 100}%;background:var(--c2)"></i><i style="width:${Math.max(0, x.light - x.moderate) / most * 100}%;background:var(--c1)"></i><span>${x.light} min</span></div>`;
+      d.className = "avr"; d.title = `${a.extra_km} km further than the straight line, up to ${a.off_km} km from it`;
+      d.innerHTML = `<b>${esc(new Date(t.day).toLocaleDateString([], { day: "numeric", month: "short", timeZone: "UTC" }))}</b><div>${bar(a.flown)}${bar(a.direct)}</div>`;
       ab.appendChild(d);
     });
     const v = document.createElement("div"); v.style.marginTop = "4px";
@@ -1695,7 +1760,6 @@ function drawMap(st, quick) {
       " A few flights can't prove much.";
     ab.appendChild(v);
   }
-  setProp($("moreCard"), "hidden", ["windMsg", "skyMsg", "avoidWrap"].every(k => $(k).hidden));   // the extras' card only when it has something
   }
   if (flat) {
   if (mm.ring) {                            // where the flight is at the slider's time
@@ -2480,6 +2544,19 @@ function geoVecs(name) {                  // for the globe: cos and sin of every
       a[k] = Math.cos(la); a[k + 1] = Math.sin(la); a[k + 2] = Math.cos(lo); a[k + 3] = Math.sin(lo); }
     return a; }));
 }
+// An airport's code by its dot, on the side away from the route (dx, dy: which way the route leaves it on screen), so it
+// doesn't lie over the route or its approach; kept on the map while the airport is.
+function apLabel(g, x, y, dx, dy, name, W, H) {
+  const n = Math.hypot(dx, dy) || 1, ux = -dx / n, uy = -dy / n;
+  g.save(); g.font = "600 12px B612,system-ui,sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round"; g.lineWidth = 2.5; g.strokeStyle = css("--bg"); g.fillStyle = css("--ink");
+  g.beginPath(); g.arc(x, y, 3.5, 0, 7); g.fill();
+  const w = g.measureText(name).width / 2, on = x >= 0 && x <= W && y >= 0 && y <= H; let lx = x + ux * (w + 8), ly = y + uy * 14;
+  if (on && (lx < w + 2 || lx > W - w - 2)) { lx = Math.max(w + 2, Math.min(W - w - 2, x)); ly = y + (uy < 0 ? -14 : 14); }   // no room beside it: above or below
+  if (on && (ly < 8 || ly > H - 8)) ly = y + (ly < 8 ? 14 : -14);
+  g.strokeText(name, lx, ly); g.fillText(name, lx, ly); g.restore();
+}
+// which way a route leaves one of its ends on screen: towards its first point at least 16 px away
+const leaves = (P, at, end) => { const n = P.length, a = at(P[end ? n - 1 : 0], end ? n - 1 : 0); for (let i = 1; i < n; i++) { const k = end ? n - 1 - i : i, q = at(P[k], k); if (Math.hypot(q[0] - a[0], q[1] - a[1]) >= 16) return [q[0] - a[0], q[1] - a[1]]; } return [end ? -1 : 1, 0]; };
 // City labels: which ones show is worked out for the whole world at the zoom level (largest first, none on top of
 // another or of the airports' names), not for what is on screen, so panning slides the same labels along instead of
 // swapping them (the user saw "the cities list keep changing when panning", 13 Dec). wx, wy: a place's position in
@@ -2494,7 +2571,7 @@ function citySel(maxRank, wx, wy, key, avoid) {
   const cells = (b, f) => { for (let gx = Math.floor(b[0] / G); gx <= Math.floor(b[2] / G); gx++) for (let gy = Math.floor(b[1] / G); gy <= Math.floor(b[3] / G); gy++) if (f(gx + ":" + gy)) return true; return false; };
   const hit = b => cells(b, k => (grid.get(k) || []).some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]));
   const put = b => cells(b, k => { (grid.get(k) || grid.set(k, []).get(k)).push(b); return false; });
-  for (const [la, lo] of avoid) { const x = wx(la, lo), y = wy(la, lo); put([x - 6, y - 10, x + 44, y + 10]); }
+  for (const [la, lo] of avoid) { const x = wx(la, lo), y = wy(la, lo); put([x - 44, y - 20, x + 44, y + 20]); }
   for (const [name, x, y, rk] of j.c) {
     if (rk > maxRank) break;               // sorted by rank, then population
     const la = y / q, lo = x / q, px = wx(la, lo), py = wy(la, lo);
@@ -2892,7 +2969,7 @@ function draw3D(st, own) {
   layers(cruise + 5, 1e9);
   // airports and you, always on top
   g.fillStyle = css("--ink"); g.font = "600 12px B612,system-ui,sans-serif"; g.textAlign = "left"; g.textBaseline = "alphabetic";
-  for (const [p, lu, name] of [[P[0], lonU[0], D.from.code], [P[P.length - 1], lonU[lonU.length - 1], D.to.code]]) { const [x, y] = at(p.lat, lu, 0); g.beginPath(); g.arc(x, y, 3.5, 0, 7); g.fill(); g.fillText(name, x + 6, y + 4); }
+  { const on = (p, i) => at(p.lat, lonU[i], 0); for (const [i, name] of [[0, D.from.code], [P.length - 1, D.to.code]]) apLabel(g, ...on(P[i], i), ...leaves(P, on, i > 0), name, W, H); }
   { const tv = MV.tv != null ? MV.tv : st.tc, q = youAt(st, tv),
       yf = Math.abs(tv - st.tc) < 0.5 && st.t >= 0 && st.t <= st.dur ? st.fl : plan(tv),   // now: your altitude, as the chart and map (GPS when it has one)
       [x, y] = at(q.lat, q.lon + 360 * Math.round((lonU[0] - q.lon) / 360), yf);
@@ -3317,7 +3394,7 @@ function showPick(st, when, H) {
   box.style.top = low ? "58px" : ""; box.style.bottom = low ? "" : "8px";
 }
 function drawGlobe(g, W, H, st, o) {
-  const P = D.points, live = (st.t >= 0 && st.t <= st.dur) || o.ring;
+  const P = D.points, live = !allTab() && ((st.t >= 0 && st.t <= st.dur) || o.ring);
   if (MV.glon == null) { const c = live ? o.then : trackAt(st.dur / 2); MV.glon = c.lon; MV.glat = c.lat; }
   else if (MV.follow && live) { MV.glon = o.then.lon; MV.glat = o.then.lat; }
   MV.lastMe = o.me;
@@ -3549,10 +3626,9 @@ function drawGlobe(g, W, H, st, o) {
       g.fillText(`+${h}h`, lx, ly); last = q;
     }
     g.restore(); }
-  g.font = "600 13px B612,system-ui,sans-serif";
-  for (const [p, name] of [[P[0], D.from.code], [P[P.length - 1], D.to.code]]) {
-    const q = pj(p.lat, p.lon); if (q[2] <= 0) continue; g.beginPath(); g.arc(q[0], q[1], 4, 0, 7); g.fill(); g.fillText(name, q[0] + 8, q[1] + 4);
-  }
+  for (const [i, name] of [[0, D.from.code], [P.length - 1, D.to.code]]) { const on = p => pj(p.lat, p.lon), q = on(P[i]); if (q[2] <= 0) continue;
+    let v = leaves(P, on, i > 0); const n = Math.hypot(v[0], v[1]) || 1; if (Math.hypot(q[0] - v[0] / n * 34 - cx, q[1] - v[1] / n * 24 - cy) > r) v = [q[0] - cx, q[1] - cy];   // at the rim: inwards, not cut off by it
+    apLabel(g, q[0], q[1], ...v, name, W, H); }
   if (o.ring) { const q = pj(o.then.lat, o.then.lon); if (q[2] > 0) { g.save(); g.strokeStyle = css("--ink"); g.lineWidth = 2; g.setLineDash([3, 3]); g.beginPath(); g.arc(q[0], q[1], 8, 0, 7); g.stroke(); g.restore(); } }
   hereDraw(g, (la, lo) => { const q = pj(la, lo); return q[2] > 0 ? [q[0], q[1]] : null; });
   MV.pxy = null; if (PICK) { const q = pj(PICK.lat, PICK.lon); if (q[2] > 0) { MV.pxy = [q[0], q[1]]; pickMark(g, q[0], q[1]); } }
@@ -3684,6 +3760,7 @@ precision mediump float;
 // Before takeoff or after landing, with the map at now, the cruise in the middle of the flight.
 const layerYou = st => {
   const mm = mapMoment(st);
+  if (mm.all) return altFl(st.dur / 2);    // 2 days: the cruise, whatever the time shown
   if (mm.set && mm.ring) return altFl(mm.tv);
   if (st.t >= 0 && st.t <= st.dur) return st.fl;
   return altFl(st.dur / 2);
@@ -3737,10 +3814,11 @@ async function askTracks(nm, from, to) {
   if (!TRKW.has(k)) { TRKW.add(k); trkPoll(k, nm, from, to).finally(() => TRKW.delete(k)); }
   return "asked";
 }
-// The bar under the Find card's message while past routes are fetched: the GitHub runs' progress, then the file.
+// The bar under the header while past routes are fetched: the GitHub runs' progress, then the file.
 // p: 0..1, null hides it; bad: a run failed.
 function trkShow(p, bad) {
   const e = $("trkProg"); e.hidden = p == null; if (p == null) return;
+  e.querySelector("b").textContent = bad ? "Past routes: fetch failed" : `Fetching past routes ${Math.round(p * 100)}%`;
   e.classList.toggle("bad", !!bad); e.querySelector("i").style.width = Math.round(p * 100) + "%"; e.setAttribute("aria-valuenow", Math.round(p * 100));
 }
 async function trkPoll(k, nm, from, to) {
@@ -3924,7 +4002,7 @@ async function buildWorld(lead = "") {
           if (!trackOk(flown)) throw { sparse: `Receivers on the ground saw only ${Math.round(cover * 100)}% of this flight's latest path, mostly near the airports, which is too little to follow. ` };
           path = flown; kind = "track";
           how = `Route: as ${file && file.pair || tracks[0].other ? "others on this route" : nm} flew on ${new Date(tracks[0].day).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}.`;
-        } else how = (got && got.fetched ? "No recent path seen yet. " : (waitTr = await askTracks(nm, WF.from.code, WF.to.code) === "asked") ? "Fetching past routes. " : "No past routes: add the GitHub token in Settings to fetch them. ") + how;
+        } else how = (got && got.fetched ? "No recent path seen yet. " : (waitTr = await askTracks(nm, WF.from.code, WF.to.code) === "asked") ? "Fetching past routes. " : "No past routes: add the GitHub token in Setup to fetch them. ") + how;
       } catch (e) { how = e.done ? e.sparse : (e.sparse || `Couldn't load flown paths (${e.message || "no answer"}). `) + how; }
     }
     let route = densify(path), base = null, bent = null;

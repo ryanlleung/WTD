@@ -26,8 +26,14 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
   });
   const fits = async (w, h, scheme) => {
     const page = await open(w, h, scheme), s = await size(page);
-    check(s.side <= 0 && s.down <= 0 && !s.nav && !s.gap && s.stage >= 120 && s.chart >= 90 && !s.cut.length, `${w}×${h}: everything on one screen`, s);
+    const ok = s => s.side <= 0 && s.down <= 0 && !s.nav && !s.gap && !s.cut.length, wide = w > h;   // on its side the profile is beside the map as well
+    check(ok(s) && s.stage >= 120 && (wide ? s.chart >= 60 : !s.chart), `${w}×${h}: the map's screen fits`, s);
     if (OUT) await page.screenshot({ path: `${OUT}/${w}x${h}.png` });
+    await page.click('nav [data-go="prof"]'); await sleep(400);
+    const q = { ...await size(page), wide: await page.evaluate(() => document.getElementById("xs").clientWidth / innerWidth), map: await page.locator("#map").isVisible() };
+    check(ok(q) && q.wide > .99 && q.chart >= 90 && !q.map, `${w}×${h}: the profile's screen is as wide as the phone and fits`, q);
+    if (OUT) await page.screenshot({ path: `${OUT}/${w}x${h}_profile.png` });
+    await page.click('nav [data-go=""]'); await sleep(300);
     return page;
   };
   const jobs = [[360, 640, "light"], [800, 360, "dark"], [411, 731, "light"], [1280, 800, "dark"]].map(async a => { const p = await fits(...a); check(!p.errs.length, `${a[0]}×${a[1]}: no page errors`, p.errs); await p.context().close(); });
@@ -40,21 +46,28 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
 
   const page = await fits(412, 820, "dark");
   const set = (id, f) => page.$eval("#" + id, (e, f) => { e.value = +e.min + (e.max - e.min) * f; e.dispatchEvent(new Event("input", { bubbles: true })); }, f);
-  await set("mapT", 0.4); await set("layerFl", 0.5); await sleep(400);
+  await page.click('nav [data-go="prof"]'); await sleep(300); await set("mapT", 0.4); await set("layerFl", 0.5); await sleep(400);
   const al = await page.evaluate(() => { const r = i => document.getElementById(i).getBoundingClientRect(), t = r("mapTG"), a = r("layerFlG"), x = r("xsT"), h = r("xsA");
     return { line: x.left + x.width / 2 - (t.left + 0.4 * t.width), left: h.left - t.left, right: h.right - t.right, same: [a.left - t.left, a.width - t.width], ends: r("mapNow").width - r("layerMine").width }; });
   check(Math.abs(al.line) < 1.5 && Math.abs(al.left) < 1 && Math.abs(al.right) < 1 && !al.same[0] && !al.same[1] && !al.ends, "the chart's time line stands over the slider's thumb, and the tracks match", al);
   const col = await page.evaluate(() => ["mapTG", "layerFlG"].map(i => (document.getElementById(i).style.background.match(/rgb/g) || []).length)); check(col.every(n => n > 2), "the tracks are coloured by turbulence", col);
   await page.click("#mapNow"); await page.click("#layerMine"); await sleep(300);
   check(await page.evaluate(() => document.getElementById("xsT").hidden && document.getElementById("xsA").hidden), "back to now and my altitude: the lines go");
+  await page.keyboard.press("Escape"); await sleep(300); check(await page.locator("#map").isVisible() && !await page.locator("#xs").isVisible(), "Escape (Android's back) goes from the profile to the map");
   check(/turbulence/i.test(await page.locator("#warnTop").textContent()) && await page.locator("#warnTop").isVisible(), "a warning ahead shows on the screen", await page.locator("#warnTop").textContent());
   await page.click("#warnTop"); check(await page.locator("#sigMsg").isVisible(), "a tap on it opens Weather");
   await page.keyboard.press("Escape"); await sleep(200); check(await page.locator("#stage").isVisible() && !await page.locator(".sheet:visible").count(), "Escape (Android's back) closes the sheet");
+  // 2 days: the whole route, and moving the time leaves the view and the altitude alone
+  const spot = async () => { await page.mouse.click(150, 420); await sleep(150); const t = await page.locator("#pickBox").innerText(); await page.click("#pickX"); return { off: (t.match(/[\d,]+ km off your route|on your route/) || [t])[0], fl: await page.inputValue("#layerFl"), alt: await page.innerText("#layerOut") }; };
+  if (OUT) await page.screenshot({ path: `${OUT}/flight_tab.png` }); await page.click("#tabAll"); await sleep(400); const two = []; for (const f of [0.1, 0.17, 0.3, 0.9]) { await set("mapT", f); await sleep(200); two.push(await spot()); }
+  check(two.every(t => JSON.stringify(t) === JSON.stringify(two[0])) && /cruise/.test(two[0].alt), "2 days: moving the time moves neither the map nor the altitude", two);
+  if (OUT) await page.screenshot({ path: `${OUT}/two_days.png` }); await page.click("#tabFlight"); await sleep(300); if (OUT) await page.screenshot({ path: `${OUT}/flight_tab2.png` });
   const ink = id => page.evaluate(id => { const c = document.getElementById(id), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) n += d[i] > 0; return n; }, id);
   for (const [v, id] of [["globe", "map"], ["3d", "v3"], ["flat", "map"]]) {
     await page.click(`[data-view="${v}"]`); await sleep(700);
     const s = await page.evaluate(() => ({ map: getComputedStyle(document.getElementById("mapFig")).visibility, d3: getComputedStyle(document.getElementById("v3Card")).visibility, cut: !document.getElementById("v3Box").hidden, near: !document.getElementById("v3Ctl").hidden }));
     check(await ink(id) > 1000 && (v === "3d") === (s.d3 === "visible") && (v === "3d") === (s.map === "hidden") && s.cut === (v === "3d") && s.near === (v === "3d"), v + ": drawn, with its own controls", s);
+    if (OUT) await page.screenshot({ path: `${OUT}/view_${v}.png` });
     await page.click("#ovBtn"); const n = await page.locator(".ov:visible").count(); check(v === "3d" ? n < 6 : n === 13, `${v}: the layers menu lists what can be seen (${n})`); await page.click("#ovBtn");
   }
   // every control there is, in every view and sheet

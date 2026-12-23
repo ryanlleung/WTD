@@ -33,8 +33,8 @@ const wf = { name: "TST555", from: { code: "LHR", icao: "EGLL", name: "London", 
   o = await open(true);
   check(/Fetching past routes/.test(await o.msg()), "with a token: says the routes are being fetched", await o.msg());
   check(asks.length === 1 && /track\.yml\/dispatches/.test(asks[0]) && /"flight":"TST555","from":"LHR","to":"FRA"/.test(asks[0]), "asks track.yml for the flight", asks);
-  const bar = await o.page.evaluate(() => { const e = document.getElementById("trkProg"); return { hidden: e.hidden, w: e.querySelector("i").style.width }; });
-  check(!bar.hidden && parseInt(bar.w) >= 70 && parseInt(bar.w) <= 75, "a progress bar shows how far the GitHub runs are", bar);
+  const bar = await o.page.evaluate(() => { const e = document.getElementById("trkProg"); return { hidden: e.hidden, text: e.innerText, w: e.querySelector("i").style.width }; });
+  check(!bar.hidden && /Fetching past routes \d+%/.test(bar.text) && parseInt(bar.w) >= 70 && parseInt(bar.w) <= 75, "a progress bar shows how far the GitHub runs are", bar);
   await o.page.reload(); await sleep(4000);
   check(asks.length === 1, "a reload doesn't ask again", asks);
   const pts = []; for (let i = 0; i <= 20; i++) { const f = i / 20; pts.push([+(51.47 - 1.44 * f + 1.5 * Math.sin(Math.PI * f)).toFixed(2), +(-0.46 + 9.03 * f).toFixed(2)]); }

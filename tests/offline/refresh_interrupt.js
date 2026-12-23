@@ -40,7 +40,8 @@ async function state(page, label, errors) {
   });
   s.errors = errors.slice(); s.label = label;
   await page.screenshot({ path: path.join(OUT, label + ".png"), fullPage: false });
-  for (const id of ["map", "xs"]) try { const el = page.locator("#" + id); if (await page.locator("main").getAttribute("data-sheet")) await page.locator(".sheet:not([hidden]) [data-close]").click(); await sleep(600); await el.screenshot({ path: path.join(OUT, `${label}-${id}.png`) }); } catch (e) {}
+  for (const id of ["map", "xs"]) try { const el = page.locator("#" + id); if (await page.locator("main").getAttribute("data-sheet")) await page.locator(".sheet:not([hidden]) [data-close]").click(); if (id === "xs") await page.click('nav [data-go="prof"]', { timeout: 3000 }); await sleep(600); await el.screenshot({ path: path.join(OUT, `${label}-${id}.png`) }); } catch (e) {}
+  await page.click('nav [data-go=""]', { timeout: 3000 }).catch(() => {});
   console.log(JSON.stringify(s, null, 1));
   return s;
 }
