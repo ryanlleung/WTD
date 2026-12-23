@@ -468,7 +468,7 @@ function sheetSync() {                     // with no flight yet the Flight shee
 }
 function openSheet(k) {
   const was = SHEET; SHEET = k || ""; sheetSync();
-  if (D && SHEET !== was && (SHEET === "prof" || was === "prof" || SHEET === "wx")) renderSoon();   // the weather picture is drawn only while open; the map and the profile are sized to the screen they get
+  if (D && SHEET !== was && (SHEET === "prof" || was === "prof" || SHEET === "wx" || SHEET === "air")) renderSoon();   // the weather and the runways are drawn only while open; the map and the profile are sized to the screen they get
   if (SHEET && SHEET !== was && SHEET !== "prof") { const el = $("sh-" + SHEET); el.scrollTop = 0; el.focus({ preventScroll: true }); }
   if (SHEET && !watcher && "CloseWatcher" in window) {   // Android's back gesture (and Escape) closes the sheet, not the page
     try { watcher = new CloseWatcher(); watcher.onclose = () => { watcher = null; openSheet(""); }; } catch (e) { watcher = null; }
@@ -831,29 +831,6 @@ function wxMore() {
     fetch("data/wx/r/" + L + ".json").then(r => r.ok ? r.json() : null).then(j => { if (j && j.airports && AWX && AWX.airports) { Object.assign(AWX.airports, j.airports); renderSoon(); } }).catch(() => {});
   }
 }
-const WXWORDS = { SH: "showers", RA: "rain", DZ: "drizzle", SN: "snow", SG: "snow grains", GR: "hail", GS: "small hail", PL: "ice pellets", FG: "fog", BR: "mist", HZ: "haze", FU: "smoke", DU: "dust", SA: "sand", VA: "volcanic ash", SQ: "squalls", TS: "thunderstorm", FC: "funnel cloud" };
-function wxWords(str) {
-  if (!str || str === "NSW") return "";
-  return str.split(/\s+/).map(tok => {
-    let t = tok, pre = "", near = false;
-    if (t[0] === "+") { pre = "heavy "; t = t.slice(1); } else if (t[0] === "-") { pre = "light "; t = t.slice(1); }
-    if (t.startsWith("VC")) { near = true; t = t.slice(2); }
-    let q = ""; for (const [k, v] of [["TS", "thunderstorm with "], ["SH", "showers of "], ["FZ", "freezing "], ["BL", "blowing "], ["DR", "drifting "], ["MI", "shallow "], ["BC", "patches of "], ["PR", "partial "]]) if (t.startsWith(k) && t.length > 2) { q += v; t = t.slice(2); }
-    const parts = (t.match(/../g) || []).map(c => WXWORDS[c] || c);
-    return pre + q + parts.join(" and ") + (near ? " nearby" : "");
-  }).join(", ");
-}
-function wxLine(f) {                       // one observation or forecast period in plain words
-  const out = [], calm = !f.wspd, vrb = f.wdir === "VRB" || f.wdir == null;
-  if (f.wspd != null) out.push(calm ? "calm" : `wind ${vrb ? "variable" : "from " + String(f.wdir).padStart(3, "0") + "°"} at ${f.wspd} kt` + (f.wgst ? `, gusting ${f.wgst}` : ""));
-  const w = wxWords(f.wxString); if (w) out.push(w);
-  if (f.visib != null && f.visib !== "6+" && Number(f.visib) < 6) out.push(`visibility ${(Number(f.visib) * 1.609).toFixed(Number(f.visib) < 2 ? 1 : 0)} km`);
-  const low = (f.clouds || []).filter(c => (c[0] === "BKN" || c[0] === "OVC") && c[1] != null).sort((a, b) => a[1] - b[1])[0];
-  if (low) out.push(`cloud base ${Number(low[1]).toLocaleString()} ft`);
-  else if ((f.clouds || []).length || f.visib === "6+") out.push((f.clouds || []).some(c => c[0] === "FEW" || c[0] === "SCT") ? "some cloud" : "clear");
-  if (f.temp != null) out.push(`${Math.round(f.temp)}°C`);
-  return out.join(", ");
-}
 // What the forecast says for one time: the standing conditions, and anything expected at times.
 function tafAt(taf, sec) {
   if (!taf || !Array.isArray(taf.fcsts) || !(sec >= taf.from && sec <= taf.to)) return null;
@@ -867,9 +844,6 @@ function tafAt(taf, sec) {
   }
   return { base, temp };
 }
-// Runways and the wind across them. RW is {code: [[low end, high end, true heading of the low end, length ft]]}.
-let RW = null;
-async function loadRunways() { try { const r = await fetch("runways.json"); if (r.ok) { RW = (await r.json()).runways; renderSoon(); } } catch (e) {} }
 // ---------- the airports card: both ends, from the site's own lists (no keys, all cached for offline)
 let API = null, APIQ = false;              // site/apinfo.json: elevation, town, country (OurAirports)
 function apInfo(code) {
@@ -882,25 +856,10 @@ const AP_ICO = {   // for the aircraft card
 const apIco = k => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + AP_ICO[k] + "</svg>";
 const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const tzClock = (ms, tz) => { try { return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZone: tz }); } catch (e) { return clock(ms); } };
-const tzOff = (ms, tz) => { try { return new Intl.DateTimeFormat("en-GB", { timeZone: tz, timeZoneName: "shortOffset" }).formatToParts(new Date(ms)).find(p => p.type === "timeZoneName").value.replace("GMT", "UTC"); } catch (e) { return ""; } };
-function sunTimes(lat, lon, ms) {          // sunrise and sunset within 12 h of a moment (ms; null where none)
-  let rise = null, set = null, prev = sunElev(lat, lon, ms - 12 * 3600e3) > -0.833;
-  for (let t = ms - 12 * 3600e3 + 6e5; t <= ms + 12 * 3600e3; t += 6e5) {
-    const up = sunElev(lat, lon, t) > -0.833; if (up !== prev) { if (up && rise == null) rise = t - 3e5; if (!up && set == null) set = t - 3e5; } prev = up;
-  }
-  return { rise, set, up: sunElev(lat, lon, ms) > -0.833 };
-}
 let RWG = null, RWGQ = false, RWO = {};              // site/rwgeo.json: where each runway lies (metres east and north of the airport's middle)
 function rwGeo(code) {
   if (!RWG && !RWGQ) { RWGQ = true; fetch("rwgeo.json").then(r => r.ok ? r.json() : null).then(j => { if (j && j.runways) { RWG = j.runways; RWO = j.origin || {}; renderSoon(); } }).catch(() => { RWGQ = false; }); }
   return RWG && RWG[code];
-}
-// Head- and crosswind on the end of a runway that faces the wind. Heading of the low end from its two ends (true).
-function rwWind(r, f) {
-  const h = (Math.atan2(r[4] - r[2], r[5] - r[3]) / rad + 360) % 360;
-  if (!f || f.wdir == null || f.wdir === "VRB" || !f.wspd) return { h };
-  const d0 = ((f.wdir - h + 540) % 360) - 180, into = Math.abs(d0) <= 90, hdg = into ? h : (h + 180) % 360, d = (((f.wdir - hdg) + 540) % 360 - 180) * rad;
-  return { h, end: into ? r[0] : r[1], head: f.wspd * Math.cos(d), cross: f.wspd * Math.sin(d), gust: f.wgst ? Math.abs(f.wgst * Math.sin(d)) : 0 };
 }
 // ---------- runway approaches: each end of the route paired with the runway likely in use; landings flown as an ILS
 // (straight in on the runway's extended centreline, 3° glide path), takeoffs straight out along the runway.
@@ -1058,7 +1017,7 @@ async function liveRunway(code) {
       if (got.err) why.push(got.err); else { list = got.ac.map(a => ({ id: a[0], lat: a[1], lon: a[2], ft: a[3], gnd: !!a[4], kt: a[5], trk: a[6], fpm: a[7], age: a[8] })); L.src = got.src + " via GitHub"; }
       L.wait = 0;
     }
-    if (!list) throw new Error(!navigator.onLine ? "Offline" : ghTok() ? "Live aircraft unavailable (" + why.join(", ") + ")" : "Your phone can't read live aircraft directly. Add the GitHub token in Settings and Live fetches them through GitHub (about 30 s).");
+    if (!list) throw new Error(!navigator.onLine ? "Offline" : ghTok() ? "Live aircraft unavailable (" + why.join(", ") + ")" : "Live needs the GitHub token (Setup)");
     const now = Date.now();
     for (const [id, v] of L.seen) if (now - v.t > 30 * 60000) L.seen.delete(id);   // keep the last 30 min of taps
     for (const h of liveMatch(code, list)) L.seen.set(h.id + h.end, { ...h, t: now });
@@ -1098,99 +1057,66 @@ function liveSum(code) {
   for (const v of L.seen.values()) { const e = by.get(v.end) || { arr: 0, dep: 0, roll: 0 }; e[v.ph]++; by.set(v.end, e); t0 = Math.min(t0, v.t); }
   return { L, ends: [...by].sort((a, b) => (b[1].arr + b[1].dep + b[1].roll) - (a[1].arr + a[1].dep + a[1].roll)), since: t0 };
 }
-// The airport drawn from above, north up, runways to scale at their true headings, with the wind blowing across it.
-function rwDiagram(g, f, lv, pk) {
-  let R = 1; for (const r of g) R = Math.max(R, Math.hypot(r[2], r[3]), Math.hypot(r[4], r[5]));
-  const s = 34 / R, X = x => (50 + x * s).toFixed(1), Y = y => (50 - y * s).toFixed(1), W = g.map(r => rwWind(r, f));
-  const best = W[0] && W[0].end ? W.reduce((a, b) => b.head > a.head ? b : a) : null, out = [];
-  out.push('<circle cx="50" cy="50" r="47" class="rwo"/>');
-  if (f && f.wdir != null && f.wdir !== "VRB" && f.wspd) {   // the wind blowing right across the airport, under the runways
-    const a = f.wdir * rad, sx = Math.sin(a), sy = -Math.cos(a), x0 = 50 + sx * 44, y0 = 50 + sy * 44, x1 = 50 - sx * 44, y1 = 50 - sy * 44;
-    const px = -sy, py = sx, hx = x1 + sx * 11, hy = y1 + sy * 11, F = v => v.toFixed(1);
-    out.push(`<path d="M${F(x0)} ${F(y0)}L${F(hx)} ${F(hy)}" class="rww"/><path d="M${F(x1)} ${F(y1)}L${F(hx + px * 6)} ${F(hy + py * 6)}L${F(hx - px * 6)} ${F(hy - py * 6)}z" class="rwh"/>`);
+// The runway ahead as the pilot sees it: the sky and light at that time, the runway's number painted on it, and an arrow
+// for the wind as it meets the runway (down the picture: straight at you). o: { art, heavy, day, end, wind, col }
+const CLOUD = "M9 23h13a5 5 0 0 0 0-10 7.500 7.500 0 0 0-14.400 1.900A4.200 4.200 0 0 0 9 23z";
+function rwScene(W, H, o) {
+  const F = v => v.toFixed(1), wet = /rain|storm|drizzle|ice|heavy$/.test(o.art), snow = /snow/.test(o.art), dull = !/sun|moon|part/.test(o.art), n = /part/.test(o.art) ? 2 : dull ? 4 : 0;
+  const [sky, land, road, cl1, cl2] = o.day ? dull ? ["#4d5f6b", "#2a3f34", "#434e55", "#71828d", "#647580"] : ["#2a6594", "#2c4a35", "#4a555c", "#a3b9c7", "#8fa8b8"] : ["#131f2a", "#0c1a17", "#28343b", "#33444f", "#2b3a44"];
+  const cx = W / 2, hz = H * 0.36, bot = Math.min(W * 0.385, H * 0.46), half = y => 14 + (bot - 14) * (y - hz) / (H - hz), out = [], fs = Math.min(62, H * 0.165), base = H - 84;
+  out.push(`<rect width="${W}" height="${F(hz + 1)}" fill="${sky}"/>`);
+  if (/sun|moon|part/.test(o.art)) out.push(o.day ? `<circle cx="${F(W * 0.6)}" cy="${F(hz * 0.45)}" r="17" fill="#ffd35c"/>` : `<path transform="translate(${F(W * 0.6 - 24)} ${F(hz * 0.45 - 24)}) scale(1.5)" d="M25 19.500A10 10 0 0 1 12.500 7a10 10 0 1 0 12.500 12.500z" fill="#d5def0"/>`);
+  if (o.art === "moon") for (const [x, y] of [[0.08, 0.72], [0.22, 0.86], [0.35, 0.6], [0.47, 0.82], [0.74, 0.8], [0.86, 0.68], [0.95, 0.88], [0.52, 0.2]]) out.push(`<circle cx="${F(x * W)}" cy="${F(y * hz)}" r="1.200" fill="#d5def0"/>`);
+  [[0.38, 0.40, 3.4, cl1], [0.66, 0.20, 4.2, cl2], [0.14, 0.44, 2.6, cl2], [-0.08, 0.32, 3.6, cl1]].slice(0, n).forEach(([x, y, k, c]) => out.push(`<path transform="translate(${F(x * W)} ${F(y * hz)}) scale(${F(k * hz / 128)})" d="${CLOUD}" fill="${c}"/>`));
+  if (o.art === "storm") out.push(`<path d="M${F(W * 0.72)} ${F(hz * 0.6)}l-16 24h11l-6 20 22-28h-12l8-16z" fill="#ffc53d"/>`);
+  out.push(`<rect y="${F(hz)}" width="${W}" height="${F(H - hz)}" fill="${land}"/><path d="M${F(cx - 14)} ${F(hz)}h28L${F(cx + bot)} ${H}H${F(cx - bot)}z" fill="${road}"/>`);
+  const at = f => hz + (base - fs * 0.85 - hz) * f;        // the centreline runs from the horizon to the number
+  for (const [f, g] of [[0.12, 0.2], [0.28, 0.4], [0.5, 0.66], [0.78, 0.98]]) { const y = at(f), y2 = at(g), a = half(y) * 0.05, b = half(y2) * 0.05; out.push(`<path d="M${F(cx - a)} ${F(y)}h${F(2 * a)}L${F(cx + b)} ${F(y2)}h${F(-2 * b)}z" fill="#dfe8ec"/>`); }
+  for (const f of [0.03, 0.07, 0.13, 0.22, 0.34, 0.5, 0.72, 1]) { const y = hz + (H - hz) * f, r = 1 + 2 * f; for (const k of [-1, 1]) out.push(`<circle cx="${F(cx + k * (half(y) + 3 + 5 * f))}" cy="${F(y)}" r="${F(r)}" fill="${o.day ? "#e8f1f4" : "#fff3c4"}"/>`); }
+  if (o.end) out.push(`<text x="${F(cx)}" y="${F(base)}" text-anchor="middle" fill="#fff" font-size="${F(fs)}" font-weight="700">${esc(o.end)}</text>`);
+  if (o.art === "fog") out.push(`<rect y="${F(hz * 0.6)}" width="${W}" height="${F(hz * 0.9)}" fill="${cl1}" opacity=".6"/>`);
+  if (wet || snow) {                       // clear of the words at the top left
+    const step = o.heavy ? 38 : 58; let d = "";
+    for (let y = 8, j = 0; y < H - 66; y += step * 0.62, j++) for (let x = (j * 31) % step; x < W; x += step) if (y > 100 || x > W * 0.58) d += snow ? `M${F(x)} ${F(y)}v.1` : `M${F(x)} ${F(y)}l-5 15`;
+    out.push(`<path d="${d}" fill="none" stroke="${snow ? "#fff" : "#8fc4ff"}" stroke-width="${snow ? 4 : 1.5}" stroke-linecap="round" opacity="${snow ? 0.75 : 0.55}"/>`);
   }
-  g.forEach((r, i) => {
-    const w = Math.max(2.2, r[6] * 0.3048 * s), on = best && Math.abs(((W[i].h - best.h + 540) % 360) - 180) <= 8 ? " on" : "";
-    out.push(`<line x1="${X(r[2])}" y1="${Y(r[3])}" x2="${X(r[4])}" y2="${Y(r[5])}" stroke-width="${w.toFixed(1)}" class="rwl${on}"/>`);
-    const L = Math.hypot(r[4] - r[2], r[5] - r[3]) || 1, ux = (r[4] - r[2]) / L, uy = (r[5] - r[3]) / L;
-    for (const [nm, x, y, k] of [[r[0], r[2], r[3], -1], [r[1], r[4], r[5], 1]])
-      out.push(`<text x="${(50 + x * s + k * ux * 6).toFixed(1)}" y="${(50 - y * s - k * uy * 6 + 2).toFixed(1)}" class="rwt${W[i].end === nm ? " on" : ""}${lv && lv.ends.some(e => e[0] === nm) ? " lv" : ""}">${esc(nm)}</text>`);
-    if (lv) for (const [nm, k] of [[r[0], 1], [r[1], -1]]) if (lv.ends.some(e => e[0] === nm)) {   // seen in use: a green arrow along it
-      const [x, y] = k > 0 ? [r[2], r[3]] : [r[4], r[5]], tx = 50 + x * s + k * ux * L * s * 0.5, ty = 50 - y * s - k * uy * L * s * 0.5, F = v => v.toFixed(1);
-      out.push(`<path d="M${F(50 + x * s)} ${F(50 - y * s)}L${F(tx)} ${F(ty)}" class="rwlv"/><path d="M${F(tx + k * ux * 5)} ${F(ty - k * uy * 5)}L${F(tx - uy * 3.5)} ${F(ty - ux * 3.5)}L${F(tx + uy * 3.5)} ${F(ty + ux * 3.5)}z" class="rwlh"/>`);
-    }
-  });
-  if (pk) {                                 // the runway paired with the route: landing, the ILS's beam out from the threshold; takeoff, out past the far end
-    const F = v => v.toFixed(1), k = pk.land ? -1 : 1, x0 = 50 + (pk.land ? pk.ax : pk.bx) * s, y0 = 50 - (pk.land ? pk.ay : pk.by) * s, dx = k * pk.ux, dy = -k * pk.uy;
-    const b = (x0 - 50) * dx + (y0 - 50) * dy, c = (x0 - 50) ** 2 + (y0 - 50) ** 2 - 46 * 46, len = Math.max(6, -b + Math.sqrt(Math.max(0, b * b - c)) - 1);
-    const ex = x0 + dx * len, ey = y0 + dy * len, w = len * 0.13;
-    if (pk.land) out.push(`<path d="M${F(x0)} ${F(y0)}L${F(ex - dy * w)} ${F(ey + dx * w)}L${F(ex + dy * w)} ${F(ey - dx * w)}z" class="rwils"/><path d="M${F(x0)} ${F(y0)}L${F(ex)} ${F(ey)}" class="rwilc"/>`);
-    else out.push(`<path d="M${F(x0)} ${F(y0)}L${F(ex - dx * 4)} ${F(ey - dy * 4)}" class="rwilc"/><path d="M${F(ex)} ${F(ey)}L${F(ex - dx * 5 - dy * 3)} ${F(ey - dy * 5 + dx * 3)}L${F(ex - dx * 5 + dy * 3)} ${F(ey - dy * 5 - dx * 3)}z" class="rwilh"/>`);
-  }
-  if (lv) for (const v of lv.L.seen.values()) {   // the aircraft seen, where they were, pointing where they were going
-    const px = 50 + v.x * s, py = 50 - v.y * s; if (Math.hypot(px - 50, py - 50) > 46) continue;
-    out.push(`<path d="M0 -3.4L2.2 2.6L0 1.4L-2.2 2.6z" transform="translate(${px.toFixed(1)} ${py.toFixed(1)}) rotate(${Math.round(v.trk)})" class="rwp"/>`);
-  }
-  const km = [100, 200, 500, 1000, 2000, 5000].filter(m => m * s <= 26).pop() || 100;   // a scale bar and north
-  out.push(`<path d="M4 95h${(km * s).toFixed(1)}" class="rws"/><text x="4" y="92" class="rwk">${km >= 1000 ? km / 1000 + " km" : km + " m"}</text><path d="M93 3l3 7h-6z" class="rwn"/><text x="93" y="16" class="rwk" text-anchor="middle">N</text>`);
-  const lab = f && f.wspd ? "Wind " + (f.wdir === "VRB" ? "variable " : String(f.wdir).padStart(3, "0") + "° ") + f.wspd + (f.wgst ? "G" + f.wgst : "") + " kt" : "calm or no wind given";
-  return { svg: `<svg viewBox="0 0 100 100" class="rwd" role="img" aria-label="Runways from above, north up; wind ${esc(lab)}">${out.join("")}</svg>`, W, best, lab };
+  if (o.wind != null) out.push(`<path class="wa" transform="translate(${F(Math.min(W - 44, cx + bot))} ${F(hz + (H - 66 - hz) * 0.32)}) rotate(${Math.round(o.wind)})" d="M0 24V-12M-11 -8L0 -26L11 -8z" stroke="${o.col}" fill="${o.col}" stroke-width="5" stroke-linejoin="round"/>`);
+  return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(o.label)}">${out.join("")}</svg>`;
 }
-const APOPEN = {};                         // the tile open for each end of the flight: { 0: "sky", 1: "rwy" }
-function drawAirports(st) {                // each end: the runways drawn from above with the wind, beside four tiles
+// Both ends of the flight, half the sheet each (side by side on a phone on its side): the runway ahead, and under it the sky, the wind and the climb or descent.
+function drawAirports(st) {
   const card = $("apCard"); if (!D || !D.from || !D.to) { card.hidden = true; return; }
-  const off = st.tk, land = st.tk + D.duration_min * 60000, now = Date.now(); wxMore();
+  const off = st.tk, land = st.tk + D.duration_min * 60000; wxMore(); cityGet(); card.hidden = false;
   if (!AP) airports().then(renderSoon).catch(() => {});
+  const box = $("apBox"), side = getComputedStyle(box).gridTemplateColumns.includes(" "), W = Math.floor((box.clientWidth - side) / (side ? 2 : 1)), H = Math.floor((box.clientHeight - !side) / (side ? 1 : 2)); if (!(W > 0 && H > 0)) return;   // drawn to the size it has while open
   const worst = (a, b) => { let c = -1; for (let t = a; t <= b; t += 2) c = Math.max(c, cat(edrAt(t, altFl(t)))); return c; };
-  const html = [[D.from, off, "takeoff", worst(0, 30), "Climb"], [D.to, land, "landing", worst(Math.max(0, D.duration_min - 30), D.duration_min), "Descent"]].map(([a, when, what, bump, phase], n) => {
-    const info = apInfo(a.code), ap = AP && AP.get(a.code), tz = ap && ap.tz, T = [], DET = {}, ld = n === 1, name = ap ? ap.name : a.name || "", local = ms => tz ? tzClock(ms, tz) : clock(ms);
-    const add = (k, icon, label, val, sub, det, cls) => { T.push(tile(k, icon, label, val, sub, APOPEN[n] === k, cls)); DET[k] = det; };
-    const s = skyAt(a, when), f = s && s.f, sun = sunTimes(a.lat, a.lon, when);
-    const plain = t => t.replace(/[-\s]+/g, " ").toLowerCase(), town = info && info[1] && plain(info[1]) !== plain(name) ? info[1] : "", land2 = info && info[2] && info[2] !== info[1] && !name.startsWith(info[2]) ? info[2] : "";
-    add("sky", s ? `<svg viewBox="0 0 32 32" class="art" aria-hidden="true">${WX_ART[s.art]}</svg>` : uico("cloud"), "Sky", s ? s.word : "No report", s && s.temp ? s.temp + "C" : "",
-      facts([s && s.fc && [`At ${what}`, esc(wxLine(s.fc.base))], ...(s && s.fc ? s.fc.temp.map(t => [t.probability ? `${t.probability}% chance` : "At times", esc(wxLine(t))]) : []),
-        s && s.obs && s.obs.obsTime && [`${fromNow(s.obs.obsTime * 1000)}`, esc(wxLine(s.obs)) + (s.obs.altim != null ? `, ${Math.round(s.obs.altim)} hPa` : "")],
-        ["Sunrise", sun.rise != null ? local(sun.rise) : ""], ["Sunset", sun.set != null ? local(sun.set) : sun.rise == null ? (sun.up ? "up all day" : "dark all day") : ""], ["Elevation", info && info[0] != null ? info[0].toLocaleString() + " ft" : ""], ["Time there now", tz ? `${tzClock(now, tz)} (${tzOff(now, tz)})` : ""]]));
-    // the runways: the one paired with the route, and the wind on each
-    const gg = rwGeo(a.code), rl = RW && RW[a.code], lv = liveSum(a.code), pk0 = D.ils && (ld ? D.ils.arr : D.ils.dep), pk = pk0 && { ...pk0, land: ld }, drawn = gg && gg.length;
-    const d = drawn ? rwDiagram(gg, f, lv && lv.ends.length ? lv : null, pk) : null, wr = f && f.wspd && f.wdir !== "VRB" && f.wdir != null, groups = [];
-    if (d) gg.forEach((r, i) => {            // parallel runways together, the end facing the wind
-      const w = d.W[i]; if (w.end == null) return;
-      const hdg = w.end === r[0] ? w.h : (w.h + 180) % 360, g = groups.find(q => Math.abs(((q.hdg - hdg + 540) % 360) - 180) <= 8);
-      if (g) g.ends.push(w.end); else groups.push({ hdg, ends: [w.end], w });
-    });
-    groups.sort((p, q) => q.w.head - p.w.head);
-    const cross = !wr ? null : pk ? Math.abs(f.wspd * Math.sin((f.wdir - pk.hd) * rad)) : groups.length ? Math.abs(groups[0].w.cross) : null, cl = c => c > 25 ? "x3" : c > 15 ? "x2" : "";
-    if (f && f.wspd != null) add("wind", wr ? `<svg viewBox="0 0 24 24" class="wxw" style="transform:rotate(${(+f.wdir + 180) % 360}deg)" aria-hidden="true"><path d="M12 2l6 9h-4v11h-4V11H6z" fill="currentColor"/></svg>` : uico("wind"), "Wind", f.wspd ? `${f.wspd} kt` : "Calm",
-      cross == null ? (f.wgst ? `gusts ${f.wgst}` : "") : `<span class="${cl(cross)}">cross ${Math.round(cross)} kt</span>`,
-      facts([["From", wr ? `${String(f.wdir).padStart(3, "0")}°` : f.wspd ? "all round" : ""], ["Gusts", f.wgst ? `${f.wgst} kt` : ""], ...groups.map(g => { const w = g.w, c = Math.abs(w.cross); return [g.ends.map(esc).join(" "), `${Math.round(Math.abs(w.head))} kt ${w.head <= -0.5 ? "behind" : "ahead"}, <span class="${cl(c)}">${Math.round(c)}${w.gust > c + 2 ? ` (gusts ${Math.round(w.gust)})` : ""} across</span>`]; })]));
-    const lens = (drawn ? gg.map(r => [r, Math.round(Math.hypot(r[4] - r[2], r[5] - r[3]) / 0.3048)]) : (rl || []).map(r => [r, r[3] || 0])).sort((p, q) => q[1] - p[1]);
-    let live = "";
-    if (lv && lv.L.busy) live = lv.L.wait ? `Asking GitHub… ${Math.round((Date.now() - lv.L.wait) / 1000)} s` : "…";
+  const fact = (icon, val, sub, col) => `<div>${icon}<span><b${col ? ` style="color:${col}"` : ""}>${val}</b><small>${sub || "&nbsp;"}</small></span></div>`;
+  const html = [[D.from, off, "Take off", worst(0, 30), "climb"], [D.to, land, "Land", worst(Math.max(0, D.duration_min - 30), D.duration_min), "descent"]].map(([a, when, what, bump, phase], n) => {
+    const ap = AP && AP.get(a.code), tz = ap && ap.tz, name = ap ? ap.name : a.name || a.code, s = skyAt(a, when), c = cityAt(a, when), f = s && s.f, pk = D.ils && (n ? D.ils.arr : D.ils.dep), lv = liveSum(a.code);
+    rwGeo(a.code);
+    const sky = s || c, heavy = !!sky && (s ? /\+(?!FC)/.test(f.wxString || "") : /^heavy/.test(c.art)), word = sky ? (heavy && s && /rain|snow/.test(s.art) ? "Heavy " + s.word.toLowerCase() : sky.word) : "No forecast yet", temp = c ? deg(c.temp) : s && s.temp;
+    const from = f && f.wspd && f.wdir !== "VRB" && f.wdir != null ? +f.wdir : null, sin = from != null && pk ? Math.abs(Math.sin((from - pk.hd) * rad)) : 0, cross = f && f.wspd ? f.wspd * sin : 0, side = Math.max(cross, (f && f.wgst || 0) * sin);
+    const col = !f ? "" : side > 25 ? "#ff6b6b" : cross > 15 || f.wgst >= 25 ? "#ff9f40" : "";
+    const bad = [...new Set(sigLive(when).filter(x => x.pts && inRing(x.pts, a.lat, a.lon)).map(x => HAZ[x.hazard][0]))];
+    if (s && s.fc && s.art !== "storm" && s.fc.temp.some(t => /TS/.test(t.wxString || ""))) bad.push("Storms at times");
+    let live = "";                          // what a tap on Live found
+    if (lv && lv.L.busy) live = lv.L.wait ? `Asking GitHub… ${Math.round((Date.now() - lv.L.wait) / 1000)} s` : "Looking…";
     else if (lv && lv.L.err) live = esc(lv.L.err);
-    else if (lv && lv.L.t) live = lv.ends.length ? lv.ends.map(([e, c]) => `<b>${esc(e)}</b>` + [c.arr ? ` ↓${c.arr}` : "", c.dep ? ` ↑${c.dep}` : "", c.roll ? ` →${c.roll}` : ""].join("")).join(" · ") + ` <span class="sub">${fromNow(lv.L.t)}${lv.since < lv.L.t - 60000 ? ", since " + span((lv.L.t - lv.since) / 60000) : ""} · ${esc(lv.L.src)}</span>`
-      : `No landings or takeoffs <span class="sub">${fromNow(lv.L.t)} · ${lv.L.n} nearby · ${esc(lv.L.src)}</span>`;
-    if (lens.length) add("rwy", `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2 5 22M15 2l4 20M12 4v3M12 10.500v3M12 17v3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`, "Runway", pk ? esc(pk.end) : `${esc(lens[0][0][0])}/${esc(lens[0][0][1])}`, pk ? (pk.why === "live" ? "in use now" : pk.why === "wind" ? "into wind" : "likely") : `${lens[0][1].toLocaleString()} ft`,
-      facts([["Why", !pk ? "" : pk.why === "live" ? "seen in use live" : pk.why === "wind" ? "faces the wind best" : "no wind given: most in line with the route"], ...lens.slice(0, 6).map(([r, l]) => [`${esc(r[0])}/${esc(r[1])}`, l.toLocaleString() + " ft"])]));
-    if (bump >= 0) T.push(`<div class="tl"><span class="tlh"><svg class="i" aria-hidden="true"><use href="#i-prof"/></svg>${phase}</span><b${bump ? ` style="color:${catColor(bump)}"` : ""}>${CATS[bump]}</b><small>${ld ? "last" : "first"} 30 min</small></div>`);
-    const btn = `<button type="button" class="rwlive" data-live="${esc(a.code)}" aria-label="Which runway is in use now, from live aircraft" title="Runway in use now (live aircraft)"${lv && lv.L.busy ? " disabled" : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19a10 10 0 0 1 0-14M19 5a10 10 0 0 1 0 14M8.5 15.5a5 5 0 0 1 0-7M15.5 8.5a5 5 0 0 1 0 7"/><circle cx="12" cy="12" r="1.6"/></svg>Live</button>`;
-    const sg = sigLive(when).filter(x => x.pts && inRing(x.pts, a.lat, a.lon)), open = APOPEN[n] && DET[APOPEN[n]];
-    return `<div data-end="${n}"><div class="aph"><b>${esc(a.code)}</b><span>${esc(name)}<small>${[town, land2, ap && ap.icao].filter(Boolean).map(esc).join(" · ") || "&nbsp;"}</small></span><span class="r">${local(when)}<small>${what}, local</small></span></div>` +
-      (sg.length ? `<div class="apw">${uico("warn")}${esc([...new Set(sg.map(x => HAZ[x.hazard][0]))].join(", "))}</div>` : "") +
-      `<div class="${d ? "apx" : ""}">${d ? `<div class="rwbox">${btn}${d.svg}</div>` : ""}<div class="tls two">${T.join("")}</div></div>${live ? `<div class="rwlvt">${live}</div>` : ""}${open ? `<div class="det">${open}</div>` : ""}</div>`;
+    else if (lv && lv.L.t) live = (lv.ends.length ? lv.ends.map(([e, c]) => `<b>${esc(e)}</b>` + [c.arr ? ` ↓${c.arr}` : "", c.dep ? ` ↑${c.dep}` : "", c.roll ? ` →${c.roll}` : ""].join("")).join(" · ") : "No landings or takeoffs") + `, ${fromNow(lv.L.t)}`;
+    const label = [pk ? `Runway ${pk.end} ahead` : "The runway ahead", f && f.wspd ? `wind ${f.wspd} knots` : "", word.toLowerCase()].filter(Boolean).join(", ");
+    return `<div data-end="${n}">${rwScene(W, H, { art: sky ? sky.art : "cloud", heavy, day: sunElev(a.lat, a.lon, when) > -0.833, end: pk && pk.end, wind: from != null && pk ? (from + 180 - pk.hd + 720) % 360 : null, col: col || "#6ab8ff", label })}` +
+      `<div class="aph"><h2>${esc(name)}</h2><span>${what} ${tz ? tzClock(when, tz) : clock(when)}</span>${bad.length ? `<span class="apw">${uico("warn")}${esc(bad.join(", "))}</span>` : ""}${live ? `<span class="rwlvt" role="status">${live}</span>` : ""}</div>` +
+      `<button type="button" class="rwlive" data-live="${esc(a.code)}" aria-label="Which runway is in use now, from live aircraft" title="Runway in use now (live aircraft)"${lv && lv.L.busy ? " disabled" : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19a10 10 0 0 1 0-14M19 5a10 10 0 0 1 0 14M8.5 15.5a5 5 0 0 1 0-7M15.5 8.5a5 5 0 0 1 0 7"/><circle cx="12" cy="12" r="1.6"/></svg>Live</button>` +
+      `<div class="apf">${fact(wxPic(sky ? sky.art : "cloud"), temp || word, temp ? word : "")}` +
+      (f && f.wspd != null ? fact(uico("wind"), f.wspd ? `${f.wspd} kt` : "Calm", !f.wspd ? "" : cross > 15 ? `cross ${Math.round(cross)}` : f.wgst ? `gusts ${f.wgst}` : from == null ? "all round" : pk ? `cross ${Math.round(cross)}` : "", col) : "") +
+      (bump >= 0 ? fact(`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${bump ? "M2 14c2-6 4-6 6 0s4 6 6 0 4-6 6 0" : "M2 12h20"}" fill="none" stroke="${BUMPS[bump]}" stroke-width="2.400" stroke-linecap="round"/></svg>`, CATS[bump], bump ? "bumps" : phase, bump > 1 ? BUMPS[bump] : "") : "") + "</div></div>";
   }).join("");
-  if (card.dataset.h !== html) { card.dataset.h = html; $("apBox").innerHTML = html; }
-  if (!card.dataset.live) { card.dataset.live = 1; $("apBox").addEventListener("click", e => {
-    const b = e.target.closest("[data-live]"), t = e.target.closest("[data-t]"); if (b) liveRunway(b.dataset.live); if (!t) return;
-    const n = t.closest("[data-end]").dataset.end, k = t.dataset.t; APOPEN[n] = APOPEN[n] === k ? "" : k; drawAirports(current());
-    const box = $("apBox").querySelector(`[data-end="${n}"]`); box.querySelector(`[data-t=${k}]`).focus({ preventScroll: true }); if (APOPEN[n]) box.lastChild.scrollIntoView({ block: "nearest" }); }); }
-  card.hidden = false;
+  if (card.dataset.h !== html) { const on = document.activeElement && document.activeElement.dataset.live; card.dataset.h = html; box.innerHTML = html; if (on) { const b = box.querySelector(`[data-live="${on}"]`); if (b) b.focus({ preventScroll: true }); } }
+  if (!card.dataset.live) { card.dataset.live = 1; box.addEventListener("click", e => { const b = e.target.closest("[data-live]"); if (b) liveRunway(b.dataset.live); }); }
 }
-// ---------- the Weather and Airports sheets: a picture, then tiles that say one thing each. A tap on a tile opens its detail
-// under the tiles, a second tap (or another tile) closes it.
-const tile = (k, icon, label, val, sub, open, cls = "") => `<button type="button" class="tl ${cls}" data-t="${k}" aria-expanded="${open}"><span class="tlh">${icon}${label}</span><b>${val}</b><small>${sub || "&nbsp;"}</small></button>`;
+const BUMPS = ["#4cc38a", "#6ab8ff", "#ff9f40", "#ff6b6b"];   // on the dark strip in either theme
+// ---------- what the Weather and Airports sheets share
 const uico = n => `<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;
-const facts = rows => `<dl>${rows.filter(r => r && r[1]).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;
 const SKY = { sun: "Clear", moon: "Clear", partday: "Fair", partnight: "Fair", cloud: "Cloudy", rain: "Rain", snow: "Snow", fog: "Mist", storm: "Storms" };
 // The sky at an end of the flight at a moment: the forecast, else the latest report. { f, art, word, temp }
 function skyAt(a, when) {
@@ -4064,7 +3990,7 @@ function layerNow() {                      // the map layer for the saved flight
   if (WN && !R.wind) addWinds(R, run);
 }
 function afterLoad() {                     // lists not needed to show a flight: fetched once it is up
-  if (loaded) return; loaded = true; airports().catch(() => {}); loadRunways(); loadAirportWx(); cityGet(); loadSigmets(); loadReports(); loadSat();
+  if (loaded) return; loaded = true; airports().catch(() => {}); loadAirportWx(); cityGet(); loadSigmets(); loadReports(); loadSat();
 }
 // Start from what the phone kept: when the saved flight was built from the saved list of
 // forecast files, the map layer is drawn straight away, before the network answers.
@@ -4711,7 +4637,7 @@ async function keepOffline() {
   if (!navigator.serviceWorker.controller) return say("The offline helper isn't running yet. Reload the page once and press this again.");
   $("keep").disabled = true;
   try {
-    const want = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", ...FONTS, "airports.json", "runways.json", "apinfo.json", "rwgeo.json", "data/wx/airports.json", "data/sigmet/latest.json", "data/pirep/latest.json", "data/sat/index.json", LAND_URL, "geo/borders.json", "geo/regions.json", "geo/cities.json"]);
+    const want = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", ...FONTS, "airports.json", "apinfo.json", "rwgeo.json", "data/wx/airports.json", "data/sigmet/latest.json", "data/pirep/latest.json", "data/sat/index.json", LAND_URL, "geo/borders.json", "geo/regions.json", "geo/cities.json"]);
     if (SAT) want.add("data/sat/now.png?" + encodeURIComponent(SAT.meta.made));
     if (D) for (const e of [D.from, D.to]) if (CITY[e.code[0]]) want.add("data/city/" + e.code[0] + ".json");
     if (D && AP) for (const e of [D.from, D.to]) { const ap = AP.get(e.code); if (ap && ap.icao && WXR.has(ap.icao[0])) want.add("data/wx/r/" + ap.icao[0] + ".json"); }   // airport weather beyond the main list

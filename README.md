@@ -53,7 +53,7 @@ Leave out `--window-hours` and give `--dep`, `--duration` and `--flight` to writ
 
 Copy `latest.json` to your phone and load it under **Setup → Load a file**. This route also gives the GFS-based fill below EDR 0.14 and, with `--beyond-official`, the estimate past two days; the page's own flight finder shows the official maps only.
 
-The runway list in `site/runways.json` comes from [OurAirports](https://ourairports.com/data/) (public domain). The airport list in `site/airports.json` comes from [mwgg/Airports](https://github.com/mwgg/Airports) (MIT licence).
+The runway list in `site/rwgeo.json` comes from [OurAirports](https://ourairports.com/data/) (public domain). The airport list in `site/airports.json` comes from [mwgg/Airports](https://github.com/mwgg/Airports) (MIT licence).
 
 Run `python tests/test_gtg_route.py` for the offline tests (`pip install -r requirements.txt`), and `tests/offline/all.sh` for the checks of the page in a browser. `python gtg_route.py --calibrate` and `python tools/fit_to_gtg.py` redo the scaling against current data.
 
