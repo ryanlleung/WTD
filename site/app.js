@@ -476,7 +476,7 @@ function openSheet(k) {
 }
 document.querySelectorAll("nav button").forEach(b => b.addEventListener("click", () => openSheet(b.dataset.go === SHEET ? "" : b.dataset.go)));
 document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => openSheet("")));
-for (const [id, k] of [["flyBtn", "fly"], ["posBtn", "pos"], ["warnTop", "wx"]]) $(id).addEventListener("click", () => { if (id === "warnTop") WXOPEN = "warn"; openSheet(SHEET === k ? "" : k); });
+for (const [id, k] of [["flyBtn", "fly"], ["posBtn", "pos"], ["warnTop", "wx"]]) $(id).addEventListener("click", () => { if (id === "warnTop") $("sh-wx").dataset.open = WXOPEN = "warn"; openSheet(SHEET === k ? "" : k); });
 if (!("CloseWatcher" in window)) addEventListener("keydown", e => { if (e.key === "Escape" && SHEET && $("sug").style.display !== "block") openSheet(""); });
 const viewNow = () => S.view3 ? "3d" : S.globe ? "globe" : "flat";
 function viewSync() {
