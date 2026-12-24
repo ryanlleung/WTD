@@ -20,7 +20,7 @@ node tests/offline/alt_quick.js http://127.0.0.1:8765 /tmp/wtd-out        # the 
 node tests/offline/track_ask.js http://127.0.0.1:8765 /tmp/wtd-offline    # a flight with no paths asks GitHub (mocked) to collect them, then follows the file
 node tests/offline/flight_clock.js http://127.0.0.1:8765                  # GPS before, during and after a flight, switching flights, the date line, the age of warnings
 node tests/offline/one_screen.js http://127.0.0.1:8765 /tmp/wtd-out        # the one-screen layout at five sizes, views, sheets, every control pressed
-node tests/offline/flight_numbers.js http://127.0.0.1:8765 /tmp/wtd-offline /tmp/wtd-out   # flight numbers suggested for two airports
+node tests/offline/flight_numbers.js http://127.0.0.1:8765 /tmp/wtd-offline /tmp/wtd-out   # the flight search: airports, flights by airline, a number
 node tests/offline/aircraft.js http://127.0.0.1:8765 /tmp/wtd-offline /tmp/wtd-out   # the aircraft card
 node tests/offline/globe_warnings.js http://127.0.0.1:8765 /tmp/wtd-out     # 60 made-up warnings: none blinks while the globe is still, turned or zoomed
 node tests/offline/globe_zoom.js http://127.0.0.1:8765                    # the globe zooms in as far as the flat map, on the fingers; route and world buttons; its view is kept

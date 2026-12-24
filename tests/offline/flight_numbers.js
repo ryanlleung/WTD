@@ -1,4 +1,4 @@
-// Flight numbers suggested once both airports are typed. Synthetic only: made-up airlines ZZ, YY and XX.
+// The flight search: two airports, the flights between them by airline, and a number on its own. Synthetic only: made-up airlines ZZ, YY and XX.
 //   node tests/offline/flight_numbers.js [http://127.0.0.1:8765] [fixture dir] [screenshot folder]   (prints PASS/FAIL lines)
 const { chromium } = require("playwright");
 const fs = require("fs"), path = require("path"), seal = require("./seal.js");
@@ -8,6 +8,8 @@ const dir = path.join(DIR, "WTD", "data", "flights"); fs.mkdirSync(dir, { recurs
 const run = (a, n) => Array.from({ length: n }, (_, i) => a + i * 2).join(",");
 fs.writeFileSync(path.join(dir, "L.json"), JSON.stringify({ airlines: { TSA: ["ZZ", "Test Air"], TSB: ["YY", "Example Airways"], TSC: ["XX", "Sample Jet"] },
   from: { LHR: { FRA: `TSB${run(7000, 20)}|TSA${run(100, 15)},8001|TSC5` }, LAX: { NRT: "TSA61,62|TSC7" } } }));
+fs.writeFileSync(path.join(dir, "F.json"), JSON.stringify({ airlines: { TSB: ["YY", "Example Airways"] }, from: { FRA: { LHR: "TSB1,2,3", LGW: "TSB9" } } }));
+fs.writeFileSync(path.join(dir, "noZ.json"), JSON.stringify({ TSA: ["ZZ", "Test Air", "61LAXNRT,62LAXNRT,120LHRFRA,122LHRFRA,1200LHRFRA"] }));
 seal(path.join(DIR, "WTD", "data", "tracks"), "LAX-NRT", { flight: "XX7" });
 let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "FAIL ") + what + (ok ? "" : "  " + JSON.stringify(extra))); if (!ok) bad++; };
 (async () => {
@@ -15,29 +17,36 @@ let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "F
   await ctx.clock.setFixedTime(NOW);
   const page = await ctx.newPage(), errors = []; page.on("pageerror", e => errors.push(String(e)));
   await page.goto(BASE + "/WTD/"); await sleep(1500);
-  const chips = () => page.evaluate(() => document.getElementById("qNums").hidden ? null : [...document.querySelectorAll("#qNums button")].map(b => b.textContent || b.title));
-  const tap = async i => { await page.locator("#qNums button").nth(i).click(); await sleep(300); };
-  await page.fill("#qFrom", "LHR"); await sleep(300);
-  check(await chips() === null, "nothing with one airport", await chips());
-  await page.fill("#qTo", "FRA"); await sleep(1200); let c = await chips();
-  check(c && c.join() === "ZZTest Air,XX5,YYExample Airways", "many numbers: airlines, the one with most ordinary numbers first", c);
-  check(await page.evaluate(() => getComputedStyle(document.getElementById("sug")).display === "none"), "the place list doesn't cover them");
-  if (OUT) await page.screenshot({ path: OUT + "/airlines.png" });
-  await tap(0); c = await chips();
-  check(c && c[0] === "All airlines" && c[1] === "ZZ100" && c.length === 17 && c[16] === "ZZ8001", "an airline opens its numbers, four figures last", c);
-  check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "the page doesn't scroll sideways");
-  if (OUT) await page.screenshot({ path: OUT + "/numbers.png" });
-  await tap(0); check((await chips()).length === 3, "× goes back to the airlines", await chips());
-  await page.fill("#qNo", "zz 12"); await sleep(200); c = await chips();
-  check(c && c.join() === "ZZ120,ZZ122,ZZ124,ZZ126,ZZ128", "typing narrows them", c);
-  await page.fill("#qNo", "BA117"); await sleep(200); check(await chips() === null, "a number not on the list hides them", await chips());
-  await page.fill("#qTo", "NRT"); await page.fill("#qFrom", "LAX"); await sleep(1200); c = await chips();
-  check(c && c.join() === "XX7,ZZ61,ZZ62", "new airports: a number left over doesn't matter, the flight with past routes comes first", c);
-  await tap(2); await sleep(3000);
-  const wf = await page.evaluate(() => JSON.parse(localStorage.getItem("wtd:wf")));
-  check(wf && wf.name === "ZZ62" && wf.callsign === "TSA62" && wf.from.code === "LAX" && wf.to.code === "NRT", "a tap shows that flight", wf);
-  check(await chips() === null, "and the suggestions go", await chips());
-  await page.click("#flyBtn");
-  await page.fill("#qFrom", "FRA"); await sleep(1200); check(await chips() === null && !errors.length, "no list for this airport: nothing, no errors", [await chips(), errors]);
+  const fly = () => page.evaluate(() => [...document.querySelectorAll("#qFly .sub, #qFly .fb")].filter(b => b.offsetParent).map(b => b.textContent));
+  const rows = () => page.evaluate(() => [...document.querySelectorAll("#qOut .q1")].map(b => [...b.querySelectorAll("b,small,em")].map(x => x.textContent).join(" ")));
+  const shot = n => OUT ? page.screenshot({ path: `${OUT}/${n}.png` }) : null, wide = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+  const wf = () => page.evaluate(() => JSON.parse(localStorage.getItem("wtd:wf")));
+  const end = async (id, t) => { await page.fill(id, t); await page.press(id, "Enter"); await sleep(600); };
+  await shot("empty"); check(!(await fly()).length, "no flights before two airports", await fly());
+  await end("#qTo", "FRA"); await page.fill("#qFrom", "london"); await sleep(500); let r = await rows();
+  check(r[0] === "London LHR 3 flights" && r[1] === "London LGW 1 flight", "airports with flights to the other one come first", r);
+  await shot("places"); await page.locator("#qOut .q1").first().click(); await sleep(800); let c = await fly();
+  check(c[0] === "Test Air" && c[1] === "ZZ100" && c[9] === "+8" && c[10] === "Sample Jet" && c[11] === "XX5" && c[12] === "Example Airways" && c.at(-1) === "Any flight", "flights by airline, the one with most ordinary numbers first", c);
+  check(await wide(), "the page doesn't scroll sideways"); await shot("flights");
+  await page.locator("#qFly .more").first().click(); await sleep(300); c = await fly();
+  check(c[9] === "ZZ116" && c[16] === "ZZ8001", "+8 shows the rest of an airline, four figures last", c);
+  await page.click("#qSwap"); await sleep(600); c = await fly();
+  check(c.join() === "Example Airways,YY1,YY2,YY3,Any flight", "swap turns the route round", c);
+  await page.fill("#qNo", "zz 12"); await sleep(500); r = await rows();
+  check(r.join("|") === "ZZ120 LHR → FRA · Test Air|ZZ122 LHR → FRA · Test Air|ZZ1200 LHR → FRA · Test Air|ZZ12 Look it up", "the start of a number lists its flights", r); await shot("number");
+  await page.fill("#qNo", "QQ117"); await sleep(500); r = await rows(); check(r.join() === "QQ117 Look it up", "a number not on the list can be looked up", r);
+  await page.fill("#qNo", "zz"); await sleep(500); check((await rows()).length === 5, "an airline code alone lists its flights", await rows());
+  await page.click("#qX"); await page.locator("#sh-fly .sh").click(); await sleep(200);
+  await end("#qFrom", "LAX"); await end("#qTo", "NRT"); c = await fly();
+  check(c.slice(0, 2).join() === "Sample Jet,XX7" && c.includes("ZZ62"), "the flight with past routes comes first", c);
+  await page.locator("#qFly .fb", { hasText: "ZZ62" }).click(); await sleep(3000); let w = await wf();
+  check(w && w.name === "ZZ62" && w.callsign === "TSA62" && w.from.code === "LAX" && w.to.code === "NRT", "a tap shows that flight", w);
+  await page.click("#flyBtn"); await sleep(400); c = await fly(); check(c.join() === "ZZ62,Other flights", "opened again: the flight on screen, not the whole list", c); await shot("again");
+  await page.fill("#qTo", "qqqq"); await sleep(400); check(/Nothing found/.test(await page.textContent("#qOut")), "nothing found says so");
+  await page.locator("#sh-fly .sh").click(); await sleep(300); check(await page.inputValue("#qTo") === "NRT" && (await fly()).length === 2, "leaving a box without a choice puts its airport back", await fly());
+  await end("#qFrom", "SFO"); check((await fly()).join() === "Any flight" && !errors.length, "no list for this airport: any flight only, no errors", [await fly(), errors]);
+  await page.click("#qAny"); await sleep(3000); w = await wf(); check(w.name === "SFO-NRT" || !/\d/.test(w.name), "any flight shows the route", w);
+  await page.click("#flyBtn"); await sleep(300); const n = await page.locator("#qSaved .qr").count(); await page.locator("#qSaved .del").last().click(); await sleep(300);
+  check(await page.locator("#qSaved .qr").count() === n - 1, "a recent flight can be deleted", n);
   await browser.close(); process.exit(bad ? 1 : 0);
 })();

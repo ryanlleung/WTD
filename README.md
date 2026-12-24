@@ -24,8 +24,8 @@ The official turbulence forecast along your flight, with every altitude on one c
 The official forecast reaches about two days ahead, so open the page within two days of departure.
 
 1. Open `https://ryanlleung.github.io/WTD/` in Chrome on your phone.
-2. Tap the route at the top. Type the flight number, or the two airports, and tap the arrow next to them. The look-up (from [adsbdb](https://www.adsbdb.com/)) is sometimes out of date; correct the airports if so.
-3. Under **This flight**, enter the scheduled departure (in the departure airport's time), the flight time and the cruise level. The page remembers your flights as buttons.
+2. Tap the route at the top. Tap the two airports to choose them, then your flight (**Any flight** if it is not there), or type the flight number at the bottom. The flight lists and the look-up (from [adsbdb](https://www.adsbdb.com/)) are sometimes out of date.
+3. Under **This flight**, enter the scheduled departure (in the departure airport's time), the flight time and the cruise level. The page remembers your flights under **Recent**.
 4. Optional: tick **Follow past routes**. The map then shows the flight's recent tracks, the forecast is read along the fullest one instead of the shortest path, and the page says how the forecast differs between the routes. The first time you look a flight up, its routes take about 5 minutes to fetch (this needs the GitHub token): the [OpenSky Network](https://opensky-network.org/) says which aircraft flew it each day, and [adsb.lol's daily archive](https://github.com/adsblol/globe_history_2026) gives that aircraft's path and altitudes. Both are built from volunteers' receivers on the ground, so long ocean flights are mostly missing. In flight, a GPS or seat-back fix more than 40 km off the planned route makes the page read the saved forecast again along a route through where you are.
 5. Tap the position button at the top right, then **GPS**, and allow location access. **Setup** has the buttons to add the page to the home screen and to save the forecast for offline. Open it once more shortly before boarding so the newest forecast is saved for the flight.
 

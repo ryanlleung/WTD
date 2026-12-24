@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Flight numbers by pair of airports, for the suggestions in the page's Find a flight card.
+"""Flight numbers by pair of airports, for the page's flight search.
 
     python tools/flight_numbers.py OUT_DIR
 
 From Virtual Radar Server's standing data (CC0, github.com/vradarserver/standing-data): which airports each airline's
 numbers fly between, kept up by its users. Writes one file per first letter of the departure airport, <letter>.json:
 {"airlines": {"CPA": ["CX", "Cathay Pacific"]}, "from": {"HKG": {"HND": "CPA542,548|ANA814"}}}, the airline with the most
-numbers first, and index.json. The routes change slowly, so the published files (WTD_SITE) are taken over for a week.
+numbers first; one per first character of the airline's two-letter code, no<character>.json, to search by number:
+{"CPA": ["CX", "Cathay Pacific", "542HKGHND,543HNDHKG"]}, one entry per number and leg; and index.json. The routes change slowly, so the published files (WTD_SITE) are taken over for a week.
 """
 import csv
 import io
@@ -21,7 +22,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 import gtg_route as g  # noqa: E402
 
 SOURCE = "https://codeload.github.com/vradarserver/standing-data/tar.gz/refs/heads/main"
-CODE = 1                # raise it when the files' contents change, so the published ones aren't taken over
+CODE = 2                # raise it when the files' contents change, so the published ones aren't taken over
 KEEP_S = 7 * 86400
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 # freight airlines: nobody looks these up as passengers
@@ -50,7 +51,7 @@ def read_tar(blob):
 def by_pair(airlines, routes, iata):
     """{letter: file} from the rows; iata: {ICAO airport code: IATA code}. A number with stops counts for each leg.
     Callsigns with letters in the number (BAW31B) are left out: they aren't the number on the ticket."""
-    names = {a["Code"]: [a["IATA"], a["Name"]] for a in airlines if a.get("IATA") and a["Code"] not in CARGO}
+    names = {a["Code"]: [a["IATA"], a["Name"]] for a in airlines if a.get("IATA") and len(a["Code"]) == 3 and a["Code"] not in CARGO}   # the page reads a code as three letters
     pairs = {}
     for r in routes:
         al, no = r["AirlineCode"], r["Number"]
@@ -69,6 +70,20 @@ def by_pair(airlines, routes, iata):
             f["from"][a][b] = "|".join(al + ",".join(map(str, sorted(nos))) for al, nos in order)
             f["airlines"].update({al: names[al] for al, _ in order})
     return out
+
+
+def by_number(files):
+    """{"no" + first character of the IATA airline code: {ICAO code: [IATA code, name, "20FRAJFK,20LHRFRA"]}} from by_pair's
+    files, one entry per number and leg."""
+    out = {}
+    for f in files.values():
+        for a, to in f["from"].items():
+            for b, text in to.items():
+                for part in text.split("|"):
+                    al = part[:3]
+                    iata, name = f["airlines"][al]
+                    out.setdefault("no" + iata[0], {}).setdefault(al, [iata, name, []])[2].extend((int(n), a + b) for n in part[3:].split(","))
+    return {c: {al: [i, n, ",".join(f"{no}{legs}" for no, legs in sorted(rows))] for al, (i, n, rows) in sorted(d.items())} for c, d in sorted(out.items())}
 
 
 def published(site, now):
@@ -98,6 +113,7 @@ def main(argv):
         n = sum(len(to) for f in files.values() for to in f["from"].values())
         if n < 10000:
             raise SystemExit(f"only {n} pairs of airports: the source has changed")
+        files.update(by_number(files))
         index = {"fetched": now, "code": CODE, "source": "Virtual Radar Server standing data (CC0)", "pairs": n, "letters": sorted(files)}
     os.makedirs(argv[1], exist_ok=True)
     size = 0
