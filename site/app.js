@@ -1370,7 +1370,13 @@ const MV = { key: "", z: 1, lon: null, lat: null, s: 1, k0: 1, cLon: 0, cLat: 0,
 // px, py: the point to zoom on (a pinch's middle, the mouse), in the map's own pixels; else its middle.
 // In flight a zoom keeps following you; otherwise it stays on what you are looking at.
 function zoomBy(f, px, py) {
-  if (S.globe) { const z = Math.max(1, Math.min(16, (MV.gz || 1) * f)); if (z === (MV.gz || 1)) return; MV.gz = z; mapSoon(); return; }
+  if (S.globe) {
+    const z0 = MV.gz || 1, z = Math.max(1, Math.min(gzMax(), z0 * f)); if (z === z0) return; MV.gz = z;
+    const st = D ? current() : null; if (!st || st.t < 0 || st.t > st.dur || allTab()) MV.follow = false;
+    if (!MV.follow && MV.ginv && MV.glon != null && px != null) {   // the place under the fingers stays under them; from the view as it is now, as several steps can come before it is drawn
+      const a = MV.glat * rad; gHold(px - MV.ginv.cx, MV.ginv.cy - py, { r: MV.gR1 * z0, l0: MV.glon * rad, sp0: Math.sin(a), cp0: Math.cos(a) }, MV.gR1 * z); }
+    mapSoon(); return;
+  }
   const zMax = MV.s && MV.W ? Math.max(12, MV.W / 0.4 / (MV.s / MV.z * (MV.k0 || 1))) : 12;   // in to 12x the route, or to about 40 km across (an airport's approach)
   const z = Math.max(MV.zMin || 1, Math.min(zMax, MV.z * f)); if (z === MV.z) return;   // out to the whole world
   const st = D ? current() : null, flying = st && st.t >= 0 && st.t <= st.dur, M = MV.inv, r = z / MV.z;
@@ -1386,10 +1392,29 @@ function zoomBy(f, px, py) {
   } else if (MV.lon == null && z > 1) { MV.lon = MV.cLon; MV.lat = MV.cLat; }
   MV.z = z; mapSoon();
 }
+const gzMax = () => MV.gR1 ? Math.max(16, MV.gW / (0.36 * rad) / MV.gR1) : 16;   // the globe goes in as far as the flat map: about 40 km across
+// Turns the globe so that what is at u, v (from its middle, y up) in view G is there again with the radius r.
+function gHold(u, v, G, r) {
+  const X = u / G.r, Y = v / G.r, q = X * X + Y * Y; if (q > 0.95) return;   // off the globe, or at its rim
+  const Z = Math.sqrt(1 - q), A = G.cp0 * Y + G.sp0 * Z, C = Math.sqrt(1 - A * A), lon = G.l0 + Math.atan2(X, G.cp0 * Z - G.sp0 * Y);
+  const sd = u / r / C, y = v / r; if (!(Math.abs(sd) < 0.98)) return;       // too near a pole
+  const B = C * Math.sqrt(1 - sd * sd), n = Math.hypot(A, B); if (Math.abs(y) >= n) return;
+  const la = (Math.acos(y / n) - Math.atan2(B, A)) / rad; if (Math.abs(la) > GLAT) return;
+  MV.glat = la; MV.glon = (((lon - Math.asin(sd)) / rad) % 360 + 540) % 360 - 180;
+}
+const GLAT = 88;                           // the globe turns this far north and south
+// The globe on the whole route: its middle in the middle, as large as fits between the buttons.
+function gFit() {
+  const c = trackAt(D.duration_min / 2), r1 = MV.gR1 || 150, s0 = Math.sin(c.lat * rad), c0 = Math.cos(c.lat * rad); let z = gzMax();
+  for (const p of D.points) { const a = p.lat * rad, d = (p.lon - c.lon) * rad, k = Math.cos(a) * Math.cos(d);
+    if (s0 * Math.sin(a) + c0 * k <= 0.1) { z = 1; break; }
+    z = Math.min(z, (MV.gW / 2 - 56) / r1 / Math.abs(Math.cos(a) * Math.sin(d)), (MV.gH / 2 - MTOP - 60) / r1 / Math.abs(c0 * Math.sin(a) - s0 * k)); }
+  return { z: Math.max(1, z), lon: c.lon, lat: c.lat };
+}
 function panBy(dx, dy) {
   MV.follow = false;
   if (S.globe) {                           // turn the globe: drag right and the world turns right
-    const r = MV.gR || 150; MV.glon = ((MV.glon - dx / r / rad) % 360 + 540) % 360 - 180; MV.glat = Math.max(-85, Math.min(85, MV.glat + dy / r / rad)); mapSoon(); return;
+    const r = MV.gR || 150; MV.glon = ((MV.glon - dx / r / rad / Math.max(0.15, Math.cos(MV.glat * rad))) % 360 + 540) % 360 - 180; MV.glat = Math.max(-GLAT, Math.min(GLAT, MV.glat + dy / r / rad)); mapSoon(); return;   // by the finger's own distance, up north too
   }
   MV.lon = MV.cLon - dx / (MV.k0 * MV.s); if (MV.mLon != null) MV.lon = MV.mLon + ((MV.lon - MV.mLon + 540) % 360) - 180;   // stays within the drawn copies of the world
   MV.lat = Math.max(-85, Math.min(85, MV.cLat + dy / MV.s)); MV.cLon = MV.lon; MV.cLat = MV.lat; mapSoon();
@@ -1417,15 +1442,15 @@ function panBy(dx, dy) {
   cv.addEventListener("wheel", e => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.25 : 0.8, ...at(e)); }, { passive: false });
   cv.addEventListener("dblclick", e => zoomBy(2, ...at(e)));
   $("zFit").addEventListener("click", () => {
-    if (S.globe) { const c = trackAt(D.duration_min / 2); MV.gz = 1; MV.glon = c.lon; MV.glat = c.lat; MV.follow = false; mapSoon(); return; }
+    if (S.globe) { const c = gFit(); MV.gz = c.z; MV.glon = c.lon; MV.glat = c.lat; MV.follow = false; mapSoon(); return; }
     MV.z = 1; MV.lon = null; MV.lat = null; MV.follow = true; mapSoon();
   });
   document.querySelectorAll("[data-view]").forEach(b => b.addEventListener("click", () => {
     const v = b.dataset.view; if (v === viewNow()) return;
-    S.view3 = v === "3d"; S.globe = v === "globe"; save("wtd:state", S); PICK = null; if (v === "globe") { MV.glon = null; MV.gz = 1; }
+    S.view3 = v === "3d"; S.globe = v === "globe"; save("wtd:state", S); PICK = null;
     ovShow(false); render();
   }));
-  $("zWorld").addEventListener("click", () => { MV.z = MV.zMin || 1; MV.lon = null; MV.lat = null; MV.follow = true; mapSoon(); });
+  $("zWorld").addEventListener("click", () => { if (S.globe) { MV.gz = 1; mapSoon(); return; } MV.z = MV.zMin || 1; MV.lon = null; MV.lat = null; MV.follow = true; mapSoon(); });
   $("zMe").addEventListener("click", () => {
     if (allTab()) { const st = current(), me = st.at || trackAt(st.tc); if (S.globe) { MV.glon = me.lon; MV.glat = me.lat; } else { MV.lon = MV.mLon + ((me.lon - MV.mLon + 540) % 360) - 180; MV.lat = me.lat; } mapSoon(); return; }   // there once, without following
     MV.follow = true; if (S.globe && MV.lastMe) { MV.glon = MV.lastMe.lon; MV.glat = MV.lastMe.lat; } mapSoon(); });
@@ -1484,7 +1509,7 @@ function drawMap(st, quick) {
   const lats = P.map(p => p.lat), m = 3;
   const la0 = Math.min(...lats) - m, la1 = Math.max(...lats) + m, lo0 = Math.min(...lonsU) - m, lo1 = Math.max(...lonsU) + m;
   const k0 = Math.cos(((la0 + la1) / 2) * Math.PI / 180), sx = (W - 88) / ((lo1 - lo0) * k0), sy = Math.max(60, H - 2 * MTOP - 24) / (la1 - la0), s1 = Math.min(sx, sy);
-  const key = D.from.code + D.to.code; if (MV.key !== key) { MV.key = key; PICK = null; MV.z = 1; MV.lon = null; MV.lat = null; MV.follow = true; MV.auto = false; }
+  const key = D.from.code + D.to.code; if (MV.key !== key) { MV.key = key; PICK = null; MV.z = 1; MV.lon = null; MV.lat = null; MV.glon = null; MV.gz = 1; MV.follow = true; MV.auto = false; }
   if (!MV.auto && !allTab() && st.t >= 0 && st.t <= st.dur) { MV.auto = true; MV.z = Math.max(1, Math.min(6, st.dur / 150)); MV.follow = true; }   // in flight the map opens on you, about two and a half hours wide
   const me = st.at || trackAt(st.tc);
   if (MAPT != null && MAPT > st.dur) MAPT = null;
@@ -2521,6 +2546,22 @@ function citySel(maxRank, wx, wy, key, avoid) {
   const cells = (b, f) => { for (let gx = Math.floor(b[0] / G); gx <= Math.floor(b[2] / G); gx++) for (let gy = Math.floor(b[1] / G); gy <= Math.floor(b[3] / G); gy++) if (f(gx + ":" + gy)) return true; return false; };
   const hit = b => cells(b, k => (grid.get(k) || []).some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]));
   const put = b => cells(b, k => { (grid.get(k) || grid.set(k, []).get(k)).push(b); return false; });
+  if (!wx) {                                // the globe: each pair is compared by its own distance on the ground, wy pixels a degree
+    const seen = new Map(), row = la => Math.floor(la * wy / G), col = (lo, w) => Math.floor(lo * Math.cos((w + 0.5) * G / wy * rad) * wy / 160);
+    const add = (la, lo, l, r, h) => { const w = row(la), k = w + ":" + col(lo, w); (seen.get(k) || seen.set(k, []).get(k)).push([la, lo, l, r, h]); };
+    const taken = (la, lo, r) => { const w0 = row(la), c = Math.cos(la * rad) * wy;
+      for (let w = w0 - 1; w <= w0 + 1; w++) { const k0 = col(lo, w); for (let k = k0 - 1; k <= k0 + 1; k++) for (const o of seen.get(w + ":" + k) || []) {
+        const dx = (((lo - o[1] + 540) % 360) - 180) * c; if (dx - 4 < o[3] && dx + r > -o[2] && Math.abs(la - o[0]) * wy < 8 + o[4]) return true; } }
+      return false; };
+    for (const [la, lo] of avoid) add(la, lo, 44, 44, 20);
+    for (const [name, x, y, rk] of j.c) {
+      if (rk > maxRank) break;
+      let tw = CITYW.get(name); if (tw == null) { tw = CITYM.measureText(name).width; CITYW.set(name, tw); }
+      const la = y / q, lo = x / q; if (taken(la, lo, 7 + tw)) continue;
+      add(la, lo, 4, 7 + tw, 8); list.push([name, la, lo]);
+    }
+    CITYSEL = { key, list }; return list;
+  }
   for (const [la, lo] of avoid) { const x = wx(la, lo), y = wy(la, lo); put([x - 44, y - 20, x + 44, y + 20]); }
   for (const [name, x, y, rk] of j.c) {
     if (rk > maxRank) break;               // sorted by rank, then population
@@ -2539,7 +2580,7 @@ function drawCities(g, W, H, list, place) {
   for (const [name, la, lo] of list) {
     const pt = place(la, lo); if (!pt) continue;
     const [px, py] = pt; if (px < -120 || px > W + 4 || py < -8 || py > H + 8) continue;   // partly off the edge is fine: it slides off
-    g.fillStyle = ink; g.beginPath(); g.arc(px, py, 2, 0, 7); g.fill();
+    g.globalAlpha = pt[2] < 1 ? pt[2] : 1; g.fillStyle = ink; g.beginPath(); g.arc(px, py, 2, 0, 7); g.fill();
     g.strokeStyle = halo; g.strokeText(name, px + 5, py); g.fillText(name, px + 5, py);
   }
   g.restore();
@@ -3371,7 +3412,8 @@ function drawGlobe(g, W, H, st, o) {
   if (MV.glon == null) { const c = live ? o.then : trackAt(st.dur / 2); MV.glon = c.lon; MV.glat = c.lat; }
   else if (MV.follow && live) { MV.glon = o.then.lon; MV.glat = o.then.lat; }
   MV.lastMe = o.me;
-  const r = Math.min(W - 16, H - 2 * MTOP - 12) / 2 * (MV.gz || 1), cx = W / 2, cy = H / 2 + MTOP, l0 = MV.glon * rad, sp0 = Math.sin(MV.glat * rad), cp0 = Math.cos(MV.glat * rad);
+  MV.gR1 = Math.min(W - 16, H - 2 * MTOP - 12) / 2; MV.gW = W; MV.gH = H;
+  const r = MV.gR1 * (MV.gz || 1), cx = W / 2, cy = H / 2 + MTOP, l0 = MV.glon * rad, sp0 = Math.sin(MV.glat * rad), cp0 = Math.cos(MV.glat * rad);
   MV.gR = r; MV.ginv = { cx, cy, r, l0, sp0, cp0 };
   const pj = (la, lo) => {                 // [x, y, z]; z > 0 on the near side
     const p = la * rad, d = lo * rad - l0, cp = Math.cos(p), sp = Math.sin(p), cd = Math.cos(d);
@@ -3383,18 +3425,24 @@ function drawGlobe(g, W, H, st, o) {
     g.stroke();
   };
   g.clearRect(0, 0, W, H);
-  g.save(); g.beginPath(); g.arc(cx, cy, r, 0, 2 * Math.PI); g.fillStyle = css("--sea"); g.fill(); g.clip();
-  const gReach = Math.hypot(W, H + 2 * MTOP) / 2 / r, gRho = gReach >= 1 ? Math.PI / 2 : Math.asin(gReach);   // how far from the centre the screen reaches (radians)
+  const gReach = Math.hypot(W, H + 2 * MTOP) / 2 / r;
+  g.save(); g.beginPath(); if (gReach < 1) g.rect(0, 0, W, H); else g.arc(cx, cy, r, 0, 2 * Math.PI); g.fillStyle = css("--sea"); g.fill(); g.clip();
+  const gRho = gReach >= 1 ? Math.PI / 2 : Math.asin(gReach);   // how far from the centre the screen reaches (radians)
   const lay = R && R.world && LAYER ? LAYER : null, kL = layerLevel(st), snap = !lay && snapFits(st, o.when) ? SNAP : null;
   // terrain and the layer as pictures: each screen pixel looked up through the projection
   // zoomed in on the graphics chip, only the cells in view (and a margin) are worked out when the time or level moves
-  const gwin = lay && !GG.failed && gRho < 1.2 ? (() => { const rd = gRho / rad + 2, half = Math.min(180, rd / Math.max(0.1, Math.cos(Math.min(85, Math.abs(MV.glat) + rd) * rad)));
+  const gwin = lay && !GG.failed && gRho < 1.2 ? (() => { const rd = gRho / rad + 1, half = Math.abs(MV.glat) + rd >= 89 ? 180 : Math.asin(Math.min(1, Math.sin(rd * rad) / cp0)) / rad;
     let c0 = Math.floor((MV.glon - half - lay.lo0) / lay.step), c1 = Math.ceil((MV.glon + half - lay.lo0) / lay.step); const sh = Math.floor(c0 / lay.nx) * lay.nx; c0 -= sh; c1 -= sh;
-    if (c1 > lay.nx) return null; return [c0, c1, Math.max(0, Math.floor((lay.la1 - MV.glat - rd) / lay.step)), Math.min(lay.ny, Math.ceil((lay.la1 - MV.glat + rd) / lay.step))]; })() : null;
-  const geo = lay || (snap && snap.meta.geo), src = lay ? (gwin ? layerImage(lay, kL, o.when, gwin) : layerImage(lay, kL, o.when) && LIMG.px) : snap ? snap.px : null;
+    if (c1 - c0 >= lay.nx) { c0 = 0; c1 = lay.nx; } if (c1 > lay.nx) return null; return [c0, c1, Math.max(0, Math.floor((lay.la1 - MV.glat - rd) / lay.step)), Math.min(lay.ny, Math.ceil((lay.la1 - MV.glat + rd) / lay.step))]; })() : null;
+  // zoomed in, the values are blended before they are coloured, finer than the cells, as on the flat map: sharp outlines
+  const cw = lay ? lay.step * r * rad : 0, fine = gwin && cw >= 3 ? (() => {
+    const [a, b, c, d] = gwin, fit = Math.sqrt(4e5 / ((b - a) * 1.5 * (d - c) * 1.5 + 60)), sub = Math.max(1, Math.pow(2, Math.floor(Math.log2(Math.max(1, Math.min(cw / 2, fit)))))), F = LFINE;
+    if (F.key === layerKey(lay, kL, o.when) + "|" + sub && a >= F.c0 && b <= F.c1 && c >= F.r0 && d <= F.r1) return F;
+    const ew = (b - a) >> 2, eh = (d - c) >> 2; return layerFine(lay, kL, o.when, [a - ew, b + ew, c - eh, d + eh], sub); })() : null;
+  const geo = lay || (snap && snap.meta.geo), src = fine ? fine.cv : lay ? (gwin ? layerImage(lay, kL, o.when, gwin) : layerImage(lay, kL, o.when) && LIMG.px) : snap ? snap.px : null;
   // on the graphics chip when it can: every screen pixel blends the four nearest cells, as the flat map does (the
   // first version took the nearest cell, so the globe looked blocky next to the flat map, 14 Dec), and turning only redraws
-  const glImg = globeGL(W, H, { cx, cy, r, l0, sp0, cp0, gRho, geo, src, gz: MV.gz || 1, key: lay ? LIMG.key + LIMG.win : snap ? "snap" + snapKey : "" });
+  const glImg = globeGL(W, H, { cx, cy, r, l0, sp0, cp0, gRho, geo, src, fine, gz: MV.gz || 1, key: fine ? "fine" + [fine.key, fine.c0, fine.c1, fine.r0, fine.r1] : lay ? LIMG.key + LIMG.win : snap ? "snap" + snapKey : "" });
   const gW = !glImg && 1 / (r * rad) < LDPP[1] ? landWorld() : null;   // finer coastlines once zoomed in (whole polygons: see tools/geo.py)
   if (!glImg && (land || gW)) {            // without the graphics chip: land, cut where it goes round the back and closed along the rim
     g.fillStyle = css("--land"); g.beginPath();   // all of it as one shape: tiles meet without a seam
@@ -3515,8 +3563,14 @@ function drawGlobe(g, W, H, st, o) {
   }
   if (glImg) g.drawImage(glImg, 0, 0, W, H);   // land, terrain and shading, worked out on the graphics chip
   g.strokeStyle = css("--line"); g.lineWidth = 1;
-  for (let lo = -180; lo < 180; lo += 30) line(Array.from({ length: 41 }, (_, i) => [-80 + i * 4, lo]));
-  for (let la = -60; la <= 60; la += 30) line(Array.from({ length: 91 }, (_, i) => [la, -180 + i * 4]));
+  if (gRho > 0.6) {
+    for (let lo = -180; lo < 180; lo += 30) line(Array.from({ length: 41 }, (_, i) => [-80 + i * 4, lo]));
+    for (let la = -60; la <= 60; la += 30) line(Array.from({ length: 91 }, (_, i) => [la, -180 + i * 4]));
+  } else {                                 // zoomed in: every 10 degrees, only what is on screen, in steps small enough to look round
+    const rd = gRho / rad, a = Math.max(-80, MV.glat - rd), b = Math.min(80, MV.glat + rd), hf = Math.abs(MV.glat) + rd >= 89 ? 180 : Math.asin(Math.min(1, Math.sin(gRho) / cp0)) / rad;
+    for (let lo = Math.ceil((MV.glon - hf) / 10) * 10; lo <= MV.glon + hf; lo += 10) if (b > a) line(Array.from({ length: 25 }, (_, i) => [a + (b - a) * i / 24, lo]));
+    for (let la = Math.ceil(a / 10) * 10; la <= b; la += 10) line(Array.from({ length: 61 }, (_, i) => [la, MV.glon - hf + hf * i / 30]));
+  }
   { const m = $("map"), v = glImg ? "1" : "0"; if (m.dataset.gl !== v) m.dataset.gl = v; }   // which way it was drawn (for checks)
   if (laid) g.drawImage(GBUF.c, ...laid);    // smoothed up to the screen's finer pixels, so edges glide as it turns rather than step
   { // borders, and regions once zoomed in, cut where they go round the back (on the graphics chip they are in its picture)
@@ -3533,8 +3587,8 @@ function drawGlobe(g, W, H, st, o) {
     }
     if (ov("cities")) {                     // chosen on a flat stand-in for the sphere at this zoom, so turning it doesn't swap them
       const rb = Math.pow(2, Math.floor(Math.log2(r) * 4) / 4), kr = rb * rad;
-      drawCities(g, W, H, citySel(gz < 1.5 ? 1 : gz < 3 ? 2 : gz < 6 ? 3 : 4, (la, lo) => lo * Math.cos(la * rad) * kr, la => -la * kr, "g" + rb, []),
-        (la, lo) => { const q = pj(la, lo); return q[2] > 0.05 ? [q[0], q[1]] : null; });
+      drawCities(g, W, H, citySel(gz < 1.5 ? 1 : gz < 3 ? 2 : gz < 6 ? 3 : gz < 11 ? 4 : 5, null, kr, "g" + rb, [[P[0].lat, P[0].lon], [P[P.length - 1].lat, P[P.length - 1].lon]]),
+        (la, lo) => { const q = pj(la, lo); return q[2] > 0.1 ? [q[0], q[1], (q[2] - 0.1) / 0.25] : null; });   // fading towards the rim, where they crowd
     }
   }
   const wd0 = lay && R.wind_levels_fl && S.windOn ? windGrid(lay, o.when) : null;
@@ -3621,12 +3675,23 @@ function drawGlobe(g, W, H, st, o) {
       g.beginPath(); g.arc(q[0], q[1], 8, 0, 7); g.stroke(); g.fill();
     } }
   g.restore();
-  g.beginPath(); g.arc(cx, cy, r, 0, 2 * Math.PI); g.strokeStyle = css("--line"); g.lineWidth = 1; g.stroke();
-  $("zFit").hidden = false; $("zWorld").hidden = true; $("zMe").hidden = MV.follow;
+  if (gReach >= 1) { g.beginPath(); g.arc(cx, cy, r, 0, 2 * Math.PI); g.strokeStyle = css("--line"); g.lineWidth = 1; g.stroke(); }
+  const fit = gFit(), z = MV.gz || 1; setProp($("zFit"), "hidden", Math.abs(z / fit.z - 1) < 0.01 && Math.abs(MV.glon - fit.lon) < 0.01 && Math.abs(MV.glat - fit.lat) < 0.01);
+  setProp($("zWorld"), "hidden", z <= 1); setProp($("zMe"), "hidden", MV.follow);
 }
 // ---------- the globe's terrain and shading on the graphics chip (WebGL1): one quad, each pixel projected back to a
 // place and looked up, with linear blending, in the world's shading picture and a terrain picture of the area in view.
 const GG = { gl: null, failed: false };
+// What the screen shows of the globe: lowest and highest latitude, and how far east and west of the middle (degrees; 180 = all round).
+function globeView(W, H, o) {
+  const all = [-90, 90, 180], n = 16; let a = 90, b = -90, h = 0;
+  for (let i = 0; i <= n; i++) for (const [x, y] of [[W * i / n, 0], [W * i / n, H], [0, H * i / n], [W, H * i / n]]) {
+    const X = (x - o.cx) / o.r, Y = (o.cy - y) / o.r, q = X * X + Y * Y; if (q >= 0.98) return all;   // the rim is in view
+    const Z = Math.sqrt(1 - q), la = Math.asin(o.cp0 * Y + o.sp0 * Z) / rad; a = Math.min(a, la); b = Math.max(b, la); h = Math.max(h, Math.abs(Math.atan2(X, o.cp0 * Z - o.sp0 * Y)) / rad);
+  }
+  for (const s of [1, -1]) if (s * o.sp0 > 0 && Math.abs(o.cy - s * o.cp0 * o.r - H / 2) < H / 2) { h = 180; if (s > 0) b = 90; else a = -90; }   // a pole is in view
+  return [a, b, h];
+}
 function globeGL(W, H, o) {
   if (GG.failed) return null;
   let gl = GG.gl;
@@ -3641,7 +3706,7 @@ precision highp float;
 #else
 precision mediump float;
 #endif
-      uniform vec3 C; uniform vec3 V; uniform float Hh; uniform vec4 L; uniform vec2 LS; uniform vec4 T; uniform vec2 on;
+      uniform vec3 C; uniform vec3 V; uniform float Hh; uniform vec4 L; uniform vec3 LS; uniform vec4 T; uniform vec2 on;
       uniform sampler2D lay; uniform sampler2D ter;
       const float D = 57.29577951;
       void main() {
@@ -3650,10 +3715,11 @@ precision mediump float;
         if (q >= 1.0) discard;
         float Z = sqrt(1.0 - q), lat = asin(clamp(V.z * Y + V.y * Z, -1.0, 1.0)) * D, lon = (V.x + atan(X, V.z * Z - V.y * Y)) * D;
         vec4 c = vec4(0.0);
-        if (on.x > 0.5) {               // L: lo0, la1, step, rows; LS: columns, rows. Across the picture's edge the two edge columns are blended by hand
+        if (on.x > 0.5) {               // L: lo0, la1, step, rows; LS: columns, rows, 1 when it goes all the way round. Across the picture's edge the two edge columns are blended by hand
           float x = mod(lon - L.x, 360.0) / L.z, v = (L.y - lat) / (L.z * L.w), n = LS.x;
-          if (v >= 0.0 && v <= 1.0) {
-            if (x < 0.5 || x > n - 0.5) { float t = x < 0.5 ? x + 0.5 : x - n + 0.5; c = mix(texture2D(lay, vec2((n - 0.5) / n, v)), texture2D(lay, vec2(0.5 / n, v)), t); }
+          if (v >= 0.0 && v <= 1.0 && (LS.z > 0.5 || x <= n)) {
+            if (LS.z < 0.5) c = texture2D(lay, vec2(x / n, v));
+            else if (x < 0.5 || x > n - 0.5) { float t = x < 0.5 ? x + 0.5 : x - n + 0.5; c = mix(texture2D(lay, vec2((n - 0.5) / n, v)), texture2D(lay, vec2(0.5 / n, v)), t); }
             else c = texture2D(lay, vec2(x / n, v));
           }
         }
@@ -3684,40 +3750,40 @@ precision mediump float;
   // the shading: uploaded only when its picture changes (a new time, level or colours), premultiplied, padded for the wrap
   const doL = !!(o.geo && o.src);
   if (doL && GG.lk !== o.key + "|" + o.geo.nx) {   // the browser premultiplies it on the way in
-    const nx = o.geo.nx, ny = o.geo.ny;
+    const F = o.fine, sub = F ? F.cv.width / F.w : 1, nx = F ? F.cv.width : o.geo.nx, ny = F ? F.cv.height : o.geo.ny;
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, GG.tl); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     if (o.src.getContext) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, o.src);   // the picture itself (only part of it worked out)
     else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, nx, ny, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(o.src.buffer, o.src.byteOffset, nx * ny * 4));
-    GG.lk = o.key + "|" + nx; GG.ls = [nx, ny];
+    GG.lk = o.key + "|" + o.geo.nx; GG.ls = [nx, ny, F ? 0 : 1]; GG.lq = F ? [o.geo.lo0 + F.c0 * o.geo.step, o.geo.la1 - F.r0 * o.geo.step, o.geo.step / sub, ny] : [o.geo.lo0, o.geo.la1, o.geo.step, ny];
   }
-  // the terrain: a picture of the area in view (the whole world when zoomed out), drawn from the tiles, redrawn when the
-  // view leaves it, a tile arrives, or the stretch or colours change
+  // the land and terrain: a picture of the area in view and a fifth round it, at the screen's own detail. Drawn again
+  // only when the view leaves it or has zoomed a step, a tile arrives, or the stretch or colours change
   const tOn = !!(ov("terrain") && terrIx()), lOn = !!land || !!LIX;
   let T = null;
   if (tOn || lOn) {
-    const rd = o.gRho / rad, glat = MV.glat, glon = MV.glon;
-    let box;
-    if (rd > 50 || Math.abs(glat) + rd * 1.5 > 85) box = [-180, 90, 360, 180, 2048, 1024];
-    else {
-      const sLat = Math.min(170, rd * 4), sLon = Math.min(360, sLat / Math.max(0.2, Math.cos(Math.min(80, Math.abs(glat) + rd) * rad))), qa = sLat / 4, qo = sLon / 4;
-      const la = Math.round(glat / qa) * qa, lo = Math.round(glon / qo) * qo, pw = Math.min(2048, Math.max(256, Math.round(w * sLon / (2 * rd)))), ph = Math.min(2048, Math.max(256, Math.round(pw * sLat / sLon)));
-      box = [lo - sLon / 2, Math.min(90, la + sLat / 2), sLon, sLat, pw, ph];
+    const ppd = o.r * rad * dpr, B = GG.tb, [n0, n1, nh] = globeView(W, H, o), glon = MV.glon;   // device pixels a degree; what the screen shows
+    let box = B, off = B ? Math.abs(((glon - B[0] - B[2] / 2) % 360 + 540) % 360 - 180) : 0;
+    if (!B || n0 < B[1] - B[3] - 1e-6 || n1 > B[1] + 1e-6 || (B[2] < 360 && off + nh > B[2] / 2 + 1e-6) || ppd > B[6] * 1.2 || ppd < B[6] * 0.6 || B[7] !== dpr) {
+      const pd = (n1 - n0) * 0.2, la0 = Math.max(-90, n0 - pd), la1 = Math.min(90, n1 + pd), h = nh * 1.4 >= 180 ? 180 : nh * 1.4;
+      const kx = Math.cos(la0 < 0 && la1 > 0 ? 0 : Math.min(Math.abs(la0), Math.abs(la1)) * rad), pw = 2 * h * ppd * kx, ph = (la1 - la0) * ppd, mx = Math.min(4096, gl.getParameter(gl.MAX_TEXTURE_SIZE));
+      const q = Math.min(1, Math.sqrt(6e6 / (pw * ph)), mx / pw, mx / ph);
+      box = [h === 180 ? -180 : glon - h, la1, 2 * h, la1 - la0, Math.max(16, Math.round(pw * q)), Math.max(16, Math.round(ph * q)), ppd, dpr];
     }
     const lines = [["regions", ov("regions") && o.gz >= 3, 0.4, 0.7], ["borders", ov("borders"), 0.75, 1]].filter(x => x[1] && (geoGet(x[0]), geoPath(x[0])));
-    const tk = box.map(v => Math.round(v * 1000)).join() + "|" + (tOn && [TGEN, texag()]) + "|" + darkNow() + "|" + LANDGEN + "|" + !!land + "|" + css("--land") + "|" + lines.map(x => x[0]) + css("--sub");
+    const tk = box.join() + "|" + (tOn && [TGEN, texag()]) + "|" + darkNow() + "|" + LANDGEN + "|" + !!land + "|" + css("--land") + "|" + lines.map(x => x[0]) + css("--sub");
     if (GG.tk !== tk) {
       const c2 = GG.tc || (GG.tc = document.createElement("canvas")); c2.width = box[4]; c2.height = box[5];
       const g2 = c2.getContext("2d"); g2.clearRect(0, 0, box[4], box[5]);
       const sx = box[4] / box[2], sy = box[5] / box[3];
       g2.fillStyle = css("--land");      // the land, as the flat map draws it (finer tiles as the area shrinks), then the terrain over it
-      landFill(g2, 1 / sx, box[0], box[0] + box[2], box[1] - box[3], box[1], shift => g2.setTransform(sx, 0, 0, -sy, (shift - box[0]) * sx, box[1] * sy));
+      landFill(g2, Math.min(0.24, dpr / sy), box[0], box[0] + box[2], box[1] - box[3], box[1], shift => g2.setTransform(sx, 0, 0, -sy, (shift - box[0]) * sx, box[1] * sy));
       g2.setTransform(1, 0, 0, 1, 0, 0);
-      if (tOn) terrFill(g2, 1 / sx, box[0], box[0] + box[2], box[1] - box[3], box[1], shift => g2.setTransform(sx, 0, 0, -sy, (shift - box[0]) * sx, box[1] * sy));
+      if (tOn) terrFill(g2, dpr / sy, box[0], box[0] + box[2], box[1] - box[3], box[1], shift => g2.setTransform(sx, 0, 0, -sy, (shift - box[0]) * sx, box[1] * sy));
       g2.setTransform(1, 0, 0, 1, 0, 0);
       for (const [name, , alpha, width] of lines) {   // borders, and regions once zoomed in, as lines in the same picture
         g2.save(); g2.strokeStyle = css("--sub"); g2.globalAlpha = alpha;
         for (const sh of [-360, 0, 360]) { if (box[0] > 180 + sh || box[0] + box[2] < -180 + sh) continue;
-          g2.setTransform(sx, 0, 0, -sy, (sh - box[0]) * sx, box[1] * sy); g2.lineWidth = width * 1.6 / sx; g2.stroke(geoPath(name)); }
+          const p = new Path2D(); p.addPath(geoPath(name), new DOMMatrix([sx, 0, 0, -sy, (sh - box[0]) * sx, box[1] * sy])); g2.lineWidth = width * dpr * Math.min(1, sy / ppd); g2.stroke(p); }
         g2.restore();
       }
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, GG.tt); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
@@ -3730,7 +3796,7 @@ precision mediump float;
   gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, GG.tl); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, GG.tt);
   gl.uniform3f(Uf.C, o.cx * dpr, o.cy * dpr, o.r * dpr); gl.uniform3f(Uf.V, o.l0, o.sp0, o.cp0); gl.uniform1f(Uf.Hh, h);
-  if (doL) { gl.uniform4f(Uf.L, o.geo.lo0, o.geo.la1, o.geo.step, o.geo.ny); gl.uniform2f(Uf.LS, GG.ls[0], GG.ls[1]); }
+  if (doL) { gl.uniform4f(Uf.L, ...GG.lq); gl.uniform3f(Uf.LS, ...GG.ls); }
   if (T) gl.uniform4f(Uf.T, T[0], T[1], T[2], T[3]);
   gl.uniform2f(Uf.on, doL ? 1 : 0, T ? 1 : 0);
   gl.drawArrays(gl.TRIANGLES, 0, 6);
