@@ -24,7 +24,7 @@ const look = page => page.evaluate(async () => {
   let { ctx, page } = await open(false); const ok = {};
   await page.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 15000 }).catch(() => {});
   await page.reload(); await sleep(1500);
-  await page.fill("#qFrom", "LHR"); await page.fill("#qTo", "FRA"); await page.click("#qGo");
+  await page.fill("#qFrom", "LHR"); await page.press("#qFrom", "Enter"); await page.fill("#qTo", "FRA"); await page.press("#qTo", "Enter"); await page.click("#qAny");
   await page.waitForFunction(() => /Route|path/.test(document.getElementById("qMsg").textContent), null, { timeout: 20000 }).catch(() => {});
   await page.click('nav [data-go="set"]:visible'); await page.click("#keep");   // the Setup sheet
   await page.waitForFunction(() => /Saved offline|didn't save/.test(document.getElementById("keepMsg").textContent), null, { timeout: 60000 }).catch(() => {});

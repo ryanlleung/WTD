@@ -1033,6 +1033,7 @@ def test_flight_numbers():
             m = tarfile.TarInfo("standing-data-main/" + name); m.size = len(text.encode()); tar.addfile(m, io.BytesIO(text.encode()))
     files = fn.by_pair(*fn.read_tar(buf.getvalue()), {"EGLL": "LHR", "EDDF": "FRA", "KJFK": "JFK"})
     assert files == {"L": {"airlines": {"TST": ["ZZ", "Test Air"]}, "from": {"LHR": {"FRA": "TST3,20"}}}, "F": {"airlines": {"TST": ["ZZ", "Test Air"]}, "from": {"FRA": {"JFK": "TST20"}}}}, files
+    assert fn.by_number(files) == {"noZ": {"TST": ["ZZ", "Test Air", "3LHRFRA,20FRAJFK,20LHRFRA"]}}, fn.by_number(files)
     index, get = {"fetched": 1000, "code": fn.CODE, "letters": ["L"]}, fn.g.http_get
     fn.g.http_get = lambda url, **k: json.dumps(index if url.endswith("index.json") else files["L"]).encode()
     try:

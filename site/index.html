@@ -118,8 +118,22 @@ nav button[aria-current=true]{color:var(--acc)}
 main.empty .sh .x{display:none}
 .sheet h2{margin-top:6px}.eq>*{flex:1}.eq>button{padding:0 6px;font-size:14px}
 .set{display:flex;flex-direction:column;gap:9px}
-#qSaved{flex-wrap:wrap}.rf small{color:var(--sub);font-size:12px}
-#qNums{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}#qNums button{flex:none;white-space:nowrap}
+/* the flight search: the two airports, the flights between them by airline, recent ones, and a number box at the foot */
+#sh-fly>div{min-height:100%;padding-bottom:0}
+.ends{display:flex;align-items:center;gap:6px}.end{flex:1;min-width:0;height:76px;padding:9px 12px;border:1px solid var(--edge);border-radius:4px;background:var(--card);cursor:pointer;display:flex;flex-direction:column;justify-content:center;gap:3px}
+.end:focus-within{border-color:var(--acc)}.end input{width:100%;height:32px;padding:0;font-size:26px;font-weight:700}.end input:focus{font-size:20px}.end input::placeholder{font-weight:400;font-size:20px}.end small{font-size:13px;color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.end small:empty{display:none}
+#qSwap{width:44px;padding:0;border:0;background:none;flex:none}#qSwap .i{width:22px;height:22px}
+#qFly,#qRec{display:flex;flex-direction:column;gap:7px}#qFly .fg+.sub{margin-top:5px}#qRec{gap:2px}#qRec[hidden]{display:none}
+.fg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.fb{display:flex;align-items:center;justify-content:center;gap:6px;min-width:0;padding:0 4px;font-weight:700;background:var(--card);white-space:nowrap}.fb.two{grid-column:span 2}.fb.more,.fb.two,#qAny{font-weight:400}.fb .i{width:17px;height:17px;color:var(--acc);flex:none}
+.fb.on{background:var(--card);color:var(--acc);border-color:var(--acc)}
+#qMsg:empty{display:none}#qSaved,#qOut{margin:0 calc(-1*var(--pad))}#qOut:empty{display:none}#qOut>.sub{padding:8px var(--pad)}
+.qr{display:flex;border-bottom:1px solid var(--line)}.qr:last-child{border:0}.qr .del{flex:none;width:48px;border:0;background:none;color:var(--sub)}.qr .del .i{width:16px;height:16px}
+.q1{display:flex;align-items:center;gap:12px;flex:1;width:100%;min-width:0;min-height:56px;padding:6px var(--pad);border:0;border-radius:0;background:none;text-align:left;line-height:1.3}.qr .q1{padding-right:0}
+#qOut .q1{border-bottom:1px solid var(--line)}.q1>.i{width:20px;height:20px;color:var(--sub);flex:none}.q1.cur>.i{color:var(--acc)}
+.q1>span{flex:1;min-width:0}.q1 b,.q1 small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.q1 small,.q1 em{font-size:13px;color:var(--sub);font-style:normal}.q1 em{white-space:nowrap}
+.qbox{position:sticky;bottom:0;z-index:2;margin:auto calc(-1*var(--pad)) 0;padding:9px var(--pad);background:var(--bg);border-top:1px solid var(--line)}.qbox .f{height:50px;padding-right:0}.qbox .f>input{font-size:17px}.qbox button{border:0;background:none;width:48px;height:48px;padding:0}
+#sh-fly.picking :is(.needs-flight,#qMsg:not(.err)),#sh-fly:not([data-mode=""]) :is(.needs-flight,#qFly,#qRec,#qMsg:not(.err)),#sh-fly[data-mode=ends] .qbox,#sh-fly[data-mode=no] .ends{display:none!important}
+#sh-fly[data-mode=no] .qbox{order:-1;position:static;margin:0;padding:0;border:0}#sh-fly[data-mode=no] .sh{order:-2}
 .lines{display:flex;flex-direction:column;gap:9px;font-size:14px}.lines>div,.wl{display:flex;gap:9px;align-items:flex-start}.wl .i{width:18px;height:18px;margin-top:1px;color:var(--sub)}
 .sheet details{border-top:1px solid var(--line)}.sheet details+details{margin-top:-11px}
 summary{min-height:48px;display:flex;align-items:center;gap:10px;cursor:pointer;list-style:none}summary::-webkit-details-marker{display:none}summary .i{color:var(--sub)}
@@ -163,7 +177,7 @@ main #home #chart{display:block}#stage{grid-row:1/4;min-height:0}#status{grid-co
 <symbol id="i-refresh" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M4 3v5h5M20 21v-5h-5"/></g></symbol>
 <symbol id="i-reload" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.4-5.7L20 8.5"/><path d="M20 3.5v5h-5"/><path d="M13 7.5 10 12.5h4l-3 4.5" stroke-width="1.6"/></g></symbol>
 <symbol id="i-search" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></g></symbol>
-<symbol id="i-go" viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-swap" viewBox="0 0 24 24"><path d="M4 9h15l-4-4M20 15H5l4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="i-go" viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
 <symbol id="i-gps" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 1.5V5M12 19v3.5M1.5 12H5M19 12h3.5"/></g></symbol>
 <symbol id="i-pin" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 22s7-6.6 7-12a7 7 0 0 0-14 0c0 5.4 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/></g></symbol>
@@ -254,15 +268,14 @@ main #home #chart{display:block}#stage{grid-row:1/4;min-height:0}#status{grid-co
     <div class="srow" id="v3Box" hidden><span id="v3TopOut" class="sl"></span><div class="tr"><div id="v3TopG"></div><input type="range" id="v3Top" min="140" max="450" step="2" aria-label="Hide the turbulence above this altitude in the 3D view"></div><button type="button" id="v3All" class="sb" aria-label="Show all heights" title="All heights"><svg class="i" aria-hidden="true"><use href="#i-height"/></svg></button></div>
   </section>
 </div>
-<section class="sheet" id="sh-fly" aria-label="Flight" tabindex="-1" hidden><div>
+<section class="sheet" id="sh-fly" data-mode="" aria-label="Flight" tabindex="-1" hidden><div>
 <div class="sh"><b>Flight</b><button type="button" class="ib x" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
 <div class="set" id="findCard" hidden>
-<div class="row"><label class="f" style="flex:1" title="Flight number"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><input type="text" id="qNo" aria-label="Flight number" placeholder="Flight no." autocapitalize="characters" autocomplete="off"></label><button id="qLook" type="button" class="ib" aria-label="Look up flight" title="Look up"><svg class="i" aria-hidden="true"><use href="#i-go"/></svg></button></div>
-<div class="row"><label class="f" style="flex:1" title="From"><svg class="i" aria-hidden="true"><use href="#i-takeoff"/></svg><input type="text" id="qFrom" aria-label="From" placeholder="From" autocomplete="off"></label><label class="f" style="flex:1" title="To"><svg class="i" aria-hidden="true"><use href="#i-ils"/></svg><input type="text" id="qTo" aria-label="To" placeholder="To" autocomplete="off"></label><button id="qGo" type="button" class="primary ib" aria-label="Show this route" title="Show"><svg class="i" aria-hidden="true"><use href="#i-go"/></svg></button></div>
-<div id="qNums" role="group" aria-label="Flights between these airports" hidden></div>
-<label class="row" style="min-height:34px"><input type="checkbox" id="qTrack" checked style="width:20px;height:20px;margin:0;accent-color:var(--acc)">Follow past routes</label>
+<div class="ends"><label class="end"><input type="text" id="qFrom" aria-label="From" placeholder="From" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="go"><small id="qFromN"></small></label><button type="button" id="qSwap" class="ib" aria-label="Swap the airports" title="Swap"><svg class="i" aria-hidden="true"><use href="#i-swap"/></svg></button><label class="end"><input type="text" id="qTo" aria-label="To" placeholder="To" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="go"><small id="qToN"></small></label></div>
+<div id="qFly" role="group" aria-label="Flights between these airports"></div>
+<div id="qOut" role="group" aria-label="Found"></div>
 <div class="sub" id="qMsg" role="status"></div>
-<div class="row" id="qSaved"></div>
+<div id="qRec" hidden><div class="sub">Recent</div><div id="qSaved" role="group" aria-label="Recent flights"></div></div>
 </div>
 <div class="needs-flight" id="acCard" hidden><h2>Aircraft</h2><div id="acBox"></div></div>
 <div class="set needs-flight" id="flightCard" hidden>
@@ -271,9 +284,11 @@ main #home #chart{display:block}#stage{grid-row:1/4;min-height:0}#status{grid-co
 <div class="row"><label class="f" style="flex:1" title="Departs"><svg class="i" aria-hidden="true"><use href="#i-time"/></svg><input type="datetime-local" id="fDep" aria-labelledby="fDepLabel"></label></div>
 <div class="row"><label class="f" style="flex:1" title="Gate to gate"><small>Gate to gate</small><input type="text" id="fDur" aria-label="Gate to gate" placeholder="9h00"></label><label class="f" style="flex:.75" title="Cruise flight level"><svg class="i" aria-hidden="true"><use href="#i-height"/></svg><small>FL</small><input type="number" id="fCruise" aria-label="Cruise flight level" min="200" max="450" step="10"></label></div>
 <div class="row" id="fNameRow"><label class="f" style="flex:1" title="Flight number"><small>Flight no.</small><input type="text" id="fName" aria-label="Flight number" placeholder="optional"></label></div>
+<label class="row" style="min-height:44px"><input type="checkbox" id="qTrack" checked style="width:20px;height:20px;margin:0;accent-color:var(--acc)">Follow past routes</label>
 <div class="sub" id="fMsg"></div>
 <details class="sub"><summary><svg class="i" aria-hidden="true"><use href="#i-info"/></svg>Timing and levels</summary><div id="fMore"></div></details>
 </div>
+<div class="qbox"><label class="f"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><input type="text" id="qNo" aria-label="Flight number" placeholder="Or a flight number" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go"><button type="button" id="qX" class="ib" aria-label="Clear" title="Clear" hidden><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></label></div>
 </div></section>
 <section class="sheet" id="sh-pos" aria-label="Position" tabindex="-1" hidden><div>
 <div class="sh"><b>Position</b><button type="button" class="ib x" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>

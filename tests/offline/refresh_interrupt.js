@@ -81,7 +81,7 @@ async function probe(page, label) {
   let { ctx, page, errors } = await open(false);
   await page.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 15000 }).catch(() => {});
   await page.reload(); await sleep(1500);
-  await page.fill("#qFrom", FROM); await page.fill("#qTo", TO); await page.click("#qGo");
+  await page.fill("#qFrom", FROM); await page.press("#qFrom", "Enter"); await page.fill("#qTo", TO); await page.press("#qTo", "Enter"); await page.click("#qAny");
   await page.waitForFunction(() => /Route|path/.test(document.getElementById("qMsg").textContent), null, { timeout: 20000 }).catch(() => {});
   await sleep(2500);
   await page.click('nav [data-go="set"]:visible'); await page.click("#keep");
