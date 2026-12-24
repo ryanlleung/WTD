@@ -2155,21 +2155,25 @@ async function makeLayer(run) {
   const lay = LAYER = { id: Math.random(), la0, la1, lo0, step, nx, ny, T: Tl, tl, plane: w * h, L, nd: WX.no_data,
             files, fA, fB, ask: files.map((_, k) => tl[k] || (k >= fA && k <= fB) ? 1 : 0),
             pp: WX.prev_planes || 0, prev: WX.times.map(x => !!x.prev_run),
-            rowOff: Int32Array.from(rows, r => r * w), cols: Int32Array.from(cols), wind: null };
+            rowOff: Int32Array.from(rows, r => r * w), cols: Int32Array.from(cols), wind: null, busy: 0 };
   files.forEach((f, k) => { if (!tl[k] && k >= fA && k <= fB) loadTile(f).then(t => { if (LAYER !== lay) return; tl[k] = t; if (shown().includes(k)) renderSoon(); }).catch(() => { lay.ask[k] = 0; }); });
   if (S.windOn) layerWind(LAYER);
 }
-function layerWant(lay, when) {            // the two maps a moment needs, fetched if they aren't here
+// The maps a moment needs, fetched if they aren't here, the nearest first and two at a time: on a quick drag the ones already
+// passed are not queued up in front of the one it stopped at. All times: the next two the way the slider is going as well.
+function layerWant(lay, when) {
   if (!lay || !lay.files) return;
-  const [a, b] = bracket(lay.T, when);
-  for (const k of a === b ? [a] : [a, b]) if (!lay.tl[k] && !lay.ask[k]) {
-    lay.ask[k] = 1;
-    loadTile(lay.files[k]).then(t => { if (LAYER !== lay) return; lay.tl[k] = t; layerTrim(lay, when); mapSoon(); v3Soon(); }).catch(() => { lay.ask[k] = 0; });
+  const [a, b] = bracket(lay.T, when), d = lay.dir = when > lay.when ? 1 : when < lay.when ? -1 : lay.dir || 1;
+  const want = lay.want = !allTab() ? [a, b] : d > 0 ? [a, b, b + 1, b + 2] : [b, a, a - 1, a - 2]; lay.when = when;
+  for (const k of want) if (lay.files[k] && !lay.tl[k] && !lay.ask[k]) {
+    if (lay.busy >= 2) return;
+    lay.ask[k] = 1; lay.busy++;
+    loadTile(lay.files[k]).then(t => { lay.busy--; if (LAYER !== lay) return; lay.tl[k] = t; layerTrim(lay); mapSoon(); v3Soon(); }, () => { lay.busy--; lay.ask[k] = 0; });
   }
 }
-function layerTrim(lay, when) {            // besides the flight's own maps, the 4 nearest the moment shown are kept: each is about 9 MB unpacked
-  const o = []; lay.tl.forEach((t, k) => { if (t && (k < lay.fA || k > lay.fB)) o.push(k); });
-  o.sort((x, y) => Math.abs(lay.T[x] - when) - Math.abs(lay.T[y] - when));
+function layerTrim(lay) {                  // besides the flight's own maps, 4 are kept (each is several MB unpacked): the ones wanted, then the nearest the moment shown now
+  const o = [], far = k => lay.want.includes(k) ? -1 : Math.abs(lay.T[k] - lay.when); lay.tl.forEach((t, k) => { if (t && (k < lay.fA || k > lay.fB)) o.push(k); });
+  o.sort((x, y) => far(x) - far(y));
   for (const k of o.slice(4)) { lay.tl[k] = null; lay.ask[k] = 0; }
 }
 const nearTile = (lay, ms) => { let best = null, bd = Infinity; lay.tl.forEach((t, k) => { const d = Math.abs(lay.T[k] - ms); if (t && d < bd) { bd = d; best = t; } }); return best; };   // stands in while a map comes
@@ -2212,9 +2216,9 @@ function cloudOff(lay, k, Tn) {
 // turbulence; 80 kt and more is shaded, deeper as it gets faster.
 const JET_FL = 250, JET_KT = 80, JETPX = new Map(); let JET = { key: "" }, JGEN = 0;
 function jetPx(file) {                   // a wind image if it is here, else null (and asked for)
-  if (JETPX.has(file)) return JETPX.get(file) || null;
+  if (JETPX.has(file)) { const px = JETPX.get(file); if (px) { JETPX.delete(file); JETPX.set(file, px); } return px || null; }   // the newest used stay
   JETPX.set(file, null);
-  loadWind(file).then(px => { JETPX.set(file, px); while (JETPX.size > 6) JETPX.delete(JETPX.keys().next().value); JGEN++; mapSoon(); }).catch(() => JETPX.set(file, false));
+  loadWind(file).then(px => { JETPX.delete(file); JETPX.set(file, px); while (JETPX.size > 6) JETPX.delete(JETPX.keys().next().value); JGEN++; mapSoon(); }).catch(() => JETPX.set(file, false));
   return null;
 }
 // The two wind images either side of a moment and how far between them it is, as the turbulence is blended:
@@ -2223,37 +2227,35 @@ function jetFiles(lay, ms) {
   if (!WN) return null; const [t0, t1, wt] = bracket(lay.T, ms), fa = windTileFor(lay.T[t0]), fb = windTileFor(lay.T[t1]);
   if (!fa && !fb) return null; return !fa ? [fb, fb, 0] : !fb || fb === fa ? [fa, fa, 0] : [fa, fb, wt];
 }
-// U and V (knots) per layer cell at level k from one wind image, read between its 1 degree pixels; kept per image and level.
-const JETUV = new Map();
-function jetUV(lay, file, k) {
-  const key = lay.id + "|" + file + "|" + k; if (JETUV.has(key)) return JETUV.get(key);
-  const px = jetPx(file); if (!px) return null;
-  const [w, h] = WN.size, [j0, j1, wj] = bracket(WN.levels_fl, k), nx = lay.nx, ny = lay.ny, z = WN.zero, s = WN.knots_per_step;
-  const Uo = new Float32Array(nx * ny), Vo = new Float32Array(nx * ny);
-  const c0 = new Int32Array(nx), c1 = new Int32Array(nx), tc = new Float32Array(nx);
-  for (let x = 0; x < nx; x++) { const lo = (((lay.lo0 + (x + 0.5) * lay.step) % 360) + 360) % 360, c = Math.floor(lo); c0[x] = c % w; c1[x] = (c + 1) % w; tc[x] = lo - c; }
-  const lv = wj > 0 && j1 !== j0 ? [[j0, 1 - wj], [j1, wj]] : [[j0, 1]];
-  for (let y = 0; y < ny; y++) {
-    const fr = Math.min(h - 1.001, Math.max(0, 90 - (lay.la0 + (y + 0.5) * lay.step))), r0 = Math.floor(fr), tr = fr - r0, o = y * nx;
-    for (let x = 0; x < nx; x++) {
-      let U = 0, V = 0; const t = tc[x];
-      for (const [j, f] of lv) {
-        const a = ((j * h + r0) * w) * 4, b = a + w * 4, i00 = a + c0[x] * 4, i01 = a + c1[x] * 4, i10 = b + c0[x] * 4, i11 = b + c1[x] * 4;
-        U += f * (((px[i00] * (1 - t) + px[i01] * t) * (1 - tr) + (px[i10] * (1 - t) + px[i11] * t) * tr) - z);
-        V += f * (((px[i00 + 1] * (1 - t) + px[i01 + 1] * t) * (1 - tr) + (px[i10 + 1] * (1 - t) + px[i11 + 1] * t) * tr) - z);
-      }
-      Uo[o + x] = U * s; Vo[o + x] = V * s;
-    }
-  }
-  const r = { U: Uo, V: Vo }; JETUV.set(key, r); while (JETUV.size > 4) JETUV.delete(JETUV.keys().next().value); return r;
-}
-function jetPlane(lay, ms, k) {          // Uint8Array, rows from the south as the layer's cells, or null
+// The wind is blended between the two images and the two stored levels at the images' own 1 degree, then read once per
+// layer cell, only near where it is fast enough to show. Before 24 Dec each image was read per cell first, and kept: a
+// new image or altitude held the map still for a moment (Ryan: "the turbulence patches freezes and unfreezes").
+function jetPlane(lay, ms, k) {          // Uint8Array, rows from the south as the layer's cells (0 well away from a jet), or null
   if (!WN || !ov("jet") || k < JET_FL) return null;
   const f = jetFiles(lay, ms); if (!f) return null;
-  const wt = Math.round(f[2] * 180) / 180, key = lay.id + "|" + f[0] + "|" + f[1] + "|" + wt + "|" + k; if (JET.key === key) return JET.v;
-  const A = jetUV(lay, f[0], k), B = f[1] === f[0] ? A : jetUV(lay, f[1], k); if (!A || !B) return null;
-  const n = lay.nx * lay.ny, v = new Uint8Array(n), ut = 1 - wt, aU = A.U, aV = A.V, bU = B.U, bV = B.V;
-  for (let i = 0; i < n; i++) { const sp = Math.hypot(aU[i] * ut + bU[i] * wt, aV[i] * ut + bV[i] * wt); v[i] = sp > 255 ? 255 : sp; }
+  let A = jetPx(f[0]), B = f[1] === f[0] ? A : jetPx(f[1]); if (!A && !B) return null;
+  const wt = !A || !B || A === B ? 0 : Math.round(f[2] * 180) / 180; A = A || B; B = B || A;   // an image not in yet: the other one stands in
+  const key = [lay.id, f[0], f[1], wt, k, JGEN].join("|"); if (JET.key === key) return JET.v;
+  const [w, h] = WN.size, [j0, j1, wj] = bracket(WN.levels_fl, k), nx = lay.nx, ny = lay.ny, z = WN.zero, s = WN.knots_per_step, N = w * h;
+  const mix = [];                          // [picture, first byte of the level, share]
+  for (const [px, p] of [[A, 1 - wt], [B, wt]]) for (const [j, q] of [[j0, 1 - wj], [j1, wj]]) if (p * q > 0) mix.push([px, j * N * 4, p * q * s]);
+  const U = new Float32Array(N), V = new Float32Array(N), hot = new Uint8Array(N);
+  for (const [px, o, q] of mix) for (let i = 0, p = o; i < N; i++, p += 4) { U[i] += (px[p] - z) * q; V[i] += (px[p + 1] - z) * q; }
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {   // a fast place marks the squares up to two away, so edges still blend with true values
+    if (U[i] * U[i] + V[i] * V[i] < JET_KT * JET_KT) continue;
+    for (let yy = Math.max(0, y - 2), y1 = Math.min(h - 1, y + 1); yy <= y1; yy++) for (let d = -2; d < 2; d++) hot[yy * w + (x + d + w) % w] = 1;
+  }
+  const c0 = new Int32Array(nx), c1 = new Int32Array(nx), tc = new Float32Array(nx), v = new Uint8Array(nx * ny);
+  for (let x = 0; x < nx; x++) { const lo = (((lay.lo0 + (x + 0.5) * lay.step) % 360) + 360) % 360, c = Math.floor(lo); c0[x] = c % w; c1[x] = (c + 1) % w; tc[x] = lo - c; }
+  for (let y = 0; y < ny; y++) {
+    const fr = Math.min(h - 1.001, Math.max(0, 90 - (lay.la0 + (y + 0.5) * lay.step))), r0 = Math.floor(fr), tr = fr - r0, o = y * nx, a = r0 * w, b = a + w;
+    for (let x = 0; x < nx; x++) {
+      const p = c0[x]; if (!hot[a + p]) continue;
+      const q = c1[x], t = tc[x], w01 = t * (1 - tr), w00 = 1 - tr - w01, w11 = t * tr, w10 = tr - w11;
+      const u = U[a + p] * w00 + U[a + q] * w01 + U[b + p] * w10 + U[b + q] * w11, n = V[a + p] * w00 + V[a + q] * w01 + V[b + p] * w10 + V[b + q] * w11, sp = Math.sqrt(u * u + n * n);
+      v[o + x] = sp > 255 ? 255 : sp;
+    }
+  }
   JET = { key, v }; return v;
 }
 // The wind at a place, level and moment, and the vertical shear (kt per 1,000 ft) between the stored levels round it, for the tap card.
