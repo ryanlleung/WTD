@@ -18,8 +18,9 @@ const check = (ok, what) => { console.log((ok ? "PASS " : "FAIL ") + what); if (
 
 const W = 412, hgt = 600, f0 = 0, f1 = 470, A = { t: 0, pb: hgt, f0, f1, X: t => t / dur * W, T: x => x / W * dur };
 const run = edr => { const points = []; for (let t = 0; t <= dur; t += 5) { const e = edr(t); points.push({ t, edr: e, pc: L.map(() => 9) }); }
-  const f = ctx.go({ points, levels_fl: L, duration_min: dur, thresholds: T }, W, A), d = f.c.im.data, w = f.c.width, h = f.c.height;
-  return { points, f, w, h, at: (x, r) => { const k = (r * w + x) * 4; return d[k + 3] ? (d[k + 2] === 255 ? 1 : d[k + 1] === 160 ? 2 : 3) : 0; } }; };
+  const f = ctx.go({ points, levels_fl: L, duration_min: dur, thresholds: T }, W, A), d = f.c.im.data, w = f.c.width / 2, h = f.c.height / 4;   // drawn at 2 samples per point along, 4 per row up and down
+  const one = k => d[k + 3] > 100 ? (d[k + 2] > 127 ? 1 : d[k + 1] > 70 ? 2 : 3) : 0;
+  return { points, f, w, h, at: (x, r) => { let m = 0; for (let a = 0; a < 2; a++) for (let b = 0; b < 4; b++) m = Math.max(m, one(((r * 4 + b) * w * 2 + x * 2 + a) * 4)); return m; } }; };
 const rowOf = (q, fl) => Math.max(0, Math.min(q.h - 1, Math.floor((f1 - fl) / (f1 - f0) * q.h)));
 
 // a layer of rough air whose top climbs along the flight: its edge must climb with it, not in steps the width of a bar

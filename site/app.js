@@ -593,9 +593,9 @@ function groundAlong() {
 // edges, as the map does; the altitudes stand inside it.
 const XPAD = 12;
 function xsAxes(W, H) {
-  const L = D.levels_fl, dur = D.duration_min, step = L.length > 1 ? (L[L.length - 1] - L[0]) / (L.length - 1) : 50, w = W - 2 * XPAD, t = 0, b = 17, gs = 24, pb = H - b - gs;   // gs: the ground strip under the chart
+  const L = D.levels_fl, dur = D.duration_min, step = L.length > 1 ? (L[L.length - 1] - L[0]) / (L.length - 1) : 50, w = W - 2 * XPAD, t = 0, b = 17, wx = D.wx_levels_fl && D.points.some(p => p.wx && p.wx[D.wx_levels_fl.length]) ? 15 : 0, gs = 24 + wx, pb = H - b - gs;   // gs: the ground strip under the chart, wx: a row above it for the weather on the ground
   const f0 = L[0] <= 30 ? 0 : L[0] - step / 2, f1 = L[L.length - 1] + step / 2;   // with the levels below FL140, from the ground
-  return { l: XPAD, r: XPAD, t, b, gs, pb, f0, f1, dur, X: m => XPAD + tsFrac(m, dur) * w, T: x => tsMin((x - XPAD) / w * TS_N, dur), Y: f => t + (1 - (f - f0) / (f1 - f0)) * (pb - t) };
+  return { l: XPAD, r: XPAD, t, b, wx, pb, f0, f1, dur, X: m => XPAD + tsFrac(m, dur) * w, T: x => tsMin((x - XPAD) / w * TS_N, dur), Y: f => t + (1 - (f - f0) / (f1 - f0)) * (pb - t) };
 }
 // The sliders' tracks, coloured by the turbulence along them, and their lines on the chart: the time shown, an altitude set by hand.
 let TRACKS = "";
@@ -646,7 +646,7 @@ function xsWxIcon(g, c, x, y) {
 // The turbulence on the chart as one smooth picture (before 23 Dec a bar per 5-minute route point, which looked like blocks,
 // most of all in the stretched climb and descent). The forecast's values at the route points and levels are joined by curves
 // that pass through every value and never go past it (xsCurve), so a patch is no larger or stronger than the forecast says.
-// Worked out once per flight, size and colours, at one sample per screen point across and one per two up, and drawn smoothed.
+// Worked out once per flight, size and colours, at one sample per screen point across and one per two up.
 function xsCurve(x, v) {                    // slopes at the points of a curve through them that doesn't overshoot
   const n = x.length, d = new Float64Array(n), s = i => (v[i + 1] - v[i]) / (x[i + 1] - x[i] || 1);
   for (let i = 1; i < n - 1; i++) { const a = s(i - 1), b = s(i); d[i] = a * b > 0 ? 2 * a * b / (a + b) : 0; }
@@ -691,15 +691,24 @@ function xsField(W, A) {
     for (let i = 0; i < N; i++) if (a[i]) { const u = step === 1 ? i % H : i / H | 0, v = a[i]; for (let q = -Math.min(z, u); q <= Math.min(z, len - 1 - u); q++) if (b[i + q * step] < v) b[i + q * step] = v; } };
   let some = false; for (let i = 0; i < N; i++) if ((K[i] = lev(S2[i])) || F[i] >= T.light) some = true;
   if (some) { const K1 = new Uint8Array(N); near6(K, K1, H, W, 6); near6(K1, K2, 1, H, 3); for (let i = 0; i < N; i++) if (F[i] >= T.light && lev(F[i]) > K2[i]) S2[i] = F[i]; }
-  const c = document.createElement("canvas"); c.width = W; c.height = H; const g = c.getContext("2d"), im = g.createImageData(W, H), d = im.data, C = [0, 1, 2, 3].map(q => rgbOf(catColor(q))), ink = rgbOf(css("--ink")), est = D.est_below_fl || -1, mid = (T.moderate + T.severe) / 2;
-  const put = (o, a, al) => { d[o] = a[0]; d[o + 1] = a[1]; d[o + 2] = a[2]; d[o + 3] = al * 255; };
-  for (let x = 0; x < W; x++) if (!bad[x]) for (let r = 0; r < H; r++) {
-    const i = x * H + r, v = S2[i], o = (r * W + x) * 4, ct = lev(v);
-    if (ct > 0) {                           // deeper as it gets rougher; paler where the forecast before this one had it smoother
-      const less = Math.max(0, Math.min(1, (ct - G2[i] - .25) / .5)), f = ct === 1 ? .38 + .62 * (v - T.light) / (T.moderate - T.light) : ct === 2 ? .82 + .18 * Math.min(1, (v - T.moderate) / (mid - T.moderate)) : 1;
-      put(o, v < mid ? C[ct] : lut.rgb[Math.min(255, Math.round(v * 100))], f * (1 - less * (fl(r) <= est ? .35 : .6)));
-      if (ct >= 3 && (r && S2[i - 1] < T.severe || r < H - 1 && S2[i + 1] < T.severe || x && S2[i - H] < T.severe || x < W - 1 && S2[i + H] < T.severe)) put(o, ink, 1);   // severe has an edge too, so it isn't told by colour alone
-    } else if (U2) { const q = lev(U2[i]); if (q > 0) put(o, C[q], .22); }
+  // drawn flat, two samples per screen point: one colour per category up to a clean edge, one paler tone where the forecast
+  // before this one had it smoother (shading by strength, before 24 Dec, made the patches look raised)
+  const OW = 2 * W, OH = 4 * H, c = document.createElement("canvas"); c.width = OW; c.height = OH;
+  const g = c.getContext("2d"), im = g.createImageData(OW, OH), d = im.data, C = [0, 1, 2, 3].map(q => rgbOf(catColor(q))), ink = rgbOf(css("--ink")), TT = [0, T.light, T.moderate, T.severe];
+  for (let X2 = 0; X2 < OW; X2++) {
+    const x = X2 >> 1; if (bad[x]) continue;
+    const fx = Math.max(0, Math.min(W - 1, X2 / 2 - .25)), x0 = Math.min(W - 2, Math.floor(fx)), u = fx - x0, i0 = x0 * H, i1 = i0 + H;
+    for (let Y2 = 0; Y2 < OH; Y2++) {
+      const fy = Math.max(0, Math.min(H - 1, Y2 / 4 - .375)), y0 = Math.min(H - 2, Math.floor(fy)), w = fy - y0, a = S2[i0 + y0], b = S2[i1 + y0], a1 = S2[i0 + y0 + 1], b1 = S2[i1 + y0 + 1];
+      const near = i0 + y0 + (u > .5 ? H : 0) + (w > .5 ? 1 : 0), m = U2 ? lev(U2[near]) : 0; if (!m && a < T.light && b < T.light && a1 < T.light && b1 < T.light) continue;
+      const v = (a * (1 - u) + b * u) * (1 - w) + (a1 * (1 - u) + b1 * u) * w, o = (Y2 * OW + X2) * 4;
+      const dx = ((b - a) * (1 - w) + (b1 - a1) * w) / 2, dy = ((a1 - a) * (1 - u) + (b1 - b) * u) / 4, sl = Math.max(1e-5, Math.hypot(dx, dy)), on = q => Math.max(0, Math.min(1, .5 + (v - TT[q]) / sl));   // how much of the sample is past the threshold
+      const k = on(1), top = Math.max(1, lev(v)), less = top - G2[near] >= .5; let col = C[1];
+      for (let q = 2; q < 4; q++) { const z = on(q); if (z > 0) col = [0, 1, 2].map(n => col[n] + (C[q][n] - col[n]) * z); }
+      if (v >= T.severe && (v - T.severe) / sl < 2) col = ink;   // severe has an edge too, so it isn't told by colour alone
+      const al = k * (less && top < 3 ? .55 : 1); if (al < .22 && m) { col = C[m]; }
+      d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = 255 * Math.max(al, m ? .22 : 0);
+    }
   }
   g.putImageData(im, 0, 0); return XSF = { P, key, c, none };
 }
@@ -711,7 +720,7 @@ function xsBlur(a, W, H, r, q) {            // the mean of 2r + 1 values along, 
 }
 function drawSection(st) {
   const [g, W, H] = sizeCanvas($("xs")), P = D.points, L = D.levels_fl, dur = D.duration_min;
-  const ink = css("--ink"), sub = css("--sub"), line = css("--line"), { l, r, t, b, gs, pb, f0, f1, X, Y, T: Tx } = xsAxes(W, H);
+  const ink = css("--ink"), sub = css("--sub"), line = css("--line"), { l, r, t, b, wx, pb, f0, f1, X, Y, T: Tx } = xsAxes(W, H);
   const xa = i => i ? X((P[i - 1].t + P[i].t) / 2) : 0, xb = i => i < P.length - 1 ? X((P[i].t + P[i + 1].t) / 2) : W;   // a point's column; the first and last reach the edges
   g.clearRect(0, 0, W, H);
   // cloud and icing below the official maps, under the turbulence: soft shapes, read between the wx levels every
@@ -745,12 +754,12 @@ function drawSection(st) {
     g.save(); g.beginPath(); g.rect(0, t, W, pb - t); g.clip(); g.filter = "blur(4px)";   // soft edges (left out where the browser can't)
     g.drawImage(q, 0, y0, W, Y(0) - y0); g.restore();
   }
-  // storm clouds: a tower with a round head at each forecast top, fading out downward (its base isn't in the forecast), behind the turbulence so that keeps its colours
+  // storm clouds: a flat tower with a round head at each forecast top, fading out at its foot (its base isn't in the forecast), behind the turbulence so that keeps its colours
   for (let i = 0; i < P.length; i++) if (P[i].top >= 250) {
     let j = i; while (j < P.length - 1 && P[j + 1].top >= 250) j++;
     const pt = []; for (let q = i; q <= j; q++) pt.push([X(P[q].t), Y(Math.min(f1, P[q].top))]);
     const x0 = Math.min(xa(i), pt[0][0] - 4), x1 = Math.max(xb(j), pt[pt.length - 1][0] + 4), yt = Math.min(...pt.map(q => q[1])), low = Math.min(pb, Math.max(...pt.map(q => q[1])) + (Y(0) - Y(110))), k = Math.min(7, (x1 - x0) / 2);
-    const gr = g.createLinearGradient(0, yt, 0, low); gr.addColorStop(0, "rgba(139,92,246,.65)"); gr.addColorStop(1, "rgba(139,92,246,0)");
+    const gr = g.createLinearGradient(0, yt, 0, low); gr.addColorStop(0, "rgba(139,92,246,.45)"); gr.addColorStop(.7, "rgba(139,92,246,.45)"); gr.addColorStop(1, "rgba(139,92,246,0)");
     g.beginPath(); g.moveTo(x0, low); g.lineTo(x0, pt[0][1] + k); g.quadraticCurveTo(x0, pt[0][1], Math.max(x0 + k, pt[0][0]), pt[0][1]);
     for (let q = 1; q < pt.length; q++) { const m = (pt[q - 1][0] + pt[q][0]) / 2; g.bezierCurveTo(m, pt[q - 1][1], m, pt[q][1], pt[q][0], pt[q][1]); }
     const e = pt[pt.length - 1][1]; g.lineTo(Math.max(pt[pt.length - 1][0], x1 - k), e); g.quadraticCurveTo(x1, e, x1, e + k); g.lineTo(x1, low); g.closePath(); g.fillStyle = gr; g.fill(); seen.storm = true; i = j;
@@ -815,7 +824,7 @@ function drawSection(st) {
   }
   // the ground along the route, in a strip of its own under the chart, stretched to fill it (the forecast starts
   // far above most ground, so at the chart's scale it would be a hairline)
-  { const G = ov("terrain") ? groundAlong() : null, y1 = pb + 5, y2 = H - b - 1;
+  { const G = ov("terrain") ? groundAlong() : null, y0 = pb + 5, y1 = y0 + wx, y2 = H - b - 1;
     g.strokeStyle = line; g.beginPath(); g.moveTo(0, y2 + .5); g.lineTo(W, y2 + .5); g.stroke();
     if (G && G.max > 0) {
       const top = Math.max(1500, G.max), gy = m => y2 - m / top * (y2 - y1), n = G.h.length, dark = darkNow();
@@ -827,17 +836,17 @@ function drawSection(st) {
       g.lineJoin = "round"; g.lineWidth = 3; g.strokeStyle = css("--bg"); g.strokeText(lab, lx, ly); g.fillText(lab, lx, ly); g.lineWidth = 1;
     }
 
-    // the weather at the ground: a tinted band along the top of the strip, with an icon every 20 px where it applies
+    // the weather at the ground: a row of its own above the ground (it covered the height written there), with an icon every 20 px where it applies
     if (WL) {
       const at = xx => { const i = bracket(P, Tx(xx), "t")[0], w = P[Math.round(i)].wx; return w ? w[WL.length] : 0; };
       const band = {};
       for (let i = 0; i < P.length; i++) {
         const c = P[i].wx ? P[i].wx[WL.length] : 0; if (!c || !GND[c]) continue;
         let j = i; while (j < P.length - 1 && P[j + 1].wx && P[j + 1].wx[WL.length] === c) j++;
-        const x0 = Math.round(xa(i)), w = Math.max(2, Math.round(xb(j)) - x0 - 1), q = band[c] = band[c] || new Path2D(); q.roundRect ? q.roundRect(x0, y1 - 3, w, 16, 5) : q.rect(x0, y1 - 3, w, 16); seen.gnd.add(GND[c][2]); i = j;
+        const x0 = Math.round(xa(i)), w = Math.max(2, Math.round(xb(j)) - x0 - 1), q = band[c] = band[c] || new Path2D(); q.roundRect ? q.roundRect(x0, y0, w, 14, 4) : q.rect(x0, y0, w, 14); seen.gnd.add(GND[c][2]); i = j;
       }
       g.globalAlpha = .3; for (const c in band) { g.fillStyle = GND[c][1]; g.fill(band[c]); } g.globalAlpha = 1;
-      for (let xx = l + 8; xx < W - r - 4; xx += 20) { const c = at(xx); if (c && GND[c]) xsWxIcon(g, c, xx, y1 + 5); }
+      for (let xx = l + 8; xx < W - r - 4; xx += 20) { const c = at(xx); if (c && GND[c]) xsWxIcon(g, c, xx, y0 + 7); }
     }
   }
   setProp($("lgStorm"), "hidden", !seen.storm);
