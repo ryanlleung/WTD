@@ -714,7 +714,6 @@ function drawSection(st) {
   const ink = css("--ink"), sub = css("--sub"), line = css("--line"), { l, r, t, b, gs, pb, f0, f1, X, Y, T: Tx } = xsAxes(W, H);
   const xa = i => i ? X((P[i - 1].t + P[i].t) / 2) : 0, xb = i => i < P.length - 1 ? X((P[i].t + P[i + 1].t) / 2) : W;   // a point's column; the first and last reach the edges
   g.clearRect(0, 0, W, H);
-  g.globalAlpha = .28; g.fillStyle = catColor(0); g.fillRect(0, t, W, pb - t); g.globalAlpha = 1;
   // cloud and icing below the official maps, under the turbulence: soft shapes, read between the wx levels every
   // 250 ft into a small picture (a column per route point) that is drawn stretched and smoothed
   const WL = D.wx_levels_fl, seen = { cloud: false, ice: false, storm: false, gnd: new Set() }, ICE = [], PB = D.base || P;   // the cloud picture: a column per plain route point (evenly spaced)
