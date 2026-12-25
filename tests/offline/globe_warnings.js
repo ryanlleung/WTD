@@ -44,7 +44,7 @@ const spy = () => {                          // notes each icon and each faint a
     const inside = i => Math.hypot(i[0] - cx, i[1] - cy) < R * .93;
     const s0 = await snap(p); await sleep(2500); const s1 = await snap(p);
     check(s0.icons.length > 5 && JSON.stringify([s0.icons, s0.areas]) === JSON.stringify([s1.icons, s1.areas]), "globe, still: nothing changes", [s0.icons.length, s1.icons.length]);
-    if (OUT) await p.screenshot({ path: OUT + "/globe_warnings.png" });
+    if (OUT) await p.screenshot({ path: OUT + "/globe_warnings.png" }).catch(e => console.log("no picture kept: " + e.message.split("\n")[0]));   // for looking at, not a check; a busy machine can be too slow for it
     let was = s1, icons = 0, zaps = 0, jump = 0, frames = 0;
     for (const [dx, dy, n] of [[3, 0, 60], [0, 2, 25], [-3, -1, 60]]) {   // turned a degree or so a frame
       await p.mouse.move(mx, my); await p.mouse.down(); await p.mouse.move(mx + dx * 3, my + dy * 3); was = await snap(p);

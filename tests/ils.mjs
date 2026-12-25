@@ -7,7 +7,7 @@ import { extractFunction, extractConst, readApp } from "../replay/lib/extract.mj
 const src = readApp(fileURLToPath(new URL("../site/app.js", import.meta.url)));
 const ctx = { Math, Date };
 vm.createContext(ctx);
-vm.runInContext(["const rad = Math.PI / 180;", ...["xyz", "angle", "gcKm", "ILS", "trackOn", "rwyKey", "rwyWant", "FLY", "bearingTo"].map(n => extractConst(src, n)),
+vm.runInContext(["const rad = Math.PI / 180;", ...["xyz", "angle", "gcKm", "ILS", "trackOn", "rwyKey", "rwyWant", "FLY", "bearingTo", "flownTo"].map(n => extractConst(src, n)),
   ...["bracket", "apWind", "rwyPick", "rwyPath", "rounded", "flownUse", "endPath", "ilsSync"].map(n => extractFunction(src, n)),
   "var F = null, S = {}, D = null, AWX = null, LIVE_ENDS = null, RWO = {}, RWG = {}, INFO = {}, FLOWN = {};",
   "const flownGet = c => FLOWN[c], rwGeo = c => RWG[c], apInfo = c => INFO[c], tafAt = () => null;",

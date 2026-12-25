@@ -886,7 +886,19 @@ def test_flown_routes():
     assert len(ways) == 1 and ways[0][0] == 5 and ways[0][2][17] == 5 and ways[0][1][0][:2] == [round(ax), round(ay)], ways
     # last heard abeam the runway: brought in by a base leg, marked as a guess, onto the centreline
     lost = fr.finish(c, "25R", 1, [[round(ax), round(ay), 0, 0], [round(ax - 1000 * ux), round(ay - 1000 * uy), 170, 0], [round(ax + 20000 * ux + 30000 * uy), round(ay + 20000 * uy - 30000 * ux), 7000, 1]])
-    assert [p[3] for p in lost] == [0, 0, 1, 1, 1] and [p[2] for p in lost] == sorted(p[2] for p in lost), lost
+    assert [p[3] for p in lost[:3]] == [0, 0, 1] and all(p[3] for p in lost[2:]) and [p[2] for p in lost] == sorted(p[2] for p in lost), lost
+    h = [fr.math.atan2(q[0] - p[0], q[1] - p[1]) for p, q in zip(lost, lost[1:])]
+    assert all(fr.math.cos(b - a) > 0.8 for a, b in zip(h, h[1:])), f"no corners in the guess: {lost}"
+    # taxiing back the other way after landing doesn't make it the other end's
+    taxi = [[6300 + i * 5, *fr.metres(c, *point(0, 2500 - 60 * i, 200, 0)[1:3]), None] for i in range(20)]
+    down = [[6000 - i * 10, *fr.metres(c, *point(0, -i * 700, 0, 0)[1:3]), i * 120] for i in range(20)]
+    assert fr.match(c, taxi[::-1] + down, True) == "25R"
+    # a hold at 9,000 ft is cut out of a landing, and one flown low isn't
+    ring = [[round(30000 + 6000 * fr.math.sin(a / 2)), round(6000 - 6000 * fr.math.cos(a / 2)), 9000, 0] for a in range(14)]
+    held = [[0, 0, 0, 0], [15000, 0, 4600, 0], *ring, [50000, 100, 11000, 0], [83000, 0, 16000, 0]]
+    assert fr.turning(held)[1] > 300 > 60 > fr.turning(fr.unhold(held))[1], fr.unhold(held)
+    # first heard in the air beside the runway: not its takeoff
+    assert fr.finish(c, "25R", 0, [[round(ax + n * ux + 900 * uy), round(ay + n * uy - 900 * ux), 700, 0], *dep[5:]]) is None
 
 
 def test_ils_approaches():

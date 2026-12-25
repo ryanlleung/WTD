@@ -1,4 +1,4 @@
-"""The ways aircraft really fly into and out of each airport, by runway, for the Airports sheet: site/flown/<letter>.json.
+"""The ways aircraft really fly into and out of each airport, by runway, for the Airports sheet: site/flown/<first two letters>.json.
 
     python tools/flown_routes.py read DAY WORK/DAY.pkl      (DAY like 2026.12.22; about 2 min and 2.5 GB of download)
     python tools/flown_routes.py write WORK site/flown      (all days read so far, together)
@@ -42,7 +42,7 @@ SITE = os.path.join(HERE, "..", "site")
 RADIUS = 83000          # metres from the airport's middle where a leg is cut
 KEEP = 300              # legs kept per runway end, direction and day
 GAP_S, GAP_M = 90, 15000   # silent for longer, or further, than this: a gap
-WAYS = 8                # groups kept per runway end and direction
+WAYS = 12               # groups kept per runway end and direction
 LEAST = 3               # flights a group needs
 
 
@@ -79,21 +79,25 @@ def ends(c):
 
 
 def match(c, pts, land):
-    """The runway end a leg used, from its points nearest the runway ([x, y, ...], runway first), or None."""
-    best = None
+    """The runway end a leg used, from its points nearest the runway ([time, x, y, ft], runway first), or None. Only
+    while moving at over 30 m/s along the runway, so taxiing back or crossing another runway doesn't count."""
+    best, near = None, pts[:80]
     for e, ax, ay, ux, uy, n in ends(c):
         k, tx, ty = (-1, ax, ay) if land else (1, ax + ux * n, ay + uy * n)
-        off = []
-        for p in pts:
-            if -n < ((p[0] - tx) * ux + (p[1] - ty) * uy) * k < (9000 if land else 3500):
-                off.append(abs((p[0] - tx) * uy - (p[1] - ty) * ux))
-                if len(off) == 8:
+        off, pairs = [], 0
+        for p, q in zip(near, near[1:]):
+            dx, dy, dt = (q[1] - p[1]) * k, (q[2] - p[2]) * k, abs(q[0] - p[0])
+            d = math.hypot(dx, dy)
+            if not 0 < dt < 90 or d / dt < 30 or dx * ux + dy * uy < 0.95 * d:
+                continue
+            both = [(((z[1] - tx) * ux + (z[2] - ty) * uy) * k, abs((z[1] - tx) * uy - (z[2] - ty) * ux)) for z in (p, q)]
+            if all(-n < a < (9000 if land else 3500) and b < 700 for a, b in both):
+                off += [b for _, b in both]
+                pairs += 1
+                if pairs == 5:
                     break
-        if len(off) < 3:
+        if pairs < (1 if land else 2):
             continue
-        q = pts[min(len(pts) - 1, len(off))]
-        if ((q[0] - pts[0][0]) * ux + (q[1] - pts[0][1]) * uy) * k <= 0:
-            continue                       # the other way along it
         m = sum(off) / len(off)
         if m < (150 if land else 220) and (best is None or m < best[0]):
             best = (m, e)
@@ -101,16 +105,18 @@ def match(c, pts, land):
 
 
 def simplify(pts, tol=120):
-    """Douglas-Peucker on x and y, metres."""
+    """Douglas-Peucker on x, y and height (150 ft counts as much as 120 m)."""
     keep, todo = {0, len(pts) - 1}, [(0, len(pts) - 1)]
+    p3 = [(p[0], p[1], (p[2] or 0) * 0.8) for p in pts]
     while todo:
         a, b = todo.pop()
-        ax, ay = pts[a][:2]
-        dx, dy = pts[b][0] - ax, pts[b][1] - ay
+        (ax, ay, az), (bx, by, bz) = p3[a], p3[b]
+        dx, dy, dz = bx - ax, by - ay, bz - az
         sq, far, k = dx * dx + dy * dy or 1, 0, 0
         for i in range(a + 1, b):
-            t = max(0, min(1, ((pts[i][0] - ax) * dx + (pts[i][1] - ay) * dy) / sq))
-            d = math.hypot(pts[i][0] - ax - t * dx, pts[i][1] - ay - t * dy)
+            x, y, z = p3[i]
+            t = max(0, min(1, ((x - ax) * dx + (y - ay) * dy) / sq))
+            d = math.hypot(x - ax - t * dx, y - ay - t * dy, z - az - t * dz)
             if d > far:
                 far, k = d, i
         if far > tol:
@@ -163,7 +169,7 @@ def cut_leg(leg, land, far_end):
         elev = (INFO.get(c) or [0])[0] or 0
         if s[0][3] is not None and s[0][3] - elev > 1800:
             continue
-        pts, cuts, last = [], [0], None
+        pts, times, cuts, last = [], [], [0], None
         for t, lat, lon, alt in s:
             x, y = metres(c, lat, lon)
             if pts:
@@ -173,15 +179,20 @@ def cut_leg(leg, land, far_end):
                 if dt > GAP_S or d > GAP_M:
                     cuts.append(len(pts))
             far = math.hypot(x, y)
+            if alt is None and pts and pts[-1][2] is not None:
+                continue                   # called on the ground in mid-air
             if far > RADIUS and pts:       # end on the circle, not past it
-                w = (RADIUS - math.hypot(*pts[-1][:2])) / max(1, far - math.hypot(*pts[-1][:2]))
-                x, y = pts[-1][0] + (x - pts[-1][0]) * w, pts[-1][1] + (y - pts[-1][1]) * w
-                if alt is not None:
-                    alt = pts[-1][2] + elev + (alt - pts[-1][2] - elev) * w
-            pts.append((round(x), round(y), 0 if alt is None else round(alt - elev)))
+                (a, b, h), dx, dy = pts[-1], x - pts[-1][0], y - pts[-1][1]
+                q, m = dx * dx + dy * dy, a * dx + b * dy
+                w = (-m + math.sqrt(max(0, m * m - q * (a * a + b * b - RADIUS ** 2)))) / q
+                x, y = a + dx * w, b + dy * w
+                if alt is not None and h is not None:
+                    alt = h + elev + (alt - h - elev) * w
+            pts.append((round(x), round(y), None if alt is None else round(alt - elev)))
+            times.append(t)
             last = t
             if far > RADIUS:
-                end = match(c, pts, land) if len(pts) >= 12 else None
+                end = match(c, [(q, *p) for q, p in zip(times[:80], pts)], land) if len(pts) >= 12 else None
                 if end is None:
                     break
                 out = []
@@ -235,9 +246,112 @@ def read_day(day, out):
     print(f"{day}: {len(got)} takeoffs and landings at {len({k[0] for k in n})} airports")
 
 
+def odd(a, p, b):
+    """A height far off the line between its neighbours, further than anyone climbs or descends: a bad reading."""
+    if a[2] is None or b[2] is None:
+        return False
+    d, e = math.dist(a[:2], p[:2]) / 1852, math.dist(p[:2], b[:2]) / 1852
+    off = p[2] - a[2] - (b[2] - a[2]) * d / ((d + e) or 1)
+    return abs(off) > 1500 and abs(off) > 1500 * min(d, e)
+
+
+def unhold(pts):
+    """A landing without its holds: rounds flown above 4,500 ft, cut out where the track crosses itself. The join is a
+    guess, with room for a curve on both sides of it."""
+    i = 0
+    while i < len(pts) - 3:
+        a, b = pts[i], pts[i + 1]
+        for j in range(min(len(pts) - 2, i + 40), i + 1, -1):
+            c, d = pts[j], pts[j + 1]
+            den = (b[0] - a[0]) * (d[1] - c[1]) - (b[1] - a[1]) * (d[0] - c[0])
+            if not den or min(p[2] or 0 for p in pts[i:j + 2]) < 4500:
+                continue
+            t = ((c[0] - a[0]) * (d[1] - c[1]) - (c[1] - a[1]) * (d[0] - c[0])) / den
+            u = ((c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0])) / den
+            if 0 < t < 1 and 0 < u < 1 and sum(math.dist(p[:2], q[:2]) for p, q in zip(pts[i:j + 1], pts[i + 1:j + 2])) < 120000:
+                x, near, far = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t), pts[:i + 1], pts[j + 1:]
+                while len(near) > 2 and math.dist(near[-1][:2], x) < 3000:
+                    near.pop()
+                while len(far) > 1 and math.dist(far[0][:2], x) < 3000:
+                    far.pop(0)
+                pts = near + [[*far[0][:3], 1]] + far[1:]
+                break
+        i += 1
+    return pts
+
+
+def heading(pts, i, step):
+    """The way the track runs at point i, from the first point over 500 m away on the side of step, as a unit vector."""
+    j = i + step
+    while 0 < j < len(pts) - 1 and math.dist(pts[i][:2], pts[j][:2]) < 500:
+        j += step
+    if not 0 <= j < len(pts) or not math.dist(pts[i][:2], pts[j][:2]):
+        return None
+    d = math.dist(pts[i][:2], pts[j][:2]) * step
+    return (pts[j][0] - pts[i][0]) / d, (pts[j][1] - pts[i][1]) / d
+
+
+def turns(a, u, b, v, r):
+    """The shortest way from a heading u to b heading v with turns of radius r and a straight line between them (a
+    Dubins path): (length, points)."""
+    best = None
+    for s in (1, -1):                      # first turn: left, right
+        for e in (1, -1):                  # last turn
+            c = a[0] - s * u[1] * r, a[1] + s * u[0] * r
+            q = b[0] - e * v[1] * r, b[1] + e * v[0] * r
+            d, way = math.dist(c, q), math.atan2(q[1] - c[1], q[0] - c[0])
+            if s != e:
+                if d < 2 * r:
+                    continue
+                way += s * math.asin(2 * r / d)
+            t0, t1 = math.atan2(u[1], u[0]), math.atan2(v[1], v[0])
+            one, two = (way - t0) * s % (2 * math.pi), (t1 - way) * e % (2 * math.pi)
+            one, two = (0 if x > 6.27 else x for x in (one, two))
+            n = r * (one + two) + math.sqrt(max(0, d * d - (0 if s == e else 4 * r * r)))
+            if best is None or n < best[0]:
+                arc = [(c[0] + s * r * math.sin(t0 + s * x), c[1] - s * r * math.cos(t0 + s * x)) for x in steps(one)]
+                best = n, arc + [(q[0] + e * r * math.sin(way + e * x), q[1] - e * r * math.cos(way + e * x)) for x in steps(two)]
+    return best
+
+
+def steps(angle):
+    n = math.ceil(angle / 0.35)
+    return [angle * k / n for k in range(n + 1)] if n else []
+
+
+def curve(pts):
+    """Where nothing was heard, a way an airliner could fly instead of a line with a corner at each end."""
+    out = pts[:1]
+    for i in range(1, len(pts)):
+        a, b = pts[i - 1], pts[i]
+        d = math.dist(a[:2], b[:2])
+        if b[3] and d > 1000:
+            line = (b[0] - a[0]) / d, (b[1] - a[1]) / d
+            u, v = heading(pts, i - 1, -1) or line, heading(pts, i, 1) or line
+            if i + 1 < len(pts) and pts[i + 1][3]:    # nothing heard after it either: straight on, and turn from there
+                v = line
+            if min(u[0] * line[0] + u[1] * line[1], v[0] * line[0] + v[1] * line[1]) < 0.94:
+                found = [turns(a, u, b, v, r) + (r,) for r in (6000, 4000, 2500, 1500)]
+                way, at = min(found, key=lambda f: f[0] + 6e6 / f[2])[1], a[:2]
+                full = [math.dist(p, q) for p, q in zip([a[:2], *way], [*way, b[:2]])]
+                for q, gone in zip(way, itertools.accumulate(full)):
+                    if math.dist(q, at) > 250 and math.dist(q, b[:2]) > 250:
+                        out.append([round(q[0]), round(q[1]), round(a[2] + (b[2] - a[2]) * gone / sum(full)), 1])
+                        at = q
+        out.append(b)
+    return out
+
+
 def finish(c, end, land, pts):
     """Start the leg on the runway itself, and where the last approach went unheard, bring it in on the centreline."""
     _, ax, ay, ux, uy, n = next(e for e in ends(c) if e[0] == end)
+    keep, gap = [], 0
+    for i, p in enumerate(pts):
+        gap |= p[3]
+        if not (0 < i < len(pts) - 1 and p[2] is not None and odd(pts[i - 1], p, pts[i + 1])):
+            keep.append([*p[:3], gap])
+            gap = 0
+    pts = keep
     k = -1 if land else 1
     tx, ty = (ax, ay) if land else (ax + ux * n, ay + uy * n)
 
@@ -247,30 +361,52 @@ def finish(c, end, land, pts):
 
     def back(a, side):
         return round(tx + k * a * ux + side * uy), round(ty + k * a * uy - side * ux)
-    i = next((i for i, p in enumerate(pts) if place(p)[0] > 300), None)
+
+    def starts(p):                         # clear of the runway, or turning off it before its end
+        a, side = place(p)
+        return p[2] is not None and (a > 300 or not land and a > -0.7 * n and abs(side) > 250 and p[2] > 100)
+    if not land and pts[0][2] and abs(place(pts[0])[1]) > 400:
+        return None                        # first heard in the air off to one side: any runway's
+    i = next((i for i, p in enumerate(pts) if starts(p)), None)
     if i is None:
         return None
     rest = [list(p) for p in pts[i:]]
     rest[0][3] = int(any(p[3] for p in pts[1:i + 1]))
-    head = [[round(ax), round(ay), 0, 0]] + ([] if land else [[round(tx), round(ty), 100, 0]])
-    if not land:
-        return head + rest
-    while rest and place(rest[0])[0] > 0 and abs(place(rest[0])[1]) < 500:
-        head.append(rest.pop(0))
-    if rest and rest[0][3]:                # nothing heard from here to the centreline: a usual way in, marked as a guess
+    head = [[round(ax), round(ay), 0, 0]]
+    if not land:                           # off the ground about halfway along the runway, out over its end or turning before it
         a, side = place(rest[0])
-        on = max(0, place(head[-1])[0])
-        way = []
-        if a < 11000 or abs(side) > 1.5 * (a - 7000):    # from abeam or behind: round by a base leg
-            way = [(max(on, 12000), 0), (17000, math.copysign(min(9000, abs(side)), side))]
-        elif abs(side) > 500:
-            way = [(max(on, 6000, a - abs(side) / math.tan(math.radians(35))), 0)]
-        for a, side in way:
-            x, y = back(a, side)
-            ft = min(rest[0][2], round((a + abs(side)) / 1852 * 318))
-            if math.dist((x, y), head[-1][:2]) > 500:
-                head.append([x, y, max(ft, head[-1][2]), 1])
-    return head + rest
+        on = max(-0.6 * n, min(0, a - abs(side) / math.tan(math.radians(30))))
+        up = max(0, round(min(1200, rest[0][2] * (n / 2 + on) / max(1, n / 2 + a))))
+        pts = head + [[*back(on, 0), up, 0]] + rest
+    else:
+        a, side = place(rest[0])           # heights are for standard pressure: set right by where the glide path is, less so higher up
+        if a < 6000 and abs(side) < 500:
+            off = max(-1200, min(1200, rest[0][2] - 50 - a / 1852 * 318))
+            for p in rest:
+                p[2] = round(p[2] - off * max(0, min(1, (18000 - p[2]) / 15000)))
+        while rest and place(rest[0])[0] > 0 and abs(place(rest[0])[1]) < 500:
+            head.append(rest.pop(0))
+        if rest and rest[0][3]:            # nothing heard from here to the centreline: a usual way in, marked as a guess
+            a, side = place(rest[0])
+            on = max(0, place(head[-1])[0])
+            to = 12000 if a < 11000 or abs(side) > 1.5 * (a - 7000) else max(6000, a - abs(side) / math.tan(math.radians(35)))
+            if abs(side) > 500 and to > on + 500:
+                head.append([*back(to, 0), max(head[-1][2], min(rest[0][2], round(to / 1852 * 318))), 1])
+        pts = unhold(head + rest)
+    out = pts[:2]                          # points on top of each other turn the track round for nothing
+    for p in pts[2:]:
+        if math.dist(p[:2], out[-1][:2]) > 250:
+            out.append(p)
+        else:
+            out[-1][3] |= p[3]
+    out = curve(out)
+    for a, b in zip(out, out[1:]):         # no jumps in height
+        b[2] = min(b[2], round(a[2] + 300 + (900 if land else 1200) * math.dist(a[:2], b[:2]) / 1852))
+    if land:                               # in line with the runway close in, or it was another one
+        a, side = next((q for q in map(place, out[1:]) if math.hypot(*q) > 2500), (1, 0))
+        if a < 0.3 * abs(side):
+            return None
+    return out
 
 
 def resample(pts, n=24):
@@ -286,11 +422,30 @@ def unheard(pts):
     return sum(x for x, b in zip(d, pts[1:]) if b[3]) / (sum(d) or 1)
 
 
+def corners(pts):
+    """How many corners no airliner flies are in the part that was heard."""
+    n, last = 0, None
+    for a, b in zip(pts, pts[1:]):
+        if math.dist(a[:2], b[:2]) > 600:
+            h = math.atan2(b[0] - a[0], b[1] - a[1])
+            n += last is not None and not b[3] and math.cos(h - last) < 0.4
+            last = h
+    return n
+
+
+def turning(pts):
+    """Degrees turned in all, and round and round (a hold is 360)."""
+    h = [math.atan2(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]) if math.dist(a[:2], b[:2]) > 200]
+    t = [math.degrees(math.atan2(math.sin(b - a), math.cos(b - a))) for a, b in zip(h, h[1:])]
+    s = [0, *itertools.accumulate(t)]
+    return sum(map(abs, t)), max(s) - min(s)
+
+
 def group(legs):
     """[[flights, leg, sectors]]: the ways flown, the busiest first, each by the leg nearest to the most others.
     legs: [(leg, bearing of its other end or None)]."""
     import numpy as np
-    legs = [g for g in legs if g[0]]
+    legs = [g for g in legs if g[0] and turning(g[0])[1] < 500]     # not rounds of the field
     if len(legs) > 900:
         legs = random.Random(2).sample(legs, 900)
     if len(legs) < LEAST:
@@ -299,9 +454,12 @@ def group(legs):
     r = np.array([resample(g) for g in legs], "float32")
     dist = np.stack([np.hypot(*(r - q).transpose(2, 0, 1)).mean(1) for q in r])
     heard, left, out = np.array([1 - unheard(g) for g in legs]), np.ones(len(legs), bool), []
+    turn = np.array([turning(g) for g in legs])
+    calm = 1 / (1 + np.maximum(0, turn[:, 0] - 270) / 180) * np.where(turn[:, 1] > 330, 0.3, 1)   # no holds, no jitter from poor positions
+    calm *= 0.4 ** np.array([min(3, corners(g)) + (max(p[2] for p in g) - g[-1][2] > 2500) for g in legs])   # nor hops to the next field
     while len(out) < WAYS and left.sum() >= LEAST:
         near = ((dist < 3500) & left).sum(1)
-        i = int(np.argmax(np.where(left, near * (0.15 + heard) ** 2, -1)))
+        i = int(np.argmax(np.where(left, near * (0.15 + heard) ** 2 * calm, -1)))
         mine = (dist[i] < 6000) & left
         if mine.sum() < max(LEAST, 0.015 * len(legs)):
             left[i] = False
@@ -313,7 +471,7 @@ def group(legs):
             sectors[int((b + 7.5) // 15) % 24] += 1
         # drawn by a leg heard nearly all the way, if one lies in the middle of the group too
         inner = np.where(mine, (dist < 3500)[:, mine].sum(1), 0)
-        j = int(np.argmax(np.where(mine & (dist[i] < 3500) & (inner >= 0.5 * inner.max()), heard + 0.1 * inner / max(1, inner.max()), -1)))
+        j = int(np.argmax(np.where(mine & (dist[i] < 3500) & (inner >= 0.5 * inner.max()), heard + 0.1 * inner / max(1, inner.max()) + calm, -1)))
         out.append([int(mine.sum()), legs[j], sectors])
         left &= ~mine
     return sorted(out, key=lambda w: -w[0])
@@ -327,26 +485,31 @@ def job(a):
 
 
 def write(work, out):
-    total, legs = collections.Counter(), collections.defaultdict(list)
-    for f in sorted(glob.glob(os.path.join(work, "20*.pkl"))):
-        with open(f, "rb") as h:
-            n, kept = pickle.load(h)
-        total.update(n)
-        for c, end, land, pts, brg in kept:
-            legs[c, end, land].append((pts, brg))
-    jobs = [(k, legs[k], total[k]) for k in sorted(legs) if len(legs[k]) >= LEAST]
-    files = collections.defaultdict(dict)
-    with Pool() as pool:
-        for c, end, land, ways in pool.imap(job, jobs, chunksize=8):
-            if ways:
-                files[c[0]].setdefault(c, {"in": {}, "out": {}})["in" if land else "out"][end] = ways
     os.makedirs(out, exist_ok=True)
     for old in glob.glob(os.path.join(out, "*.json")):
         os.remove(old)
-    for letter, a in files.items():
-        with open(os.path.join(out, letter + ".json"), "w") as h:
-            json.dump(a, h, separators=(",", ":"))
-    print(f"{sum(len(a) for a in files.values())} airports, {sum(os.path.getsize(f) for f in glob.glob(os.path.join(out, '*.json'))) / 1e6:.1f} MB")
+    count = size = 0
+    for part in ("ABCD", "EFGHIJ", "KLMNO", "PQRS", "TUVWXYZ"):    # by first letter, or it takes more memory than there is
+        total, legs = collections.Counter(), collections.defaultdict(list)
+        for f in sorted(glob.glob(os.path.join(work, "20*.pkl"))):
+            with open(f, "rb") as h:
+                n, kept = pickle.load(h)
+            total.update({k: v for k, v in n.items() if k[0][0] in part})
+            for c, end, land, pts, brg in kept:
+                if c[0] in part:
+                    legs[c, end, land].append((pts, brg))
+            del n, kept
+        jobs = ((k, legs.pop(k), total[k]) for k in sorted(legs) if len(legs[k]) >= LEAST)
+        files = collections.defaultdict(dict)
+        with Pool() as pool:
+            for c, end, land, ways in pool.imap(job, jobs, chunksize=4):
+                if ways:
+                    files[c[:2]].setdefault(c, {"in": {}, "out": {}})["in" if land else "out"][end] = ways
+        for name, a in files.items():
+            with open(os.path.join(out, name + ".json"), "w") as h:
+                size += h.write(json.dumps(a, separators=(",", ":")))
+            count += len(a)
+    print(f"{count} airports, {size / 1e6:.1f} MB")
 
 
 if __name__ == "__main__":
