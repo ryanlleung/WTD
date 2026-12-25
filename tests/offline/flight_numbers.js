@@ -32,7 +32,7 @@ let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "F
   check(c[9] === "ZZ116" && c[16] === "ZZ8001", "+8 shows the rest of an airline, four figures last", c);
   await page.click("#qSwap"); await sleep(600); c = await fly();
   check(c.join() === "Example Airways,YY1,YY2,YY3,Any flight", "swap turns the route round", c);
-  await page.fill("#qNo", "zz 12"); await sleep(500); r = await rows();
+  await page.fill("#qNo", "zz 12"); for (let i = 0; i < 20 && (await sleep(250), r = await rows(), i < 1 || !r.length); i++);   // a busy machine takes longer than half a second
   check(r.join("|") === "ZZ120 LHR → FRA · Test Air|ZZ122 LHR → FRA · Test Air|ZZ1200 LHR → FRA · Test Air|ZZ12 Look it up", "the start of a number lists its flights", r); await shot("number");
   await page.fill("#qNo", "QQ117"); await sleep(500); r = await rows(); check(r.join() === "QQ117 Look it up", "a number not on the list can be looked up", r);
   await page.fill("#qNo", "zz"); await sleep(500); check((await rows()).length === 5, "an airline code alone lists its flights", await rows());

@@ -52,7 +52,7 @@ async function pruneLand(url, res) {
 const keepCopy = (req, res, url) => {
   const copy = res.clone(), isData = url.origin !== self.location.origin || /\/(data|geo)\//.test(url.pathname);   // map files outlive page versions
   const done = caches.open(isData ? DATA : APP).then(c => c.put(req, copy));
-  if (isData && /\/geo\/(land|terrain)\/index\.json$/.test(url.pathname)) { const again = res.clone(); done.then(() => pruneLand(url, again)).catch(() => {}); }
+  if (isData && /\/geo\/(land|terrain|airports)\/index\.json$/.test(url.pathname)) { const again = res.clone(); done.then(() => pruneLand(url, again)).catch(() => {}); }
 };
 
 let stuck = 0;                             // when the network last failed to answer in time: for a minute after that, wait less
@@ -61,7 +61,7 @@ self.addEventListener("fetch", e => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (/\/sw\.js$/.test(url.pathname) || url.searchParams.has("check")) return;   // ?check: checkNew asks what the site has, never the phone's copy   // asked for to see what the site has (refreshNow, hardReload): never from the phone's copy
-  if (url.origin === self.location.origin && (/\/data\/wafs\/[^/]+\.gz$|\.woff2$/.test(url.pathname) || (/\/(app\.js|geo\/land\/.+\.json|geo\/terrain\/.+\.bin)$/.test(url.pathname) && url.search && url.search !== "?v=dev" && !/index\.json$/.test(url.pathname)))) {
+  if (url.origin === self.location.origin && (/\/data\/wafs\/[^/]+\.gz$|\.woff2$/.test(url.pathname) || (/\/(app\.js|geo\/land\/.+\.json|geo\/(terrain|airports)\/.+\.bin)$/.test(url.pathname) && url.search && url.search !== "?v=dev" && !/index\.json$/.test(url.pathname)))) {
     // Fonts come new with each version of the page (CORE). Forecast files are named by run, app.js by version (not in a local preview, ?v=dev) and coastline and terrain tiles by build, so they never change: from the phone when it has them.
     e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(res => {
       if (res.ok) keepCopy(req, res, url);

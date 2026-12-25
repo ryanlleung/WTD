@@ -7,13 +7,13 @@ import { extractFunction, extractConst, readApp } from "../replay/lib/extract.mj
 const src = readApp(fileURLToPath(new URL("../site/app.js", import.meta.url)));
 const ctx = { Math, Date };
 vm.createContext(ctx);
-vm.runInContext(["const rad = Math.PI / 180;", ...["xyz", "angle", "gcKm", "ILS", "trackOn", "rwyKey", "rwyWant"].map(n => extractConst(src, n)),
-  ...["bracket", "apWind", "rwyPick", "rwyPath", "rounded", "ilsSync"].map(n => extractFunction(src, n)),
-  "var F = null, S = {}, D = null, AWX = null, LIVE_ENDS = null, RWO = {}, RWG = {}, INFO = {};",
-  "const rwGeo = c => RWG[c], apInfo = c => INFO[c], tafAt = () => null;",
+vm.runInContext(["const rad = Math.PI / 180;", ...["xyz", "angle", "gcKm", "ILS", "trackOn", "rwyKey", "rwyWant", "FLY", "bearingTo"].map(n => extractConst(src, n)),
+  ...["bracket", "apWind", "rwyPick", "rwyPath", "rounded", "flownUse", "endPath", "ilsSync"].map(n => extractFunction(src, n)),
+  "var F = null, S = {}, D = null, AWX = null, LIVE_ENDS = null, RWO = {}, RWG = {}, INFO = {}, FLOWN = {};",
+  "const flownGet = c => FLOWN[c], rwGeo = c => RWG[c], apInfo = c => INFO[c], tafAt = () => null;",
   "const liveSum = c => LIVE_ENDS && LIVE_ENDS[c] ? { L: { t: Date.now() }, ends: LIVE_ENDS[c] } : null;",
   "this.run = (d, awx, live, tk) => { D = d; AWX = awx; LIVE_ENDS = live || null; return ilsSync({ tk: tk ?? Date.now() }); };",
-  "this.set = (g, o, info) => { RWG = g; RWO = o; INFO = info; }; this.gcKm = gcKm; this.S = S; this.path = rwyPath;"].join("\n"), ctx);
+  "this.set = (g, o, info) => { RWG = g; RWO = o; INFO = info; }; this.gcKm = gcKm; this.S = S; this.path = rwyPath; this.fly = f => { FLOWN = f; };"].join("\n"), ctx);
 let bad = 0;
 const check = (ok, what) => { console.log((ok ? "PASS " : "FAIL ") + what); if (!ok) bad++; };
 
@@ -71,6 +71,21 @@ ctx.S.rwy.k = "AAACCC"; d = flight(); ctx.run(d, null); check(d.ils.arr.end === 
 d = flight(); ctx.run(d, null);
 check(ctx.run(d, null) === false, "same pick: points left alone");
 check(ctx.run(d, obs(270, 15)) === true && d.ils.arr.end === "27", "new wind: rebuilt");
+
+// ways really flown: the one for flights that way is followed, with its heights, and joined to the route further on
+{ const east = Array(24).fill(0), west = Array(24).fill(0); east[6] = 20; west[18] = 90;
+  const toEast = [[-1500, 0, 0, 0], [1500, 0, 100, 0], [9000, 0, 2500, 0], [20000, -9000, 6000, 0], [70000, -44600, 15000, 1]], toWest = [[-1500, 0, 0, 0], [1500, 0, 100, 0], [9000, 9000, 3000, 0], [-82000, 12000, 16000, 0]];
+  const flown = { AAA: { in: {}, out: { "09": [[90, toWest, west], [20, toEast, east]] } } };
+  ctx.fly(flown); d = flight(); ctx.run(d, null); const P = d.points, km = q => [q.lon - 100, q.lat].map(v => v * 111.32);
+  const near = (x, y) => Math.min(...P.map(q => Math.hypot(km(q)[0] - x, q.lat * 110.574 - y)));
+  check(d.ils.dep.way && d.ils.dep.way[0] === 20 && near(20, -9) < 0.1 && near(70, -44.6) < 0.1, "takeoff flown the way flights to the east go, not the busier way west");
+  const q = P.find(z => Math.hypot(km(z)[0] - 20, z.lat * 110.574 + 9) < 0.1); check(q.fl === 61, `at the height flown there: FL${q.fl}`);
+  check(P.some(z => z.gap && z.rw) && P.some(z => z.gap && !z.rw), "unheard stretches and the join to the route are marked as guesses");
+  check(P.every((z, i) => !i || (z.t >= P[i - 1].t && Math.abs(z.fl - P[i - 1].fl) <= 90)), "times in order, no jump in height where the plan takes over");
+  let worst = 0; for (let i = 6; i < P.length - 1; i++) { const h = (a, b) => Math.atan2(b.lat - a.lat, b.lon - a.lon), t = h(P[i], P[i + 1]) - h(P[i - 1], P[i]); if (!P[i].rw) worst = Math.max(worst, Math.abs(Math.atan2(Math.sin(t), Math.cos(t))) * 57.3); }
+  check(worst < 25, `joined without a sharp turn (${worst.toFixed(0)}° at most)`);
+  d = flight(); ctx.run(d, obs(270, 4)); check(d.ils.dep.end === "09", "a light tailwind doesn't move takeoffs off the runway really used");
+  d = flight(); ctx.run(d, obs(270, 15)); check(d.ils.dep.end === "27" && !d.ils.dep.way, "a strong one does; no way flown from it: the standard path"); ctx.fly({}); }
 
 // no runway data: plain route
 ctx.set({}, {}, {}); d = flight();

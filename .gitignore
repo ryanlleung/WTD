@@ -234,3 +234,4 @@ latest.json
 # kept between workflow runs
 .geo/
 .terrain/
+.apterrain/

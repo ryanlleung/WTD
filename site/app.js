@@ -953,22 +953,41 @@ function apWind(code, when) {             // wind at an airport at a moment: the
   const fc = w.taf && tafAt(w.taf, when / 1000); if (fc) return fc.base;
   return w.obs || null;                     // as the airports card does, so the two agree
 }
+// The ways aircraft really flew into and out of an airport on four days, one a season, from 83 km (45 nm) out:
+// site/flown/<letter>.json (tools/flown_routes.py), { in: { end: [[flights, [[x, y, ft, gap], ...], sectors], ...] }, out: ... }
+const FLW = {};
+const FLY = 83;
+function flownGet(code) {
+  const k = code[0];
+  if (!(k in FLW)) { FLW[k] = null; fetch("flown/" + k + ".json").then(r => r.ok ? r.json() : r.status === 404 ? {} : Promise.reject()).then(j => { FLW[k] = j; renderSoon(); }).catch(() => { setTimeout(() => { delete FLW[k]; }, 15000); }); }
+  return FLW[k] && FLW[k][code];
+}
+// How much a way was flown by flights whose other airport lies in about this direction (brg, degrees)
+function flownUse(w, brg) {
+  let n = 0; w[2].forEach((c, i) => { if (c) { const d = ((i * 15 - brg + 540) % 360) - 180; n += c * (Math.exp(-d * d / 800) + 1e-4); } });
+  return n || w[0] * 1e-6;
+}
+const bearingTo = (a, b) => { const f = a.lat * rad, g = b.lat * rad, d = (b.lon - a.lon) * rad; return (Math.atan2(Math.sin(d) * Math.cos(g), Math.cos(f) * Math.sin(g) - Math.sin(f) * Math.cos(g) * Math.cos(d)) / rad + 360) % 360; };
 // The runway end used: seen in use live (a Live tap within 30 min, for a moment within the hour), else the end facing
 // the wind, else the end most in line with the route. toward: where the route is about 25 nm out. land: arriving.
 // want: the end chosen by hand on the Airports sheet, used whatever the score. The answer's all: every end, best first.
-function rwyPick(code, when, toward, land, want) {
+// other: the airport at the other end. Which of the runways facing the wind (or within about 5 kt of it) is really used
+// for flights that way comes from the flown ways; the busiest of them is the end's way.
+function rwyPick(code, when, toward, land, want, other) {
   const g = rwGeo(code), o = RWO[code]; if (!g || !g.length || !o) return null;
   const kx = Math.cos(o[0] * rad) * 111320, ky = 110574, ex = ((((toward.lon - o[1]) + 540) % 360) - 180) * kx, ey = (toward.lat - o[0]) * ky;
   const f = apWind(code, when), wind = f && f.wspd >= 3 && f.wdir != null && f.wdir !== "VRB" ? f : null;
   const lv = typeof liveSum === "function" ? liveSum(code) : null, live = lv && lv.L.t && Date.now() - lv.L.t < 30 * 60000 && Math.abs(when - Date.now()) < 3.6e6 ? new Map(lv.ends) : null;
-  const all = [];
+  const all = [], fw = (flownGet(code) || {})[land ? "in" : "out"] || {}, brg = other ? bearingTo({ lat: o[0], lon: o[1] }, other) : 0, used = {}, way = {};
+  for (const e in fw) { let m = 0; used[e] = 0; for (const w of fw[e]) { const u = flownUse(w, brg); used[e] += u; if (u > m) { m = u; way[e] = w; } } }
+  const top = Math.max(1e-9, ...Object.values(used));
   for (const r of g) for (const [end, ax, ay, bx, by] of [[r[0], r[2], r[3], r[4], r[5]], [r[1], r[4], r[5], r[2], r[3]]]) {
     const L = Math.hypot(bx - ax, by - ay) || 1, ux = (bx - ax) / L, uy = (by - ay) / L, hd = (Math.atan2(ux, uy) / rad + 360) % 360;
     // in line: landing, the route comes from behind the threshold; taking off, it goes on past the far end
     const dx = ex - (ax + bx) / 2, dy = ey - (ay + by) / 2, line = (land ? -1 : 1) * (dx * ux + dy * uy) / (Math.hypot(dx, dy) || 1);
     const head = wind ? wind.wspd * Math.cos((wind.wdir - hd) * rad) : 0, c = live && live.get(end), seen = c ? (land ? c.arr : c.dep) + c.roll : 0;
-    const score = seen * 1e4 + head * 20 + line * 3 + L / 1000;
-    all.push({ code, end, why: seen ? "live" : wind ? "wind" : "route", score, hd, head, ax, ay, bx, by, ux, uy, L, o, kx, ky, ex, ey, wind: !!wind });
+    const score = seen * 1e4 + head * 20 + line * 3 + L / 1000 + 200 * (used[end] || 0) / top;
+    all.push({ code, end, why: seen ? "live" : wind ? "wind" : "route", score, hd, head, ax, ay, bx, by, ux, uy, L, o, kx, ky, ex, ey, wind: !!wind, way: way[end] || null });
   }
   all.sort((a, b) => b.score - a.score);
   const mine = want && all.find(p => p.end === want);
@@ -997,6 +1016,15 @@ function rwyPath(p, land) {
   out.push(at(ILS.icpt, 0, ILS.man), at(ILS.faf, 0, ILS.man), at(0, 0, ILS.fin));
   return rounded(out, ILS.turn * nm);
 }
+// The path near an airport for the end picked, as rwyPath gives it: the way really flown there when there is one, each
+// point then [x, y, kt, ft above the field, 1 where nothing was heard on the leg that ends at it], else the standard one.
+function endPath(p, land) {
+  if (!p.way) return rwyPath(p, land);
+  const w = p.way[1], kt = ft => land ? (ft < 3000 ? 150 : ft < 10000 ? 220 : 290) : ft < 1 ? ILS.roll : ft < 1500 ? 165 : ft < 10000 ? 240 : 320;
+  const out = w.map((q, i) => [q[0], q[1], kt(w[Math.max(0, i - 1)][2]), q[2], q[3]]);
+  if (!land) return out;
+  return out.map((q, i) => [q[0], q[1], i + 1 < w.length ? out[i + 1][2] : 0, q[3], i + 1 < w.length ? w[i + 1][3] : 0]).reverse();
+}
 // A path with its corners turned at radius r (metres), less where a leg is too short for it
 function rounded(P, r) {
   const out = [P[0]];
@@ -1017,18 +1045,18 @@ const trackOn = (P, t) => { const [i0, i1, w] = bracket(P, t, "t"); let dl = P[i
 // when the pick changes (wind for the new moment, a Live tap). Returns true when the points changed.
 function ilsSync(st) {
   if (!D || !D.base || !D.from || !D.to) return false;
-  const B = D.base, dur = D.duration_min, jk = ILS.join * 1.852;
+  const B = D.base, dur = D.duration_min, jk = ILS.join * 1.852, all = gcKm(D.from, D.to);
+  const cross = (km, end) => { for (let t = 0; t <= dur; t += 0.25) { const m = end ? dur - t : t; if (gcKm(trackOn(B, m), end ? D.to : D.from) >= km) return m; } return null; };
   if (!D.ilsT) {                            // where the plain route is 25 nm from each end
-    let tx = null, te = null;
-    for (let t = 0; t <= dur; t += 0.25) if (gcKm(trackOn(B, t), D.from) >= jk) { tx = t; break; }
-    for (let t = dur; t >= 0; t -= 0.25) if (gcKm(trackOn(B, t), D.to) >= jk) { te = t; break; }
-    D.ilsT = tx != null && te != null && te - tx > 10 && gcKm(D.from, D.to) > 2.5 * jk ? [tx, te] : [];
+    const tx = cross(jk, 0), te = cross(jk, 1);
+    D.ilsT = tx != null && te != null && te - tx > 10 && all > 2.5 * jk ? [tx, te] : [];
   }
   if (!D.ilsT.length) return false;
-  const [tx, te] = D.ilsT, land = st.tk + dur * 60000;
-  const dep = rwyPick(D.from.code, st.tk, trackOn(B, tx), false, rwyWant(0)), arr = rwyPick(D.to.code, land, trackOn(B, te), true, rwyWant(1));
-  const el = c => { const i = apInfo(c); return i && i[0] != null ? i[0] : 0; }, eA = el(D.to.code);
-  const key = [B.length, dep && dep.end, arr && arr.end, arr && Math.round(arr.ex), eA].join("|");
+  let [tx, te] = D.ilsT; const land = st.tk + dur * 60000;
+  const dep = rwyPick(D.from.code, st.tk, trackOn(B, tx), false, rwyWant(0), D.to), arr = rwyPick(D.to.code, land, trackOn(B, te), true, rwyWant(1), D.from);
+  if (all < 3.5 * FLY) for (const p of [dep, arr]) if (p) p.way = null;   // too short a flight for ways that long
+  const el = c => { const i = apInfo(c); return i && i[0] != null ? i[0] : 0; }, eA = el(D.to.code), eD = el(D.from.code);
+  const key = [B.length, dep && dep.end, arr && arr.end, arr && Math.round(arr.ex), eA, dep && !!dep.way, arr && !!arr.way].join("|");
   if (D.ilsK === key) { if (D.ils) { D.ils.dep = dep; D.ils.arr = arr; } return false; }   // the same runways: only the winds on them may be newer
   D.ilsK = key;
   if (!dep && !arr) { const ch = D.points !== B; D.points = B; D.ils = null; return ch; }
@@ -1044,26 +1072,46 @@ function ilsSync(st) {
       const n = Math.max(1, Math.ceil((len[i] - len[i - 1]) / 2500));   // a point every 2.5 km or less
       for (let j = i === 1 ? 0 : 1; j <= n; j++) {
         const w = j / n, x = path[i - 1][0] + (path[i][0] - path[i - 1][0]) * w, y = path[i - 1][1] + (path[i][1] - path[i - 1][1]) * w, l = len[i - 1] + (len[i] - len[i - 1]) * w;
-        out.push({ x, y, t: t0 + raw[i - 1] + (raw[i] - raw[i - 1]) * w, dn: (land ? total - l : l) / 1852 });
+        out.push({ x, y, ft: path[i][3] == null ? null : path[i - 1][3] + (path[i][3] - path[i - 1][3]) * w, gap: path[i][4], t: t0 + raw[i - 1] + (raw[i] - raw[i - 1]) * w, dn: (land ? total - l : l) / 1852 });
       }
     }
     return { out, mins: raw[raw.length - 1] };
   };
   // the plain route is flown at its average speed, too fast near the ends: the paths take their own time, and the
   // rest of the route is fitted in between (a few minutes over hours of cruise)
-  const pd = dep && timed(rwyPath(dep, false), 0, false), pa = arr && timed(rwyPath(arr, true), 0, true);
+  const pathD = dep && endPath(dep, false), pathA = arr && endPath(arr, true);
+  const far = 380;                          // kt on the way from there to the route
+  // A flown way ends 83 km out, seldom right on the route: a smooth curve joins it to the route further on, climbing or
+  // descending at most 2,000 ft a minute towards the plan's height there.
+  const join = (p, path, end) => {
+    if (!p.way) return [];
+    const P = end ? [...path].reverse() : path, e = P[P.length - 1], b = P[P.length - 2], xy = q => [((((q.lon - p.o[1]) + 540) % 360) - 180) * p.kx, (q.lat - p.o[0]) * p.ky];
+    const q = xy(trackOn(B, cross(FLY, end))), t = cross(Math.min(0.45 * all, FLY + 20 + Math.hypot(q[0] - e[0], q[1] - e[1]) * 1.3e-3), end), j = xy(trackOn(B, t)), f = xy(trackOn(B, t + (end ? -1 : 1)));
+    if (end) te = t; else tx = t;
+    const L = Math.hypot(j[0] - e[0], j[1] - e[1]), u = (a, b) => { const h = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / h * L, (b[1] - a[1]) / h * L]; }, v0 = u(b, e), v1 = u(j, f), out = [];
+    for (let i = 1; i <= 12; i++) { const w = i / 12, a = (1 + 2 * w) * (1 - w) ** 2, c = w * (1 - w) ** 2, d = w * w * (3 - 2 * w), g = w * w * (w - 1); out.push([0, 1].map(k => a * e[k] + c * v0[k] + d * j[k] + g * v1[k])); }
+    const m = L / 1852 / far * 60; const h = e[3] ?? 0, up = Math.max(-2000 * m, Math.min(2000 * m, lift(t) * 100 - (end ? eA : eD) - h));
+    return out.map((q, i) => [...q, h + up * (i + 1) / 12]);
+  };
+  const jd = dep ? join(dep, pathD, 0) : [], ja = arr ? join(arr, pathA, 1).reverse() : [];
+  const pd = dep && timed(pathD.concat(jd.map(q => [q[0], q[1], far, q[2], 2])), 0, false);
+  const pa = arr && timed(ja.map(q => [q[0], q[1], far, q[2], 2]).concat(pathA.map((q, i) => i ? q : [q[0], q[1], far, q[3], ja.length ? 2 : 0])), 0, true);
   let d0 = pd ? pd.mins : 0, d1 = pa ? pa.mins : 0;
   const c0 = dep ? tx : 0, c1 = arr ? te : dur;
   if (d0 + d1 > 0.5 * dur) { const f = 0.5 * dur / (d0 + d1); d0 *= f; d1 *= f; }   // a short flight: the paths faster, never more than half of it
   const s0 = pd ? d0 / pd.mins : 1, s1 = pa ? d1 / pa.mins : 1, a0 = d0, a1 = dur - d1;
   const map = t => a0 + (t - c0) * (a1 - a0) / ((c1 - c0) || 1);   // plain route time -> new time
-  const eD = (() => { const i = apInfo(D.from.code); return i && i[0] != null ? i[0] : 0; })();
-  const mk = (q, from, fl, p) => ({ ...near(from), t: Math.round(q.t * 100) / 100, ...ll(p, q.x, q.y), fl: Math.max(0, Math.round(fl)), rw: 1 });
+  const mk = (q, from, fl, p) => ({ ...near(from), t: Math.round(q.t * 100) / 100, ...ll(p, q.x, q.y), fl: Math.max(0, Math.round(fl)), rw: q.gap === 2 ? 0 : 1, gap: q.gap ? 1 : 0 });
+  const cap = Math.max(...B.map(q => q.fl)), high = (q, e) => q.ft <= 0 ? 0 : Math.min(cap, (e + q.ft) / 100);   // a flown way has its own heights
   let pts = B.filter(q => q.t > c0 && q.t < c1).map(q => ({ ...q, t: Math.round(map(q.t) * 100) / 100 }));
+  for (const [p, P, t, e, k] of [[dep, jd[jd.length - 1], a0, eD, 1], [arr, ja[0], a1, eA, -1]]) if (p && p.way) {   // and the plan takes over from its last height within a quarter of an hour
+    const off = high({ ft: P[2] }, e) - lift(k > 0 ? tx : te);
+    for (const q of pts) { const w = 1 - (q.t - t) * k / 15; if (w > 0) q.fl = Math.max(0, Math.min(cap, Math.round(q.fl + off * w))); }
+  }
   if (pd) { const top = lift(tx), on = Math.hypot(dep.bx - dep.ax, dep.by - dep.ay) / 1852;   // climbing about 500 ft a nm once off the runway
-    pts = pd.out.map(q => mk({ ...q, t: q.t * s0 }, tx, q.dn <= on ? 0 : Math.min(top, (eD + 500 * (q.dn - on)) / 100), dep)).concat(pts); }
+    pts = pd.out.map(q => mk({ ...q, t: q.t * s0 }, tx * q.t / (pd.mins || 1), dep.way ? high(q, eD) : q.dn <= on ? 0 : Math.min(top, (eD + 500 * (q.dn - on)) / 100), dep)).concat(pts); }
   if (pa) { const top = lift(te);            // level at the plain route's height where it joins, then down the 3° glide path
-    pts = pts.concat(pa.out.map(q => mk({ ...q, t: a1 + q.t * s1 }, te, q.dn <= 0 ? 0 : Math.min(top, (eA + ILS.gs * q.dn) / 100), arr))); }
+    pts = pts.concat(pa.out.map(q => mk({ ...q, t: a1 + q.t * s1 }, te + (dur - te) * q.t / (pa.mins || 1), arr.way ? high(q, eA) : q.dn <= 0 ? 0 : Math.min(top, (eA + ILS.gs * q.dn) / 100), arr))); }
   pts[0].t = 0; pts[pts.length - 1].t = dur;   // exactly takeoff and landing
   D.points = pts;
   D.ils = { dep, arr, eA, t1: a1 };
@@ -1185,7 +1233,11 @@ function apView(cv, p, pts, pad, terrain) {
   const X = x => ox + x * s, Y = y => oy - y * s, m = (la, lo) => [(((lo - p.o[1] + 540) % 360) - 180) * p.kx, (la - p.o[0]) * p.ky];
   const box = [1 / ky, p.o[1] - ox / kx, p.o[1] + (W - ox) / kx, p.o[0] - (H - oy) / ky, p.o[0] + oy / ky], tf = shift => g.transform(kx, 0, 0, -ky, ox + (shift - p.o[1]) * kx, oy + p.o[0] * ky);
   g.fillStyle = css("--sea"); g.fillRect(0, 0, W, H); g.fillStyle = css("--land"); landFill(g, ...box, tf);
-  if (terrain && ov("terrain")) terrFill(g, ...box, tf);
+  if (terrain && ov("terrain")) {
+    terrFill(g, ...box, tf);
+    const t = apTerr(p.code);              // finer round the airport, over the map's own
+    if (t) { g.imageSmoothingQuality = "high"; g.drawImage(terrShade(t), 1, 1, t.n, t.n, X(-t.m), Y(t.m), 2 * t.m * s, 2 * t.m * s); }
+  }
   g.lineCap = "round"; g.lineJoin = "round"; g.textBaseline = "middle";
   const line = (P, col, w, dash) => { g.strokeStyle = col; g.lineWidth = w; g.setLineDash(dash || []); g.beginPath(); P.forEach((q, i) => i ? g.lineTo(X(q[0]), Y(q[1])) : g.moveTo(X(q[0]), Y(q[1]))); g.stroke(); g.setLineDash([]); };
   const words = (t, x, y, col, font) => { g.font = font || "12px B612,system-ui,sans-serif"; g.lineWidth = 4; g.strokeStyle = css("--land"); g.strokeText(t, x, y); g.fillStyle = col; g.fillText(t, x, y); };
@@ -1200,18 +1252,21 @@ function apBeam(v, p, len, half) {
   g.globalAlpha = 1;
 }
 function apRoutes(cv, st, n, p) {          // the routes near the airport: the one drawn into the flight, and past flights' own or else the other runways'
-  const nm = 1852, path = rwyPath(p, !!n), key = n ? "in" : "out", same = R && R.from && D.from.code === R.from.code;
+  const nm = 1852, path = endPath(p, !!n), key = n ? "in" : "out", same = R && R.from && D.from.code === R.from.code;
   const flown = same && Array.isArray(R.tracks) ? R.tracks.filter(t => Array.isArray(t[key]) && t[key].length > 4) : [];
-  const other = flown.length ? [] : p.all.filter(q => q.end !== p.end && (!q.wind || q.head > -5)).slice(0, 3).map(q => rwyPath(q, !!n));
-  const v = apView(cv, p, [...path, ...other.flat()], [76, 34, 26, 34], true); if (!v) return;
+  const ways = p.way ? (((flownGet(p.code) || {})[key] || {})[p.end] || []).filter(w => w !== p.way) : [];
+  const other = p.way || flown.length ? [] : p.all.filter(q => q.end !== p.end && (!q.wind || q.head > -5)).slice(0, 3).map(q => rwyPath(q, !!n));
+  const v = apView(cv, p, [...path, ...other.flat()], [76, 34, 40, 34], true); if (!v) return;
   const { g, W, H, X, Y } = v, acc = css("--acc"), sub = css("--sub"), ink = css("--ink");
   if (ov("cities")) { const keep = CITYSEL, kx = p.kx * v.s, ky = p.ky * v.s; CITYSEL = APCITY; const list = citySel(5, (la, lo) => lo * kx, la => -la * ky, "ap" + p.code + v.s.toFixed(6), [p.o]); APCITY = CITYSEL; CITYSEL = keep;
     g.save(); g.globalAlpha = 1; drawCities(g, W, H, list, (la, lo) => { const q = v.m(la, lo); return [X(q[0]), Y(q[1]), 0.55]; }); g.restore(); }
-  g.globalAlpha = 0.75; for (const t of flown) v.line(t[key].map(q => v.m(q[0], q[1])), sub, 1.4); for (const o of other) v.line(o, sub, 1.4, [5, 5]); g.globalAlpha = 1;
+  // solid where aircraft really flew, dashed where it is a guess; w: [x, y, ..., guess] in the order flown
+  const drawn = (w, gap, col, wide) => { for (let i = 1, a = 0; i < w.length; i++) if (i === w.length - 1 || gap(w[i + 1]) !== gap(w[i])) { v.line(w.slice(a, i + 1), col, wide, gap(w[i]) ? [wide * 2.5, wide * 2.5] : null); a = i; } };
+  g.globalAlpha = 0.75; for (const w of ways) drawn(w[1], q => !!q[3], sub, 1.4); for (const t of flown) v.line(t[key].map(q => v.m(q[0], q[1])), sub, 1.4); for (const o of other) v.line(o, sub, 1.4, [5, 5]); g.globalAlpha = 1;
   if (n) apBeam(v, p, ILS.faf * nm, 700);
   for (const q of RWG[p.code]) v.line([[q[2], q[3]], [q[4], q[5]]], ink, 3);
   const all = D.points.map(q => v.m(q.lat, q.lon)), near = all.filter((q, i) => D.points[i].rw && (n ? D.points[i].t > D.duration_min / 2 : D.points[i].t < D.duration_min / 2));
-  v.line(all, css("--card"), 6); v.line(all, acc, 3);
+  v.line(all, css("--card"), 6); drawn(all.map((q, i) => [q[0], q[1], D.points[i]]), q => !!q[2].gap || (!!q[2].rw && !p.way), acc, 3);
   // heights along it: where it joins or leaves the route, and landing at 10 and 5 nm to go, takeoff at the first turn
   const N = near.length, cum = [0]; for (let i = 1; i < N; i++) cum.push(cum[i - 1] + Math.hypot(near[i][0] - near[i - 1][0], near[i][1] - near[i - 1][1]) / nm);
   const pts = D.points.filter(q => q.rw && (n ? q.t > D.duration_min / 2 : q.t < D.duration_min / 2)), put = [], marks = n ? [[0, ""], [cum[N - 1] - 10, "10 nm"], [cum[N - 1] - 5, "5 nm"]] : [[cum[N - 1], ""], [p.L / nm + ILS.out, ""]];
@@ -1262,7 +1317,7 @@ function drawAirports(st) {
   wxMore(); cityGet(); card.hidden = false; if (!AP) airports().then(renderSoon).catch(() => {});
   rwGeo(D.from.code); rwGeo(D.to.code); if (!box.clientWidth) return;   // drawn only while open
   if (!box.firstChild) {
-    box.innerHTML = '<div class="apt" role="group" aria-label="Takeoff or landing"></div><div class="apm"><canvas role="img"></canvas><div class="aph"></div><div class="apl"></div></div><div class="apr"><canvas role="img"></canvas></div><div class="rwc" role="group" aria-label="Runway"></div><div class="apf"></div>';
+    box.innerHTML = '<div class="apt" role="group" aria-label="Takeoff or landing"></div><div class="apm"><canvas role="img"></canvas><div class="aph"></div><div class="apl"></div><div class="apsrc"></div></div><div class="apr"><canvas role="img"></canvas></div><div class="rwc" role="group" aria-label="Runway"></div><div class="apf"></div>';
     box.addEventListener("click", e => {
       const b = e.target.closest("button"), n = apPage(current());
       if (b && b.dataset.live) liveRunway(b.dataset.live); else if (b && b.dataset.end) { APV = { k: rwyKey(), n: +b.dataset.end }; drawAirports(current()); } else if (b && b.dataset.rw) rwySet(n, b.dataset.rw);
@@ -1291,6 +1346,8 @@ function drawAirports(st) {
   set(".apf", fact(wxPic(sky ? sky.art : "cloud"), temp || word, temp ? word : "") +
     (f && f.wspd != null ? fact(uico("wind"), f.wspd ? `${f.wspd} kt` : "Calm", !f.wspd ? "" : cross > 15 ? `cross ${Math.round(cross)}` : f.wgst ? `gusts ${f.wgst}` : from == null ? "all round" : pk ? `cross ${Math.round(cross)}` : "", col) : "") +
     (bump >= 0 ? fact(`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${bump ? "M2 14c2-6 4-6 6 0s4 6 6 0 4-6 6 0" : "M2 12h20"}" fill="none" stroke="var(--c${bump})" stroke-width="2.400" stroke-linecap="round"/></svg>`, CATS[bump], bump ? "bumps" : n ? "descent" : "climb", bump > 1 ? `var(--c${bump})` : "") : ""));
+  const real = pk && pk.way, guess = pk && (!real || real[1].some(q => q[3])), key = (t, dash) => `<span><svg viewBox="0 0 24 8" aria-hidden="true"><path d="M1 4h22"${dash ? ' stroke-dasharray="6 5"' : ""}/></svg>${t}</span>`;
+  set(".apsrc", (real ? key("Flown") : "") + (guess ? key("Guess", true) : ""));   // whether the path drawn is real or made up
   const [m, r] = box.querySelectorAll("canvas"); setProp(r.parentElement, "hidden", !pk);
   m.setAttribute("aria-label", pk ? `${n ? "ILS approach to" : "Takeoff from"} runway ${pk.end}, from above` : `${name}, from above`); r.setAttribute("aria-label", `Runways, ${pk ? pk.end + " used" : ""}`);
   if (pk) { apRoutes(m, st, n, pk); apRunways(r, n, pk, from); }
@@ -3437,6 +3494,19 @@ function terrTile(L, key, ask) {
   }).catch(() => {});
   return null;
 }
+// Finer ground round an airport, for the Airports sheet (tools/airport_terrain.py): a square of metres, geo/airports/<code>.bin
+let ATX, ATP = null; const AT = new Map();
+const apTerrIx = () => ATP || (ATP = fetch("geo/airports/index.json").then(r => r.ok ? r.json() : null).then(j => { if (!j || !Array.isArray(j.t)) return null; j.set = new Set(j.t); ATX = j; drawAirportsSoon(); return j; }).catch(() => { setTimeout(() => { ATP = null; }, 30000); return null; }));
+function apTerr(code) {
+  apTerrIx(); if (!ATX || !ATX.set.has(code)) return null;
+  const t = AT.get(code); if (t) return t.h ? t : null;
+  AT.set(code, {});
+  fetch(`geo/airports/${code}.bin?v=${ATX.id}`).then(r => r.ok ? r.arrayBuffer() : Promise.reject()).then(b => terrDecode(b, ATX.n, ATX.q)).then(h => {
+    for (const k of AT.keys()) if (AT.size > 4 && k !== code) AT.delete(k);
+    AT.set(code, { h, n: ATX.n, m: ATX.r, d: 2 * ATX.r / 111320 }); drawAirportsSoon();
+  }).catch(() => { setTimeout(() => AT.delete(code), 30000); });
+  return null;
+}
 let TGEN = 0, XSQ = 0;                     // TGEN: bumped when a terrain tile arrives
 const xsSoon = () => { if (!XSQ && D) XSQ = requestAnimationFrame(() => { XSQ = 0; if (D) sectionIfSeen(current()); }); };
 // Ground height (m) from the tiles that are here, the fine level first; null if none is here yet. With ask, the
@@ -3474,7 +3544,7 @@ function terrShade(t) {
   const sh = dark ? [0, 0, 0] : [40, 44, 60], hl = dark ? [255, 250, 235] : [255, 255, 255], tn = dark ? [205, 175, 120] : [120, 85, 40];
   const aS = dark ? 0.75 : 0.6, aH = dark ? 0.3 : 0.55, aT = dark ? 0.22 : 0.2;
   for (let y = 0; y < m; y++) {
-    const lat = t.la + t.d - (y - 0.5) / t.n * t.d, dx = 2 * cell * Math.max(0.05, Math.cos(lat * rad)), dy = 2 * cell;
+    const lat = t.m ? 0 : t.la + t.d - (y - 0.5) / t.n * t.d, dx = 2 * cell * Math.max(0.05, Math.cos(lat * rad)), dy = 2 * cell;
     const yu = Math.max(0, y - 1) * m, yd = Math.min(m - 1, y + 1) * m;
     for (let x = 0; x < m; x++) {
       const i = y * m + x, v = h[i];
@@ -5232,6 +5302,8 @@ async function keepOffline() {
   try {
     const want = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", ...FONTS, "airports.json", "apinfo.json", "rwgeo.json", "data/wx/airports.json", "data/sigmet/latest.json", "data/pirep/latest.json", "data/sat/index.json", LAND_URL, "geo/borders.json", "geo/regions.json", "geo/cities.json"]);
     if (SAT) want.add("data/sat/now.png?" + encodeURIComponent(SAT.meta.made));
+    if (D) for (const e of [D.from, D.to]) if (FLW[e.code[0]]) want.add("flown/" + e.code[0] + ".json");
+    if (D && await apTerrIx()) for (const e of [D.from, D.to]) { want.add("geo/airports/index.json"); if (ATX.set.has(e.code)) want.add(`geo/airports/${e.code}.bin?v=${ATX.id}`); }
     if (D) for (const e of [D.from, D.to]) if (CITY[e.code[0]]) want.add("data/city/" + e.code[0] + ".json");
     if (D && AP) for (const e of [D.from, D.to]) { const ap = AP.get(e.code); if (ap && ap.icao && WXR.has(ap.icao[0])) want.add("data/wx/r/" + ap.icao[0] + ".json"); }   // airport weather beyond the main list
     for (const [dir, list] of [["data/wafs/", WX], ["data/wind/", WN]]) if (list) { want.add(dir + "index.json"); list.times.forEach(t => want.add(dir + t.file)); }
