@@ -45,7 +45,7 @@ const WF = { name: "", from: { code: "LAX", icao: "KLAX", name: "Los Angeles", l
   await sleep(300);
   await page.screenshot({ path: OUT + "/here_map.png", clip: await page.locator("#map").boundingBox() });
   await tap(0.5, 0.5, 26); s = await st();   // following the position: the newest entry is at the map's middle (MTOP lower, clear of the buttons)
-  check(s.pick && s.del && !s.hereBtn && /min/.test(s.body), "tapping an entry shows when it was entered, with Delete", s);
+  check(s.pick && s.del && !s.hereBtn && /\+\d+ (h|min)/.test(s.body), "tapping an entry shows when it was entered, with Delete", s);
   await page.click("#pickDel"); await sleep(500); s = await st();
   check(entries(s).length === 1 && entries(s)[0].ts === NOW && !s.pick, "Delete removes that entry", entries(s));
   check(Math.abs(s.S.takeoff - (e1.ts - e1.t * 60000)) < 1 && !s.S.pace, "the clock goes back to the remaining entry", s.S);

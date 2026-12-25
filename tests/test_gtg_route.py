@@ -624,6 +624,12 @@ def test_archive_tracks():
     assert prof[0][0] == 0 and max(f for _, f in prof) == 340 and any(f == 320 for _, f in prof)
     pts2, _ = tr.cut_trace(got["780abc"], first, None)                          # no landing time: stops at the long gap
     assert pts2 == pts
+    # the detail near each airport: 100 km flown north at 200 m a second, climbing out of A and down into B
+    leg = [[first + 5 * i, 10 + 0.009 * i, 20.0, min(30000, 500 + 150 * i, 500 + 150 * (1000 - i))] for i in range(1001)]
+    out, near = tr.cut_ends(leg, first, first + 5000)
+    assert out[0] == [10.0, 20.0] and near[-1] == [19.0, 20.0]
+    assert all(abs(tr.km(e[0], e[-1]) - 59.5) < 1.5 and 50 < len(e) < 62 for e in (out, near))
+    assert tr.cut_ends(leg[100:-100], first, first + 5000) == ([], [])         # not seen low: nothing said about the airport
     files = {"XX1": {"tracks": [{"day": None, "hand": True, "pts": [[0, 0]]}, {"day": first * 1000, "pts": [[1, 1]]}],
                      "seen": [{"icao24": "780abc", "first": first, "last": first + 6 * 3600}]}}
     tr.add_archive(files, now=first + 2 * 86400, reader=lambda day, wanted, deadline: got)
