@@ -1614,6 +1614,16 @@ function gMove(dx, dy, r) {                // the ground moves with the finger; 
   const q = A.u.map((v, i) => v + A.R[i] * x + A.f[i] * y), n = Math.hypot(...q); MV.glat = Math.max(-GLAT, Math.min(GLAT, Math.asin(q[2] / n) / rad)); MV.glon = Math.atan2(q[1], q[0]) / rad;
   const B = gAxes(MV.glat, MV.glon, 0, 0), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; MV.gb = Math.atan2(dot(A.f, B.R), dot(A.f, B.f));
 }
+// Seen at an angle, with the time slider moved: the globe stays still, so that what moves is the turbulence, and only follows once the
+// flight would leave the screen.
+function gKeep(p, r, W, H) {
+  const mx = Math.min(56, W / 5), my = Math.min(70, H / 5), la = p.lat * rad, lo = p.lon * rad, v = [Math.cos(la) * Math.cos(lo), Math.cos(la) * Math.sin(lo), Math.sin(la)], dot = a => a[0] * v[0] + a[1] * v[1] + a[2] * v[2];
+  for (let n = 0; n < 4; n++) {
+    const A = gAxes(MV.glat, MV.glon, MV.gp, MV.gb || 0); if (dot(A.V) <= 0.05) { MV.glat = p.lat; MV.glon = p.lon; return; }
+    const x = r * dot(A.R), y = r * (Math.sin(MV.gp) - dot(A.U)), dx = Math.max(mx - W / 2, Math.min(W / 2 - mx, x)) - x, dy = Math.max(my + MTOP - H / 2, Math.min(H / 2 - MTOP - my / 2, y)) - y;   // from the middle
+    if (Math.abs(dx) + Math.abs(dy) < 0.5) return; gMove(dx, dy, r);
+  }
+}
 const gTurn = (db, dp) => { MV.gb = (MV.gb || 0) + db; MV.gp = Math.max(GPLIM[0], Math.min(GPLIM[1], (MV.gp || gTilt0()) + dp)); mapSoon(); };
 // How far up the top of the forecast stands, as a share of the Earth's radius: at true scale (0.2%) nothing could be seen. More for a
 // longer flight, which is seen from further out.
@@ -3705,6 +3715,7 @@ function drawGlobe(g, W, H, st, o) {
   const tilt = g3(); MV.gR1 = Math.min(W - 16, H - 2 * MTOP - 12) / 2; MV.gW = W; MV.gH = H;
   if (tilt && (MV.glon == null || MV.gp == null)) { const c = gFit3(); if (live && MV.follow) { c.lat = o.then.lat; c.lon = o.then.lon; } gShow(c); }
   if (MV.glon == null) { const c = live ? o.then : trackAt(st.dur / 2); MV.glon = c.lon; MV.glat = c.lat; }
+  else if (MV.follow && live && tilt && o.ring) gKeep(o.then, MV.gR1 * (MV.gz || 1), W, H);
   else if (MV.follow && live) { MV.glon = o.then.lon; MV.glat = o.then.lat; }
   MV.lastMe = o.me;
   const r = MV.gR1 * (MV.gz || 1), A = gAxes(MV.glat, MV.glon, tilt ? MV.gp : 0, tilt ? MV.gb : 0), [AR, AU, AV] = [A.R, A.U, A.V];
@@ -4117,6 +4128,9 @@ precision mediump float;
     T = GG.tb;
   }
   if (!doL && !T && !o.tilt) return null;
+  // seen at an angle the ground is the same whatever the time or the heights: kept as a picture while a slider moves
+  const gk = o.tilt && !doL && [w, h, o.cx, o.cy, o.r, MV.glat, MV.glon, MV.gp, MV.gb, GG.tk].join("|"), again = gk && gk === GG.gk;
+  if (again && GG.kk === gk) return GG.kc; GG.gk = gk;
   gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
   gl.useProgram(GG.pr); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.bindBuffer(gl.ARRAY_BUFFER, GG.b); gl.enableVertexAttribArray(GG.ap); gl.vertexAttribPointer(GG.ap, 2, gl.FLOAT, false, 0, 0);
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, GG.tl); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, GG.tt);
@@ -4125,6 +4139,7 @@ precision mediump float;
   if (T) gl.uniform4f(Uf.T, T[0], T[1], T[2], T[3]);
   gl.uniform2f(Uf.on, doL ? 1 : 0, T ? 1 : 0);
   gl.drawArrays(gl.TRIANGLES, 0, 6);
+  if (again) { const k = GG.kc || (GG.kc = document.createElement("canvas")); if (k.width !== w || k.height !== h) { k.width = w; k.height = h; } const c = k.getContext("2d"); c.globalCompositeOperation = "copy"; c.drawImage(cv, 0, 0); GG.kk = gk; }
   return cv;
 }
 // ---------- turbulence round the whole world, standing on the tilted globe. For each point of the screen the graphics chip follows the
@@ -4135,7 +4150,7 @@ precision mediump float;
 // the last 4 degrees north and south, where the forecast ends, instead of standing there as a wall.
 // EDR x 400, calm 0.10, smoothed over a cell or two; a patch too small to survive that keeps its cells. Runs on a background thread.
 function gBake({ px, rowOff, cols, L, plane, nd, calm, T }) {
-  const nx = cols.length, ny = rowOff.length, nt = Math.max(1, Math.ceil((L - 1) / 3)), tw = nx + 2, w = 2 * tw, h = ny * Math.ceil(nt / 2), out = new Uint8Array(w * h * 4).fill(calm * 4);
+  const nx = cols.length, ny = rowOff.length, nt = Math.max(1, Math.ceil((L - 1) / 3)), tw = nx + 2, w = 2 * tw, h = ny * Math.ceil(nt / 2), out = new Uint8Array(w * h * 4).fill(calm * 4), mw = nx >> 1, mh = ny >> 1, sum = new Float32Array(mw * mh);
   const n = nx * ny, raw = new Float32Array(n), a = new Float32Array(n), b = new Float32Array(n), cat = v => v >= T[2] ? 3 : v >= T[1] ? 2 : v >= T[0] ? 1 : 0;
   const blur = (s, t) => {                 // 1 2 1 across, then up; round the world
     for (let y = 0; y < ny; y++) { const o = y * nx; for (let x = 0; x < nx; x++) t[o + x] = (s[o + (x ? x - 1 : nx - 1)] + 2 * s[o + x] + s[o + (x + 1 < nx ? x + 1 : 0)]) / 4; }
@@ -4150,51 +4165,81 @@ function gBake({ px, rowOff, cols, L, plane, nd, calm, T }) {
       if (lost) b[i] = T[c - 1] + 0.5; else b[i] = 0;
     }
     for (let y = 2; y < ny - 2; y++) for (let x = 0; x < nx; x++) { const i = y * nx + x; if (cat(raw[i]) > cat(a[i]) && b[i] > a[i] && b[i] === T[cat(raw[i]) - 1] + 0.5) a[i] = b[i]; }
+    for (let y = 0; y < 2 * mh; y++) for (let x = 0; x < nx; x++) sum[(y >> 1) * mw + (x >> 1)] += (a[y * nx + x] - calm) / 4;
     for (let t = Math.max(0, Math.ceil(j / 3) - 1); t <= Math.floor(j / 3) && t < nt; t++) {
       const x0 = (t % 2) * tw, y0 = (t >> 1) * ny, ch = j - 3 * t;
       for (let y = 0; y < ny; y++) { let o = ((y0 + y) * w + x0) * 4 + ch; for (let x = -1; x <= nx; x++, o += 4) out[o] = Math.min(255, Math.round(a[y * nx + (x + nx) % nx] * 4)); }
     }
   }
-  return { out, w, h };
+  return { out, w, h, sum, mw, mh };
+}
+// How the rough air moves from one map to the next, so that between them it travels: fading one map into the other made narrow patches
+// vanish half way and come back three hours on. For a node every 6 degrees, the shift of its surroundings (sums over all heights, a
+// degree a cell) that fits the next map best, up to 8 degrees along and 3 up, a short one preferred; then evened out between the nodes.
+// Red and green: cells of half a degree east and north, x 8 + 128.
+function gFlow({ a, b, mw, mh, la0 }) {
+  const Q = 6, R = 7, fw = mw / Q, fh = Math.ceil(mh / Q), n = fw * fh, U = new Float32Array(n), V = new Float32Array(n), M = new Float32Array(n);
+  for (let j = 0; j < fh; j++) for (let i = 0; i < fw; i++) {
+    const cx = i * Q + Q / 2, cy = j * Q + Q / 2, y0 = Math.max(3, cy - R), y1 = Math.min(mh - 4, cy + R), k = Math.max(0.2, Math.cos((la0 + cy) * Math.PI / 180)), far = Math.min(8, Math.round(4 / k));
+    let e = 0; for (let y = y0; y <= y1; y++) for (let x = cx - R; x <= cx + R; x++) { const o = y * mw + (x + mw) % mw; e += a[o] * a[o] + b[o] * b[o]; }
+    if (e < 1) continue;
+    const cost = (dx, dy) => { let c = 0; for (let y = y0; y <= y1; y++) for (let x = cx - R; x <= cx + R; x++) { const d = a[y * mw + (x + mw) % mw] - b[(y + dy) * mw + (x + dx + 2 * mw) % mw]; c += d * d; } return c + e * 0.004 * (dx * dx * k * k + dy * dy); };
+    let best = cost(0, 0), bx = 0, by = 0; for (let dy = -3; dy <= 3; dy++) for (let dx = -far; dx <= far; dx++) { const c = cost(dx, dy); if (c < best) { best = c; bx = dx; by = dy; } }
+    const sub = (l, r) => { const q = l + r - 2 * best; return q > 0 ? Math.max(-0.5, Math.min(0.5, (l - r) / (2 * q))) : 0; };
+    U[j * fw + i] = (bx + sub(cost(bx - 1, by), cost(bx + 1, by))) * e; V[j * fw + i] = (by + (Math.abs(by) < 3 ? sub(cost(bx, by - 1), cost(bx, by + 1)) : 0)) * e; M[j * fw + i] = e;
+  }
+  const even = f => { const t = f.slice(); for (let j = 0; j < fh; j++) for (let i = 0; i < fw; i++) { let v = 0; for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) v += t[Math.max(0, Math.min(fh - 1, j + y)) * fw + (i + x + fw) % fw] * (2 - Math.abs(x)) * (2 - Math.abs(y)) / 16; f[j * fw + i] = v; } };
+  for (const f of [U, V, M]) { even(f); even(f); }
+  const w = fw + 2, out = new Uint8Array(w * fh * 4), q = v => Math.max(0, Math.min(255, Math.round(v * 16 + 128)));
+  for (let j = 0; j < fh; j++) for (let i = -1; i <= fw; i++) { const c = j * fw + (i + fw) % fw, o = (j * w + i + 1) * 4, m = M[c] || 1; out[o] = q(U[c] / m); out[o + 1] = q(V[c] / m); out[o + 3] = 255; }
+  return { out, w, h: fh };
 }
 let gbWk = null, gbBusy = false;           // the thread; false once it has failed: then on the page itself
-const gBakeOff = m => new Promise(res => {
-  if (gbWk == null) try { gbWk = new Worker(URL.createObjectURL(new Blob([gBake.toString() + "\nonmessage = e => { const r = gBake(e.data); postMessage(r, [r.out.buffer]); };"], { type: "text/javascript" }))); } catch (e) { gbWk = false; }
-  if (!gbWk) return res(gBake(m));
-  gbWk.onmessage = e => res(e.data); gbWk.onerror = () => { gbWk = false; res(gBake(m)); }; gbWk.postMessage(m, [m.px.buffer]);
+const gBakeOff = (m, give) => new Promise(res => {
+  const here = () => res(m.b ? gFlow(m) : gBake(m));
+  if (gbWk == null) try { gbWk = new Worker(URL.createObjectURL(new Blob([gBake.toString() + "\n" + gFlow.toString() + "\nonmessage = e => { const r = e.data.b ? gFlow(e.data) : gBake(e.data); postMessage(r, [r.out.buffer]); };"], { type: "text/javascript" }))); } catch (e) { gbWk = false; }
+  if (!gbWk) return here();
+  gbWk.onmessage = e => res(e.data); gbWk.onerror = () => { gbWk = false; gbBusy = false; mapSoon(); }; gbWk.postMessage(m, give || []);
 });
-// The pictures a moment needs, made the nearest first, one at a time, then the rest of the flight's; 8 are kept.
+const gTex = (r, filter) => {
+  const gl = GG.gl, t = gl.createTexture(); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, t); for (const [p, v] of [[gl.TEXTURE_MIN_FILTER, filter || gl.LINEAR], [gl.TEXTURE_MAG_FILTER, filter || gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, p, v);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, r.w, r.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, r.out); return t;
+};
+// The pictures a moment needs and the way from one to the next, one at a time, the nearest first; then the rest of the flight's, or in 2 days
+// every map there is, so a drag never meets one that isn't made.
+const GBMAX = 20;
 function gbWant(WD, lay, ms) {
-  if (WD.id !== lay.id) { for (const x of WD.tex.values()) GG.gl.deleteTexture(x.t); WD.tex.clear(); WD.id = lay.id; }
+  if (WD.id !== lay.id) { for (const x of WD.tex.values()) GG.gl.deleteTexture(x.t); for (const t of WD.flow.values()) GG.gl.deleteTexture(t); WD.tex.clear(); WD.flow.clear(); WD.id = lay.id; }
   if (gbBusy) return;
-  const [a, b] = bracket(lay.T, ms), far = k => k === a || k === b ? 0 : Math.abs(lay.T[k] - ms), k = lay.tl.map((t, i) => t && !WD.tex.has(i) ? i : -1).filter(i => i >= 0).sort((x, y) => far(x) - far(y))[0];
-  if (k == null || (WD.tex.size >= 8 && far(k) >= Math.max(...[...WD.tex.keys()].map(far)))) return;
-  gbBusy = true; const T = D.thresholds;
-  gBakeOff({ px: lay.tl[k].slice(0, lay.L * lay.plane), rowOff: lay.rowOff, cols: lay.cols, L: lay.L, plane: lay.plane, nd: lay.nd, calm: CALM * 100, T: [T.light, T.moderate, T.severe].map(x => x * 100) }).then(r => {
-    gbBusy = false; if (GG.wd !== WD || WD.id !== lay.id) return mapSoon(); const gl = GG.gl, t = gl.createTexture();
-    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, t); for (const [p, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, p, v);
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, r.w, r.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, r.out);
-    WD.tex.set(k, { t, w: r.w, h: r.h }); const now = MV.when != null ? MV.when : ms;
-    while (WD.tex.size > 8) { const o = [...WD.tex.keys()].sort((x, y) => Math.abs(lay.T[y] - now) - Math.abs(lay.T[x] - now))[0]; gl.deleteTexture(WD.tex.get(o).t); WD.tex.delete(o); }
-    if (bracket(lay.T, now).includes(k) || WD.tex.size === 1) mapSoon(); else gbWant(WD, lay, now);
-  });
+  const [a, b] = bracket(lay.T, ms), far = k => k === a || k === b ? 0 : Math.abs(lay.T[k] - ms), all = allTab(), job = [];
+  if (WD.tex.size < GBMAX) lay.files.forEach((f, k) => { if (!WD.tex.has(k) && (lay.tl[k] || (all && !WD.bad.has(f)))) job.push([far(k), k, 0]); });
+  for (const k of WD.tex.keys()) if (WD.tex.has(k + 1) && !WD.flow.has(k)) job.push([(k === a ? 0 : far(k)) + 1, k, 1]);
+  if (!job.length) return; const [, k, way] = job.sort((x, y) => x[0] - y[0])[0], T = D.thresholds, ok = () => GG.wd === WD && WD.id === lay.id;
+  gbBusy = true;
+  const done = () => { gbBusy = false; if (!ok()) return mapSoon(); const now = MV.when != null ? MV.when : ms, [i, j] = bracket(lay.T, now); if (k === i || (!way && k === j) || WD.tex.size === 1) mapSoon(); gbWant(WD, lay, now); };
+  if (way) return void gBakeOff({ a: WD.tex.get(k).sum, b: WD.tex.get(k + 1).sum, mw: WD.tex.get(k).mw, mh: WD.tex.get(k).mh, la0: lay.la0 }).then(r => { if (ok()) WD.flow.set(k, gTex(r)); done(); });
+  Promise.resolve(lay.tl[k] || loadTile(lay.files[k])).then(tl => { const px = tl.slice(0, lay.L * lay.plane);
+    return gBakeOff({ px, rowOff: lay.rowOff, cols: lay.cols, L: lay.L, plane: lay.plane, nd: lay.nd, calm: CALM * 100, T: [T.light, T.moderate, T.severe].map(x => x * 100) }, [px.buffer]); })
+    .then(r => { if (ok()) WD.tex.set(k, { t: gTex(r), w: r.w, h: r.h, sum: r.sum, mw: r.mw, mh: r.mh }); }, () => WD.bad.add(lay.files[k])).then(done);
 }
 function globeWorld(g, o) {                // false: this chip can't (the shapes near the route stand in)
   const gl = GG.gl, lay = o.lay3, LL = D.levels_fl, T = D.thresholds;
   if (GG.wd === undefined) try {
-    const hp = gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT); if (!hp || hp.precision < 23 || LL.length > 13) throw 0;
+    const hp = gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT); if (!hp || hp.precision < 23 || !gl.getExtension("OES_standard_derivatives")) throw 0;
     const comp = (t, src) => { const x = gl.createShader(t); gl.shaderSource(x, src); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; }, pr = gl.createProgram();
     gl.attachShader(pr, comp(gl.VERTEX_SHADER, "attribute vec2 p; uniform vec4 V; varying vec2 q; void main() { q = V.xy + p * V.zw; gl_Position = vec4(p, 0.0, 1.0); }"));
-    gl.attachShader(pr, comp(gl.FRAGMENT_SHADER, `precision highp float;
-      varying vec2 q; uniform mat3 A; uniform vec4 H; uniform vec4 G; uniform vec3 S; uniform vec4 l0; uniform vec4 l1; uniform vec4 l2; uniform vec4 k0; uniform vec4 k1; uniform vec4 k2;
-      uniform sampler2D ta; uniform sampler2D tb; uniform vec3 T; uniform vec3 c1; uniform vec3 c2; uniform vec3 c3;
-      const vec4 one = vec4(1.0);
-      // EDR x 400 at a place. H: FL a radius, lowest and highest FL, the share of the later map. G: west edge, south edge (radians), cells a radian, rows. S: the picture's size, tiles
+    gl.attachShader(pr, comp(gl.FRAGMENT_SHADER, `#extension GL_OES_standard_derivatives : enable
+      precision highp float;
+      varying vec2 q; uniform mat3 A; uniform vec4 H; uniform vec4 G; uniform vec3 S; uniform vec3 M;
+      uniform sampler2D ta; uniform sampler2D tb; uniform sampler2D tl; uniform sampler2D tm; uniform vec3 T; uniform vec3 c1; uniform vec3 c2; uniform vec3 c3; vec2 mv;
+      // EDR x 400 at a place. H: FL a radius, lowest and highest FL, the share of the later map. G: west edge, south edge (radians), cells a radian, rows. S: the
+      // picture's size, highest FL there is. tl: the tile a height is in and how far up it. mv: how far the rough air here moves to the next map (tm, M its size), in cells
+      vec2 cell(vec3 P, float R) { return vec2(mod(atan(P.y, P.x) - G.x, 6.28318531), asin(clamp(P.z / R, -1.0, 1.0)) - G.y) * G.z; }
       float F(vec3 P) {
-        float R = length(P), f = clamp((R - 1.0) * H.x, H.y, H.z), s = dot(clamp((f - l0) * k0, 0.0, 1.0), one) + dot(clamp((f - l1) * k1, 0.0, 1.0), one) + dot(clamp((f - l2) * k2, 0.0, 1.0), one);
-        float t = min(floor(s / 3.0), S.z - 1.0), x = mod(atan(P.y, P.x) - G.x, 6.28318531) * G.z + 1.0, y = clamp((asin(clamp(P.z / R, -1.0, 1.0)) - G.y) * G.z, 0.5, G.w - 0.5), m = mod(t, 2.0);
-        vec4 w = clamp(1.0 - abs(s - 3.0 * t - vec4(0.0, 1.0, 2.0, 3.0)), 0.0, 1.0); vec2 uv = vec2(x + m * S.x * 0.5, y + (t - m) * 0.5 * G.w) / S.xy;
-        return dot(mix(texture2D(ta, uv), texture2D(tb, uv), H.w), w) * 255.0;
+        float R = length(P); vec2 l = texture2D(tl, vec2(clamp((R - 1.0) * H.x, H.y, H.z) / S.z, 0.5)).xy * vec2(255.0, 3.0), c = cell(P, R), o = vec2(mod(l.x, 2.0) * S.x * 0.5, floor(l.x * 0.5) * G.w);
+        vec2 a = c - mv * H.w, b = a + mv; a = vec2(mod(a.x, 720.0) + 1.0, clamp(a.y, 0.5, G.w - 0.5)); b = vec2(mod(b.x, 720.0) + 1.0, clamp(b.y, 0.5, G.w - 0.5));
+        vec4 w = clamp(1.0 - abs(l.y - vec4(0.0, 1.0, 2.0, 3.0)), 0.0, 1.0); float u = dot(texture2D(ta, (a + o) / S.xy), w), v = dot(texture2D(tb, (b + o) / S.xy), w);
+        return (mix(u, v, H.w) + 0.6 * H.w * (1.0 - H.w) * abs(u - v)) * 255.0;   // half way a little nearer the rougher of the two: a plain mean is smoother than either map, and every patch would shrink and swell once a map
       }
       vec3 at(float z) { return A * vec3(q, z); }
       float lit(float z) {                 // the tops in the key's colour, the sides darker
@@ -4203,40 +4248,47 @@ function globeWorld(g, o) {                // false: this chip can't (the shapes
       }
       void main() {
         float d = dot(q, q), Ro = 1.0 + H.z / H.x; if (d >= Ro * Ro) discard;
-        float z0 = sqrt(Ro * Ro - d), z1 = d < 1.0 ? sqrt(1.0 - d) : -z0, z = z0, v = F(at(z0)), pz, pv; vec3 hit = vec3(z0), done = step(T, vec3(v)); float top = done.x, n = floor(clamp((z0 - z1) * 140.0, 28.0, 96.0)), dz = (z0 - z1) / n; vec2 deep = vec2(0.0);
-        for (int i = 1; i <= 96; i++) {   // more looks along a line that grazes the edge of the globe
+        float z0 = sqrt(Ro * Ro - d), z1 = d < 1.0 ? sqrt(1.0 - d) : -z0, z = z0, pz, n = floor(clamp((z0 - z1) * 90.0 * M.z, 20.0 * M.z, 56.0)), dz = (z0 - z1) / n;
+        vec3 P = at((z0 + z1) * 0.5); vec2 c = cell(P, length(P)) / 12.0; mv = (texture2D(tm, vec2(c.x + 1.0, c.y) / M.xy).xy * 255.0 - 128.0) / 8.0;
+        float v = F(at(z0)), pv, vm = v, zm = z0; vec3 hit = vec3(z0), done = step(T, vec3(v)); vec2 deep = vec2(0.0);
+        for (int i = 1; i <= 56; i++) {    // more looks along a line that grazes the edge of the globe
           if (done.z > 0.5 || float(i) > n) break;
-          pz = z; pv = v; z = mix(z0, z1, float(i) / n); v = F(at(z));
+          pz = z; pv = v; z = mix(z0, z1, float(i) / n); v = F(at(z)); if (v > vm) { vm = v; zm = z; }
           vec3 now = step(T, vec3(v)) * (1.0 - done); hit = mix(hit, mix(vec3(pz), vec3(z), clamp((T - pv) / max(v - pv, 1e-3), 0.0, 1.0)), now); done += now; deep += clamp((v - T.xy) / 6.0 + 0.5, 0.0, 1.0) * dz;
         }
-        if (done.x < 0.5) discard;
-        vec2 o = mix(vec2(0.1, 0.4), vec2(0.42, 0.88), 1.0 - exp(-deep * H.x * vec2(0.006, 0.012)));   // thin rough air is fainter than deep, so the land shows and what is deep stands out
-        vec3 col = c1 * (top > 0.5 ? 1.0 : lit(hit.x)) * o.x; float a = o.x;
-        if (done.y > 0.5) { col = mix(col, c2 * (hit.y >= z0 ? 1.0 : lit(hit.y)), o.y); a = mix(a, 1.0, o.y); }
-        if (done.z > 0.5) { col = c3 * (hit.z >= z0 ? 1.0 : lit(hit.z)); a = 1.0; }
+        vec3 on = clamp((vm - T) / max(fwidth(vm), 0.5) + 0.5, 0.0, 1.0);   // soft edges a point wide, not steps
+        if (on.x <= 0.0) discard; hit = mix(vec3(zm), hit, done);
+        vec2 o = mix(vec2(0.1, 0.4), vec2(0.42, 0.88), 1.0 - exp(-deep * H.x * vec2(0.006, 0.012))) * on.xy;   // thin rough air is fainter than deep, so the land shows and what is deep stands out
+        float h = done.z > 0.5 ? hit.z : done.y > 0.5 ? hit.y : hit.x, s = h >= z0 ? 1.0 : lit(h), a = o.x; vec3 col = c1 * o.x;   // lit once, for the worst there: the rest is behind or see-through
+        col = mix(col, c2, o.y); a = mix(a, 1.0, o.y); col = mix(col, c3, on.z) * s; a = mix(a, 1.0, on.z);
         gl_FragColor = vec4(col, a);
       }`));
     gl.linkProgram(pr); if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
-    const U = {}; for (const k of ["V", "A", "H", "G", "S", "l0", "l1", "l2", "k0", "k1", "k2", "ta", "tb", "T", "c1", "c2", "c3"]) U[k] = gl.getUniformLocation(pr, k);
-    GG.wd = { pr, U, ap: gl.getAttribLocation(pr, "p"), tex: new Map(), id: null, px: 5e5, n: 0, ms: 1e9 };
+    const U = {}; for (const k of ["V", "A", "H", "G", "S", "M", "ta", "tb", "tl", "tm", "T", "c1", "c2", "c3"]) U[k] = gl.getUniformLocation(pr, k);
+    GG.wd = { pr, U, ap: gl.getAttribLocation(pr, "p"), tex: new Map(), flow: new Map(), bad: new Set(), id: null, px: 2.5e5, n: 0, ms: 1e9, gap: [], look: 1 };
+    const lv = new Uint8Array(1024 * 4), top = LL[LL.length - 1], nt = Math.max(1, Math.ceil((LL.length - 1) / 3));   // height to tile and level: uneven levels in one look
+    for (let i = 0; i < 1024; i++) { const [j0, j1, w] = bracket(LL, (i + 0.5) / 1024 * top), v = j0 + (j1 === j0 ? 0 : w), t = Math.min(nt - 1, Math.floor(v / 3)); lv[4 * i] = t; lv[4 * i + 1] = Math.round((v - 3 * t) * 85); lv[4 * i + 3] = 255; }
+    GG.wd.tl = gTex({ out: lv, w: 1024, h: 1 }, gl.NEAREST); GG.wd.still = gTex({ out: new Uint8Array([128, 128, 0, 255]), w: 1, h: 1 });
   } catch (e) { GG.wd = null; }
   const WD = GG.wd; if (!WD) return false;
   gbWant(WD, lay, o.minute); if (!WD.tex.size) return true;
   const [t0, t1, wt] = bracket(lay.T, o.minute), near = () => WD.tex.get([...WD.tex.keys()].sort((x, y) => Math.abs(lay.T[x] - o.minute) - Math.abs(lay.T[y] - o.minute))[0]);   // the nearest stands in while one is made
-  const a = WD.tex.get(t0) || WD.tex.get(t1) || near(), b = WD.tex.get(t1) || a, U = WD.U, W = o.W, H = o.H;
+  const a = WD.tex.get(t0) || WD.tex.get(t1) || near(), b = WD.tex.get(t1) || a, mv = a !== b && WD.flow.get(t0), U = WD.U, W = o.W, H = o.H;
   const sc = Math.min(2, devicePixelRatio || 1, Math.sqrt(WD.px / (W * H))), w = Math.min(GG.cv.width, Math.round(W * sc)), h = Math.min(GG.cv.height, Math.round(H * sc));   // as many lines of sight whether it moves or not
-  const seg = LL.slice(1).map((l, i) => [LL[i], 1 / (l - LL[i])]); while (seg.length < 12) seg.push([1e6, 0]);
   gl.useProgram(WD.pr); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
   gl.bindBuffer(gl.ARRAY_BUFFER, GG.b); gl.enableVertexAttribArray(WD.ap); gl.vertexAttribPointer(WD.ap, 2, gl.FLOAT, false, 0, 0);
-  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, a.t); gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, b.t); gl.uniform1i(U.ta, 2); gl.uniform1i(U.tb, 3);
+  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, a.t); gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, b.t); gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, WD.tl); gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, mv || WD.still); gl.uniform1i(U.ta, 2); gl.uniform1i(U.tb, 3); gl.uniform1i(U.tl, 4); gl.uniform1i(U.tm, 5); gl.uniform3f(U.M, 62, Math.ceil((lay.ny >> 1) / 6), WD.look);
   gl.uniform4f(U.V, (W / 2 - o.cx) / o.r, (o.cy - H / 2) / o.r, W / 2 / o.r, H / 2 / o.r); gl.uniformMatrix3fv(U.A, false, new Float32Array([...o.A.R, ...o.A.U, ...o.A.V]));
-  gl.uniform4f(U.H, 100 / o.hOf(100), LL[0], v3TopFl(), a === b ? 0 : wt); gl.uniform4f(U.G, lay.lo0 * rad, lay.la0 * rad, 1 / (lay.step * rad), lay.ny); gl.uniform3f(U.S, a.w, a.h, Math.max(1, Math.ceil((LL.length - 1) / 3)));
-  for (let i = 0; i < 3; i++) { gl.uniform4fv(U["l" + i], seg.slice(4 * i, 4 * i + 4).map(x => x[0])); gl.uniform4fv(U["k" + i], seg.slice(4 * i, 4 * i + 4).map(x => x[1])); gl.uniform3fv(U["c" + (i + 1)], rgbOf(catColor(i + 1)).map(x => x / 255)); }
+  gl.uniform4f(U.H, 100 / o.hOf(100), LL[0], v3TopFl(), a === b ? 0 : wt); gl.uniform4f(U.G, lay.lo0 * rad, lay.la0 * rad, 1 / (lay.step * rad), lay.ny); gl.uniform3f(U.S, a.w, a.h, LL[LL.length - 1]);
+  for (let i = 0; i < 3; i++) { gl.uniform3fv(U["c" + (i + 1)], rgbOf(catColor(i + 1)).map(x => x / 255)); }
   gl.uniform3fv(U.T, [T.light, T.moderate, T.severe].map(x => x * 400 - 2)); const go = performance.now(); gl.drawArrays(gl.TRIANGLES, 0, 6);
-  if (WD.n < 3) {                          // timed on its second and third picture (the first includes getting ready): a slow phone gets fewer points from then on, 0.02 s a picture
+  if (WD.n < 5) {                          // timed on the first pictures (the very first includes getting ready): as many points as it does in about a hundredth of a second
     gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); if (WD.n) WD.ms = Math.min(WD.ms, performance.now() - go);
-    if (++WD.n === 3) WD.px = Math.max(2e5, Math.min(5e5, 5e5 * 20 / WD.ms)); else mapSoon();
+    if (++WD.n === 5) WD.px = Math.max(1e5, Math.min(4e5, 2.5e5 * 10 / WD.ms)); else mapSoon();
+  } else {                                 // and fewer if pictures still come late one after another (a warm phone)
+    const gap = go - WD.last; if (gap < 250) WD.gap.push(gap); if (WD.gap.length >= 12) { if (WD.gap.sort((x, y) => x - y)[6] > 34) { if (WD.px <= 1e5) WD.look = 0.7; WD.px = Math.max(1e5, WD.px * 0.7); } WD.gap = []; }
   }
+  WD.last = go;
   g.drawImage(GG.cv, 0, GG.cv.height - h, w, h, 0, 0, W, H); return true;
 }
 // The 3D view's shapes (v3Field, v3Nets) standing on the globe: the same grid of places and heights, bent round the sphere by the
