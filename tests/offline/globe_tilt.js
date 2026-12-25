@@ -1,5 +1,6 @@
 // The globe seen at an angle: the flight and the turbulence stand on it at their heights, change with the time slider and end at
-// the altitude slider; one finger moves it, two tilt, turn and zoom; the tilt button goes back to straight down. Synthetic flights.
+// the altitude slider; the World button
+// shows the whole globe with its turbulence; one finger moves it, two tilt, turn and zoom; the tilt button goes back to straight down. Synthetic flights.
 //   node tests/offline/globe_tilt.js [http://127.0.0.1:8765] [out dir]   (prints PASS/FAIL lines)
 const { chromium } = require("playwright");
 const BASE = process.argv[2] || "http://127.0.0.1:8765", OUT = process.argv[3] || "", NOW = Date.parse("2030-01-15T07:00:00Z"), sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -32,6 +33,9 @@ const spy = () => { const C = CanvasRenderingContext2D.prototype, S = window.SPY
     await set(p, "mapT", 0.5); await sleep(400); const a = await rough(p); if (OUT) await p.screenshot({ path: OUT + "/tilt.png" });
     await set(p, "mapT", 1); await sleep(400); const b = await rough(p); check(a[0] > 300 && a[1] !== b[1], "the turbulence stands there and changes with the time", [a, b]);
     await set(p, "v3Top", 0); await sleep(300); const c = await rough(p); check(c[0] < b[0] / 2, "the altitude slider cuts it off", [b, c]); await p.click("#v3All");
+    await set(p, "mapT", 0.5); await sleep(500); await p.click("#zWorld"); await sleep(500); const w = await rough(p), k = await seen(p); if (OUT) await p.screenshot({ path: OUT + "/world.png" });
+    check(await p.getAttribute("#gTilt", "aria-pressed") === "true" && !await p.locator("#zWorld").isVisible() && k.rim[0] - k.rim[2] > 0 && k.rim[0] + k.rim[2] < p.box.width && k.rim[1] + k.rim[2] < p.box.height, "World: the whole globe, still at an angle", k.rim);
+    await p.click("#gNear"); await sleep(500); const nr = await rough(p); check(w[0] > nr[0] * 3, "turbulence all over the globe; Near route keeps only the flight's", [w, nr]); await p.click("#gNear"); await p.click("#zFit"); await sleep(300); await set(p, "mapT", 1); await sleep(300);
     await p.click("#gTall"); await sleep(200); const t = await seen(p); check(t.hours[1][1] < s.hours[1][1] - 5, "the heights button makes it taller", [s.hours, t.hours]);
     await p.click("#tabAll"); await sleep(300); await set(p, "mapT", 0.9); await sleep(700); check((await rough(p))[1] !== b[1], "2 days: it follows the moment shown"); await p.click("#tabFlight");
     await p.click("#gTilt"); await sleep(300); const f = await seen(p); check(await hidden("v3Box") && !await hidden("layerBox") && f.hours.length > 1, "the tilt button: straight down, with the altitude slider", f);
