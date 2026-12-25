@@ -1,5 +1,5 @@
 // The Weather and Airports sheets with everything they can show: where you land and its next hours, a line each for the way
-// there, past flights as bars; airports as the runway ahead at each end, the same size, nothing to open. Synthetic only (make_fixture.py's "extra").
+// there, past flights as bars; airports from above, a page for takeoff and one for landing, with a runway to choose. Synthetic only (make_fixture.py's "extra").
 //   node tests/offline/weather_sheet.js [http://127.0.0.1:8765] [fixture dir] [out dir]   (prints PASS/FAIL lines)
 const { chromium } = require("playwright");
 const path = require("path"), fs = require("fs"), seal = require("./seal.js");
@@ -8,6 +8,7 @@ const NOW = Date.parse("2030-01-15T07:00:00Z"), sec = NOW / 1000, H = 3600, DAY 
 let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "FAIL ") + what + (ok ? "" : "  " + JSON.stringify(extra))); if (!ok) bad++; };
 const WF = { name: "TST123", from: { code: "LAX", icao: "KLAX", name: "Los Angeles", lat: 33.943, lon: -118.408, tz: 2 }, to: { code: "NRT", icao: "RJAA", name: "Tokyo", lat: 35.765, lon: 140.386, tz: 230 }, depMs: NOW - 2 * H * 1000, dur: 640, cruise: 370, follow: true, src: "public" };
 const pts = []; for (let i = 0; i <= 40; i++) { const f = i / 40; pts.push([+(33.9 + 1.9 * f + 14 * Math.sin(Math.PI * f)).toFixed(2), +(-118.4 - 101.2 * f).toFixed(2)]); }
+const IN = Array.from({ length: 40 }, (_, i) => [+(35.35 + 0.0105 * i).toFixed(3), +(140.62 - 0.0058 * i).toFixed(3)]);   // made up: a past landing from the south
 const box = (a, b) => [[62, a], [62, b], [28, b], [28, a]], SIG = { fetched: sec - 600, sigmets: [
   { hazard: "TURB", qual: "SEV", base: 30000, top: 40000, from: sec - H, to: sec + 4 * H, pts: box(-165, -140) }, { hazard: "TS", qual: "EMBD", base: null, top: 45000, from: sec - H, to: sec + 9 * H, pts: box(172, 180) }] };
 const sky = (wx, clouds, more) => ({ wdir: 250, wspd: 14, visib: "6+", wxString: wx, clouds, ...more });
@@ -20,7 +21,7 @@ const avoid = (l, m, dl, dm) => ({ flown: { light: l, moderate: m }, direct: { l
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   seal(path.join(DIR, "WTD", "data", "tracks"), "TST123", { flight: "TST123", from: "LAX", to: "NRT", levels: [], flown: [], fetched: 1, planes: [[d0, "A359 X-AAA"]],
-    tracks: [avoid(95, 10, 150, 40), avoid(60, 0, 80, 5), avoid(30, 0, 25, 0)].map((a, i) => ({ day: d0 - i * DAY, src: "adsb.lol", pts, avoid: a })) });
+    tracks: [avoid(95, 10, 150, 40), avoid(60, 0, 80, 5), avoid(30, 0, 25, 0)].map((a, i) => ({ day: d0 - i * DAY, src: "adsb.lol", pts, avoid: a, ...(i ? {} : { in: IN }) })) });
   const browser = await chromium.launch();
   for (const [width, scheme] of [[360, "light"], [412, "dark"], [1280, "dark"]]) {
     const ctx = await browser.newContext({ viewport: { width, height: 820 }, colorScheme: scheme, serviceWorkers: "block", deviceScaleFactor: 2 }); await ctx.clock.setFixedTime(NOW);
@@ -42,15 +43,23 @@ const avoid = (l, m, dl, dm) => ({ flown: { light: l, moderate: m }, direct: { l
     const lines = await page.evaluate(() => [...document.querySelectorAll(".wxl b")].filter(e => e.getClientRects().length && e.offsetHeight > 30).map(e => e.textContent)); check(!o.length && !lines.length, w + "nothing overflows, a line each", [o, lines]);
     await page.click("#avoidWrap summary"); check(await page.locator(".avb:visible").count() === 6, w + "past flights as bars");
     await page.click('nav [data-go="air"]'); await sleep(700);
-    const a = await page.evaluate(() => { const [p, q] = [...document.querySelectorAll("#apBox > div")].map(e => e.getBoundingClientRect()), s = document.getElementById("sh-air"); return { below: q.top >= p.bottom, same: p.height === q.height && p.width === q.width && p.left === q.left, wide: document.documentElement.scrollWidth - innerWidth, scroll: s.scrollHeight - s.clientHeight, svg: [...document.querySelectorAll("#apBox > div > svg")].every(e => Math.abs(e.getBoundingClientRect().width - p.width) < 1.5) }; });
-    if (OUT) await page.screenshot({ path: path.join(OUT, `airports_${width}.png`) });
-    check(a.below && a.same && a.wide <= 0 && a.scroll <= 0 && a.svg, w + "landing's airport under takeoff's, the same size, no scrolling", a); const oa = await inside("sh-air"); check(!oa.length, w + "Airports: nothing overflows", oa);
-    const end = n => text(`[data-end="${n}"]`), e0 = await end(0), e1 = await end(1), hit = await page.evaluate(() => { const B = [...document.querySelectorAll(".aph,.rwlive,.apf>div")].map(e => e.getBoundingClientRect()); return B.some((p, i) => B.some((q, j) => j > i && p.left < q.right && q.left < p.right && p.top < q.bottom && q.top < p.bottom)); });
-    check(/Los Angeles Take off 9:20 PM/.test(e0) && /Fair/.test(e0) && /14 kt cross \d/.test(e0) && /climb|bumps/.test(e0) && clean(e0), w + "takeoff: when, sky, wind and climb", e0);
-    check(/Tokyo Land 12:30 AM local Storms at times/.test(e1) && /6° Rain/.test(e1) && /22 kt/.test(e1) && /descent|bumps/.test(e1) && clean(e1) && !hit, w + "landing: the same, and storms at times", [e1, hit]);
-    const sc = await page.evaluate(() => [...document.querySelectorAll("#apBox > div > svg")].map(e => [e.querySelector("text") && e.querySelector("text").textContent, (/rotate\((\d+)\)/.exec((e.querySelector(".wa") || { getAttribute: () => "" }).getAttribute("transform")) || [])[1], e.getAttribute("aria-label")]));
-    check(/^2[45][LR]$/.test(sc[0][0]) && sc[0][1] > 150 && sc[0][1] < 210 && /^(34|16)[LR]$/.test(sc[1][0]) && +sc[1][1] >= 90 && +sc[1][1] <= 270 && /^Runway .* ahead, wind 22 knots, rain$/.test(sc[1][2]), w + "the runway into the wind, and the wind ahead of it", sc);
-    check(await page.evaluate(() => !document.querySelector("#sh-air [aria-expanded], #sh-air details") && document.querySelectorAll("#sh-air button").length === 2), w + "nothing opens on a tap");
+    // airports: landing's page once in the air, takeoff's a tap away; the route near the airport, the runways, every end to choose from
+    const air = () => page.evaluate(() => { const s = document.getElementById("sh-air"), ink = [...s.querySelectorAll("canvas")].map(c => { const p = c.getContext("2d").getImageData(0, 0, c.width, c.height).data, seen = new Set(); for (let i = 0; i < p.length; i += 4) { seen.add(p[i] << 16 | p[i + 1] << 8 | p[i + 2]); } return seen.size; });
+      const B = [...s.querySelectorAll(".aph,.rwlive,.apf>div,.apt button")].filter(e => e.innerText.trim()).map(e => e.getBoundingClientRect()), hit = B.some((p, i) => B.some((q, j) => j > i && p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1));
+      return { ink, hit, wide: document.documentElement.scrollWidth - innerWidth, scroll: s.scrollHeight - s.clientHeight, page: s.querySelector(".apt [aria-pressed=true]").innerText.replace(/\s+/g, " "), rw: [...s.querySelectorAll(".rwc button")].map(e => [e.dataset.rw, e.getAttribute("aria-pressed"), e.getAttribute("aria-label")]), label: s.querySelector("canvas").getAttribute("aria-label") }; });
+    const fits = a => a.wide <= 0 && a.scroll <= 0 && !a.hit && a.ink.every(n => n > 8), on = a => a.rw.filter(r => r[1] === "true").map(r => r[0]).join(), shot = n => page.screenshot({ path: path.join(OUT, `airports_${n}_${width}.png`) });
+    const oa = (await inside("sh-air")).filter(x => x !== "bad" && x !== "BUTTON" && x !== "B" && x !== "SMALL"); check(!oa.length, w + "Airports: nothing overflows but the row of runways", oa);
+    const L = await air(), lt = await text("#sh-air"); await shot("landing");
+    check(/^NRT 12:30 AM local$/.test(L.page) && /^(34|16)[LR]$/.test(on(L)) && /headwind \d+ knots, suggested$/.test(L.rw[0][2]) && on(L) === L.rw[0][0] && L.rw.length === 4 && L.label === `ILS approach to runway ${on(L)}, from above` && fits(L), w + "landing first in the air: the runway into the wind, all four ends", L);
+    check(/Storms at times/.test(lt) && /6° Rain/.test(lt) && /22 kt cross 1\d/.test(lt) && /descent|bumps/.test(lt) && clean(lt), w + "landing: sky, wind and descent, storms at times", lt);
+    const other = L.rw[3][0]; await page.click(`[data-rw="${other}"]`); await sleep(300); const L2 = await air();
+    check(on(L2) === other && L2.label.includes(other) && L2.rw[0][0] === L.rw[0][0], w + "another runway is one tap", L2);
+    await page.click('[data-end="0"]'); await sleep(300); const T = await air(), tt = await text("#sh-air"); await shot("takeoff");
+    check(/^LAX 9:20 PM/.test(T.page) && /^2[45][LR]$/.test(on(T)) && T.rw.length === 8 && T.label === `Takeoff from runway ${on(T)}, from above` && fits(T), w + "takeoff's page: the runway into the wind of eight ends", T);
+    check(/Fair/.test(tt) && /14 kt cross \d/.test(tt) && /climb|bumps/.test(tt) && clean(tt), w + "takeoff: sky, wind and climb", tt);
+    if (width === 412) { await page.reload(); await page.waitForSelector("#stage", { state: "visible", timeout: 60000 }); await sleep(2500); await page.click('nav [data-go="air"]'); await sleep(500); check(on(await air()) === other, w + "the chosen runway is kept after a reload"); }
+    await page.click('[data-end="1"]'); await page.click(`[data-rw="${L.rw[0][0]}"]`); await sleep(200); check(await page.evaluate(() => !(JSON.parse(localStorage.getItem("wtd:state")).rwy || {})[1]), w + "back to the suggestion follows the wind again");
+    check(await page.evaluate(() => !document.querySelector("#sh-air [aria-expanded], #sh-air details")), w + "nothing opens on a tap");
     await page.click("#flyBtn"); await sleep(300); check(/A350/.test(await page.innerText("#acCard")), w + "the aircraft is on the Flight sheet"); if (OUT) await page.screenshot({ path: path.join(OUT, `flight_${width}.png`) });
     check(!errs.length, w + "no page errors", errs); await ctx.close();
   }

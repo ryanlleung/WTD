@@ -7,13 +7,13 @@ import { extractFunction, extractConst, readApp } from "../replay/lib/extract.mj
 const src = readApp(fileURLToPath(new URL("../site/app.js", import.meta.url)));
 const ctx = { Math, Date };
 vm.createContext(ctx);
-vm.runInContext(["const rad = Math.PI / 180;", ...["xyz", "angle", "gcKm", "ILS", "trackOn"].map(n => extractConst(src, n)),
-  ...["bracket", "apWind", "rwyPick", "rwyPath", "ilsSync"].map(n => extractFunction(src, n)),
-  "var D = null, AWX = null, LIVE_ENDS = null, RWO = {}, RWG = {}, INFO = {};",
+vm.runInContext(["const rad = Math.PI / 180;", ...["xyz", "angle", "gcKm", "ILS", "trackOn", "rwyKey", "rwyWant"].map(n => extractConst(src, n)),
+  ...["bracket", "apWind", "rwyPick", "rwyPath", "rounded", "ilsSync"].map(n => extractFunction(src, n)),
+  "var F = null, S = {}, D = null, AWX = null, LIVE_ENDS = null, RWO = {}, RWG = {}, INFO = {};",
   "const rwGeo = c => RWG[c], apInfo = c => INFO[c], tafAt = () => null;",
   "const liveSum = c => LIVE_ENDS && LIVE_ENDS[c] ? { L: { t: Date.now() }, ends: LIVE_ENDS[c] } : null;",
   "this.run = (d, awx, live, tk) => { D = d; AWX = awx; LIVE_ENDS = live || null; return ilsSync({ tk: tk ?? Date.now() }); };",
-  "this.set = (g, o, info) => { RWG = g; RWO = o; INFO = info; }; this.gcKm = gcKm;"].join("\n"), ctx);
+  "this.set = (g, o, info) => { RWG = g; RWO = o; INFO = info; }; this.gcKm = gcKm; this.S = S; this.path = rwyPath;"].join("\n"), ctx);
 let bad = 0;
 const check = (ok, what) => { console.log((ok ? "PASS " : "FAIL ") + what); if (!ok) bad++; };
 
@@ -52,6 +52,20 @@ check(P2.every((p, i) => !i || p.t >= P2[i - 1].t), "times still in order");
 // live aircraft beat the wind
 d = flight(); ctx.run(d, obs(270, 15), { BBB: [["09", { arr: 3, dep: 0, roll: 0 }]] }, Date.now() - 100 * 60000);
 check(d.ils.arr.end === "09" && d.ils.arr.why === "live", "runway seen in use live wins over the wind");
+
+// a runway chosen by hand beats both, for that flight only
+d = flight(); ctx.S.rwy = { k: "AAABBB", 1: "27" }; ctx.run(d, null);
+check(d.ils.arr.end === "27" && d.ils.arr.why === "you" && d.ils.dep.end === "09" && d.ils.arr.all[0].end === "09", "chosen by hand: 27 landed on, 09 still the suggestion");
+ctx.S.rwy.k = "AAACCC"; d = flight(); ctx.run(d, null); check(d.ils.arr.end === "09", "another flight's choice isn't used"); delete ctx.S.rwy;
+
+// from every side: no turn sharper than an airliner makes, always settled on the centreline 10 nm out; takeoffs straight for 5 nm
+{ let worst = 0, lined = true, out = true;
+  for (let b = 0; b < 360; b += 5) for (const land of [true, false]) {
+    const r = Math.PI / 180, p = { ax: -1500, ay: 0, bx: 1500, by: 0, ux: 1, uy: 0, L: 3000, ex: 46300 * Math.sin(b * r), ey: 46300 * Math.cos(b * r) }, P = ctx.path(p, land);
+    for (let i = 1; i < P.length - 1; i++) { const h = (q, z) => Math.atan2(z[1] - q[1], z[0] - q[0]), d = h(P[i], P[i + 1]) - h(P[i - 1], P[i]); worst = Math.max(worst, Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) / r); }
+    if (land) lined = lined && P.some(q => Math.abs(q[1]) < 1 && Math.abs(q[0] + 1500 + 18520) < 1); else out = out && Math.abs(P[2][1]) < 1 && Math.abs(P[2][0] - 1500 - 9260) < 1;
+  }
+  check(worst < 35 && lined && out, `routes from every side: turns in steps of ${worst.toFixed(0)}° at most, on the centreline by 10 nm, straight out for 5 nm`); }
 
 // pick changes only rebuild when needed
 d = flight(); ctx.run(d, null);

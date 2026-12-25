@@ -35,6 +35,7 @@ ADSBDB = "https://api.adsbdb.com/v0/callsign/"
 UA = "wtd-tracks/1.0"
 DAYS_BACK = 6           # how far back to look for a flight
 WANT = 3                # paths to keep per flight
+END_KM = 60             # the path near each airport is kept in detail this far out (cut_ends)
 MIN_GAP_KM = 25         # thin the path to points at least this far apart
 FRESH_H = 20            # reuse the published file if it is newer than this
 ARCHIVE = "https://github.com/adsblol/globe_history_{y}/releases/download/{tag}/{name}"
@@ -293,6 +294,32 @@ def cut_trace(rows, first, last):
     return pts, prof
 
 
+def cut_ends(rows, first, last):
+    """The first and last 60 km of the flight in detail, for the Airports sheet's drawing from above:
+    ([[lat, lon]] out, [[lat, lon]] in), a point every kilometre or so. Empty where receivers didn't see it low
+    (under 6,000 ft), as the path's own end is then not the airport."""
+    end = (last or first + 20 * 3600) + 900
+    air = sorted((r for r in rows if first - 900 <= r[0] <= end and r[1] is not None and r[2] is not None
+                  and isinstance(r[3], (int, float))), key=lambda r: r[0])
+    if last is None:                       # as cut_trace: stop before the aircraft's next flight
+        for i in range(1, len(air)):
+            if air[i][0] - air[i - 1][0] > 3 * 3600 and air[i - 1][0] - first > 2 * 3600:
+                air = air[:i]
+                break
+
+    def near(rs):                          # from the airport outwards
+        out = []
+        if rs and rs[0][3] < 6000:
+            for r in rs:
+                q = [round(r[1], 3), round(r[2], 3)]
+                if km([rs[0][1], rs[0][2]], q) > END_KM:
+                    break
+                if not out or km(out[-1], q) >= 1:
+                    out.append(q)
+        return out if len(out) > 4 else []
+    return near(air), near(air[::-1])[::-1]
+
+
 def utc_day(t):
     return time.strftime("%Y.%m.%d", time.gmtime(t))
 
@@ -331,6 +358,9 @@ def add_archive(files, now=None, reader=read_archive):
             continue
         d["tracks"] = [t for t in d["tracks"] if t.get("hand") or t.get("src") == "adsb.lol" or t.get("day") != s["first"] * 1000]
         d["tracks"].append({"day": s["first"] * 1000, "src": "adsb.lol", "pts": pts, "prof": prof})
+        for key, near in zip(("out", "in"), cut_ends(rows, s["first"], s.get("last"))):
+            if near:
+                d["tracks"][-1][key] = near
         if s.get("other"):
             d["tracks"][-1]["other"] = True    # another flight number on the same pair
         if AIRCRAFT.get(s["icao24"].lower()):
