@@ -2653,31 +2653,33 @@ function v3Region(lay) {                  // the cells round the route, columns 
   const P = D.points, lonsU = [P[0].lon]; for (let i = 1; i < P.length; i++) lonsU.push(lonsU[i - 1] + ((P[i].lon - lonsU[i - 1] + 540) % 360) - 180);
   // the layer's columns run 360° from lay.lo0: put the route on them (while a flight is turned round, the layer is still the other way's)
   const turn = 360 * Math.round((lay.lo0 + 180 - (Math.min(...lonsU) + Math.max(...lonsU)) / 2) / 360); if (turn) lonsU.forEach((v, i) => { lonsU[i] = v + turn; });
-  const m = 6, lats = P.map(p => p.lat), st = lay.step;
+  const m = v3Near() ? 4 : 6, lats = P.map(p => p.lat), st = lay.step;
   return { lonsU, x0: Math.max(0, Math.floor((Math.min(...lonsU) - m - lay.lo0) / st)), x1: Math.min(lay.nx, Math.ceil((Math.max(...lonsU) + m - lay.lo0) / st)),
            y0: Math.max(0, Math.floor((Math.min(...lats) - m - lay.la0) / st)), y1: Math.min(lay.ny, Math.ceil((Math.max(...lats) + m - lay.la0) / st)) };
 }
-// Corridor mode: the 0.5° cells of the region within V3NEAR km of the route (rows from the south), or null to show all.
+// Corridor mode: how much of each 0.5° cell to show, all within V3NEAR[0] km of the route and none past V3NEAR[1] (rows from
+// the south), so a patch rounds off there instead of ending in a wall; null shows all.
 // Worked out once per route and region; the view then shows only the rough air the flight could meet.
-const V3NEAR = 150, v3Near = () => S.v3near !== false, v3TopFl = () => { const LL = D.levels_fl, t = LL[LL.length - 1]; return S.v3top != null ? Math.max(LL[0], Math.min(t, S.v3top)) : t; };
+const V3NEAR = [110, 190], v3Near = () => S.v3near !== false, v3TopFl = () => { const LL = D.levels_fl, t = LL[LL.length - 1]; return S.v3top != null ? Math.max(LL[0], Math.min(t, S.v3top)) : t; };
 let V3MASK = { key: "" };
 function v3Mask(lay, G) {
   if (!v3Near()) return null;
   const P = D.points, key = [G.x0, G.x1, G.y0, G.y1, lay.lo0, lay.la0, lay.step, P.length, P[0].lat, P[0].lon, P[P.length - 1].lat, P[P.length - 1].lon].join("|");
   if (V3MASK.key === key) return V3MASK.m;
-  const w = G.x1 - G.x0, h = G.y1 - G.y0, st = lay.step, m = new Uint8Array(w * h), KM = 111.2, lonU = G.lonsU, r2 = V3NEAR * V3NEAR;
+  const w = G.x1 - G.x0, h = G.y1 - G.y0, st = lay.step, m = new Float32Array(w * h), KM = 111.2, lonU = G.lonsU, r2 = V3NEAR[0] * V3NEAR[0];
   for (let yy = 0; yy < h; yy++) {
     const la = lay.la0 + (G.y0 + yy + 0.5) * st, kx = Math.cos(la * rad) * KM;
     // the route's points in km round this row (x from the region's west edge), so each cell is a few subtractions
     const X = new Float32Array(P.length), Y = new Float32Array(P.length);
     for (let i = 0; i < P.length; i++) { X[i] = (lonU[i] - lay.lo0) * kx; Y[i] = (P[i].lat - la) * KM; }
     for (let xx = 0; xx < w; xx++) {
-      const x = (G.x0 + xx + 0.5) * st * kx;
+      const x = (G.x0 + xx + 0.5) * st * kx; let near = Infinity;
       for (let i = 0; i < P.length - 1; i++) {
         const ax = X[i] - x, ay = Y[i], bx = X[i + 1] - x, by = Y[i + 1], dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
         const t = L > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L)) : 0, ex = ax + t * dx, ey = ay + t * dy;
-        if (ex * ex + ey * ey <= r2) { m[yy * w + xx] = 1; break; }
+        near = Math.min(near, ex * ex + ey * ey); if (near <= r2) break;
       }
+      const f = Math.max(0, Math.min(1, (V3NEAR[1] - Math.sqrt(near)) / (V3NEAR[1] - V3NEAR[0]))); m[yy * w + xx] = f * f * (3 - 2 * f);
     }
   }
   V3MASK = { key, m }; return m;
@@ -2718,47 +2720,45 @@ function v3Sheet(lay, minute, G, every = 20) {   // every layer of the region, s
 // see-through so the severe cores show inside. The grid and shapes are in grid units and placed by the shader, so a
 // turn, a zoom or a new height only redraws; a new time rebuilds them. Without WebGL the stacked layers stand in.
 const V3GL = { gl: null, failed: false, mesh: null, floor: null };
-const V3H = [0.2, 0.38, 0.6, 0.9];        // heights the Height button steps through, as a share of the block's width
+const V3H = [0.4, 0.85, 1.2, 1.6];        // heights the Height button steps through, as a share of the flight's length on screen
 function v3Field(lay, minute, G) {
   const LL = D.levels_fl, P = lay.plane, calm = CALM * 100;
   const [t0, t1, wt0] = bracket(lay.T, minute), A = lay.tl[t0] || lay.tl[t1] || nearTile(lay, minute), B = lay.tl[t1] || A; if (!A) return null;
   const wt = A === B ? 0 : wt0, w = G.x1 - G.x0, h = G.y1 - G.y0, M = v3Mask(lay, G);   // M: corridor mode, cells away from the route stay calm
   const lev = LL.map((_, j) => {           // each forecast level blended between the two times, rows from the south (calm where neither has anything)
     const q = new Float32Array(w * h).fill(calm), o = j * P;
-    for (let yy = 0; yy < h; yy++) { const rb = lay.rowOff[G.y0 + yy], out = yy * w; for (let xx = 0; xx < w; xx++) { if (M && !M[out + xx]) continue; const i = rb + lay.cols[G.x0 + xx], a = A[o + i], c = B[o + i]; if (a | c) q[out + xx] = (a || calm) * (1 - wt) + (c || calm) * wt; } }
+    for (let yy = 0; yy < h; yy++) { const rb = lay.rowOff[G.y0 + yy], out = yy * w; for (let xx = 0; xx < w; xx++) { if (M && !M[out + xx]) continue; const i = rb + lay.cols[G.x0 + xx], a = A[o + i], c = B[o + i]; if (a | c) q[out + xx] = calm + ((a || calm) * (1 - wt) + (c || calm) * wt - calm) * (M ? M[out + xx] : 1); } }
     return q;
   });
-  const DF = 10, fls = []; for (let f = LL[0]; f <= LL[LL.length - 1]; f += DF) fls.push(f);   // every 1,000 ft, so the rounded shapes aren't stepped
-  const nx = Math.ceil(w / 2), ny = Math.ceil(h / 2), nz = fls.length, NX = nx + 2, NY = ny + 2, NZ = nz + 2, f = new Float32Array(NX * NY * NZ);   // a border of nothing all round, so shapes close
-  fls.forEach((fl, kk) => {
-    let [j0, j1, wj] = bracket(LL, fl); if (j0 === j1) wj = 0; const p0 = lev[j0], p1 = lev[j1];
+  const DF = 20, fls = []; for (let f = LL[0]; f <= LL[LL.length - 1]; f += DF) fls.push(f);   // every 2,000 ft
+  // nodes every q cells: between the cells on a short route, so its shapes are smooth; every second cell on a long one (the
+  // larger of the four kept). About as many nodes, and so as much work, either way.
+  const q = w * h * 4 <= 5400 ? 0.5 : w * h <= 4000 ? 1 : 2, nx = Math.ceil(w / q), ny = Math.ceil(h / q), nz = fls.length, NX = nx + 2, NY = ny + 2, NZ = nz + 2, SZ = NX * NY;
+  const put = lev.map(p => {
+    const o = new Float32Array(SZ).fill(calm), at = (x, y) => p[Math.max(0, Math.min(h - 1, y)) * w + Math.max(0, Math.min(w - 1, x))];
     for (let jj = 0; jj < ny; jj++) for (let ii = 0; ii < nx; ii++) {
-      let m = calm;
-      for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
-        const x = ii * 2 + dx, y = jj * 2 + dy; if (x >= w || y >= h) continue;
-        const c = y * w + x, v = p0[c] * (1 - wj) + p1[c] * wj; if (v > m) m = v;
-      }
-      f[((kk + 1) * NY + jj + 1) * NX + ii + 1] = m;
+      let v; const x = q * (ii + 0.5) - 0.5, y = q * (jj + 0.5) - 0.5, x0 = Math.floor(x), y0 = Math.floor(y), a = x - x0, b = y - y0;
+      if (q === 2) v = Math.max(at(x0, y0), at(x0 + 1, y0), at(x0, y0 + 1), at(x0 + 1, y0 + 1));
+      else v = q === 1 ? at(x, y) : (at(x0, y0) * (1 - a) + at(x0 + 1, y0) * a) * (1 - b) + (at(x0, y0 + 1) * (1 - a) + at(x0 + 1, y0 + 1) * a) * b;
+      o[(jj + 1) * NX + ii + 1] = v;
     }
+    return o;
   });
-  // Blobs, not slabs (Ryan, 19 Dec: "layers instead of blobs", "the blob should come from interpolations"): a patch at
-  // one forecast level, about even across, crosses the threshold at the same height everywhere, so it was a flat sheet
-  // with straight walls. Each height is smoothed across (twice [1 2 1], about 1° each way), so a patch thins towards
-  // its rim and is thickest in its core; every node keeps at least its own category, so nothing is lost at the levels.
-  const TH = D.thresholds || { light: .14, moderate: .2, severe: .45 }, Ts = [TH.light, TH.moderate, TH.severe].map(x => x * 100), tmp = new Float32Array(NX * NY), own = new Float32Array(NX * NY);
-  for (let kk = 1; kk < NZ - 1; kk++) {
-    const o = kk * NX * NY;
-    for (let i = 0; i < NX * NY; i++) { const v = f[o + i]; own[i] = v; if (!v) f[o + i] = calm; }   // the border as calm
-    for (let pass = 0; pass < 2; pass++) {
-      for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) { const c = o + j * NX + i; tmp[j * NX + i] = (f[i ? c - 1 : c] + 2 * f[c] + f[i < NX - 1 ? c + 1 : c]) / 4; }
-      for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) { const c = j * NX + i; f[o + c] = (tmp[j ? c - NX : c] + 2 * tmp[c] + tmp[j < NY - 1 ? c + NX : c]) / 4; }
-    }
-    for (let i = 0; i < NX * NY; i++) {
-      const v = own[i]; let fl = 0; for (const t of Ts) if (v >= t) fl = t + 0.4;
-      if (!v) f[o + i] = 0; else if (f[o + i] < fl) f[o + i] = fl;
-    }
+  let f = new Float32Array(SZ * NZ).fill(calm);
+  fls.forEach((fl, kk) => { let [j0, j1, wj] = bracket(LL, fl); if (j0 === j1) wj = 0; const a = put[j0], b = put[j1], o = (kk + 1) * SZ; for (let i = 0; i < SZ; i++) f[o + i] = a[i] * (1 - wj) + b[i] * wj; });
+  f.copyWithin(0, SZ, 2 * SZ); f.copyWithin((NZ - 1) * SZ, (NZ - 2) * SZ, (NZ - 1) * SZ);   // the ends carry on, so the smoothing doesn't thin the lowest and highest levels
+  // Blobs, not slabs (Ryan, 19 Dec: "layers instead of blobs", then 25 Dec: "This looks weird" about jagged slabs): smoothed
+  // across and up, so a patch has a round rim. One too small to survive that keeps its own nodes, so no rough air is lost.
+  const own = f.slice(), blur = d => { const o = f.slice(), e = f.length - d; for (let i = d; i < e; i++) o[i] = (f[i - d] + 2 * f[i] + f[i + d]) / 4; f = o; };
+  for (let n = 0; n < (q === 0.5 ? 3 : q === 1 ? 2 : 1); n++) { blur(1); blur(NX); } blur(SZ);
+  const TH = D.thresholds || { light: .14, moderate: .2, severe: .45 }, smooth = f.slice();
+  for (const t of [TH.light, TH.moderate, TH.severe].map(x => x * 100)) for (let k = 1; k < NZ - 1; k++) for (let j = 1; j < NY - 1; j++) for (let i = 1; i < NX - 1; i++) {
+    const c = k * SZ + j * NX + i; if (own[c] < t || smooth[c] >= t) continue;
+    let near = false; for (let z = -SZ; z <= SZ && !near; z += SZ) for (let y = -NX; y <= NX && !near; y += NX) for (let x = -1; x <= 1; x++) if (smooth[c + z + y + x] >= t) { near = true; break; }
+    if (!near && f[c] < t + 0.4) f[c] = t + 0.4;
   }
-  return { f, NX, NY, NZ, fl0: fls[0] - DF, dfl: DF };   // node (I, J, K): column G.x0 + 2I - 1, row G.y0 + 2J - 1 (0.5° cells), flight level fl0 + K * dfl
+  for (let k = 0; k < NZ; k++) for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) if (!i || !j || !k || i === NX - 1 || j === NY - 1 || k === NZ - 1) f[k * SZ + j * NX + i] = 0;   // a border of nothing all round, so shapes close
+  return { f, NX, NY, NZ, q, fl0: fls[0] - DF, dfl: DF };   // node (I, J, K): column G.x0 + q (I - 0.5), row G.y0 + q (J - 0.5) (0.5° cells), flight level fl0 + K * dfl
 }
 const V3EDGES = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
 function v3Nets(F, T) {                   // triangles (grid units) and their normals round where the field reaches T
@@ -2816,10 +2816,10 @@ function v3glInit() {
       void main() { gl_Position = place(clamp(g0 + p * gd, lo, hi));   // kept inside the block: shapes are cut flat by its faces
         vec3 m = normalize(n / gd); float mx = m.x * rot.x - m.y * rot.y, myr = m.x * rot.y + m.y * rot.x;
         vec3 v = normalize(vec3(mx, myr * rot.w + m.z * rot.z, -(myr * rot.z - m.z * rot.w)));
-        lit = 0.42 + 0.58 * abs(dot(v, normalize(vec3(-0.45, 0.75, 0.5)))); }`,
+        lit = 0.86 + 0.14 * abs(dot(v, normalize(vec3(-0.45, 0.75, 0.5)))); }`   /* barely shaded, so the colours stay the key's */,
       `precision mediump float; uniform vec4 col; varying float lit; void main() { gl_FragColor = vec4(col.rgb * lit * col.a, col.a); }`);
     const flat = link(`attribute vec3 p; attribute vec2 t; ${place} varying vec2 tc; void main() { gl_Position = place(p); tc = t; }`,
-      `precision mediump float; uniform sampler2D tex; varying vec2 tc; void main() { gl_FragColor = texture2D(tex, tc); }`);
+      `precision mediump float; uniform sampler2D tex; varying vec2 tc; void main() { vec2 e = smoothstep(0.0, 0.12, tc) * smoothstep(0.0, 0.12, 1.0 - tc); float a = e.x * e.y; if (a < 0.02) discard; gl_FragColor = texture2D(tex, tc) * a; }`   /* the ground fades out at its edges */);
     V3GL.gl = gl; V3GL.surf = surf; V3GL.flat = flat; V3GL.buf = { floor: gl.createBuffer(), s: [gl.createBuffer(), gl.createBuffer(), gl.createBuffer()] };
     // Android drops a page's WebGL now and then (in the background, or short of memory). Start again on a fresh
     // canvas a moment later, rather than falling back to the flat layers for good (up to 8 times a visit).
@@ -2844,10 +2844,10 @@ function v3glDraw(o) {
     [T.light, T.moderate, T.severe].forEach((th, i) => { const a = v3Nets(F, th * 100); gl.bindBuffer(gl.ARRAY_BUFFER, V3GL.buf.s[i]); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW); m.n[i] = a.length / 6; });
     V3GL.mesh = m;
   }
-  const tOn = ov("terrain"), fk = [G.x0, G.x1, G.y0, G.y1, css("--bg"), css("--land"), !!land, LANDGEN, tOn, tOn && TGEN, tOn && texag(), darkNow(), Hs].join("|");
+  const tOn = ov("terrain"), fk = [G.x0, G.x1, G.y0, G.y1, css("--sea"), css("--land"), !!land, LANDGEN, tOn, tOn && TGEN, tOn && texag(), darkNow(), Hs].join("|");
   if (!V3GL.floor || V3GL.floor.key !== fk) {   // the floor: the area's land as a picture, on the ground's shape when Terrain is on
     const pw = 512, ph = Math.max(64, Math.min(1024, Math.round(512 * sV / sU))), c2 = document.createElement("canvas"); c2.width = pw; c2.height = ph;
-    const g2 = c2.getContext("2d"); g2.fillStyle = css("--bg"); g2.fillRect(0, 0, pw, ph);
+    const g2 = c2.getContext("2d"); g2.fillStyle = css("--sea"); g2.fillRect(0, 0, pw, ph);   // the sea shows too: land alone was loose scraps
     const lon0 = lonC - sU / 2 / k, lat1 = latC + sV / 2, sx = pw / (sU / k), sy = ph / sV;
     { g2.fillStyle = css("--land");
       landFill(g2, 1 / sx, lon0, lon0 + sU / k, lat1 - sV, lat1, shift => g2.setTransform(sx, 0, 0, -sy, (shift - lon0) * sx, lat1 * sy)); }
@@ -2856,7 +2856,7 @@ function v3glDraw(o) {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c2);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     const u = sU / 2, v = sV / 2; gl.bindBuffer(gl.ARRAY_BUFFER, V3GL.buf.floor);
-    // the ground as a mesh: heights stretched so the highest ground reaches about 10,000 ft (at most 4 times, never less than real)
+    // the ground as a mesh: heights stretched so the highest ground reaches about 6,500 ft (at most 4 times, never less than real)
     const nx = tOn ? Math.max(24, Math.min(160, Math.round(sU / k / 0.1))) : 24, ny = tOn ? Math.max(24, Math.min(160, Math.round(sV / 0.1))) : 24;   // enough points to bend with the Earth
     const hg = new Float32Array(nx * ny); let hmax = 0;
     if (tOn && TIX) for (const lv of sU / k < 30 && sV < 30 ? [1, 2] : [1]) {   // ask for the tiles under the block (the fine ones for a small block)
@@ -2864,7 +2864,8 @@ function v3glDraw(o) {
       for (const sh of [0, -360, 360]) { const a = Math.max(-180, lon0 + sh), b = Math.min(180, lon0 + sU / k + sh); if (b > a) (terrKeys(L, a, b, lat1 - sV, lat1) || []).forEach(key => terrTile(L, key, true)); }
     }
     if (tOn) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const z = terrAt(lat1 - j / (ny - 1) * sV, lon0 + i / (nx - 1) * sU / k, false) || 0; hg[j * nx + i] = z; if (z > hmax) hmax = z; }
-    const gx = hmax > 0 ? Math.max(1, Math.min(4, 3048 / hmax)) : 1, zm = m => zOf(m * 3.28084 / 100 * gx);
+    for (let n = 0; n < 2; n++) { const o = hg.slice(); for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) { const c = j * nx + i; hg[c] = (o[c] * 2 + o[c - 1] + o[c + 1] + o[c - nx] + o[c + nx]) / 6; } }   // hills, not spikes
+    const gx = hmax > 0 ? Math.max(1, Math.min(4, 2000 / hmax)) : 1, zm = m => zOf(m * 3.28084 / 100 * gx);
     const vs = new Float32Array((nx - 1) * (ny - 1) * 30); let q = 0;
     const put = (i, j) => { vs[q++] = -u + i / (nx - 1) * sU; vs[q++] = v - j / (ny - 1) * sV; vs[q++] = zm(hg[j * nx + i]); vs[q++] = i / (nx - 1); vs[q++] = j / (ny - 1); };
     for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) { put(i, j + 1); put(i + 1, j + 1); put(i + 1, j); put(i, j + 1); put(i + 1, j); put(i, j); }
@@ -2880,22 +2881,26 @@ function v3glDraw(o) {
   let U = uni(V3GL.flat); gl.uniform3f(U("lo"), -1e9, -1e9, -1e9); gl.uniform3f(U("hi"), 1e9, 1e9, 1e9); gl.uniform3f(U("g0"), 0, 0, 0); gl.uniform3f(U("gd"), 1, 1, 1); gl.uniform1i(U("tex"), 0);
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, V3GL.floor.tex); gl.bindBuffer(gl.ARRAY_BUFFER, V3GL.buf.floor);
   const ap = gl.getAttribLocation(V3GL.flat, "p"), at = gl.getAttribLocation(V3GL.flat, "t");
-  gl.enableVertexAttribArray(ap); gl.vertexAttribPointer(ap, 3, gl.FLOAT, false, 20, 0); gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 20, 12);
-  gl.depthMask(true); gl.drawArrays(gl.TRIANGLES, 0, V3GL.floor.n); gl.disableVertexAttribArray(at);
-  // shapes: grid node (I, J, K) sits at column G.x0 + 2I - 1 (0.5° cells), row G.y0 + 2J - 1, level fl0 + K * dfl
+  const ground = () => { gl.useProgram(V3GL.flat); gl.bindBuffer(gl.ARRAY_BUFFER, V3GL.buf.floor); gl.enableVertexAttribArray(ap); gl.vertexAttribPointer(ap, 3, gl.FLOAT, false, 20, 0); gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 20, 12);
+    gl.drawArrays(gl.TRIANGLES, 0, V3GL.floor.n); gl.disableVertexAttribArray(at); gl.disableVertexAttribArray(ap); };
+  gl.depthMask(true); ground();
+  // shapes: grid node (I, J, K) sits at column G.x0 + q (I - 0.5) (0.5° cells), row G.y0 + q (J - 0.5), level fl0 + K * dfl
   const F = V3GL.mesh.F, stp = lay.step;
   U = uni(V3GL.surf);
-  gl.uniform3f(U("g0"), (lay.lo0 + (G.x0 - 1) * stp - lonC) * k, lay.la0 + (G.y0 - 1) * stp - latC, zOf(F.fl0));   // node I is the middle of cells 2I-2 and 2I-1
-  gl.uniform3f(U("gd"), 2 * stp * k, 2 * stp, zOf(F.fl0 + F.dfl) - zOf(F.fl0));
+  gl.uniform3f(U("g0"), (lay.lo0 + (G.x0 - F.q / 2) * stp - lonC) * k, lay.la0 + (G.y0 - F.q / 2) * stp - latC, zOf(D.levels_fl[0]) - zOf(F.dfl));
+  gl.uniform3f(U("gd"), F.q * stp * k, F.q * stp, zOf(F.dfl));
   gl.uniform3f(U("lo"), -sU / 2, -sV / 2, zOf(D.levels_fl[0])); gl.uniform3f(U("hi"), sU / 2, sV / 2, zOf(v3TopFl()));   // the altitude cut: shapes end flat there
   const sp = gl.getAttribLocation(V3GL.surf, "p"), sn = gl.getAttribLocation(V3GL.surf, "n");
-  gl.enableVertexAttribArray(sp); gl.enableVertexAttribArray(sn);
-  for (const [i, alpha, write] of [[2, 1, true], [1, 0.5, false], [0, 0.26, false]]) {   // severe solid first, then the see-through shells round it
+  // Light, then moderate, then severe, each over the last and only its nearest face (its depth is laid down first), so each
+  // keeps its own colour: seen through a blue shell, front and back faces mixed, moderate came out brown (25 Dec).
+  for (const [i, alpha] of [[0, 0.42], [1, 0.85], [2, 1]]) {
     if (!V3GL.mesh.n[i]) continue;
+    gl.clear(gl.DEPTH_BUFFER_BIT); gl.colorMask(false, false, false, false); ground();
+    gl.useProgram(V3GL.surf); gl.enableVertexAttribArray(sp); gl.enableVertexAttribArray(sn);
     gl.bindBuffer(gl.ARRAY_BUFFER, V3GL.buf.s[i]); gl.vertexAttribPointer(sp, 3, gl.FLOAT, false, 24, 0); gl.vertexAttribPointer(sn, 3, gl.FLOAT, false, 24, 12);
-    gl.uniform4f(U("col"), cols[i][0], cols[i][1], cols[i][2], alpha); gl.depthMask(write); gl.drawArrays(gl.TRIANGLES, 0, V3GL.mesh.n[i]);
+    gl.uniform4f(U("col"), cols[i][0], cols[i][1], cols[i][2], alpha); gl.drawArrays(gl.TRIANGLES, 0, V3GL.mesh.n[i]);
+    gl.colorMask(true, true, true, true); gl.drawArrays(gl.TRIANGLES, 0, V3GL.mesh.n[i]); gl.disableVertexAttribArray(sp); gl.disableVertexAttribArray(sn);
   }
-  gl.depthMask(true); gl.disableVertexAttribArray(sn);
   return true;
 }
 function draw3D(st, own) {
@@ -2904,10 +2909,14 @@ function draw3D(st, own) {
   V3.stale = false;
   const minute = Math.round(MV.when / 60000) * 60000;   // always every 2,000 ft: fewer layers while the time moved, then more, made the shapes jump
   const G = v3Region(lay), stp = lay.step, latC = lay.la0 + (G.y0 + G.y1) / 2 * stp, lonC = lay.lo0 + (G.x0 + G.x1) / 2 * stp, k = Math.cos(latC * rad);
-  const sU = (G.x1 - G.x0) * stp * k, sV = (G.y1 - G.y0) * stp, Hs = V3H[S.v3h != null ? S.v3h : 1] * Math.max(sU, sV), LL = D.levels_fl, top = LL[LL.length - 1], zOf = fl => Math.max(0, fl) / top * Hs;
-  const L0 = 34, R0 = 60, D2 = Math.hypot(sU, sV), dropM = (D2 / 2) ** 2 * V3CUR, Hb = Hs + dropM;   // dropM: how far the corners curve down   // room for the height labels on the left and the buttons on the right
-  const [g, W, H] = sizeCanvas($("v3")), dpr = devicePixelRatio || 1;
-  if (V3.key !== D.from.code + D.to.code) { V3.key = D.from.code + D.to.code; V3.az = null; }
+  const sU = (G.x1 - G.x0) * stp * k, sV = (G.y1 - G.y0) * stp, LL = D.levels_fl, top = LL[LL.length - 1];
+  const L0 = 44, R0 = 48, [g, W, H] = sizeCanvas($("v3")), dpr = devicePixelRatio || 1;   // room for the height labels on the left and an airport code on the right
+  // the picture is sized to the flight, not to the ground round it: the route's middle and how far its ends are from it (the
+  // whole block, margins and all, left most of the screen empty, so one zoomed in and lost an end; Ryan, 25 Dec)
+  const RU = D.points.map((p, i) => [(G.lonsU[i] - lonC) * k, p.lat - latC]), mid = i => (Math.min(...RU.map(p => p[i])) + Math.max(...RU.map(p => p[i]))) / 2, cu = mid(0), cv = mid(1);
+  const D2 = 2 * Math.max(2, ...RU.map(p => Math.hypot(p[0] - cu, p[1] - cv))), Hs = V3H[S.v3h != null ? S.v3h : 1] * D2 * Math.min(1, 1.3 * (H - 2 * MTOP) / (W - L0 - R0)), zOf = fl => Math.max(0, fl) / top * Hs;
+  const dropM = (D2 / 2) ** 2 * V3CUR, Hb = Hs + dropM;   // dropM: how far the ends curve down
+  if (V3.key !== D.from.code + D.to.code) { Object.assign(V3, { key: D.from.code + D.to.code, az: null, el: 0.62, z: 1, px: 0, py: 0 }); }
   if (V3.az == null) {                     // first view: the route runs across, so its climb and descent show
     const du = (G.lonsU[G.lonsU.length - 1] - G.lonsU[0]) * k, dv = D.points[D.points.length - 1].lat - D.points[0].lat;
     V3.az = -Math.atan2(dv, du) + 0.35;
@@ -2916,7 +2925,7 @@ function draw3D(st, own) {
   const prj = (u, v, z) => { z -= (u * u + v * v) * V3CUR; return [u * ca - v * sa, -((u * sa + v * ca) * se + z * ce)]; };   // with the Earth's curve
   // one scale and centre for every angle, from the block's size, so turning it only turns it (fitting its outline at
   // each angle made it grow and shrink as it turned, which the user found weird, 12 Dec)
-  const [mx, my] = prj(0, 0, (Hs - dropM) / 2);
+  const [mx, my] = prj(cu, cv, (Hs - dropM) / 2);
   const sc = Math.min((W - L0 - R0) / D2, (H - 2 * MTOP - 16) / Math.hypot(D2, Hb)) * V3.z, ox = L0 + (W - L0 - R0) / 2 - sc * mx + V3.px, oy = H / 2 + MTOP - sc * my + V3.py;
   const at = (lat, lon, fl) => { const [x, y] = prj((lon - lonC) * k, lat - latC, zOf(fl)); return [ox + sc * x, oy + sc * y]; };
   const corner = (u, v, z) => { const [x, y] = prj(u, v, z); return [ox + sc * x, oy + sc * y]; };
@@ -2946,7 +2955,7 @@ function draw3D(st, own) {
   g.beginPath(); g.moveTo(left[0][0], left[0][1]); g.lineTo(left[1][0], left[1][1]); g.stroke();
   g.textAlign = "right"; g.textBaseline = "middle";
   const gap = Math.abs(corner(lu[0], lu[1], zOf(100))[1] - corner(lu[0], lu[1], 0)[1]), every = gap >= 11 ? 100 : gap >= 5.5 ? 200 : 0;   // seen from above the heights close up: fewer labels, then none
-  if (every) for (let f = every; f <= top; f += every) { const [x, y] = corner(lu[0], lu[1], zOf(f)); g.beginPath(); g.moveTo(x - 3, y); g.lineTo(x, y); g.stroke(); g.fillText(`${f / 10}k`, x - 5, y); }
+  if (every) for (let f = every; f <= top; f += every) { const [x, y] = corner(lu[0], lu[1], zOf(f)); g.beginPath(); g.moveTo(x - 3, y); g.lineTo(x, y); g.stroke(); g.fillText(`${f / 10}k`, Math.max(30, x - 5), y); }   // zoomed in, the labels stay on the screen
   // the route: its shadow on the floor, then the layers below it, the line, and the layers above it
   const P = D.points, lonU = G.lonsU, plan = altFl, cruise = Math.max(...P.map(p => plan(p.t)));
   // faint level lines along the route at the scale's heights: with the Earth's curve the ground (and a level flight)
