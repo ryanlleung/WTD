@@ -22,7 +22,7 @@ const WF = { name: "SYN1", from: ap("LHR", "London", 51.47, -0.4543), to: ap("FR
   dead = true; ({ ctx, page } = await open()); let t = Date.now();
   await page.goto(url, { waitUntil: "commit" }); await page.waitForFunction(() => /after takeoff/.test((document.getElementById("nowDetail") || {}).textContent || ""), null, { timeout: 15000, polling: 100 }).catch(() => {});
   let took = Date.now() - t; check(took < 3000, `the saved flight opens (${took} ms)`, took);
-  await page.click("#posBtn"); await page.fill("#ifeXY", "52.3, 5.5"); t = Date.now(); await page.click("#ifeGo");
+  await page.click("#posBtn"); await page.click("#ifeMore summary"); await page.fill("#ifeXY", "52.3, 5.5"); t = Date.now(); await page.click("#ifeGo");
   await page.waitForFunction(() => /re-read/.test(document.getElementById("nowWhere").textContent), null, { timeout: 20000, polling: 100 }).catch(() => {});
   took = Date.now() - t; check(took < 11000 && /re-read/.test(await page.locator("#nowWhere").textContent()), `a position off the route: the forecast is read again (${took} ms)`, { took, where: await page.locator("#nowWhere").textContent() });
   await ctx.close(); for (const x of held) x.destroy(); proxy.close(); process.exit(bad ? 1 : 0);

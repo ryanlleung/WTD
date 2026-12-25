@@ -32,7 +32,7 @@ const WF = { name: "", from: { code: "LAX", icao: "KLAX", name: "Los Angeles", l
   check(s.rows === 1, "the Seat-back card lists it", s.rows);
   await page.clock.setFixedTime(NOW + 30 * 60000);
   await page.click("#posBtn");
-  await page.fill("#ifeXY", `${e1.lat + 1.5}, ${e1.lon - 6}`); await page.click("#ifeGo"); await sleep(600); s = await st();
+  if (!await page.isVisible("#ifeXY")) await page.click("#ifeMore summary"); await page.fill("#ifeXY", `${e1.lat + 1.5}, ${e1.lon - 6}`); await page.click("#ifeGo"); await sleep(600); s = await st();
   const E = entries(s), e2 = E[1];
   check(E.length === 2 && e2.ts === NOW + 30 * 60000 && e2.how === "coordinates", "a second entry, 30 min later, from coordinates", E);
   const k = Math.max(0.8, Math.min(1.25, (e2.t - e1.t) / 30));

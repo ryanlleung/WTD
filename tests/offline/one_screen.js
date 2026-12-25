@@ -27,7 +27,7 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
   const fits = async (w, h, scheme) => {
     const page = await open(w, h, scheme), s = await size(page);
     const ok = s => s.side <= 0 && s.down <= 0 && !s.nav && !s.gap && !s.cut.length, wide = w > h;   // on its side the profile is beside the map as well
-    check(ok(s) && s.stage >= 120 && (wide ? s.chart >= 60 : !s.chart), `${w}×${h}: the map's screen fits`, s);
+    check(ok(s) && s.stage >= 120 && (wide && h > 480 ? s.chart >= 60 : !s.chart), `${w}×${h}: the map's screen fits`, s);
     if (OUT) await page.screenshot({ path: `${OUT}/${w}x${h}.png` });
     await page.click('nav [data-go="prof"]'); await sleep(400);
     const q = { ...await size(page), wide: await page.evaluate(() => document.getElementById("xs").clientWidth / innerWidth), map: await page.locator("#map").isVisible() };
@@ -63,6 +63,8 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
   check(await page.evaluate(() => document.getElementById("xsT").hidden && document.getElementById("xsA").hidden), "back to now and my altitude: the lines go");
   await page.keyboard.press("Escape"); await sleep(300); check(await page.locator("#map").isVisible() && !await page.locator("#xs").isVisible(), "Escape (Android's back) goes from the profile to the map");
   check(/turbulence/i.test(await page.locator("#warnTop").textContent()) && await page.locator("#warnTop").isVisible(), "a warning ahead shows on the screen", await page.locator("#warnTop").textContent());
+  { const p = await open(412, 820, "light", { ...WF, depMs: NOW - 3.5 * 3600e3 }), w = await p.evaluate(() => [document.getElementById("nowCat").textContent, document.getElementById("nextHour").textContent, document.querySelectorAll("#mapTW i").length]);
+    check(w[0] === "Severe possible" && /^forecast/.test(w[1]) && w[2] === 1, "inside a warning the big status and the time slider say so too", w); await p.context().close(); }
   await page.click("#warnTop"); check(await page.locator("#wxFig .wxl.hot").first().waitFor({ timeout: 2000 }).then(() => true, () => false), "a tap on it opens Weather");
   await page.keyboard.press("Escape"); await sleep(200); check(await page.locator("#stage").isVisible() && !await page.locator(".sheet:visible").count(), "Escape (Android's back) closes the sheet");
   // 2 days: the whole route, and moving the time leaves the view and the altitude alone

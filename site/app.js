@@ -488,7 +488,7 @@ function viewSync() {
 }
 // a line under the header: an icon and one line of text; a tap opens the sheet it is about
 const note = (id, icon, text) => { const el = $(id); setProp(el, "hidden", !text); if (text && el.dataset.v !== text) { el.dataset.v = text; el.title = text; el.innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-${icon}"/></svg>`; const t = document.createElement("span"); t.textContent = text; el.append(t); } };
-const hm = m => { m = Math.max(0, Math.round(m)); return `${Math.floor(m / 60)}:${pad(m % 60)}`; };   // 2:05, for tight places
+const hm = m => { m = Math.max(0, Math.round(m)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h` + (m % 60 ? " " + pad(m % 60) : ""); };   // "2 h 05", for tight places; never 2:05, which reads as a time of day
 // ---------- rendering
 let rq = 0, mq = 0;                        // redraws asked for by things arriving in the background: one per frame
 const renderSoon = () => { if (!rq) rq = requestAnimationFrame(() => { rq = 0; render(); }); };
@@ -507,10 +507,10 @@ function render() {
   { const xs = D.points.find(p => p.xt), xi = $("xtIco"), sh = D.shift_min || 0;   // past the forecast: a mark, the details in its title
     setProp(xi, "hidden", !xs);
     if (xs) xi.title = (sh ? `Beyond the forecast: shown leaving ${span(sh)} earlier, at its last time. ` : "") + `From +${span(xs.t)} extrapolated, less sure.`; }
-  { const guess = !!(R && F && F.guess), u = (i, t, tl, q) => `<span${q ? ' class="guess"' : ""} title="${tl}" aria-label="${tl}"><svg class="i" aria-hidden="true"><use href="#i-${i}"/></svg>${t}${q ? "?" : ""}</span>`;   // short tokens, each kept on one line; words in the titles
+  { const guess = !!(R && F && F.guess && !S.takeoff), u = (i, t, tl, q) => `<span${q ? ' class="guess"' : ""} title="${tl}" aria-label="${tl}"><svg class="i" aria-hidden="true"><use href="#i-${i}"/></svg>${t}${q ? "?" : ""}</span>`;   // short tokens, each kept on one line; words in the titles
     const k = R && R.world ? (R.route_kind === "track" ? u("track", "", "Flown route") : u("line", "", "Straight line")) : "";
     const name = (ex && ex.name) || D.flight, off = Math.abs(st.depMs - Date.now()) / 36e5;
-    const h = (name ? `<span title="Flight">${String(name).replace(/[<&]/g, "")}</span>` : "") + u("takeoff", (off < 12 ? clock : off < 120 ? wkClock : day)(st.depMs), (ex ? "Example leaving" : D.sched_utc ? "Takeoff" : "Departs") + ", phone time" + (guess ? ". A guess: tap to set yours" : ""), guess) + u("time", hm(D.duration_min), "Flight time") + k;
+    const h = (name ? `<span title="Flight">${String(name).replace(/[<&]/g, "")}</span>` : "") + u("takeoff", (off < 12 ? clock : off < 120 ? wkClock : day)(S.takeoff && !ex ? S.takeoff : st.depMs), (ex ? "Example leaving" : S.takeoff ? "Took off" : D.sched_utc ? "Takeoff" : "Departs") + ", phone time" + (guess ? ". A guess: tap to set yours" : ""), guess) + u("time", hm(D.duration_min), "Flight time") + k;
     const r = $("route"); if (r.dataset.h !== h) { r.dataset.h = h; r.innerHTML = h; } }
   const runMs = Date.parse(D.source.run_utc.replace(/Z$/, ":00Z")), ageH = (Date.now() - runMs) / 3.6e6;
   { const ok = load("wtd:offok") === offKey(), known = isFinite(ageH) && ageH >= 0, f = $("fresh"), age = known ? `${Math.round(ageH)} h` : "—";   // the refresh button: the forecast's age, and a green tick once this flight is saved for offline
@@ -523,20 +523,27 @@ function render() {
 
   $("source").textContent = D.source.note || "Turbulence: " + (D.source.provider || "forecast") + ".";
 
-  const flying = st.t >= 0 && st.t <= st.dur, late = st.t < 0 && st.gate && st.depMs < Date.now();
+  const over = st.t > st.dur, flying = st.t >= 0 && !over, late = st.t < 0 && st.gate && st.depMs < Date.now();
   $("status").dataset.phase = ex ? "example" : st.t < 0 ? "before" : flying ? "air" : "over";
+  let warned = false;
   { // in flight: how it is now and for how long. Before: the worst of the flight, when and for how long
+    // An official warning of severe turbulence at your height counts too, said as "possible" beside what the forecast has:
+    // the bar saying "Severe turbulence now" over a big "Smooth" was two answers at once (25 Dec)
     const at = t => cat(edrAt(t, futureFl(st, t))), lc = c => c < 0 ? "no data" : CATS[c].toLowerCase(); let c, line;
+    const W = warnsAhead(st).filter(w => (w.s.hazard === "TURB" || w.s.hazard === "MTW") && w.level), w = W[0], big = (a, b) => a < 3 ? `at takeoff, for ${hm(b - a)}` : `after ${hm(a)}, for ${hm(b - a)}`;
     if (flying) {
       c = cat(edrAt(st.tc, st.fl)); let t = st.t + 5; while (t < st.dur && at(t) === c) t += 5;
-      line = t >= st.dur ? "to landing" : `${span(t - st.t)}, then ${lc(at(t))}`;
+      if (w && w.t0 <= st.tc && c < 3) { warned = true; line = `forecast ${lc(c)}`; }
+      else line = w && w.t0 > st.tc && w.t0 < t && c < 3 ? `${span(w.t0 - st.t)}, then a warning` : t >= st.dur ? "to landing" : `${span(t - st.t)}, then ${lc(at(t))}`;
     } else {
       let t0 = 0; c = -1; for (let t = 0; t <= st.dur; t += 5) { const q = at(t); if (q > c) { c = q; t0 = t; } }
       let t1 = t0; while (t1 + 5 <= st.dur && at(t1 + 5) >= c) t1 += 5;
-      line = c < 0 ? "" : !c ? "all the way" : `worst +${hm(t0)} for ${hm(t1 - t0 + 5)}`;
+      if (w && c < 3) { warned = true; line = `${w.t0 < 3 ? "at takeoff" : "after " + hm(w.t0)}, forecast ${lc(c)}`; }
+      else line = c < 0 ? "" : !c ? "all the way" : big(t0, t1 + 5);
     }
-    const over = st.t > st.dur, col = c >= 0 && !over ? catColor(c) : css("--sub");
-    $("nowCat").textContent = over ? "Landed" : c < 0 ? "No data" : CATS[c]; $("nowCat").style.color = c > 0 && !over ? col : "";
+    if (warned) c = 3;
+    const col = c >= 0 && !over ? catColor(c) : css("--sub");
+    $("nowCat").textContent = over ? "Landed" : c < 0 ? "No data" : warned ? "Severe possible" : CATS[c]; $("nowCat").style.color = c > 0 && !over ? col : "";
     $("nextHour").textContent = over ? `${span(st.t - st.dur)} ago` : line;
     [...$("dial").children].forEach((b, i) => { b.style.background = !over && i < c ? col : ""; });
     $("nowLeft").textContent = over ? "" : flying ? span(st.dur - st.t) : late ? "late" : "in " + (st.t > -60 || st.t < -1440 ? span(-st.t < 1440 ? -st.t : Math.round(-st.t / 60) * 60) : hm(-st.t));
@@ -552,9 +559,10 @@ function render() {
 
   $("manualOut").textContent = `${span(S.manualT)} after takeoff`;
   $("tkOut").textContent = S.takeoff ? `Took off ${clock(S.takeoff)}${S.takeoffHow ? " (worked out from the " + S.takeoffHow + ")" : ""}`
-    : `${clock(st.depMs)}${D.sched_utc ? " (scheduled " + clock(Date.parse(D.sched_utc)) + ")" : ""}`;
+    : `Takeoff ${clock(st.depMs)}${D.sched_utc ? " (scheduled " + clock(Date.parse(D.sched_utc)) + ")" : ""}`;
   $("manualT").hidden = S.mode !== "manual"; $("manualOut").hidden = S.mode !== "manual";
-  setProp($("resetTk"), "hidden", !S.takeoff);
+  setProp($("resetTk"), "hidden", !S.takeoff); setProp($("tookOff"), "hidden", st.t >= 30 && !over);   // well into the flight it could only undo a good clock
+  setProp($("fDir"), "hidden", !!(R && R.world));   // the arrows between the airports turn a looked-up flight round
   altPopDraw();
 
   ifeDefaults();
@@ -574,7 +582,7 @@ function sizeCanvas(cv) {                  // a fresh drawing surface; the memor
 let XS_STALE = false;
 function sectionIfSeen(st) {
   const r = $("xs").getBoundingClientRect(); if (!r.height || (r.bottom < -80 || r.top > innerHeight + 80)) { XS_STALE = true; return; }
-  XS_STALE = false; drawSection(st);
+  XS_STALE = false; drawSection(st); legendSync(st);
 }
 if ("IntersectionObserver" in window) new IntersectionObserver(es => { if (XS_STALE && D && es.some(x => x.isIntersecting)) { XS_STALE = false; drawSection(current()); } }).observe($("xs"));
 // Ground height (m) along the route at 240 points from takeoff to landing, once the tiles under it are here.
@@ -601,11 +609,13 @@ function xsAxes(W, H) {
 // The sliders' tracks, coloured by the turbulence along them, and their lines on the chart: the time shown, an altitude set by hand.
 let TRACKS = "";
 function tracks(st, mm) {
-  const LL = D.levels_fl, lo = LL[0], hi = LL[LL.length - 1], set = S.layerFl, key = [R && R.sig, D.generated_utc, D.dep_utc, D.points.length, D.from.code, S.alt, S.fl, set, S.v3top, Math.round(st.t), Math.round(mm.tv), mm.ring, mm.all, viewNow(), darkNow(), $("xs").clientWidth, $("xs").clientHeight].join();
+  const LL = D.levels_fl, lo = LL[0], hi = LL[LL.length - 1], set = S.layerFl, key = [R && R.sig, D.generated_utc, D.dep_utc, D.points.length, D.from.code, S.alt, S.fl, set, S.v3top, warnsAhead(st).map(w => w.s.hazard + w.t0 + "-" + w.t1).join("/"), Math.round(st.t), Math.round(mm.tv), mm.ring, mm.all, viewNow(), darkNow(), $("xs").clientWidth, $("xs").clientHeight].join();
   if (TRACKS === key) return; TRACKS = key;
   const grad = (n, f) => { const out = []; let was = null, i0 = 0; for (let i = 0; i <= n; i++) { const c = i < n ? f((i + .5) / n) : null; if (c !== was) { if (was) out.push(`${was} ${i0 / n * 100}% ${i / n * 100}%`); was = c; i0 = i; } } return `linear-gradient(90deg,${out.join()})`; };
   const col = (t, fl) => { const c = t < 0 || t > st.dur ? -1 : cat(edrAt(t, fl)); return c < 0 ? css("--na") : catColor(c); };
   $("mapTG").style.background = grad(90, f => { const t = mm.all ? (mm.T0 + f * (mm.T1 - mm.T0) - st.tk) / 60000 : tsMin(f * TS_N, st.dur); return col(t, set != null ? set : mm.all ? layerLevel(st) : futureFl(st, Math.max(0, Math.min(st.dur, t)))); });
+  { const at = t => (mm.all ? (st.tk + t * 60000 - mm.T0) / (mm.T1 - mm.T0) : tsFrac(t, st.dur)) * 100;   // warnings: a dashed line over the time they cover
+    $("mapTW").innerHTML = warnsAhead(st).map(w => { const a = Math.max(0, at(w.t0)), b = Math.min(100, at(w.t1)); return b < 0 || a > 100 ? "" : `<i style="left:${a}%;width:${Math.max(1.5, b - a)}%;--h:${HAZ[w.s.hazard][1]}"></i>`; }).join(""); }
   $("layerFlG").style.background = $("v3TopG").style.background = grad(48, f => col(mm.all && !mm.ring ? -1 : mm.tv, lo + f * (hi - lo)));
   const W = $("xs").clientWidth, H = $("xs").clientHeight, A = xsAxes(W, H), a = $("xsT"), b = $("xsA"), at = mm.set && mm.ring ? A.X(mm.tv) : null, fl = S.view3 ? S.v3top : set;
   setProp(a, "hidden", at == null); if (at != null) a.style.cssText = `transform:translate(${at.toFixed(1)}px,${A.t}px);height:${H - A.b - A.t}px`;
@@ -719,6 +729,12 @@ function xsBlur(a, W, H, r, q) {            // the mean of 2r + 1 values along, 
   for (let x = 0; x < W; x++) { const o = x * H; let s = 0; for (let y = -q; y <= q; y++) s += b[o + cl(y, H)]; for (let y = 0; y < H; y++) { c[o + y] = s / (2 * q + 1); s += b[o + cl(y + q + 1, H)] - b[o + cl(y - q, H)]; } }
   return c;
 }
+const LG = {};                              // what the chart shows that needs a key
+function legendSync(st) {                  // the second key: only what the screen you are on shows
+  const chart = $("xs").clientHeight > 0, stage = SHEET !== "prof";
+  for (const [id, k] of [["lgStorm", "storm"], ["lgNone", "none"], ["lgCloud", "cloud"], ["lgIce", "ice"]]) setProp($(id), "hidden", !(chart && LG[k]));
+  setProp($("lgJet"), "hidden", !(stage && !S.view3 && WN && LAYER && ov("jet") && layerLevel(st) >= JET_FL));
+}
 function drawSection(st) {
   const [g, W, H] = sizeCanvas($("xs")), P = D.points, L = D.levels_fl, dur = D.duration_min;
   const ink = css("--ink"), sub = css("--sub"), line = css("--line"), { l, r, t, b, wx, pb, f0, f1, X, Y, T: Tx } = xsAxes(W, H);
@@ -732,7 +748,7 @@ function drawSection(st) {
     const top = WL[WL.length - 1] + 15, nr = Math.ceil(top / 2.5), dark = darkNow();
     const c = document.createElement("canvas"); c.width = PB.length; c.height = nr;
     const x = c.getContext("2d"), im = x.createImageData(PB.length, nr), d = im.data;
-    const cl = dark ? [226, 232, 240, 120] : [100, 116, 139, 120], ic = dark ? [186, 230, 253, 130] : [71, 85, 105, 135];
+    const cl = dark ? [226, 232, 240, 85] : [100, 116, 139, 85], ic = dark ? [186, 230, 253, 95] : [71, 85, 105, 95];
     for (let i = 0; i < PB.length; i++) {
       const w = PB[i].wx; ICE.push(null); if (!w) continue; const col = new Float32Array(nr);
       for (let r = 0; r < nr; r++) {
@@ -769,7 +785,7 @@ function drawSection(st) {
   { const fld = xsField(W, { X, T: Tx, t, pb, f0, f1 });
     g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high"; g.drawImage(fld.c, 0, t, W, pb - t);
     g.fillStyle = hatch; for (const [a, b] of fld.none) { none = true; g.fillRect(a, t, b - a, pb - t); } }
-  g.globalAlpha = 1; setProp($("lgNone"), "hidden", !none);
+  g.globalAlpha = 1; LG.none = none;
   { const xs = P.find(p => p.xt);            // from here on: the last map carried forward
     if (xs) { const x = Math.round(X(xs.t)) + .5; g.save(); g.setLineDash([2, 3]); g.strokeStyle = sub; g.globalAlpha = .7; g.lineWidth = 1;
       g.beginPath(); g.moveTo(x, Y(f1)); g.lineTo(x, Y(f0)); g.stroke(); g.restore(); } }
@@ -779,10 +795,10 @@ function drawSection(st) {
   }
   if (seen.ice) {                            // icing: snowflakes on a grid wherever the cloud is icy
     const nr = ICE.find(Boolean).length, dark = darkNow();
-    for (let y = Y(iceTop) + 8; y < pb - 4; y += 14) for (let xx = l + 9; xx < W - r - 4; xx += 18) {
+    for (let y = Y(iceTop) + 8; y < pb - 4; y += 20) for (let xx = l + 12; xx < W - r - 4; xx += 30) {
       const tm = Tx(xx), i = bracket(PB, tm, "t")[0], col = ICE[Math.round(Math.min(PB.length - 1, i))];
       const ff = f0 + (1 - (y - t) / (pb - t)) * (f1 - f0), rr = Math.floor((iceTop - ff) / 2.5);
-      if (col && rr >= 0 && rr < nr && col[rr] > .5) xsFlake(g, xx + ((y / 14 | 0) % 2) * 9, y, 3.6, dark ? "#7dd3fc" : "#0369a1");
+      if (col && rr >= 0 && rr < nr && col[rr] > .5) xsFlake(g, xx + ((y / 20 | 0) % 2) * 15, y, 3.2, dark ? "#7dd3fc" : "#0369a1");
     }
   }
   // storm-cloud strip
@@ -808,7 +824,8 @@ function drawSection(st) {
     g.setLineDash([1, 4]); g.strokeStyle = sub; g.lineWidth = 2; g.beginPath(); let pen = false;
     P.forEach(p => { if (p.trop == null || p.trop >= f1) { pen = false; return; } const y = Y(Math.max(f0, p.trop)); pen ? g.lineTo(X(p.t), y) : g.moveTo(X(p.t), y); pen = true; });
     g.stroke(); g.setLineDash([]);
-    const q = P.filter(p => p.trop != null && p.trop < f1), m = q[q.length >> 1], tx = "Tropopause"; g.save(); g.font = "10px B612,system-ui,sans-serif"; g.textAlign = "center"; g.textBaseline = "bottom"; g.lineWidth = 3; g.lineJoin = "round"; g.strokeStyle = css("--bg"); g.fillStyle = sub;
+    const q = P.filter(p => p.trop != null && p.trop < f1), tx = "Tropopause", far = p => { let d = X(p.t) < 84 || X(p.t) > W - 40 ? 0 : 99; for (const o of P) if (Math.abs(X(o.t) - X(p.t)) < 44) d = Math.min(d, Math.abs(Y(altFl(o.t)) - Y(p.trop) + 9)); return d; };   // the name goes where the path isn't
+    let m = q[q.length >> 1], md = far(m); if (md < 16) for (const p of q) { const d = far(p); if (d > md + 1) { m = p; md = d; } } g.save(); g.font = "10px B612,system-ui,sans-serif"; g.textAlign = "center"; g.textBaseline = "bottom"; g.lineWidth = 3; g.lineJoin = "round"; g.strokeStyle = css("--bg"); g.fillStyle = sub;
     const hw = g.measureText(tx).width / 2 + 2, x = Math.max(l + hw, Math.min(W - r - hw, X(m.t))), y = Math.max(t + 11, Y(m.trop) - 3); g.strokeText(tx, x, y); g.fillText(tx, x, y); g.restore();
   }
   { // where the tropopause is above the chart's top: small up-arrows along the top edge, with its height once per stretch
@@ -850,7 +867,13 @@ function drawSection(st) {
       for (let xx = l + 8; xx < W - r - 4; xx += 20) { const c = at(xx); if (c && GND[c]) xsWxIcon(g, c, xx, y0 + 7); }
     }
   }
-  setProp($("lgStorm"), "hidden", !seen.storm);
+  Object.assign(LG, { storm: seen.storm, cloud: seen.cloud, ice: seen.ice });
+  // official warnings: a dashed box over the time and heights they cover, with their name
+  for (const h of R && R.world && SG ? sigOnRoute(st).filter(h => st.tk + h.t0 * 60000 <= h.s.to * 1000) : []) {
+    const x0 = X(h.t0), w = Math.max(6, X(h.t1) - x0), y0 = Y(Math.min(f1, h.s.top == null ? f1 : h.s.top / 100)) + 1, y1 = Math.min(pb, Y(Math.max(f0, (h.s.base || 0) / 100))) - 1, [name, col] = HAZ[h.s.hazard];
+    g.save(); g.fillStyle = col; g.strokeStyle = col; g.globalAlpha = .1; g.fillRect(x0, y0, w, y1 - y0); g.globalAlpha = 1; g.lineWidth = 1.5; g.setLineDash([5, 4]); g.strokeRect(x0, y0, w, y1 - y0); g.setLineDash([]);
+    g.font = "600 11px B612,system-ui,sans-serif"; g.textAlign = "left"; g.textBaseline = "top"; const tw = g.measureText(name).width, tx = Math.max(l + 26, Math.min(W - r - tw, x0 + 5)); g.lineWidth = 3; g.lineJoin = "round"; g.strokeStyle = css("--bg"); g.strokeText(name, tx, y0 + 5); g.fillText(name, tx, y0 + 5); g.restore();
+  }
   // planned profile
   g.lineJoin = "round"; g.beginPath();
   P.forEach((p, i) => { const y = Y(Math.max(f0, altFl(p.t))); i ? g.lineTo(X(p.t), y) : g.moveTo(X(p.t), y); });
@@ -909,6 +932,8 @@ const AP_ICO = {   // for the aircraft card
   size: '<path d="M3 17 17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2.5 2.5M13 7l2 2"/>',
   mass: '<path d="M5 9h14l2 11H3z"/><circle cx="12" cy="6" r="3"/>' };
 const apIco = k => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + AP_ICO[k] + "</svg>";
+// A time at an airport, marked when that isn't the phone's own time (the header, status and sliders are phone time)
+const apClock = (ms, tz) => { const t = tz ? tzClock(ms, tz) : clock(ms); return t === clock(ms) ? t : t + " local"; };
 const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const tzClock = (ms, tz) => { try { return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZone: tz }); } catch (e) { return clock(ms); } };
 let RWG = null, RWGQ = false, RWO = {};              // site/rwgeo.json: where each runway lies (metres east and north of the airport's middle)
@@ -1160,7 +1185,7 @@ function drawAirports(st) {
     else if (lv && lv.L.t) live = (lv.ends.length ? lv.ends.map(([e, c]) => `<b>${esc(e)}</b>` + [c.arr ? ` ↓${c.arr}` : "", c.dep ? ` ↑${c.dep}` : "", c.roll ? ` →${c.roll}` : ""].join("")).join(" · ") : "No landings or takeoffs") + `, ${fromNow(lv.L.t)}`;
     const label = [pk ? `Runway ${pk.end} ahead` : "The runway ahead", f && f.wspd ? `wind ${f.wspd} knots` : "", word.toLowerCase()].filter(Boolean).join(", ");
     return `<div data-end="${n}">${rwScene(W, H, { art: sky ? sky.art : "cloud", heavy, day: sunElev(a.lat, a.lon, when) > -0.833, end: pk && pk.end, wind: from != null && pk ? (from + 180 - pk.hd + 720) % 360 : null, col: col || "#6ab8ff", label })}` +
-      `<div class="aph"><h2>${esc(name)}</h2><span>${what} ${tz ? tzClock(when, tz) : clock(when)}</span>${bad.length ? `<span class="apw">${uico("warn")}${esc(bad.join(", "))}</span>` : ""}${live ? `<span class="rwlvt" role="status">${live}</span>` : ""}</div>` +
+      `<div class="aph"><h2>${esc(name)}</h2><span>${what} ${apClock(when, tz)}</span>${bad.length ? `<span class="apw">${uico("warn")}${esc(bad.join(", "))}</span>` : ""}${live ? `<span class="rwlvt" role="status">${live}</span>` : ""}</div>` +
       `<button type="button" class="rwlive" data-live="${esc(a.code)}" aria-label="Which runway is in use now, from live aircraft" title="Runway in use now (live aircraft)"${lv && lv.L.busy ? " disabled" : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19a10 10 0 0 1 0-14M19 5a10 10 0 0 1 0 14M8.5 15.5a5 5 0 0 1 0-7M15.5 8.5a5 5 0 0 1 0 7"/><circle cx="12" cy="12" r="1.6"/></svg>Live</button>` +
       `<div class="apf">${fact(wxPic(sky ? sky.art : "cloud"), temp || word, temp ? word : "")}` +
       (f && f.wspd != null ? fact(uico("wind"), f.wspd ? `${f.wspd} kt` : "Calm", !f.wspd ? "" : cross > 15 ? `cross ${Math.round(cross)}` : f.wgst ? `gusts ${f.wgst}` : from == null ? "all round" : pk ? `cross ${Math.round(cross)}` : "", col) : "") +
@@ -1216,7 +1241,7 @@ const deg = v => `${v}\u00b0`.replace("-", "\u2212"), wxPic = k => `<svg viewBox
 function drawWeather(st) {
   const P = D.points; if (P.length < 3) return; cityGet();
   const land = st.tk + st.dur * 60000, over = st.t > st.dur, now = Date.now(), at = over && now - land < 864e5 ? Math.max(now, land) : land, tz = (AP && AP.get(D.to.code) || {}).tz, out = [];
-  const name = a => esc(a.name || a.code), time = (ms, z) => z ? tzClock(ms, z) : clock(ms), inn = t => rel(st, t - st.tc > 60 ? st.tc + Math.round((t - st.tc) / 5) * 5 : t).replace(" after takeoff", " in");   // to five minutes when over an hour off
+  const name = a => esc(a.name || a.code), time = apClock, inn = t => rel(st, t - st.tc > 60 ? st.tc + Math.round((t - st.tc) / 5) * 5 : t).replace(" after takeoff", " in");   // to five minutes when over an hour off
   setProp($("wxTitle"), "textContent", `${D.to.name || D.to.code} ${at > land ? "now" : "when you land"}, ${time(at, tz)}`);
   const c = cityAt(D.to, at), s = c || skyAt(D.to, at);     // the airport's own forecast has no temperature hours ahead: the word is big instead
   if (s) out.push(`<div class="wxh"><div>${c ? `<b>${deg(c.temp)}</b>` : ""}<span${c ? "" : ' class="big"'}>${s.word}${c && c.gust >= 50 ? c.gust >= 75 ? ", very windy" : ", windy" : ""}</span></div>${wxPic(s.art)}</div>`);
@@ -1522,9 +1547,9 @@ function drawMap(st, quick) {
   layerWant(LAYER, when);
   { const out = $("mapTOut");
     // two short lines in a box of fixed size (.sl), so the row never changes height or width
-    const top = mm.all ? new Date(when).toLocaleDateString([], { weekday: "short" }) : `+${hm(tv)}`, sub = clock(when).replace(/\s(?=[AP]M)/i, "");
+    const top = mm.all ? new Date(when).toLocaleDateString([], { weekday: "short" }) : `+${hm(tv)}`, sub = clock(when);
     if (out.dataset.v !== top + sub) { out.dataset.v = top + sub; const a = document.createElement("span"), c = document.createElement("span"); c.className = "sub"; a.textContent = top; c.textContent = sub; out.title = top + " · " + sub; out.replaceChildren(a, c); } }
-  tracks(st, mm);
+  tracks(st, mm); legendSync(st);
   // zooming out below 1 goes as far as the whole world (the maps reach WX.lat north and south)
   const wLat = WX ? WX.lat : 80, sW = Math.min((W - 16) / (360 * k0), (H - 16) / (2 * wLat));
   MV.zMin = Math.min(1, sW / s1); if (MV.z < MV.zMin) MV.z = MV.zMin;
@@ -1544,7 +1569,7 @@ function drawMap(st, quick) {
   if (lay) {
     const k = layerLevel(st), LL = D.levels_fl, f = $("layerFl"); setProp(f, "min", String(LL[0])); setProp(f, "max", String(LL[LL.length - 1])); setProp(f, "value", String(k));
     const yf = S.layerFl == null ? layerYou(st) : null, low = yf != null && yf < LL[0] - 5;   // under the lowest forecast level: say where you are
-    { const a = (k * 100).toLocaleString(), b = "ft" + (S.layerFl != null ? "" : low ? " · lowest" : !mm.all && (!mm.set || mm.ring) ? " · you" : " · cruise"), o = $("layerOut");
+    { const a = (k * 100).toLocaleString(), b = "ft" + (S.layerFl != null ? "" : low ? " · lowest" : !mm.all && (mm.set ? mm.ring : st.t >= 0 && st.t <= st.dur) ? " · you" : " · cruise"), o = $("layerOut");
       if (o.dataset.v !== a + "|" + b) { o.dataset.v = a + "|" + b; const x = document.createElement("span"), y = document.createElement("span"); y.className = "sub"; x.textContent = a; y.textContent = b; o.title = a + " " + b; o.replaceChildren(x, y); } }
     setProp($("layerMine"), "className", "sb" + (S.layerFl == null ? " idle" : ""));
   }
@@ -1691,7 +1716,7 @@ function drawMap(st, quick) {
       sm.appendChild(d);
     });
     if (other) { const f = document.createElement("div"); f.className = "sub"; f.textContent = `${other} other${other > 1 ? "s" : ""} nearby ${other > 1 ? "are" : "is"} behind you or will have ended before you get there.`; sm.appendChild(f); }
-    const x = live[0]; note("warnTop", "warn", x ? `${kind(x.s)} ${rel(st, Math.max(x.t0, st.t > st.dur ? x.t0 : st.tc))}${x.s.top == null ? "" : `, ${x.s.base ? Math.round(x.s.base / 1000) + "–" : "to "}${Math.round(x.s.top / 1000)}k ft`}` + (live.length > 1 ? ` +${live.length - 1}` : "") : "");
+    const x = live[0]; note("warnTop", "warn", x ? `${kind(x.s)} ${st.t >= 0 && x.t0 <= st.tc && x.t1 - st.tc >= 5 ? "for " + span(x.t1 - st.tc) : rel(st, Math.max(x.t0, st.t > st.dur ? x.t0 : st.tc))}${x.s.top == null ? "" : `, ${x.s.base ? Math.round(x.s.base / 1000) + "–" : "to "}${Math.round(x.s.top / 1000)}k ft`}` + (live.length > 1 ? ` +${live.length - 1}` : "") : "");
   } else note("warnTop", "warn", "");
   WXHITS = sm.hidden ? [] : hits.filter(h => (st.t > st.dur || h.t1 >= st.tc - 2) && st.tk + h.t0 * 60000 <= h.s.to * 1000);
   if (SHEET === "wx") drawWeather(st);
@@ -2127,6 +2152,15 @@ function sigOnRoute(st) {
   }
   return out.sort((a, b) => a.t0 - b.t0);
 }
+// Those still ahead (or here) that will be in force as you pass; level: whether they reach the height you fly there.
+let WAH = { key: "" };                      // kept for the minute: the sliders ask on every step
+function warnsAhead(st) {
+  if (!R || !R.world || !SG || st.t > st.dur) return [];
+  const key = [SG.fetched, SG.sigmets.length, Math.round(st.tk / 60000), Math.round(st.tc), Math.round(st.fl), st.dur, S.alt, S.fl].join();
+  if (WAH.key === key && WAH.P === D.points) return WAH.v;
+  WAH = { key, P: D.points }; return WAH.v = sigOnRoute(st).filter(h => h.t1 >= st.tc - 2 && st.tk + h.t0 * 60000 <= h.s.to * 1000).map(h => ({ ...h,
+    level: D.points.some(p => p.t >= Math.max(h.t0, st.tc - 2) && p.t <= h.t1 && (h.s.top == null || futureFl(st, p.t) <= h.s.top / 100 + 10) && futureFl(st, p.t) >= (h.s.base || 0) / 100 - 10) }));
+}
 const flOf = ft => ft == null ? null : ft <= 0 ? "the surface" : "FL" + String(Math.round(ft / 100)).padStart(3, "0");
 
 // The official maps of the whole world as a grid, for the map's turbulence layer: one value
@@ -2351,7 +2385,7 @@ function edrLut() {
           halo: Uint32Array.from([[0, 0, 0], ...c], (a, k) => k ? pack(a, dk ? 60 : 45) : 0),
           cloud: Uint32Array.from([0, dk ? [203, 213, 225] : [100, 116, 139], dk ? [186, 230, 253] : [71, 85, 105]], (a, k) => k ? pack(a, dk ? 95 : 120) : 0),   // 1 cloud, 2 icy cloud
           storm: Uint32Array.from({ length: 256 }, (_, v) => v ? pack(dk ? [240, 171, 252] : [192, 38, 211], Math.round((dk ? 70 : 50) + Math.min(1, Math.max(0, (225 - 150 - v) / 30)) * (dk ? 120 : 120))) : 0),   // storm tops by coldness
-          jet: Uint32Array.from({ length: 256 }, (_, v) => v < JET_KT ? 0 : pack(dk ? [196, 181, 253] : [124, 58, 237], Math.round((dk ? 60 : 34) + Math.min(1, (v - JET_KT) / 80) * (dk ? 110 : 96)))) };
+          /* faint, from nothing at its edge: it isn't turbulence */ jet: Uint32Array.from({ length: 256 }, (_, v) => v < JET_KT ? 0 : pack(dk ? [196, 181, 253] : [124, 58, 237], Math.round(6 + Math.min(1, (v - JET_KT) / 80) * (dk ? 80 : 66)))) };
   return LUT;
 }
 const edrRgb = v => { const a = edrLut().rgb[Math.max(0, Math.min(255, Math.round(v)))]; return `rgb(${a[0]},${a[1]},${a[2]})`; };
@@ -4502,9 +4536,9 @@ async function ifeFix() {
       if (!(d >= 0)) throw new Error(`Row ${k}: that distance isn't a number.`);
       obs.push({ p: await ifePlace(txt), km: d * unit });
     }
-    const leftTxt = $("ifeLeft").value.trim(), altTxt = $("ifeAlt").value.trim(), xyTxt = $("ifeXY").value.trim();
+    const leftTxt = $("ifeLeft").value.trim(), xyTxt = $("ifeXY").value.trim();
     const xy = xyTxt ? parseCoords(xyTxt) : null; if (xyTxt && !xy) throw new Error("Coordinates should look like 22.3, 114.2 or 22°18'N 114°10'E.");
-    if (!obs.length && !leftTxt && !altTxt && !xy) throw new Error("Type a distance, the time to destination, or an altitude.");
+    if (!obs.length && !leftTxt && !xy) throw new Error("Type the time left, or open Distances to cities.");
     S.ife = { p: [1, 2, 3].map(k => $("ifeP" + k).value), unit: $("ifeUnit").value, altUnit: $("ifeAltUnit").value, auto: (S.ife || {}).auto };
     if (xy) {
       const L = setHere(xy.lat, xy.lon, "coordinates");
@@ -4522,12 +4556,6 @@ async function ifeFix() {
       const q = trackAt(t); hereAdd({ lat: q.lat, lon: q.lon, t, how: "seat-back time to destination" });
       said.push(`${span(t)} into the flight, ${span(left)} to go`);
     }
-    if (altTxt) {
-      const ft = Number(altTxt) * ($("ifeAltUnit").value === "m" ? 3.28084 : 1);
-      if (!(ft >= 1000 && ft <= 50000)) throw new Error("That altitude doesn't look right. Check the number and ft or m.");
-      S.alt = "fixed"; S.fl = Math.max(100, Math.min(450, Math.round(ft / 1000) * 10)); $("alt").value = "fixed";
-      said.push(`altitude ${feet(S.fl)} until you change or clear it`);
-    }
     if (xy || obs.length || leftTxt) hereUse(); else { save("wtd:state", S); render(); }
     msg("Set: " + said.join("; ") + ".");
     if (document.activeElement) document.activeElement.blur(); openSheet(""); $("gpsMsg").textContent = "Set by hand: " + said.join("; ") + ".";
@@ -4535,7 +4563,7 @@ async function ifeFix() {
 }
 $("ifeGo").addEventListener("click", ifeFix);
 $("ifeClear").addEventListener("click", () => {
-  [1, 2, 3].forEach(k => { $("ifeD" + k).value = ""; }); $("ifeLeft").value = ""; $("ifeXY").value = ""; $("ifeAlt").value = "";
+  [1, 2, 3].forEach(k => { $("ifeD" + k).value = ""; }); $("ifeLeft").value = ""; $("ifeXY").value = "";
   if (pos && pos.ife) pos = null;
   if (S.takeoffHow) clockReset();
   if (S.alt === "fixed") { S.alt = "auto"; $("alt").value = "auto"; }
@@ -4551,7 +4579,7 @@ function ifeDefaults() {
   [1, 2].forEach((k, i) => { const el = $("ifeP" + k); if (!el.value.trim() || el.value === was[i]) el.value = want[i]; });
   if (was[0] !== want[0] || was[1] !== want[1]) { S.ife = { ...(S.ife || {}), auto: want }; save("wtd:state", S); }
 }
-["ifeD1", "ifeD2", "ifeD3", "ifeLeft", "ifeAlt"].forEach(id => $(id).addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); ifeFix(); } }));
+["ifeD1", "ifeD2", "ifeD3", "ifeLeft"].forEach(id => $(id).addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); ifeFix(); } }));
 
 // ---------- data loading
 async function fetchSite(manual) {
@@ -4785,6 +4813,15 @@ function altPopDraw() {
     b.style.cssText = "flex:1 1 0;min-width:0;min-height:36px;padding:0 2px;font-size:13px"; if (on) b.className = "primary"; b.addEventListener("click", f); q.appendChild(b); };
   chip("Auto", !fixed, () => altSet(null), "Back to GPS, else the plan");
   for (const k of [30, 32, 34, 36, 38, 40, 41]) chip(String(k), fixed && S.fl === k * 10, () => altSet(k * 10), feet(k * 10));
+}
+{ // an altitude read off the seat-back screen, in feet or metres
+  const el = $("ifeAlt"), go = () => {
+    const t = el.value.trim(); if (!t) return; const ft = Number(t) * ($("ifeAltUnit").value === "m" ? 3.28084 : 1);
+    if (!(ft >= 1000 && ft <= 50000)) { $("baroMsg").textContent = "Check the number and ft or m."; return; }
+    $("baroMsg").textContent = ""; el.value = ""; altSet(Math.max(100, Math.min(450, Math.round(ft / 1000) * 10)));
+  };
+  el.addEventListener("change", go); el.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); el.blur(); } });
+  $("ifeAltUnit").addEventListener("change", () => { S.ife = { ...(S.ife || {}), altUnit: $("ifeAltUnit").value }; save("wtd:state", S); go(); });
 }
 $("altUp").addEventListener("click", () => altSet(altNow() + 10));
 $("altDn").addEventListener("click", () => altSet(altNow() - 10));
