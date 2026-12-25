@@ -953,20 +953,22 @@ function apWind(code, when) {             // wind at an airport at a moment: the
   const fc = w.taf && tafAt(w.taf, when / 1000); if (fc) return fc.base;
   return w.obs || null;                     // as the airports card does, so the two agree
 }
-// The ways aircraft really flew into and out of an airport on four days, one a season, from 83 km (45 nm) out:
-// site/flown/<letter>.json (tools/flown_routes.py), { in: { end: [[flights, [[x, y, ft, gap], ...], sectors], ...] }, out: ... }
+// The ways aircraft really flew into and out of an airport on twelve days spread over a year, from 83 km (45 nm) out:
+// site/flown/<first two letters>.json (tools/flown_routes.py), { in: { end: [[flights, [[x, y, ft, gap], ...], sectors], ...] }, out: ... }
 const FLW = {};
 const FLY = 83;
 function flownGet(code) {
-  const k = code[0];
+  const k = code.slice(0, 2);
   if (!(k in FLW)) { FLW[k] = null; fetch("flown/" + k + ".json").then(r => r.ok ? r.json() : r.status === 404 ? {} : Promise.reject()).then(j => { FLW[k] = j; renderSoon(); }).catch(() => { setTimeout(() => { delete FLW[k]; }, 15000); }); }
   return FLW[k] && FLW[k][code];
 }
 // How much a way was flown by flights whose other airport lies in about this direction (brg, degrees)
 function flownUse(w, brg) {
-  let n = 0; w[2].forEach((c, i) => { if (c) { const d = ((i * 15 - brg + 540) % 360) - 180; n += c * (Math.exp(-d * d / 800) + 1e-4); } });
+  let n = 0; w[2].forEach((c, i) => { if (c) { const d = ((i * 15 - brg + 540) % 360) - 180; n += c * (Math.exp(-d * d / 120) + 1e-4); } });
   return n || w[0] * 1e-6;
 }
+// Whether any of them did, within 30 degrees or so; a way only flown to somewhere else is no better than a guess
+const flownTo = (w, brg) => w[2].some((c, i) => c && Math.abs(((i * 15 - brg + 540) % 360) - 180) < 38);
 const bearingTo = (a, b) => { const f = a.lat * rad, g = b.lat * rad, d = (b.lon - a.lon) * rad; return (Math.atan2(Math.sin(d) * Math.cos(g), Math.cos(f) * Math.sin(g) - Math.sin(f) * Math.cos(g) * Math.cos(d)) / rad + 360) % 360; };
 // The runway end used: seen in use live (a Live tap within 30 min, for a moment within the hour), else the end facing
 // the wind, else the end most in line with the route. toward: where the route is about 25 nm out. land: arriving.
@@ -979,7 +981,7 @@ function rwyPick(code, when, toward, land, want, other) {
   const f = apWind(code, when), wind = f && f.wspd >= 3 && f.wdir != null && f.wdir !== "VRB" ? f : null;
   const lv = typeof liveSum === "function" ? liveSum(code) : null, live = lv && lv.L.t && Date.now() - lv.L.t < 30 * 60000 && Math.abs(when - Date.now()) < 3.6e6 ? new Map(lv.ends) : null;
   const all = [], fw = (flownGet(code) || {})[land ? "in" : "out"] || {}, brg = other ? bearingTo({ lat: o[0], lon: o[1] }, other) : 0, used = {}, way = {};
-  for (const e in fw) { let m = 0; used[e] = 0; for (const w of fw[e]) { const u = flownUse(w, brg); used[e] += u; if (u > m) { m = u; way[e] = w; } } }
+  for (const e in fw) { let m = 0; used[e] = 0; for (const w of fw[e]) { const u = flownUse(w, brg); used[e] += u; if (u > m && flownTo(w, brg)) { m = u; way[e] = w; } } }
   const top = Math.max(1e-9, ...Object.values(used));
   for (const r of g) for (const [end, ax, ay, bx, by] of [[r[0], r[2], r[3], r[4], r[5]], [r[1], r[4], r[5], r[2], r[3]]]) {
     const L = Math.hypot(bx - ax, by - ay) || 1, ux = (bx - ax) / L, uy = (by - ay) / L, hd = (Math.atan2(ux, uy) / rad + 360) % 360;
@@ -1102,16 +1104,16 @@ function ilsSync(st) {
   const s0 = pd ? d0 / pd.mins : 1, s1 = pa ? d1 / pa.mins : 1, a0 = d0, a1 = dur - d1;
   const map = t => a0 + (t - c0) * (a1 - a0) / ((c1 - c0) || 1);   // plain route time -> new time
   const mk = (q, from, fl, p) => ({ ...near(from), t: Math.round(q.t * 100) / 100, ...ll(p, q.x, q.y), fl: Math.max(0, Math.round(fl)), rw: q.gap === 2 ? 0 : 1, gap: q.gap ? 1 : 0 });
-  const cap = Math.max(...B.map(q => q.fl)), high = (q, e) => q.ft <= 0 ? 0 : Math.min(cap, (e + q.ft) / 100);   // a flown way has its own heights
+  const cap = Math.max(...B.map(q => q.fl)), high = (q, e) => Math.min(cap, (e + Math.max(0, q.ft)) / 100);   // a flown way has its own heights
   let pts = B.filter(q => q.t > c0 && q.t < c1).map(q => ({ ...q, t: Math.round(map(q.t) * 100) / 100 }));
   for (const [p, P, t, e, k] of [[dep, jd[jd.length - 1], a0, eD, 1], [arr, ja[0], a1, eA, -1]]) if (p && p.way) {   // and the plan takes over from its last height within a quarter of an hour
     const off = high({ ft: P[2] }, e) - lift(k > 0 ? tx : te);
     for (const q of pts) { const w = 1 - (q.t - t) * k / 15; if (w > 0) q.fl = Math.max(0, Math.min(cap, Math.round(q.fl + off * w))); }
   }
   if (pd) { const top = lift(tx), on = Math.hypot(dep.bx - dep.ax, dep.by - dep.ay) / 1852;   // climbing about 500 ft a nm once off the runway
-    pts = pd.out.map(q => mk({ ...q, t: q.t * s0 }, tx * q.t / (pd.mins || 1), dep.way ? high(q, eD) : q.dn <= on ? 0 : Math.min(top, (eD + 500 * (q.dn - on)) / 100), dep)).concat(pts); }
+    pts = pd.out.map(q => mk({ ...q, t: q.t * s0 }, tx * q.t / (pd.mins || 1), dep.way ? high(q, eD) : Math.min(top, (eD + 500 * Math.max(0, q.dn - on)) / 100), dep)).concat(pts); }
   if (pa) { const top = lift(te);            // level at the plain route's height where it joins, then down the 3° glide path
-    pts = pts.concat(pa.out.map(q => mk({ ...q, t: a1 + q.t * s1 }, te + (dur - te) * q.t / (pa.mins || 1), arr.way ? high(q, eA) : q.dn <= 0 ? 0 : Math.min(top, (eA + ILS.gs * q.dn) / 100), arr))); }
+    pts = pts.concat(pa.out.map(q => mk({ ...q, t: a1 + q.t * s1 }, te + (dur - te) * q.t / (pa.mins || 1), arr.way ? high(q, eA) : Math.min(top, (eA + ILS.gs * q.dn) / 100), arr))); }
   pts[0].t = 0; pts[pts.length - 1].t = dur;   // exactly takeoff and landing
   D.points = pts;
   D.ils = { dep, arr, eA, t1: a1 };
@@ -5302,7 +5304,7 @@ async function keepOffline() {
   try {
     const want = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", ...FONTS, "airports.json", "apinfo.json", "rwgeo.json", "data/wx/airports.json", "data/sigmet/latest.json", "data/pirep/latest.json", "data/sat/index.json", LAND_URL, "geo/borders.json", "geo/regions.json", "geo/cities.json"]);
     if (SAT) want.add("data/sat/now.png?" + encodeURIComponent(SAT.meta.made));
-    if (D) for (const e of [D.from, D.to]) if (FLW[e.code[0]]) want.add("flown/" + e.code[0] + ".json");
+    if (D) for (const e of [D.from, D.to]) if (FLW[e.code.slice(0, 2)]) want.add("flown/" + e.code.slice(0, 2) + ".json");
     if (D && await apTerrIx()) for (const e of [D.from, D.to]) { want.add("geo/airports/index.json"); if (ATX.set.has(e.code)) want.add(`geo/airports/${e.code}.bin?v=${ATX.id}`); }
     if (D) for (const e of [D.from, D.to]) if (CITY[e.code[0]]) want.add("data/city/" + e.code[0] + ".json");
     if (D && AP) for (const e of [D.from, D.to]) { const ap = AP.get(e.code); if (ap && ap.icao && WXR.has(ap.icao[0])) want.add("data/wx/r/" + ap.icao[0] + ".json"); }   // airport weather beyond the main list
