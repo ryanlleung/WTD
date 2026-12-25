@@ -24,6 +24,7 @@ node tests/offline/flight_numbers.js http://127.0.0.1:8765 /tmp/wtd-offline /tmp
 node tests/offline/aircraft.js http://127.0.0.1:8765 /tmp/wtd-offline /tmp/wtd-out   # the aircraft card
 node tests/offline/globe_warnings.js http://127.0.0.1:8765 /tmp/wtd-out     # 60 made-up warnings: none blinks while the globe is still, turned or zoomed
 node tests/offline/globe_zoom.js http://127.0.0.1:8765                    # the globe zooms in as far as the flat map, on the fingers; route and world buttons; its view is kept
+node tests/offline/globe_tilt.js http://127.0.0.1:8765 /tmp/wtd-out         # the globe at an angle: turbulence and flight at their heights, sliders, gestures, over the pole, no graphics chip
 node tests/offline/weak_wifi.js http://127.0.0.1:8765                     # connected but nothing answers: the saved flight opens and is read again
 ```
 

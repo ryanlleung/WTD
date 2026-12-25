@@ -76,9 +76,9 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
   for (const [v, id] of [["globe", "map"], ["3d", "v3"], ["flat", "map"]]) {
     await page.click(`[data-view="${v}"]`); await sleep(700);
     const s = await page.evaluate(() => ({ map: getComputedStyle(document.getElementById("mapFig")).visibility, d3: getComputedStyle(document.getElementById("v3Card")).visibility, cut: !document.getElementById("v3Box").hidden, near: !document.getElementById("v3Ctl").hidden }));
-    check(await ink(id) > 1000 && (v === "3d") === (s.d3 === "visible") && (v === "3d") === (s.map === "hidden") && s.cut === (v === "3d") && s.near === (v === "3d"), v + ": drawn, with its own controls", s);
+    check(await ink(id) > 1000 && (v === "3d") === (s.d3 === "visible") && (v === "3d") === (s.map === "hidden") && s.cut === (v !== "flat") && s.near === (v === "3d"), v + ": drawn, with its own controls", s);
     if (OUT) await page.screenshot({ path: `${OUT}/view_${v}.png` });
-    await page.click("#ovBtn"); const n = await page.locator(".ov:visible").count(); check(v === "3d" ? n < 6 : n === 13, `${v}: the layers menu lists what can be seen (${n})`); await page.click("#ovBtn");
+    await page.click("#ovBtn"); const n = await page.locator(".ov:visible").count(); check(v === "3d" ? n < 6 : v === "globe" ? n === 10 : n === 13, `${v}: the layers menu lists what can be seen (${n})`); await page.click("#ovBtn");
   }
   // every control there is, in every view and sheet
   const skip = new Set(["hardReload", "updNow", "keep", "full", "install", "file"]);

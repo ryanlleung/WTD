@@ -15,6 +15,7 @@ const spy = () => { const C = CanvasRenderingContext2D.prototype, S = window.SPY
     const WF = { name: "TST123", from: A[from], to: A[to], depMs: NOW - hours * 3600e3, dur, cruise: 370, follow: false, src: "public" };
     await p.addInitScript(`localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify(WF))})`);
     await p.goto(BASE + "/WTD/"); await p.waitForSelector("#stage", { state: "visible", timeout: 60000 }); await sleep(1500); await p.click('[data-view="globe"]'); await sleep(500);
+    await p.click("#gTilt"); if (await p.locator("#zWorld").isVisible()) await p.click("#zWorld"); await sleep(300);   // straight down, the whole globe (the tilted one: globe_tilt.js)
     p.box = await p.locator("#map").boundingBox(); return p;
   };
   const dots = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(SPY.hours)))));
@@ -22,7 +23,7 @@ const spy = () => { const C = CanvasRenderingContext2D.prototype, S = window.SPY
   const wheel = async (p, at, n, d) => { await p.mouse.move(p.box.x + at[0], p.box.y + at[1]); for (let i = 0; i < n; i++) { await p.mouse.wheel(0, d); await sleep(20); } await sleep(200); };
   const long = async () => {                 // before takeoff, so nothing is followed
     const p = await open("LAX", "NRT", -2, 640); let s = await dots(p); const i = 4, at = s[i], k = gap(s[4], s[5]);
-    await wheel(p, at, 6, -60); s = await dots(p); check(gap(s[i], at) < 2 && gap(s[4], s[5]) > 3 * k, "zooming in keeps the place under the pointer there", [at, s[i]]);
+    await wheel(p, at, 6, -60); s = await dots(p); check(gap(s[i], at) < 3 /* the browser reports whole pixels, times the zoom */ && gap(s[4], s[5]) > 3 * k, "zooming in keeps the place under the pointer there", [at, s[i]]);
     const s1 = s; await wheel(p, at, 30, -60); s = await dots(p); const km = p.box.width / gap(s[i], s[i + 1]) * 880, m = gap(s[i], s[i + 1]) / gap(s1[i], s1[i + 1]);
     const still = [0, 1].map(j => (m * s1[i][j] - s[i][j]) / (m - 1));   // the point that stayed: the pointer, to the whole pixel the browser reports
     check(gap(still, at) < 1.5 && km > 25 && km < 60, `it goes in to about ${Math.round(km)} km across`, [km, at, still]);

@@ -33,7 +33,7 @@ const spy = () => {                          // notes each icon and each faint a
     const p = await ctx.newPage(); p.errs = []; p.on("pageerror", e => p.errs.push(String(e))); await p.addInitScript(spy);
     await p.addInitScript(`localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify(WF))})`);
     await p.goto(BASE + "/WTD/"); await p.waitForSelector("#stage", { state: "visible", timeout: 60000 }); await sleep(2500);
-    if (globe) { await p.click('[data-view="globe"]'); await sleep(600); } return p;
+    if (globe) { await p.click('[data-view="globe"]'); await sleep(600); await p.click("#gTilt"); if (await p.locator("#zWorld").isVisible()) await p.click("#zWorld"); await sleep(300); } return p;   // straight down, the whole globe
   };
   const snap = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r({ icons: SPY.icons, areas: SPY.areas, bolts: SPY.bolts, n: SPY.n })))));
   // icons in one picture with no icon of the same colour near in the other, leaving out what is near the globe's rim or the map's edge

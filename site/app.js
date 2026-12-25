@@ -480,10 +480,13 @@ document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click
 for (const [id, k] of [["flyBtn", "fly"], ["posBtn", "pos"], ["warnTop", "wx"]]) $(id).addEventListener("click", () => { openSheet(SHEET === k ? "" : k); });
 if (!("CloseWatcher" in window)) addEventListener("keydown", e => { if (e.key === "Escape" && SHEET && $("sug").style.display !== "block") openSheet(""); });
 const viewNow = () => S.view3 ? "3d" : S.globe ? "globe" : "flat";
+const g3 = () => !!(S.globe && !S.view3 && S.g3 !== false && !GG.failed && R && R.world);   // the globe seen at an angle, the turbulence and the flight standing on it
+const up3 = () => !!S.view3 || g3();       // a view that shows every height: its altitude slider cuts the top off
 function viewSync() {
   const v = viewNow(); $("stage").dataset.v = v;
   document.querySelectorAll("[data-view]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.view === v)));
   $("mapFig").classList.toggle("off", v === "3d"); $("v3Card").classList.toggle("off", v !== "3d");
+  for (const id of ["gTilt", "gTall"]) setProp($(id), "hidden", v !== "globe" || !(R && R.world) || GG.failed || (id === "gTall" && !g3())); $("gTilt").setAttribute("aria-pressed", String(g3()));
   setProp($("mapCtl"), "hidden", v === "3d"); setProp($("v3Ctl"), "hidden", v !== "3d");
 }
 // a line under the header: an icon and one line of text; a tap opens the sheet it is about
@@ -609,7 +612,7 @@ function xsAxes(W, H) {
 // The sliders' tracks, coloured by the turbulence along them, and their lines on the chart: the time shown, an altitude set by hand.
 let TRACKS = "";
 function tracks(st, mm) {
-  const LL = D.levels_fl, lo = LL[0], hi = LL[LL.length - 1], set = S.layerFl, key = [R && R.sig, D.generated_utc, D.dep_utc, D.points.length, D.from.code, S.alt, S.fl, set, S.v3top, warnsAhead(st).map(w => w.s.hazard + w.t0 + "-" + w.t1).join("/"), Math.round(st.t), Math.round(mm.tv), mm.ring, mm.all, viewNow(), darkNow(), $("xs").clientWidth, $("xs").clientHeight].join();
+  const LL = D.levels_fl, lo = LL[0], hi = LL[LL.length - 1], set = S.layerFl, key = [R && R.sig, D.generated_utc, D.dep_utc, D.points.length, D.from.code, S.alt, S.fl, set, S.v3top, up3(), warnsAhead(st).map(w => w.s.hazard + w.t0 + "-" + w.t1).join("/"), Math.round(st.t), Math.round(mm.tv), mm.ring, mm.all, viewNow(), darkNow(), $("xs").clientWidth, $("xs").clientHeight].join();
   if (TRACKS === key) return; TRACKS = key;
   const grad = (n, f) => { const out = []; let was = null, i0 = 0; for (let i = 0; i <= n; i++) { const c = i < n ? f((i + .5) / n) : null; if (c !== was) { if (was) out.push(`${was} ${i0 / n * 100}% ${i / n * 100}%`); was = c; i0 = i; } } return `linear-gradient(90deg,${out.join()})`; };
   const col = (t, fl) => { const c = t < 0 || t > st.dur ? -1 : cat(edrAt(t, fl)); return c < 0 ? css("--na") : catColor(c); };
@@ -617,7 +620,7 @@ function tracks(st, mm) {
   { const at = t => (mm.all ? (st.tk + t * 60000 - mm.T0) / (mm.T1 - mm.T0) : tsFrac(t, st.dur)) * 100;   // warnings: a dashed line over the time they cover
     $("mapTW").innerHTML = warnsAhead(st).map(w => { const a = Math.max(0, at(w.t0)), b = Math.min(100, at(w.t1)); return b < 0 || a > 100 ? "" : `<i style="left:${a}%;width:${Math.max(1.5, b - a)}%;--h:${HAZ[w.s.hazard][1]}"></i>`; }).join(""); }
   $("layerFlG").style.background = $("v3TopG").style.background = grad(48, f => col(mm.all && !mm.ring ? -1 : mm.tv, lo + f * (hi - lo)));
-  const W = $("xs").clientWidth, H = $("xs").clientHeight, A = xsAxes(W, H), a = $("xsT"), b = $("xsA"), at = mm.set && mm.ring ? A.X(mm.tv) : null, fl = S.view3 ? S.v3top : set;
+  const W = $("xs").clientWidth, H = $("xs").clientHeight, A = xsAxes(W, H), a = $("xsT"), b = $("xsA"), at = mm.set && mm.ring ? A.X(mm.tv) : null, fl = up3() ? S.v3top : set;
   setProp(a, "hidden", at == null); if (at != null) a.style.cssText = `transform:translate(${at.toFixed(1)}px,${A.t}px);height:${H - A.b - A.t}px`;
   setProp(b, "hidden", fl == null); if (fl != null) b.style.cssText = `transform:translate(0,${A.Y(Math.max(A.f0, fl)).toFixed(1)}px);width:${W}px`;
 }
@@ -733,7 +736,7 @@ const LG = {};                              // what the chart shows that needs a
 function legendSync(st) {                  // the second key: only what the screen you are on shows
   const chart = $("xs").clientHeight > 0, stage = SHEET !== "prof";
   for (const [id, k] of [["lgStorm", "storm"], ["lgNone", "none"], ["lgCloud", "cloud"], ["lgIce", "ice"]]) setProp($(id), "hidden", !(chart && LG[k]));
-  setProp($("lgJet"), "hidden", !(stage && !S.view3 && WN && LAYER && ov("jet") && layerLevel(st) >= JET_FL));
+  setProp($("lgJet"), "hidden", !(stage && !up3() && WN && LAYER && ov("jet") && layerLevel(st) >= JET_FL));
 }
 function drawSection(st) {
   const [g, W, H] = sizeCanvas($("xs")), P = D.points, L = D.levels_fl, dur = D.duration_min;
@@ -1397,8 +1400,9 @@ const MV = { key: "", z: 1, lon: null, lat: null, s: 1, k0: 1, cLon: 0, cLat: 0,
 // In flight a zoom keeps following you; otherwise it stays on what you are looking at.
 function zoomBy(f, px, py) {
   if (S.globe) {
-    const z0 = MV.gz || 1, z = Math.max(1, Math.min(gzMax(), z0 * f)); if (z === z0) return; MV.gz = z;
+    const z0 = MV.gz || 1, z = Math.max(g3() ? 0.6 : 1, Math.min(gzMax(), z0 * f)); if (z === z0) return; MV.gz = z;
     const st = D ? current() : null; if (!st || st.t < 0 || st.t > st.dur || allTab()) MV.follow = false;
+    if (g3()) { if (!MV.follow && px != null) gMove((MV.gW / 2 - px) * (z / z0 - 1), (MV.gH / 2 + MTOP - py) * (z / z0 - 1), MV.gR1 * z); mapSoon(); return; }
     if (!MV.follow && MV.ginv && MV.glon != null && px != null) {   // the place under the fingers stays under them; from the view as it is now, as several steps can come before it is drawn
       const a = MV.glat * rad; gHold(px - MV.ginv.cx, MV.ginv.cy - py, { r: MV.gR1 * z0, l0: MV.glon * rad, sp0: Math.sin(a), cp0: Math.cos(a) }, MV.gR1 * z); }
     mapSoon(); return;
@@ -1437,8 +1441,47 @@ function gFit() {
     z = Math.min(z, (MV.gW / 2 - 56) / r1 / Math.abs(Math.cos(a) * Math.sin(d)), (MV.gH / 2 - MTOP - 60) / r1 / Math.abs(c0 * Math.sin(a) - s0 * k)); }
   return { z: Math.max(1, z), lon: c.lon, lat: c.lat };
 }
+// ---------- the globe seen at an angle (g3): MV.gp is the tilt (0 straight down), MV.gb the compass direction that is up on the
+// screen. The place looked at (MV.glat, MV.glon) stays in the middle; one finger moves it, two tilt, turn and zoom.
+const gTilt0 = () => { gTall(); return Math.max(0.6, 1 - GG3.km / 25000); };   // the first tilt: a long flight, seen from further out, less, or the land beyond it is over the horizon
+const GPLIM = [0.25, 1.3], G3H = [0.5, 1, 1.6, 2.4];
+// The axes of the screen on the sphere: right, up and towards the viewer (and the ground's own: ahead, and the place looked at).
+function gAxes(lat, lon, p, b) {
+  const la = lat * rad, lo = lon * rad, sa = Math.sin(la), ca = Math.cos(la), so = Math.sin(lo), co = Math.cos(lo), sb = Math.sin(b), cb = Math.cos(b), sp = Math.sin(p), cp = Math.cos(p);
+  const e = [-so, co, 0], n = [-sa * co, -sa * so, ca], u = [ca * co, ca * so, sa], mix = (a, x, c, y) => a.map((v, i) => v * x + c[i] * y), f = mix(e, sb, n, cb);
+  return { R: mix(e, cb, n, -sb), U: mix(f, cp, u, sp), V: mix(u, cp, f, -sp), f, u };
+}
+function gMove(dx, dy, r) {                // the ground moves with the finger; what is ahead stays ahead, over a pole too
+  const p = MV.gp || 0, A = gAxes(MV.glat, MV.glon, p, MV.gb || 0), c = Math.max(0.35, Math.cos(p)), lim = x => Math.max(-0.5, Math.min(0.5, x)), x = lim(-dx / r), y = lim(dy / r / c);
+  const q = A.u.map((v, i) => v + A.R[i] * x + A.f[i] * y), n = Math.hypot(...q); MV.glat = Math.max(-GLAT, Math.min(GLAT, Math.asin(q[2] / n) / rad)); MV.glon = Math.atan2(q[1], q[0]) / rad;
+  const B = gAxes(MV.glat, MV.glon, 0, 0), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; MV.gb = Math.atan2(dot(A.f, B.R), dot(A.f, B.f));
+}
+const gTurn = (db, dp) => { MV.gb = (MV.gb || 0) + db; MV.gp = Math.max(GPLIM[0], Math.min(GPLIM[1], (MV.gp || gTilt0()) + dp)); mapSoon(); };
+// How far up the top of the forecast stands, as a share of the Earth's radius: at true scale (0.2%) nothing could be seen. More for a
+// longer flight, which is seen from further out.
+function gTall() {
+  if (GG3.pts !== D.points) { let km = 0; const P = D.points; for (let i = 1; i < P.length; i++) km += gcKm(P[i - 1], P[i]); GG3.pts = D.points; GG3.km = km; }
+  return (250 + 0.13 * GG3.km) / 6371 * G3H[S.v3h != null ? S.v3h : 1];
+}
+const GG3 = { pts: null, km: 0 };
+// The whole flight from its side, up being whichever side is nearer north.
+function gFit3() {
+  const GP = gTilt0(), T = D.duration_min, c = trackAt(T / 2), a = trackAt(T * 0.45), z1 = trackAt(T * 0.55), k = Math.cos(c.lat * rad), LL = D.levels_fl, h = gTall() * Math.max(...D.points.map(p => altFl(p.t))) / LL[LL.length - 1];
+  let b = Math.atan2((((z1.lon - a.lon + 540) % 360) - 180) * k, z1.lat - a.lat) - Math.PI / 2; if (Math.cos(b) < 0) b += Math.PI;
+  const o = { lat: c.lat, lon: c.lon, b, p: GP, z: 1 }, r1 = MV.gR1 || 150, w = (MV.gW || 400) / 2 - 46, hh = (MV.gH || 500) / 2 - MTOP - 24, keep = { lat: MV.glat, lon: MV.glon, b: MV.gb, p: MV.gp };
+  for (let n = 0; n < 4; n++) {            // the size that fits, then the middle of what is drawn in the middle
+    const A = gAxes(o.lat, o.lon, GP, o.b), box = [9, -9, 9, -9], s0 = Math.sin(GP);
+    for (const p of D.points) for (const g of [1, 1 + h]) { const la = p.lat * rad, lo = p.lon * rad, q = [Math.cos(la) * Math.cos(lo) * g, Math.cos(la) * Math.sin(lo) * g, Math.sin(la) * g], x = q[0] * A.R[0] + q[1] * A.R[1] + q[2] * A.R[2], y = q[0] * A.U[0] + q[1] * A.U[1] + q[2] * A.U[2] - s0;
+      box[0] = Math.min(box[0], x); box[1] = Math.max(box[1], x); box[2] = Math.min(box[2], y); box[3] = Math.max(box[3], y); }
+    o.z = Math.max(0.6, Math.min(gzMax(), 2 * w / r1 / Math.max(1e-6, box[1] - box[0]), 2 * hh / r1 / Math.max(1e-6, box[3] - box[2])));
+    if (n < 3) { Object.assign(MV, { glat: o.lat, glon: o.lon, gb: o.b, gp: GP }); gMove(-(box[0] + box[1]) / 2, (box[2] + box[3]) / 2, 1); o.lat = MV.glat; o.lon = MV.glon; o.b = MV.gb; }
+  }
+  Object.assign(MV, { glat: keep.lat, glon: keep.lon, gb: keep.b, gp: keep.p }); return o;
+}
+const gShow = o => { MV.glat = o.lat; MV.glon = o.lon; MV.gb = o.b; MV.gz = o.z; MV.gp = o.p; };
 function panBy(dx, dy) {
   MV.follow = false;
+  if (g3()) { gMove(dx, dy, MV.gR || 150); mapSoon(); return; }
   if (S.globe) {                           // turn the globe: drag right and the world turns right
     const r = MV.gR || 150; MV.glon = ((MV.glon - dx / r / rad / Math.max(0.15, Math.cos(MV.glat * rad))) % 360 + 540) % 360 - 180; MV.glat = Math.max(-GLAT, Math.min(GLAT, MV.glat + dy / r / rad)); mapSoon(); return;   // by the finger's own distance, up north too
   }
@@ -1446,18 +1489,28 @@ function panBy(dx, dy) {
   MV.lat = Math.max(-85, Math.min(85, MV.cLat + dy / MV.s)); MV.cLon = MV.lon; MV.cLat = MV.lat; mapSoon();
 }
 {
-  const cv = $("map"), pts = new Map(); let gap = 0, multi = false;
+  const cv = $("map"), pts = new Map(); let gap = 0, multi = false, two = null;
   const span = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  const pose = () => { const [a, b] = [...pts.values()]; return { how: "", d: Math.hypot(a.x - b.x, a.y - b.y), y: (a.y + b.y) / 2, a: Math.atan2(b.y - a.y, b.x - a.x) }; };
+  // the tilted globe under two fingers: both up or down tilts it; apart, together or round zooms and turns it. One or the other, until they lift.
+  const pair = () => {
+    const q = pose(), da = ((q.a - two.a + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
+    if (!two.how) { if (Math.abs(q.d - two.d) > 12 || Math.abs(da) > 0.14) two = Object.assign(q, { how: "zoom" }); else if (Math.abs(q.y - two.y) > 14) two = Object.assign(q, { how: "tilt" }); gap = q.d; return true; }
+    if (two.how === "tilt") { gTurn(0, (two.y - q.y) * 0.006); two.y = q.y; gap = q.d; return true; }
+    if (da) { gTurn(-da, 0); two.a = q.a; } return false;
+  };
+  cv.addEventListener("contextmenu", e => { if (g3()) e.preventDefault(); });
   cv.addEventListener("pointerdown", e => {
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: Date.now(), moved: false });
-    if (pts.size === 1) multi = false; if (pts.size === 2) { gap = span(); multi = true; }
+    if (pts.size === 1) multi = false; if (pts.size === 2) { gap = span(); multi = true; two = pose(); }
   });
   cv.addEventListener("pointermove", e => {
     const p = pts.get(e.pointerId); if (!p) return;
     if (!p.moved && pts.size === 1 && Math.hypot(e.clientX - p.x0, e.clientY - p.y0) < 6) return;   // still a tap
     p.moved = true; const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+    if (pts.size === 2 && two && g3() && pair()) return;
     if (pts.size === 2) { const g2 = span(); if (gap > 0 && Math.abs(g2 - gap) > 2) { const [a, b] = [...pts.values()], bx = cv.getBoundingClientRect(); zoomBy(g2 / gap, (a.x + b.x) / 2 - bx.left, (a.y + b.y) / 2 - bx.top); gap = g2; } }
-    else if (pts.size === 1) panBy(dx, dy);
+    else if (pts.size === 1) { if (g3() && (e.shiftKey || e.buttons === 2)) gTurn(-dx * 0.008, -dy * 0.006); else panBy(dx, dy); }   // a mouse: Shift or the right button tilts and turns
   });
   cv.addEventListener("pointerup", e => { const p = pts.get(e.pointerId); if (p && !p.moved && !multi && pts.size === 1 && Date.now() - p.t0 < 600) pickAt(e.clientX, e.clientY); });
   for (const ev of ["pointerup", "pointercancel", "pointerleave"]) cv.addEventListener(ev, e => { pts.delete(e.pointerId); gap = 0; });
@@ -1468,6 +1521,7 @@ function panBy(dx, dy) {
   cv.addEventListener("wheel", e => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.25 : 0.8, ...at(e)); }, { passive: false });
   cv.addEventListener("dblclick", e => zoomBy(2, ...at(e)));
   $("zFit").addEventListener("click", () => {
+    if (g3()) { gShow(gFit3()); MV.follow = false; mapSoon(); return; }
     if (S.globe) { const c = gFit(); MV.gz = c.z; MV.glon = c.lon; MV.glat = c.lat; MV.follow = false; mapSoon(); return; }
     MV.z = 1; MV.lon = null; MV.lat = null; MV.follow = true; mapSoon();
   });
@@ -1476,16 +1530,23 @@ function panBy(dx, dy) {
     S.view3 = v === "3d"; S.globe = v === "globe"; save("wtd:state", S); PICK = null;
     ovShow(false); render();
   }));
-  $("zWorld").addEventListener("click", () => { if (S.globe) { MV.gz = 1; mapSoon(); return; } MV.z = MV.zMin || 1; MV.lon = null; MV.lat = null; MV.follow = true; mapSoon(); });
+  $("zWorld").addEventListener("click", () => { if (S.globe) { MV.gz = 1; if (g3()) { S.g3 = false; save("wtd:state", S); render(); } mapSoon(); return; } MV.z = MV.zMin || 1; MV.lon = null; MV.lat = null; MV.follow = true; mapSoon(); });
+  $("gTilt").addEventListener("click", () => {   // seen at an angle, or straight down; the same place either way
+    S.g3 = S.g3 === false; save("wtd:state", S); PICK = null; ovShow(false);
+    if (g3() && MV.glat != null) { if ((MV.gz || 1) > 1.01) { const c = gFit3(); MV.gb = c.b; MV.gp = c.p; } else { const c = gFit3(); if (MV.follow) Object.assign(c, { lat: MV.glat, lon: MV.glon }); gShow(c); } }
+    else MV.gz = Math.max(1, MV.gz || 1);
+    render();
+  });
+  $("gTall").addEventListener("click", () => { S.v3h = ((S.v3h != null ? S.v3h : 1) + 1) % G3H.length; save("wtd:state", S); mapSoon(); });
   $("zMe").addEventListener("click", () => {
     if (allTab()) { const st = current(), me = st.at || trackAt(st.tc); if (S.globe) { MV.glon = me.lon; MV.glat = me.lat; } else { MV.lon = MV.mLon + ((me.lon - MV.mLon + 540) % 360) - 180; MV.lat = me.lat; } mapSoon(); return; }   // there once, without following
     MV.follow = true; if (S.globe && MV.lastMe) { MV.glon = MV.lastMe.lon; MV.glat = MV.lastMe.lat; } mapSoon(); });
   $("layerMine").addEventListener("click", () => { S.layerFl = null; save("wtd:state", S); mapSoon(); });
   // the layers menu: icons that turn map overlays on and off (saved)
-  // which views each layer reaches (data-v in index.html: f flat map, g globe, d 3D view, c the altitude chart, which
+  // which views each layer reaches (data-v in index.html: f flat map, g globe, t the globe seen at an angle, d 3D view, c the altitude chart, which
   // is always on screen): the menu lists only the layers that change something you can see
   const ovSync = () => {
-    const cur = viewNow()[0] === "3" ? "d" : viewNow()[0];
+    const cur = viewNow()[0] === "3" ? "d" : g3() ? "t" : viewNow()[0];
     document.querySelectorAll(".ov[data-v]").forEach(b => setProp(b, "hidden", !b.dataset.v.includes(cur) && !b.dataset.v.includes("c")));
     document.querySelectorAll(".ov[data-ov]").forEach(b => b.setAttribute("aria-pressed", String(ov(b.dataset.ov))));
     $("ovReliefV").textContent = "×" + texag(); $("ovRelief").setAttribute("aria-pressed", String(ov("terrain")));
@@ -1535,7 +1596,7 @@ function drawMap(st, quick) {
   const lats = P.map(p => p.lat), m = 3;
   const la0 = Math.min(...lats) - m, la1 = Math.max(...lats) + m, lo0 = Math.min(...lonsU) - m, lo1 = Math.max(...lonsU) + m;
   const k0 = Math.cos(((la0 + la1) / 2) * Math.PI / 180), sx = (W - 88) / ((lo1 - lo0) * k0), sy = Math.max(60, H - 2 * MTOP - 24) / (la1 - la0), s1 = Math.min(sx, sy);
-  const key = D.from.code + D.to.code; if (MV.key !== key) { MV.key = key; PICK = null; MV.z = 1; MV.lon = null; MV.lat = null; MV.glon = null; MV.gz = 1; MV.follow = true; MV.auto = false; }
+  const key = D.from.code + D.to.code; if (MV.key !== key) { MV.key = key; PICK = null; MV.z = 1; MV.lon = null; MV.lat = null; MV.glon = null; MV.gp = null; MV.gz = 1; MV.follow = true; MV.auto = false; }
   if (!MV.auto && !allTab() && st.t >= 0 && st.t <= st.dur) { MV.auto = true; MV.z = Math.max(1, Math.min(6, st.dur / 150)); MV.follow = true; }   // in flight the map opens on you, about two and a half hours wide
   const me = st.at || trackAt(st.tc);
   if (MAPT != null && MAPT > st.dur) MAPT = null;
@@ -1565,7 +1626,7 @@ function drawMap(st, quick) {
   MV.inv = { ox, oy, lo0, la1, k0, s }; MV.W = W; MV.H = H; MV.pxy = PICK && [X(PICK.lon), Y(PICK.lat)];   // for taps: screen back to a place
   const lay = R && R.world && LAYER ? LAYER : null;   // always shown: the whole world at the slider's altitude and time
   const flown = ov("paths") && R && R.world && R.tracks ? R.tracks : [];
-  setProp($("layerBox"), "hidden", !lay || !!S.view3); setProp($("v3Box"), "hidden", !lay || !S.view3);
+  setProp($("layerBox"), "hidden", !lay || up3()); setProp($("v3Box"), "hidden", !lay || !up3());
   if (lay) {
     const k = layerLevel(st), LL = D.levels_fl, f = $("layerFl"); setProp(f, "min", String(LL[0])); setProp(f, "max", String(LL[LL.length - 1])); setProp(f, "value", String(k));
     const yf = S.layerFl == null ? layerYou(st) : null, low = yf != null && yf < LL[0] - 5;   // under the lowest forecast level: say where you are
@@ -1757,7 +1818,7 @@ function drawMap(st, quick) {
   }
   if (!quick && $("mapNote")) $("mapNote").textContent = (fresh ? "Blue dot: you (GPS)." : "Blue dot: you (schedule).") + " Ring: you at the slider's time. Shading: blue light, orange moderate, red severe; paler is less sure. Line: your altitude." +
     (flown.length ? " Thin: recent paths. Dashed: shortest path." : "") + " Dashed outlines: warnings." + (land ? "" : " Coastlines load online.") + (ov("terrain") ? " Terrain ×" + texag() + ": AWS open terrain tiles." : "");
-  if (viewNow() === "globe") drawGlobe(gMap, W, H, st, { then, when, me, fresh, ring: mm.ring, flown });
+  if (viewNow() === "globe") drawGlobe(gMap, W, H, st, { then, when, me, fresh, ring: mm.ring, tv, flown });
   showPick(st, when, H);
   MV.when = when; MV.tv = tv; draw3D(st);
 }
@@ -2794,6 +2855,13 @@ function v3Field(lay, minute, G) {
   for (let k = 0; k < NZ; k++) for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) if (!i || !j || !k || i === NX - 1 || j === NY - 1 || k === NZ - 1) f[k * SZ + j * NX + i] = 0;   // a border of nothing all round, so shapes close
   return { f, NX, NY, NZ, q, fl0: fls[0] - DF, dfl: DF };   // node (I, J, K): column G.x0 + q (I - 0.5), row G.y0 + q (J - 0.5) (0.5° cells), flight level fl0 + K * dfl
 }
+// The same grid ending at an altitude: a patch is cut flat there, and one wholly above it goes (squashed onto the cut, as the
+// shader's clamp alone left it, it looked like rough air at that height).
+function v3Cut(F, fl) {
+  const { f, NX, NY, NZ, fl0, dfl } = F, SZ = NX * NY, x = (fl - fl0) / dfl, K = Math.ceil(x - 1e-6); if (K >= NZ - 2) return F;
+  const o = f.slice(), w = K - x; for (let i = 0; i < SZ; i++) o[K * SZ + i] = K > 1 ? f[K * SZ + i] * (1 - w) + f[(K - 1) * SZ + i] * w : f[K * SZ + i];
+  o.fill(0, (K + 1) * SZ); return Object.assign({}, F, { f: o });
+}
 const V3EDGES = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
 function v3Nets(F, T) {                   // triangles (grid units) and their normals round where the field reaches T
   const { f, NX, NY, NZ } = F, SY = NX, SZ = NX * NY, cell = new Int32Array(NX * NY * NZ), c = new Float32Array(8);
@@ -2871,11 +2939,11 @@ function v3glDraw(o) {
   const { lay, G, minute, W, H, dpr, ca, sa, ce, se, sc, ox, oy, k, lonC, latC, sU, sV, Hs, zOf } = o, cv = $("v3gl");
   const w = Math.round(W * dpr), h = Math.round(H * dpr); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
   const T = D.thresholds, cols = [1, 2, 3].map(c => rgbOf(catColor(c)).map(x => x / 255));
-  const mk = [lay.id, minute, G.x0, G.x1, G.y0, G.y1, lay.tl.map(t => t ? 1 : 0).join(""), v3Near()].join("|");
-  if (!V3GL.mesh || V3GL.mesh.key !== mk) {   // a new time or area: the grid and the three shapes again
-    const F = v3Field(lay, minute, G); if (!F) return false;
-    const m = { key: mk, F, n: [] };
-    [T.light, T.moderate, T.severe].forEach((th, i) => { const a = v3Nets(F, th * 100); gl.bindBuffer(gl.ARRAY_BUFFER, V3GL.buf.s[i]); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW); m.n[i] = a.length / 6; });
+  const mk = [lay.id, minute, G.x0, G.x1, G.y0, G.y1, lay.tl.map(t => t ? 1 : 0).join(""), v3Near()].join("|"), top3 = v3TopFl();
+  if (!V3GL.mesh || V3GL.mesh.key !== mk || V3GL.mesh.top !== top3) {   // a new time or area: the grid and the three shapes again; a new cut: the shapes
+    const F = V3GL.mesh && V3GL.mesh.key === mk ? V3GL.mesh.F : v3Field(lay, minute, G); if (!F) return false;
+    const m = { key: mk, top: top3, F, n: [] }, FC = v3Cut(F, top3);
+    [T.light, T.moderate, T.severe].forEach((th, i) => { const a = v3Nets(FC, th * 100); gl.bindBuffer(gl.ARRAY_BUFFER, V3GL.buf.s[i]); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW); m.n[i] = a.length / 6; });
     V3GL.mesh = m;
   }
   const tOn = ov("terrain"), fk = [G.x0, G.x1, G.y0, G.y1, css("--sea"), css("--land"), !!land, LANDGEN, tOn, tOn && TGEN, tOn && texag(), darkNow(), Hs].join("|");
@@ -2936,6 +3004,13 @@ function v3glDraw(o) {
     gl.colorMask(true, true, true, true); gl.drawArrays(gl.TRIANGLES, 0, V3GL.mesh.n[i]); gl.disableVertexAttribArray(sp); gl.disableVertexAttribArray(sn);
   }
   return true;
+}
+function v3TopSync() {                     // the altitude cut's slider, for the 3D view and the tilted globe
+  const LL = D.levels_fl, top = LL[LL.length - 1], cutFl = v3TopFl(), cut = cutFl < top;
+  { const f = $("v3Top"); setProp(f, "min", String(LL[0])); setProp(f, "max", String(top)); setProp(f, "value", String(cutFl));
+    { const o = $("v3TopOut"), a = cut ? (cutFl * 100).toLocaleString() : "All"; if (o.dataset.v !== a) { o.dataset.v = a; const x = document.createElement("span"), y = document.createElement("span"); y.className = "sub"; x.textContent = a; y.textContent = cut ? "ft · top" : "heights"; o.replaceChildren(x, y); } }
+    setProp($("v3All"), "className", "sb" + (cut ? "" : " idle"));
+    { const b = $("v3Near"), on = String(v3Near()); if (b.getAttribute("aria-pressed") !== on) b.setAttribute("aria-pressed", on); } }
 }
 function draw3D(st, own) {
   const card = $("v3Card"), lay = R && R.world && LAYER ? LAYER : null;
@@ -3034,10 +3109,7 @@ function draw3D(st, own) {
       yf = Math.abs(tv - st.tc) < 0.5 && st.t >= 0 && st.t <= st.dur ? st.fl : plan(tv),   // now: your altitude, as the chart and map (GPS when it has one)
       [x, y] = at(q.lat, q.lon + 360 * Math.round((lonU[0] - q.lon) / 360), yf);
     g.fillStyle = css("--you"); g.strokeStyle = "#fff"; g.lineWidth = 2.5; g.beginPath(); g.arc(x, y, 6, 0, 7); g.stroke(); g.fill(); }
-  { const f = $("v3Top"); setProp(f, "min", String(LL[0])); setProp(f, "max", String(top)); setProp(f, "value", String(cutFl));
-    { const o = $("v3TopOut"), a = cut ? (cutFl * 100).toLocaleString() : "All"; if (o.dataset.v !== a) { o.dataset.v = a; const x = document.createElement("span"), y = document.createElement("span"); y.className = "sub"; x.textContent = a; y.textContent = cut ? "ft · top" : "heights"; o.replaceChildren(x, y); } }
-    setProp($("v3All"), "className", "sb" + (cut ? "" : " idle"));
-    { const b = $("v3Near"), on = String(v3Near()); if (b.getAttribute("aria-pressed") !== on) b.setAttribute("aria-pressed", on); } }
+  v3TopSync();
   const fl = V3GL.floor, note = (fl && fl.hmax > 0 && fl.gx > 1.05 ? `Ground ×${Math.round(fl.gx * 10) / 10}` : ""); if ($("v3Note").textContent !== note) $("v3Note").textContent = note;
 }
 {
@@ -3376,8 +3448,7 @@ function pickAt(cx0, cy0) {
     const G = MV.ginv; if (!G) return;
     const X = (x - G.cx) / G.r, Y = -(y - G.cy) / G.r, q = X * X + Y * Y;
     if (q > 1) { PICK = null; mapSoon(); return; }   // off the globe: close the card
-    const Z = Math.sqrt(1 - q), sp = G.cp0 * Y + G.sp0 * Z, cc = G.cp0 * Z - G.sp0 * Y;
-    la = Math.asin(Math.max(-1, Math.min(1, sp))) / rad; lo = (G.l0 + Math.atan2(X, cc)) / rad;
+    [la, lo] = gPlace(G.A, X, Y, Math.sqrt(1 - q));
   } else { const M = MV.inv; if (!M) return; lo = M.lo0 + (x - M.ox) / (M.k0 * M.s); la = M.la1 - (y - M.oy) / M.s; }
   PICK = { lat: Math.max(-89.9, Math.min(89.9, la)), lon: ((lo % 360) + 540) % 360 - 180 }; mapSoon();
 }
@@ -3453,17 +3524,21 @@ function showPick(st, when, H) {
   const low = MV.pxy && MV.pxy[1] > H / 2;   // keep the card off the spot: at the top when the spot is low
   box.style.top = low ? "58px" : ""; box.style.bottom = low ? "" : "8px";
 }
+// The place on the ground seen at X, Y, Z (shares of the radius along the screen's axes): [lat, lon].
+const gPlace = (A, X, Y, Z) => { const q = [0, 1, 2].map(i => A.R[i] * X + A.U[i] * Y + A.V[i] * Z); return [Math.asin(Math.max(-1, Math.min(1, q[2]))) / rad, Math.atan2(q[1], q[0]) / rad]; };
 function drawGlobe(g, W, H, st, o) {
   const P = D.points, live = !allTab() && ((st.t >= 0 && st.t <= st.dur) || o.ring);
+  const tilt = g3(); MV.gR1 = Math.min(W - 16, H - 2 * MTOP - 12) / 2; MV.gW = W; MV.gH = H;
+  if (tilt && (MV.glon == null || MV.gp == null)) { const c = gFit3(); if (live && MV.follow) { c.lat = o.then.lat; c.lon = o.then.lon; } gShow(c); }
   if (MV.glon == null) { const c = live ? o.then : trackAt(st.dur / 2); MV.glon = c.lon; MV.glat = c.lat; }
   else if (MV.follow && live) { MV.glon = o.then.lon; MV.glat = o.then.lat; }
   MV.lastMe = o.me;
-  MV.gR1 = Math.min(W - 16, H - 2 * MTOP - 12) / 2; MV.gW = W; MV.gH = H;
-  const r = MV.gR1 * (MV.gz || 1), cx = W / 2, cy = H / 2 + MTOP, l0 = MV.glon * rad, sp0 = Math.sin(MV.glat * rad), cp0 = Math.cos(MV.glat * rad);
-  MV.gR = r; MV.ginv = { cx, cy, r, l0, sp0, cp0 };
+  const r = MV.gR1 * (MV.gz || 1), A = gAxes(MV.glat, MV.glon, tilt ? MV.gp : 0, tilt ? MV.gb : 0), [AR, AU, AV] = [A.R, A.U, A.V];
+  const cx = W / 2, cy = H / 2 + MTOP + (tilt ? r * Math.sin(MV.gp) : 0), l0 = MV.glon * rad, sp0 = Math.sin(MV.glat * rad), cp0 = Math.cos(MV.glat * rad);
+  MV.gR = r; MV.ginv = { cx, cy, r, l0, sp0, cp0, A };
   const pj = (la, lo) => {                 // [x, y, z]; z > 0 on the near side
-    const p = la * rad, d = lo * rad - l0, cp = Math.cos(p), sp = Math.sin(p), cd = Math.cos(d);
-    return [cx + r * cp * Math.sin(d), cy - r * (cp0 * sp - sp0 * cp * cd), sp0 * sp + cp0 * cp * cd];
+    const p = la * rad, d = lo * rad, cp = Math.cos(p), z = Math.sin(p), x = cp * Math.cos(d), y = cp * Math.sin(d);
+    return [cx + r * (AR[0] * x + AR[1] * y + AR[2] * z), cy - r * (AU[0] * x + AU[1] * y + AU[2] * z), AV[0] * x + AV[1] * y + AV[2] * z];
   };
   const line = pts => {                    // [lat, lon] points, lifted where they go round the back
     g.beginPath(); let on = false;
@@ -3471,10 +3546,11 @@ function drawGlobe(g, W, H, st, o) {
     g.stroke();
   };
   g.clearRect(0, 0, W, H);
-  const gReach = Math.hypot(W, H + 2 * MTOP) / 2 / r;
-  g.save(); g.beginPath(); if (gReach < 1) g.rect(0, 0, W, H); else g.arc(cx, cy, r, 0, 2 * Math.PI); g.fillStyle = css("--sea"); g.fill(); g.clip();
-  const gRho = gReach >= 1 ? Math.PI / 2 : Math.asin(gReach);   // how far from the centre the screen reaches (radians)
-  const lay = R && R.world && LAYER ? LAYER : null, kL = layerLevel(st), snap = !lay && snapFits(st, o.when) ? SNAP : null;
+  const gReach = Math.hypot(W, H + 2 * MTOP) / 2 / r, see = tilt ? globeView(W, H, { cx, cy, r, A, tilt }) : null;
+  g.save(); g.beginPath(); if (!tilt && gReach < 1) g.rect(0, 0, W, H); else g.arc(cx, cy, r, 0, 2 * Math.PI); g.fillStyle = css("--sea"); g.fill();
+  if (!tilt) g.clip();                     // seen at an angle, what stands on the globe reaches past its edge
+  const gRho = tilt ? see[4] : gReach >= 1 ? Math.PI / 2 : Math.asin(gReach);   // how far from the centre the screen reaches (radians)
+  const layG = R && R.world && LAYER ? LAYER : null, lay = tilt ? null : layG, kL = layerLevel(st), snap = !tilt && !lay && snapFits(st, o.when) ? SNAP : null;
   // terrain and the layer as pictures: each screen pixel looked up through the projection
   // zoomed in on the graphics chip, only the cells in view (and a margin) are worked out when the time or level moves
   const gwin = lay && !GG.failed && gRho < 1.2 ? (() => { const rd = gRho / rad + 1, half = Math.abs(MV.glat) + rd >= 89 ? 180 : Math.asin(Math.min(1, Math.sin(rd * rad) / cp0)) / rad;
@@ -3488,7 +3564,9 @@ function drawGlobe(g, W, H, st, o) {
   const geo = lay || (snap && snap.meta.geo), src = fine ? fine.cv : lay ? (gwin ? layerImage(lay, kL, o.when, gwin) : layerImage(lay, kL, o.when) && LIMG.px) : snap ? snap.px : null;
   // on the graphics chip when it can: every screen pixel blends the four nearest cells, as the flat map does (the
   // first version took the nearest cell, so the globe looked blocky next to the flat map, 14 Dec), and turning only redraws
-  const glImg = globeGL(W, H, { cx, cy, r, l0, sp0, cp0, gRho, geo, src, fine, gz: MV.gz || 1, key: fine ? "fine" + [fine.key, fine.c0, fine.c1, fine.r0, fine.r1] : lay ? LIMG.key + LIMG.win : snap ? "snap" + snapKey : "" });
+  const tall = tilt ? gTall() : 0, LL = D.levels_fl, top = LL[LL.length - 1], hOf = fl => Math.max(0, fl) / top * tall;
+  const glImg = globeGL(W, H, { cx, cy, r, A, tilt, geo, src, fine, gz: MV.gz || 1, key: fine ? "fine" + [fine.key, fine.c0, fine.c1, fine.r0, fine.r1] : lay ? LIMG.key + LIMG.win : snap ? "snap" + snapKey : "" });
+  if (tilt && GG.failed) { g.restore(); renderSoon(); return drawGlobe(g, W, H, st, o); }   // no graphics chip: straight down
   const gW = !glImg && 1 / (r * rad) < LDPP[1] ? landWorld() : null;   // finer coastlines once zoomed in (whole polygons: see tools/geo.py)
   if (!glImg && (land || gW)) {            // without the graphics chip: land, cut where it goes round the back and closed along the rim
     g.fillStyle = css("--land"); g.beginPath();   // all of it as one shape: tiles meet without a seam
@@ -3657,9 +3735,10 @@ function drawGlobe(g, W, H, st, o) {
     g.restore();
   }
   { const sigs = R && R.world && ov("warn") ? sigLive(o.when) : [];   // warnings in force now: outlines, a faint fill and an icon, as on the flat map
-    const c0 = Math.cos(l0), s0 = Math.sin(l0), pv = v => { const cd = v[2] * c0 + v[3] * s0; return [v[0] * (v[3] * c0 - v[2] * s0), cp0 * v[1] - sp0 * v[0] * cd, sp0 * v[1] + cp0 * v[0] * cd]; };
+    const pv = v => { const x = v[0] * v[2], y = v[0] * v[3], z = v[1]; return [AR[0] * x + AR[1] * y + AR[2] * z, AU[0] * x + AU[1] * y + AU[2] * z, AV[0] * x + AV[1] * y + AV[2] * z]; };
+    const away = c => { const cp = Math.cos(c[0] * rad); return Math.acos(Math.max(-1, Math.min(1, A.u[0] * cp * Math.cos(c[1] * rad) + A.u[1] * cp * Math.sin(c[1] * rad) + A.u[2] * Math.sin(c[0] * rad)))); };   // from the place looked at
     for (const sg of sigs) {
-      const E = sigEdge(sg, r * rad), c = sg._c; if (Math.acos(Math.max(-1, Math.min(1, pj(c[0], c[1])[2]))) > gRho + E.reach + 0.02) continue;   // round the back or off screen
+      const E = sigEdge(sg, r * rad), c = sg._c; if (away(c) > gRho + E.reach + 0.02) continue;   // round the back or off screen
       g.save(); g.strokeStyle = g.fillStyle = HAZ[sg.hazard][1]; g.lineWidth = 1.5; g.beginPath();
       for (let i = 0; i < E.dash.length; i += 2) { const a = pv(E.dash[i]), b = pv(E.dash[i + 1]); if (a[2] > 0 && b[2] > 0) { g.moveTo(cx + r * a[0], cy - r * a[1]); g.lineTo(cx + r * b[0], cy - r * b[1]); } }
       g.stroke(); g.beginPath(); let seen = false;
@@ -3673,7 +3752,7 @@ function drawGlobe(g, W, H, st, o) {
       g.save(); g.globalAlpha = Math.min(1, (z - 0.05) / 0.2); hazIcon(g, sg.hazard, x, y, HAZ[sg.hazard][1]); g.restore();   // fades towards the rim
     }
     drawBolts(g, o.when, r * rad, (la, lo) => { const q = pj(la, lo); return [q[0], q[1], (q[2] - 0.05) / 0.2]; }, W, H);   // fading towards the rim
-    for (const r of repLive(o.when)) { const q = pj(r[0], r[1]); if (q[2] > 0.05) repMark(g, q[0], q[1], r, kL); } }
+    if (!tilt) for (const r of repLive(o.when)) { const q = pj(r[0], r[1]); if (q[2] > 0.05) repMark(g, q[0], q[1], r, kL); } }
   { const thin = (pts, dash) => { g.save(); g.strokeStyle = css("--sub"); g.lineWidth = 1.5; g.globalAlpha = 0.7; g.setLineDash(dash); line(pts); g.restore(); };
     const flown = o.flown || [];
     flown.forEach(t => thin(t.pts, []));     // recent paths and the shortest path
@@ -3687,10 +3766,32 @@ function drawGlobe(g, W, H, st, o) {
     }
     if (flown.length) thin(Array.from({ length: 41 }, (_, i) => { const p = gcPoint(D.from, D.to, i / 40); return [p.lat, p.lon]; }), [4, 5]); }
   const plan = altFl;
-  g.lineCap = "round"; g.lineJoin = "round"; g.lineWidth = 6; g.strokeStyle = css("--card"); line(P.map(p => [p.lat, p.lon]));
+  // seen at an angle: a place at a height, [x, y, in sight]: past the edge of the globe it shows even from round the back
+  const pu = (la, lo, fl) => { const q = pj(la, lo), k = 1 + hOf(fl), x = cx + (q[0] - cx) * k, y = cy + (q[1] - cy) * k; return [x, y, q[2] > 0 || Math.hypot(x - cx, y - cy) > r ? 1 : -1]; };
+  const on = tilt ? pu : (la, lo) => pj(la, lo);
+  if (tilt) {                              // the globe's edge, then the turbulence over the land and its names
+    g.beginPath(); g.arc(cx, cy, r, 0, 2 * Math.PI); g.strokeStyle = css("--line"); g.lineWidth = 1; g.stroke();
+    if (layG) try { if (globeShapes({ cx, cy, r, A, lay3: layG, minute: Math.round(o.when / 60000) * 60000, hOf })) g.drawImage(GG.cv, 0, 0, W, H); } catch (e) { GG.failed = true; mapSoon(); }
+  }
+  if (tilt) {                              // its track on the ground, a faint wall up to it, and a line down each hour
+    const Q = P.map(p => [pj(p.lat, p.lon), pu(p.lat, p.lon, plan(p.t))]); g.save(); g.fillStyle = css("--sub"); g.globalAlpha = 0.13;
+    for (let i = 0; i < P.length;) { if (Q[i][0][2] <= 0) { i++; continue; } let j = i; while (j + 1 < P.length && Q[j + 1][0][2] > 0) j++;
+      g.beginPath(); for (let k = i; k <= j; k++) g.lineTo(Q[k][0][0], Q[k][0][1]); for (let k = j; k >= i; k--) g.lineTo(Q[k][1][0], Q[k][1][1]); g.closePath(); g.fill(); i = j + 1; }
+    g.strokeStyle = css("--sub"); g.globalAlpha = 0.6; g.lineWidth = 1.5; line(P.map(p => [p.lat, p.lon])); g.globalAlpha = 0.4; g.lineWidth = 1; g.beginPath();
+    for (let h = 1; h * 60 < st.dur; h++) { const t = trackAt(h * 60), a = pj(t.lat, t.lon), b = pu(t.lat, t.lon, plan(h * 60)); if (a[2] > 0) { g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); } }
+    g.stroke(); g.globalAlpha = 1;
+    // heights, up from the airport further left
+    const e = [P[0], P[P.length - 1]].map(p => [p, pj(p.lat, p.lon)]).filter(x => x[1][2] > 0 && x[1][0] > 0 && x[1][0] < W && x[1][1] > 0 && x[1][1] < H + 40).sort((a, b) => a[1][0] - b[1][0])[0];
+    if (e) { const at = f => pu(e[0].lat, e[0].lon, f), a = at(0), b = at(top), n = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, gap = n / top * 100, ev = gap >= 13 ? 100 : gap >= 6.5 ? 200 : 0, sx = (b[1] - a[1]) / n, sy = -(b[0] - a[0]) / n;
+      if (ev) { g.strokeStyle = g.fillStyle = css("--sub"); g.font = "10px B612,system-ui,sans-serif"; g.textAlign = "right"; g.textBaseline = "middle"; g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]);
+        for (let f = ev; f <= top; f += ev) { const q = at(f); g.moveTo(q[0], q[1]); g.lineTo(q[0] + sx * 4, q[1] + sy * 4); g.fillText(`${f / 10}k`, Math.max(24, q[0] + sx * 7), q[1] + sy * 7); } g.stroke(); } }
+    g.restore();
+  }
+  const lineUp = () => { g.beginPath(); let go = false; for (const p of P) { const q = pu(p.lat, p.lon, plan(p.t)); if (q[2] > 0) { go ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); go = true; } else go = false; } g.stroke(); };
+  g.lineCap = "round"; g.lineJoin = "round"; g.lineWidth = 6; g.strokeStyle = css("--card"); if (tilt) lineUp(); else line(P.map(p => [p.lat, p.lon]));
   g.lineWidth = 3.5;
   for (let i = 0; i < P.length - 1; i++) {
-    const a = pj(P[i].lat, P[i].lon), b = pj(P[i + 1].lat, P[i + 1].lon); if (a[2] <= 0 || b[2] <= 0) continue;
+    const a = on(P[i].lat, P[i].lon, plan(P[i].t)), b = on(P[i + 1].lat, P[i + 1].lon, plan(P[i + 1].t)); if (a[2] <= 0 || b[2] <= 0) continue;
     const tm = (P[i].t + P[i + 1].t) / 2; g.strokeStyle = catColor(Math.max(0, cat(edrAt(tm, plan(tm)))));
     g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
   }
@@ -3699,7 +3800,7 @@ function drawGlobe(g, W, H, st, o) {
     const ends = [P[0], P[P.length - 1]].map(p => pj(p.lat, p.lon)); let last = null;
     g.save(); g.font = "10px B612,system-ui,sans-serif"; g.textBaseline = "middle";
     for (let h = 1; h * 60 < st.dur; h++) {
-      const t = trackAt(h * 60), q = pj(t.lat, t.lon); if (q[2] <= 0) continue;
+      const t = trackAt(h * 60), q = on(t.lat, t.lon, plan(h * 60)); if (q[2] <= 0) continue;
       g.beginPath(); g.arc(q[0], q[1], 2.5, 0, 7); g.fill();
       const lx = q[0] + 7, ly = q[1] - 7;
       if ((last && Math.hypot(last[0] - q[0], last[1] - q[1]) < 24) || ends.some(e => e[2] > 0 && lx > e[0] - 30 && lx < e[0] + 50 && ly > e[1] - 14 && ly < e[1] + 14)) continue;
@@ -3709,40 +3810,43 @@ function drawGlobe(g, W, H, st, o) {
   for (const [i, name] of [[0, D.from.code], [P.length - 1, D.to.code]]) { const on = p => pj(p.lat, p.lon), q = on(P[i]); if (q[2] <= 0) continue;
     let v = leaves(P, on, i > 0); const n = Math.hypot(v[0], v[1]) || 1; if (Math.hypot(q[0] - v[0] / n * 34 - cx, q[1] - v[1] / n * 24 - cy) > r) v = [q[0] - cx, q[1] - cy];   // at the rim: inwards, not cut off by it
     apLabel(g, q[0], q[1], ...v, name, W, H); }
-  if (o.ring) { const q = pj(o.then.lat, o.then.lon); if (q[2] > 0) { g.save(); g.strokeStyle = css("--ink"); g.lineWidth = 2; g.setLineDash([3, 3]); g.beginPath(); g.arc(q[0], q[1], 8, 0, 7); g.stroke(); g.restore(); } }
+  if (o.ring) { const q = on(o.then.lat, o.then.lon, plan(o.tv)); if (q[2] > 0) { g.save(); g.strokeStyle = css("--ink"); g.lineWidth = 2; g.setLineDash([3, 3]); g.beginPath(); g.arc(q[0], q[1], 8, 0, 7); g.stroke(); g.restore(); } }
   hereDraw(g, (la, lo) => { const q = pj(la, lo); return q[2] > 0 ? [q[0], q[1]] : null; });
   MV.pxy = null; if (PICK) { const q = pj(PICK.lat, PICK.lon); if (q[2] > 0) { MV.pxy = [q[0], q[1]]; pickMark(g, q[0], q[1]); } }
-  { const q = pj(o.me.lat, o.me.lon);       // you, with a pointer the way the flight is heading
+  { const q = on(o.me.lat, o.me.lon, st.fl);   // you, with a pointer the way the flight is heading
     if (q[2] > 0) {
       g.fillStyle = css("--you"); g.strokeStyle = "#fff"; g.lineWidth = 3; g.lineJoin = "round";
-      const a = trackAt(Math.max(0, st.tc - 3)), b = trackAt(Math.min(st.dur, st.tc + 3)), qa = pj(a.lat, a.lon), qb = pj(b.lat, b.lon), hx = qb[0] - qa[0], hy = qb[1] - qa[1], hn = Math.hypot(hx, hy);
+      const [a, b] = [Math.max(0, st.tc - 3), Math.min(st.dur, st.tc + 3)].map(t => Object.assign({}, trackAt(t), { tm: t })), qa = on(a.lat, a.lon, plan(a.tm)), qb = on(b.lat, b.lon, plan(b.tm)), hx = qb[0] - qa[0], hy = qb[1] - qa[1], hn = Math.hypot(hx, hy);
       if (hn > 0.01 && st.t >= 0 && st.t <= st.dur) { const ux = hx / hn, uy = hy / hn, x = q[0], y = q[1];
         g.beginPath(); g.moveTo(x + ux * 17, y + uy * 17); g.lineTo(x - uy * 7 + ux * 5, y + ux * 7 + uy * 5); g.lineTo(x + uy * 7 + ux * 5, y - ux * 7 + uy * 5); g.closePath(); g.stroke(); g.fill(); }
       g.beginPath(); g.arc(q[0], q[1], 8, 0, 7); g.stroke(); g.fill();
     } }
   g.restore();
-  if (gReach >= 1) { g.beginPath(); g.arc(cx, cy, r, 0, 2 * Math.PI); g.strokeStyle = css("--line"); g.lineWidth = 1; g.stroke(); }
-  const fit = gFit(), z = MV.gz || 1; setProp($("zFit"), "hidden", Math.abs(z / fit.z - 1) < 0.01 && Math.abs(MV.glon - fit.lon) < 0.01 && Math.abs(MV.glat - fit.lat) < 0.01);
-  setProp($("zWorld"), "hidden", z <= 1); setProp($("zMe"), "hidden", MV.follow);
+  if (!tilt && gReach >= 1) { g.beginPath(); g.arc(cx, cy, r, 0, 2 * Math.PI); g.strokeStyle = css("--line"); g.lineWidth = 1; g.stroke(); }
+  const fit = tilt ? gFit3() : gFit(), z = MV.gz || 1; setProp($("zFit"), "hidden", (!tilt || Math.abs(MV.gb - fit.b) + Math.abs(MV.gp - fit.p) < 0.01) && Math.abs(z / fit.z - 1) < 0.01 && Math.abs(MV.glon - fit.lon) < 0.01 && Math.abs(MV.glat - fit.lat) < 0.01);
+  setProp($("zWorld"), "hidden", z <= 1 && !tilt); if (tilt) v3TopSync(); setProp($("zMe"), "hidden", MV.follow);
 }
 // ---------- the globe's terrain and shading on the graphics chip (WebGL1): one quad, each pixel projected back to a
 // place and looked up, with linear blending, in the world's shading picture and a terrain picture of the area in view.
 const GG = { gl: null, failed: false };
 // What the screen shows of the globe: lowest and highest latitude, and how far east and west of the middle (degrees; 180 = all round).
-function globeView(W, H, o) {
-  const all = [-90, 90, 180], n = 16; let a = 90, b = -90, h = 0;
+function globeView(W, H, o) {               // also how far east of the middle its own middle is, and how far from the middle it reaches (radians)
+  const all = [-90, 90, 180, 0, Math.PI / 2], A = o.A, n = 16; let a = 90, b = -90, w = 0, e = 0, far = 0;
+  const add = (X, Y, Z) => { const [la, lo] = gPlace(A, X, Y, Z), d = ((lo - MV.glon + 540) % 360 + 360) % 360 - 180; a = Math.min(a, la); b = Math.max(b, la); w = Math.min(w, d); e = Math.max(e, d);
+    far = Math.max(far, Math.acos(Math.max(-1, Math.min(1, X * (A.R[0] * A.u[0] + A.R[1] * A.u[1] + A.R[2] * A.u[2]) + Y * (A.U[0] * A.u[0] + A.U[1] * A.u[1] + A.U[2] * A.u[2]) + Z * (A.V[0] * A.u[0] + A.V[1] * A.u[1] + A.V[2] * A.u[2]))))); };
   for (let i = 0; i <= n; i++) for (const [x, y] of [[W * i / n, 0], [W * i / n, H], [0, H * i / n], [W, H * i / n]]) {
-    const X = (x - o.cx) / o.r, Y = (o.cy - y) / o.r, q = X * X + Y * Y; if (q >= 0.98) return all;   // the rim is in view
-    const Z = Math.sqrt(1 - q), la = Math.asin(o.cp0 * Y + o.sp0 * Z) / rad; a = Math.min(a, la); b = Math.max(b, la); h = Math.max(h, Math.abs(Math.atan2(X, o.cp0 * Z - o.sp0 * Y)) / rad);
+    const X = (x - o.cx) / o.r, Y = (o.cy - y) / o.r, q = X * X + Y * Y; if (!o.tilt && q >= 0.98) return all;   // the rim is in view
+    if (q < 1) add(X, Y, Math.sqrt(1 - q));
   }
-  for (const s of [1, -1]) if (s * o.sp0 > 0 && Math.abs(o.cy - s * o.cp0 * o.r - H / 2) < H / 2) { h = 180; if (s > 0) b = 90; else a = -90; }   // a pole is in view
-  return [a, b, h];
+  if (o.tilt) for (let i = 0; i < 180; i++) { const t = i * Math.PI / 90, X = Math.cos(t), Y = Math.sin(t), x = o.cx + X * o.r, y = o.cy - Y * o.r; if (x > -9 && x < W + 9 && y > -9 && y < H + 9) add(X, Y, 0); }   // the horizon, where it is in view
+  for (const s of [1, -1]) if (s * A.V[2] > 0 && Math.abs(o.cx + s * A.R[2] * o.r - W / 2) < W / 2 && Math.abs(o.cy - s * A.U[2] * o.r - H / 2) < H / 2) { w = -180; e = 180; if (s > 0) b = 90; else a = -90; }   // a pole is in view
+  return [a, b, (e - w) / 2, (e + w) / 2, far];
 }
 function globeGL(W, H, o) {
   if (GG.failed) return null;
   let gl = GG.gl;
   if (!gl) try {
-    const cv = document.createElement("canvas"); gl = cv.getContext("webgl", { premultipliedAlpha: true, alpha: true, antialias: false });
+    const cv = document.createElement("canvas"); gl = cv.getContext("webgl", { premultipliedAlpha: true, alpha: true, antialias: true });
     if (!gl) throw 0;
     const comp = (t, src) => { const x = gl.createShader(t); gl.shaderSource(x, src); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; };
     const pr = gl.createProgram();
@@ -3752,14 +3856,14 @@ precision highp float;
 #else
 precision mediump float;
 #endif
-      uniform vec3 C; uniform vec3 V; uniform float Hh; uniform vec4 L; uniform vec3 LS; uniform vec4 T; uniform vec2 on;
+      uniform vec3 C; uniform mat3 A; uniform float Hh; uniform vec4 L; uniform vec3 LS; uniform vec4 T; uniform vec2 on;
       uniform sampler2D lay; uniform sampler2D ter;
       const float D = 57.29577951;
       void main() {
         vec2 f = vec2(gl_FragCoord.x, Hh - gl_FragCoord.y);
         float X = (f.x - C.x) / C.z, Y = -(f.y - C.y) / C.z, q = X * X + Y * Y;
         if (q >= 1.0) discard;
-        float Z = sqrt(1.0 - q), lat = asin(clamp(V.z * Y + V.y * Z, -1.0, 1.0)) * D, lon = (V.x + atan(X, V.z * Z - V.y * Y)) * D;
+        float Z = sqrt(1.0 - q), lat, lon; vec3 P = A * vec3(X, Y, Z); lat = asin(clamp(P.z, -1.0, 1.0)) * D; lon = atan(P.y, P.x) * D;
         vec4 c = vec4(0.0);
         if (on.x > 0.5) {               // L: lo0, la1, step, rows; LS: columns, rows, 1 when it goes all the way round. Across the picture's edge the two edge columns are blended by hand
           float x = mod(lon - L.x, 360.0) / L.z, v = (L.y - lat) / (L.z * L.w), n = LS.x;
@@ -3782,7 +3886,7 @@ precision mediump float;
     const ap = gl.getAttribLocation(pr, "p"); gl.enableVertexAttribArray(ap); gl.vertexAttribPointer(ap, 2, gl.FLOAT, false, 0, 0);
     const tex = () => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v); return t; };
     const U = n => gl.getUniformLocation(pr, n);
-    GG.gl = gl; GG.cv = cv; GG.pr = pr; GG.tl = tex(); GG.tt = tex(); GG.U = { C: U("C"), V: U("V"), Hh: U("Hh"), L: U("L"), LS: U("LS"), T: U("T"), on: U("on"), lay: U("lay"), ter: U("ter") };
+    GG.gl = gl; GG.cv = cv; GG.pr = pr; GG.b = b; GG.ap = ap; GG.tl = tex(); GG.tt = tex(); GG.U = { C: U("C"), A: U("A"), Hh: U("Hh"), L: U("L"), LS: U("LS"), T: U("T"), on: U("on"), lay: U("lay"), ter: U("ter") };
     gl.uniform1i(GG.U.lay, 0); gl.uniform1i(GG.U.ter, 1);
     cv.addEventListener("webglcontextlost", e => {   // as the 3D view: a fresh canvas a moment later
       e.preventDefault(); const lost = (GG.lost || 0) + 1;
@@ -3807,7 +3911,7 @@ precision mediump float;
   const tOn = !!(ov("terrain") && terrIx()), lOn = !!land || !!LIX;
   let T = null;
   if (tOn || lOn) {
-    const ppd = o.r * rad * dpr, B = GG.tb, [n0, n1, nh] = globeView(W, H, o), glon = MV.glon;   // device pixels a degree; what the screen shows
+    const ppd = o.r * rad * dpr, B = GG.tb, [n0, n1, nh, nc] = globeView(W, H, o), glon = MV.glon + nc;   // device pixels a degree; what the screen shows
     let box = B, off = B ? Math.abs(((glon - B[0] - B[2] / 2) % 360 + 540) % 360 - 180) : 0;
     if (!B || n0 < B[1] - B[3] - 1e-6 || n1 > B[1] + 1e-6 || (B[2] < 360 && off + nh > B[2] / 2 + 1e-6) || ppd > B[6] * 1.2 || ppd < B[6] * 0.6 || B[7] !== dpr) {
       const pd = (n1 - n0) * 0.2, la0 = Math.max(-90, n0 - pd), la1 = Math.min(90, n1 + pd), h = nh * 1.4 >= 180 ? 180 : nh * 1.4;
@@ -3838,15 +3942,52 @@ precision mediump float;
     }
     T = GG.tb;
   }
-  if (!doL && !T) return null;
+  if (!doL && !T && !o.tilt) return null;
   gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.useProgram(GG.pr); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.bindBuffer(gl.ARRAY_BUFFER, GG.b); gl.enableVertexAttribArray(GG.ap); gl.vertexAttribPointer(GG.ap, 2, gl.FLOAT, false, 0, 0);
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, GG.tl); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, GG.tt);
-  gl.uniform3f(Uf.C, o.cx * dpr, o.cy * dpr, o.r * dpr); gl.uniform3f(Uf.V, o.l0, o.sp0, o.cp0); gl.uniform1f(Uf.Hh, h);
+  gl.uniform3f(Uf.C, o.cx * dpr, o.cy * dpr, o.r * dpr); gl.uniformMatrix3fv(Uf.A, false, new Float32Array([...o.A.R, ...o.A.U, ...o.A.V])); gl.uniform1f(Uf.Hh, h);
   if (doL) { gl.uniform4f(Uf.L, ...GG.lq); gl.uniform3f(Uf.LS, ...GG.ls); }
   if (T) gl.uniform4f(Uf.T, T[0], T[1], T[2], T[3]);
   gl.uniform2f(Uf.on, doL ? 1 : 0, T ? 1 : 0);
   gl.drawArrays(gl.TRIANGLES, 0, 6);
   return cv;
+}
+// The 3D view's shapes (v3Field, v3Nets) standing on the globe: the same grid of places and heights, bent round the sphere by the
+// shader, so turning, tilting, zooming and a new height only redraw; a new minute works them out again.
+function globeShapes(o) {
+  const gl = GG.gl, w = GG.cv.width, h = GG.cv.height, dpr = Math.min(2, devicePixelRatio || 1);
+  if (!GG.sf) {
+    const comp = (t, src) => { const x = gl.createShader(t); gl.shaderSource(x, src); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; }, hp = "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n";
+    const pr = gl.createProgram();
+    gl.attachShader(pr, comp(gl.VERTEX_SHADER, `attribute vec3 p; attribute vec3 n; uniform mat3 A; uniform vec3 C; uniform vec2 S; uniform vec3 g0; uniform vec3 gd; uniform vec2 cut; varying vec3 q; varying float lit;
+      void main() { vec3 a = g0 + p * gd; float h = clamp(a.z, cut.x, cut.y), cl = cos(a.y), sl = sin(a.y), co = cos(a.x), so = sin(a.x);   // a: longitude, latitude (radians), height
+        vec3 u = vec3(cl * co, cl * so, sl), P = u * (1.0 + h), m = vec3(-so, co, 0.0) * n.x / (gd.x * max(cl, 0.05)) + vec3(-sl * co, -sl * so, cl) * n.y / gd.y + u * n.z / gd.z;
+        q = vec3(dot(A[0], P), dot(A[1], P), dot(A[2], P)); m = normalize(m);
+        lit = 0.72 + 0.28 * abs(dot(m, u));   // the tops in the key's colour, the sides darker
+        gl_Position = vec4((C.x + C.z * q.x) / S.x * 2.0 - 1.0, 1.0 - (C.y - C.z * q.y) / S.y * 2.0, -q.z * 0.4, 1.0); }`));
+    gl.attachShader(pr, comp(gl.FRAGMENT_SHADER, hp + `uniform vec4 col; varying vec3 q; varying float lit;
+      void main() { float d = dot(q.xy, q.xy); if (d < 1.0 && q.z < sqrt(1.0 - d) - 0.0005) discard;   // round the back of the globe
+        gl_FragColor = vec4(col.rgb * lit * col.a, col.a); }`));
+    gl.linkProgram(pr); if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
+    const U = {}; for (const k of ["A", "C", "S", "g0", "gd", "cut", "col"]) U[k] = gl.getUniformLocation(pr, k);
+    GG.sf = { pr, U, p: gl.getAttribLocation(pr, "p"), n: gl.getAttribLocation(pr, "n"), b: [0, 1, 2].map(() => gl.createBuffer()) };
+  }
+  const lay = o.lay3, G = v3Region(lay), T = D.thresholds, SF = GG.sf, LL = D.levels_fl, key = [lay.id, o.minute, G.x0, G.x1, G.y0, G.y1, lay.tl.map(t => t ? 1 : 0).join(""), v3Near()].join("|");
+  if (!SF.mesh || SF.mesh.key !== key || SF.mesh.top !== v3TopFl()) {
+    const F = SF.mesh && SF.mesh.key === key ? SF.mesh.F : v3Field(lay, o.minute, G); if (!F) return false; const m = { key, top: v3TopFl(), F, n: [] }, FC = v3Cut(F, m.top);
+    [T.light, T.moderate, T.severe].forEach((t, i) => { const a = v3Nets(FC, t * 100); gl.bindBuffer(gl.ARRAY_BUFFER, SF.b[i]); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW); m.n[i] = a.length / 6; }); SF.mesh = m;
+  }
+  const F = SF.mesh.F, U = SF.U, stp = lay.step, h0 = o.hOf(LL[0]);
+  gl.useProgram(SF.pr); gl.uniformMatrix3fv(U.A, false, new Float32Array([...o.A.R, ...o.A.U, ...o.A.V])); gl.uniform3f(U.C, o.cx * dpr, o.cy * dpr, o.r * dpr); gl.uniform2f(U.S, w, h);
+  gl.uniform3f(U.g0, (lay.lo0 + (G.x0 - F.q / 2) * stp) * rad, (lay.la0 + (G.y0 - F.q / 2) * stp) * rad, h0 - o.hOf(F.dfl)); gl.uniform3f(U.gd, F.q * stp * rad, F.q * stp * rad, o.hOf(F.dfl)); gl.uniform2f(U.cut, h0, o.hOf(v3TopFl()));
+  gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.disableVertexAttribArray(GG.ap); gl.enableVertexAttribArray(SF.p); gl.enableVertexAttribArray(SF.n);
+  for (const [i, alpha] of [[0, 0.42], [1, 0.85], [2, 1]]) {   // each over the last and only its nearest face, as in the 3D view, so each keeps its colour
+    if (!SF.mesh.n[i]) continue; const c = rgbOf(catColor(i + 1)).map(x => x / 255);
+    gl.clear(gl.DEPTH_BUFFER_BIT); gl.bindBuffer(gl.ARRAY_BUFFER, SF.b[i]); gl.vertexAttribPointer(SF.p, 3, gl.FLOAT, false, 24, 0); gl.vertexAttribPointer(SF.n, 3, gl.FLOAT, false, 24, 12); gl.uniform4f(U.col, c[0], c[1], c[2], alpha);
+    gl.colorMask(false, false, false, false); gl.drawArrays(gl.TRIANGLES, 0, SF.mesh.n[i]); gl.colorMask(true, true, true, true); gl.drawArrays(gl.TRIANGLES, 0, SF.mesh.n[i]);
+  }
+  gl.disableVertexAttribArray(SF.p); gl.disableVertexAttribArray(SF.n); return true;
 }
 // Your altitude (flight level) at the map's moment: through the climb and descent too, not only the cruise.
 // Before takeoff or after landing, with the map at now, the cruise in the middle of the flight.

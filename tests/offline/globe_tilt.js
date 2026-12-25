@@ -1,0 +1,57 @@
+// The globe seen at an angle: the flight and the turbulence stand on it at their heights, change with the time slider and end at
+// the altitude slider; one finger moves it, two tilt, turn and zoom; the tilt button goes back to straight down. Synthetic flights.
+//   node tests/offline/globe_tilt.js [http://127.0.0.1:8765] [out dir]   (prints PASS/FAIL lines)
+const { chromium } = require("playwright");
+const BASE = process.argv[2] || "http://127.0.0.1:8765", OUT = process.argv[3] || "", NOW = Date.parse("2030-01-15T07:00:00Z"), sleep = ms => new Promise(r => setTimeout(r, ms));
+let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "FAIL ") + what + (ok ? "" : "  " + JSON.stringify(extra))); if (!ok) bad++; };
+const A = { LAX: { code: "LAX", icao: "KLAX", name: "Los Angeles", lat: 33.943, lon: -118.408, tz: 2 }, NRT: { code: "NRT", icao: "RJAA", name: "Tokyo", lat: 35.765, lon: 140.386, tz: 230 }, LHR: { code: "LHR", icao: "EGLL", name: "London", lat: 51.47, lon: -0.45, tz: 1 }, IST: { code: "IST", icao: "LTFM", name: "Istanbul", lat: 41.27, lon: 28.75, tz: 1 }, JFK: { code: "JFK", icao: "KJFK", name: "New York", lat: 40.64, lon: -73.78, tz: 2 }, HKG: { code: "HKG", icao: "VHHH", name: "Hong Kong", lat: 22.31, lon: 113.92, tz: 230 } };
+const spy = () => { const C = CanvasRenderingContext2D.prototype, S = window.SPY = { hours: [] }, wrap = (k, f) => { const o = C[k]; C[k] = function (...a) { if (this.canvas.id === "map") f(a, this); return o.apply(this, a); }; };
+  const start = () => { S.hours = []; S.rim = null; }; wrap("clearRect", start); if (C.reset) wrap("reset", start); wrap("arc", a => { if (a[2] === 2.5) S.hours.push([a[0], a[1]]); if (a[2] > 60) S.rim = [a[0], a[1], a[2]]; });
+  if (window.NOGL) { const g = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (k, ...a) { return /webgl/.test(k) ? null : g.call(this, k, ...a); }; } };
+(async () => {
+  if (OUT) require("fs").mkdirSync(OUT, { recursive: true });
+  const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+  const open = async (from, to, hours, dur, nogl) => {
+    const ctx = await browser.newContext({ viewport: { width: 412, height: 820 }, colorScheme: "dark", hasTouch: true, serviceWorkers: "block" }); await ctx.clock.setFixedTime(NOW); await ctx.route("https://**", r => r.abort());
+    const p = await ctx.newPage(); p.errs = []; p.on("pageerror", e => p.errs.push(String(e))); if (nogl) await p.addInitScript("window.NOGL = 1"); await p.addInitScript(spy);
+    const WF = { name: "TST123", from: A[from], to: A[to], depMs: NOW - hours * 3600e3, dur, cruise: 370, follow: false, src: "public" };
+    await p.addInitScript(`localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify(WF))})`);
+    await p.goto(BASE + "/WTD/"); await p.waitForSelector("#stage", { state: "visible", timeout: 60000 }); await sleep(1500); await p.click('[data-view="globe"]'); await sleep(900);
+    p.box = await p.locator("#map").boundingBox(); p.cdp = await ctx.newCDPSession(p); return p;
+  };
+  const seen = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r({ hours: SPY.hours, rim: SPY.rim })))));
+  const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const rough = p => p.evaluate(() => { const c = document.getElementById("map"), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0, h = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 130 && d[i] - d[i + 2] > 60) { n++; h = (h * 31 + i) % 1e9; } return [n, h]; });   // orange pixels
+  const set = (p, id, f) => p.$eval("#" + id, (e, f) => { e.value = +e.min + (e.max - e.min) * f; e.dispatchEvent(new Event("input", { bubbles: true })); }, f);
+  const fingers = async (p, from, to) => { const at = q => q.map((v, id) => ({ x: p.box.x + v[0], y: p.box.y + v[1], id })), send = (type, q) => p.cdp.send("Input.dispatchTouchEvent", { type, touchPoints: q });
+    await send("touchStart", at(from)); for (let i = 1; i <= 12; i++) await send("touchMove", at(from.map((v, k) => [0, 1].map(j => v[j] + (to[k][j] - v[j]) * i / 12)))); await send("touchEnd", []); await sleep(200); };
+  const short = async () => {
+    const p = await open("LHR", "IST", -2, 220), s = await seen(p), hidden = id => p.$eval("#" + id, e => e.hidden);
+    check(await p.getAttribute("#gTilt", "aria-pressed") === "true" && !await hidden("v3Box") && await hidden("layerBox"), "the globe opens at an angle, with the altitude cut");
+    check(s.hours.every(q => q[0] > 0 && q[0] < p.box.width && q[1] > 52 && q[1] < p.box.height), "the whole flight is on the screen", s.hours);
+    await set(p, "mapT", 0.5); await sleep(400); const a = await rough(p); if (OUT) await p.screenshot({ path: OUT + "/tilt.png" });
+    await set(p, "mapT", 1); await sleep(400); const b = await rough(p); check(a[0] > 300 && a[1] !== b[1], "the turbulence stands there and changes with the time", [a, b]);
+    await set(p, "v3Top", 0); await sleep(300); const c = await rough(p); check(c[0] < b[0] / 2, "the altitude slider cuts it off", [b, c]); await p.click("#v3All");
+    await p.click("#gTall"); await sleep(200); const t = await seen(p); check(t.hours[1][1] < s.hours[1][1] - 5, "the heights button makes it taller", [s.hours, t.hours]);
+    await p.click("#tabAll"); await sleep(300); await set(p, "mapT", 0.9); await sleep(700); check((await rough(p))[1] !== b[1], "2 days: it follows the moment shown"); await p.click("#tabFlight");
+    await p.click("#gTilt"); await sleep(300); const f = await seen(p); check(await hidden("v3Box") && !await hidden("layerBox") && f.hours.length > 1, "the tilt button: straight down, with the altitude slider", f);
+    check(!p.errs.length, "no page errors", p.errs); await p.context().close();
+  };
+  const touch = async () => {
+    const p = await open("LAX", "NRT", -2, 640), mid = [p.box.width / 2, p.box.height / 2 + 26]; await p.mouse.move(p.box.x + mid[0], p.box.y + mid[1]); for (let i = 0; i < 6; i++) { await p.mouse.wheel(0, -60); await sleep(20); }
+    let s = await seen(p); const i = s.hours.map((q, j) => [gap(q, mid), j]).sort((a, b) => a[0] - b[0])[0][1]; let was = s;
+    await fingers(p, [mid], [[mid[0] + 60, mid[1] + 40]]); s = await seen(p); check(gap([was.hours[i][0] + 60, was.hours[i][1] + 40], s.hours[i]) < 20, "one finger: the ground moves with it", [was.hours[i], s.hours[i]]);
+    was = s; const down = r => r[1] - p.box.height / 2 - 26;   // how far the globe's middle is below the screen's: more, the more it is tilted
+    await fingers(p, [[150, 330], [250, 330]], [[150, 250], [250, 250]]); s = await seen(p); check(down(s.rim) / s.rim[2] > down(was.rim) / was.rim[2] + 0.1 && Math.abs(s.rim[2] - was.rim[2]) < 1, "two fingers up: it tilts, and doesn't zoom", [was.rim, s.rim]);
+    was = s; await fingers(p, [[140, 260], [260, 260]], [[90, 260], [310, 260]]); s = await seen(p); check(s.rim[2] / was.rim[2] > 1.4 && Math.abs(down(s.rim) / s.rim[2] - down(was.rim) / was.rim[2]) < 0.01, "apart: it zooms, and doesn't tilt", [was.rim, s.rim]);
+    was = s; const dir = h => Math.atan2(h[i + 1][1] - h[i][1], h[i + 1][0] - h[i][0]); await fingers(p, [[140, 260], [260, 260]], [[170, 200], [230, 320]]); s = await seen(p);
+    check(Math.abs(Math.sin(dir(s.hours) - dir(was.hours))) > 0.15, "round: it turns", [dir(was.hours), dir(s.hours)]); await p.click("#zFit"); await sleep(200); check(!await p.locator("#zFit").isVisible(), "the route button goes back to the whole flight");
+    check(!p.errs.length, "gestures: no page errors", p.errs); await p.context().close();
+  };
+  const pole = async () => {                 // in the air, over the top of the world
+    const p = await open("JFK", "HKG", 5, 930), m = [p.box.x + 200, p.box.y + 260]; await p.mouse.move(...m); for (let j = 0; j < 40; j++) { if (j % 2) await p.mouse.wheel(0, j < 24 ? -60 : 60); else { await p.mouse.down(); await p.mouse.move(m[0] + 30, m[1] + 60, { steps: 2 }); await p.mouse.up(); await p.mouse.move(...m); } }
+    const s = await seen(p); check(s.rim && s.rim.every(Number.isFinite) && s.hours.flat().every(Number.isFinite) && !p.errs.length, "dragged and zoomed over the pole: nothing breaks", [s, p.errs]); await p.context().close();
+  };
+  const plain = async () => { const p = await open("LHR", "IST", -2, 220, true); check(await p.$eval("#layerBox", e => !e.hidden) && !await p.locator("#gTilt").isVisible() && !p.errs.length, "without a graphics chip: straight down, no tilt button", p.errs); await p.context().close(); };
+  await Promise.all([short(), touch(), pole(), plain()]); await browser.close(); process.exit(bad ? 1 : 0);
+})();
