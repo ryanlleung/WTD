@@ -39,4 +39,10 @@ const kept = l.tl.filter((t, i) => t && (i < 3 || i > 5)).length; asked = 0; for
 check(!asked && !wait.length && kept <= 4, "held still, it stops fetching and keeps 4 maps besides the flight's", [n, asked, kept]);
 now = 0; m.layerWant(l, 0); for (const t of [2, 6, 9, 12, 15.5]) { now = t; m.layerWant(l, t); } check(most <= 2, "two maps at a time", most); await settle();
 check(l.tl[15] && l.tl[16], "a quick drag ends on the maps it stopped at", l.tl);
+
+// ---------- the way rough air moves from one map to the next: a narrow band that jumps its own width in three hours
+const gFlow = new Function(cut("function gFlow(", "let gbWk") + "; return gFlow;")(), band = s => { const a = new Float32Array(360 * 75); for (let y = 30; y < 50; y++) for (let x = 0; x < 3; x++) a[y * 360 + (357 + s + x) % 360] = 40; return a; };
+const fl = gFlow({ a: band(0), b: band(5), mw: 360, mh: 75, la0: -75 }), fi = (6 * fl.w + 60) * 4, fv = [0, 1].map(c => (fl.out[fi + c] - 128) / 8);
+check(Math.abs(fv[0] - 10) < 1 && Math.abs(fv[1]) < 0.5, "a band's way from one map to the next, across the edge of the map", fv);
+const st = gFlow({ a: band(0), b: band(0), mw: 360, mh: 75, la0: -75 }); check(st.out.every((v, i) => i % 4 > 1 || v === 128), "nothing moved: no way found", null);
 process.exit(bad ? 1 : 0);
