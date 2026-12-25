@@ -57,11 +57,12 @@ h1{font:700 21px/1.15 var(--mono);white-space:nowrap;overflow:hidden;text-overfl
 .ts .guess{color:var(--c2)}.f.guess{border-color:var(--c2)}
 .ts span{display:inline-flex;align-items:center;gap:3px}#route{gap:9px}
 .top>.ib{flex:none;padding:0 10px;font-size:14px;min-height:42px;gap:5px}.top>.ib .i{width:17px;height:17px}
-#posBtn.live{color:var(--good)}#fresh.ok::after{content:"";width:13px;height:13px;margin-left:-1px;background:var(--good);-webkit-mask:var(--tick) center/contain no-repeat;mask:var(--tick) center/contain no-repeat;--tick:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 12.5 9 18.5 21 5.5' fill='none' stroke='black' stroke-width='3.4'/%3E%3C/svg%3E")}#fresh[data-busy] .i{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}#fresh.warn{color:var(--c3);border-color:var(--c3)}
+#posBtn.live{color:var(--good)}#fresh.ok::after{content:"";width:13px;height:13px;margin-left:-1px;background:var(--good);-webkit-mask:var(--tick) center/contain no-repeat;mask:var(--tick) center/contain no-repeat;--tick:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 12.5 9 18.5 21 5.5' fill='none' stroke='black' stroke-width='3.4'/%3E%3C/svg%3E")}#fresh[data-busy] .i{animation:spin 1s linear infinite reverse}@keyframes spin{to{transform:rotate(360deg)}}#fresh.warn{color:var(--c3);border-color:var(--c3)}
 /* one-line notices */
 .note{flex:none;display:flex;align-items:center;gap:8px;width:100%;min-height:32px;padding:5px var(--pad);border:0;border-top:1px solid var(--line);border-radius:0;background:var(--card);font-size:13px;text-align:left}
 .note .i{width:17px;height:17px;color:var(--c2)}.note>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #updMsg button{min-height:34px;margin-left:auto}
+#pops{position:relative;height:0;z-index:40}#pops>*{position:absolute;left:var(--pad);right:var(--pad);top:4px;width:auto;border:1px solid var(--line);border-radius:10px;background:var(--card);box-shadow:0 4px 14px rgb(0 0 0/.35)}#pops>#updMsg:not([hidden])~#warnTop:not([hidden]),#pops>#updMsg:not([hidden])~#trkProg{top:44px}
 .prog{flex:none;display:flex;gap:8px;align-items:center;color:var(--sub);padding:3px var(--pad)}.prog .i{width:15px;height:15px}.prog span{flex:1;height:4px;border-radius:2px;background:var(--line);overflow:hidden}.prog b{font-size:12px;font-weight:400}.prog i{display:block;height:100%;width:0;background:var(--acc);transition:width .8s}.prog.bad i{background:var(--c3)}
 main:not([data-sheet=""],[data-sheet=prof]) #warnTop{display:none}
 #stage[data-v=globe],#stage[data-v="3d"]{background:var(--bg)}
@@ -232,9 +233,9 @@ main #home #chart{display:block}#stage{grid-row:1/4;min-height:0}#status{grid-co
   <button type="button" id="posBtn" class="ib needs-flight" aria-label="Position and altitude"><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg><span>Clock</span></button>
   <button type="button" id="fresh" class="ib" hidden aria-label="Refresh"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg><span></span></button>
 </header>
-<div class="note" id="updMsg" hidden role="status"></div>
+<div id="pops"><div class="note" id="updMsg" hidden role="status"></div>
 <button type="button" class="note needs-flight" id="warnTop" hidden></button>
-<div id="trkProg" class="prog" hidden role="progressbar" aria-label="Fetching past routes" title="Fetching past routes" aria-valuemin="0" aria-valuemax="100"><svg class="i" aria-hidden="true"><use href="#i-track"/></svg><b></b><span><i></i></span></div>
+<div id="trkProg" class="prog" hidden role="progressbar" aria-label="Fetching past routes" title="Fetching past routes" aria-valuemin="0" aria-valuemax="100"><svg class="i" aria-hidden="true"><use href="#i-track"/></svg><b></b><span><i></i></span></div></div>
 <div id="body">
 <div id="home" class="needs-flight">
   <section id="status" aria-label="Turbulence now">
