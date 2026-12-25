@@ -1208,14 +1208,14 @@ function skyAt(a, when) {
   return { f, fc, obs, art, word: SKY[art], temp: near ? Math.round(obs.temp) + "°" : "" };
 }
 let WXHITS = [];                           // the warnings ahead on the route, as listed under the picture (sigOnRoute)
-const WX_ART = (() => {
-  const g = "light-dark(#93a7b2,#b9c8d0)", cl = `<path d="M9 23h13a5 5 0 0 0 0-10 7.500 7.500 0 0 0-14.400 1.900A4.200 4.200 0 0 0 9 23z" fill="${g}"/>`, up = `<g transform="translate(0 -5)">${cl}</g>`;
-  const drops = (d, c = "var(--c1)") => `<path d="${d}" stroke="${c}" stroke-width="2.400" stroke-linecap="round" fill="none"/>`, y = "light-dark(#e09a00,#ffc53d)";
-  const sun = `<g stroke="${y}" stroke-width="2.200" stroke-linecap="round"><circle cx="16" cy="16" r="6" fill="${y}"/><path d="M16 4v2.500M16 25.500V28M4 16h2.500M25.500 16H28M7.500 7.500l1.800 1.800M22.700 22.700l1.800 1.800M7.500 24.500l1.800-1.800M22.700 9.300l1.800-1.800"/></g>`;
-  const moon = '<path d="M25 19.500A10 10 0 0 1 12.500 7a10 10 0 1 0 12.500 12.500z" fill="light-dark(#7c8db0,#d5def0)"/>', with_ = q => `<g transform="translate(9 -2) scale(.72)">${q}</g><g transform="translate(-1 3)">${cl}</g>`;
-  return { sun, moon, cloud: `<g transform="translate(0 1)">${cl}</g>`, partday: with_(sun), partnight: with_(moon), drizzle: up + drops("M13 22l-1.500 4M20 22l-1.500 4"), rain: up + drops("M11 22l-2 5M17 22l-2 5M23 22l-2 5"),
-    heavy: up + drops("M9 21l-3 7M14.500 21l-3 7M20 21l-3 7M25.500 21l-3 7"), snow: up + drops("M9 23v.1M16 23v.1M23 23v.1M12.500 27.500v.1M19.500 27.500v.1"), heavysnow: up + drops("M7 22v.1M13 22v.1M19 22v.1M25 22v.1M10 26v.1M16 26v.1M22 26v.1M13 30v.1M19 30v.1"),
-    ice: up + drops("M11 22l-2 5M23 22l-2 5") + drops("M16.500 23v.1M16 28v.1", "#ec4899"), fog: up + drops("M6 22.500h20M9 27.500h14", g), storm: up + `<path d="M17.500 17l-6.500 8h4.500l-2 6 7.500-9h-4.500l3-5z" fill="${y}"/>` };
+const WX_ART = (() => {                    // thin lines in the text's colour, as the app's other icons; only what falls has a colour
+  const cl = "M9 23h13a5 5 0 0 0 .6-9.960A7.500 7.500 0 0 0 8.100 14.700 4.200 4.200 0 0 0 9 23z", c = '<path d="' + cl + '"/>', up = `<g transform="translate(0 -5)">${c}</g>`, low = `<g transform="translate(-2 3)">${c}</g>`;
+  const fall = (d, col = "var(--c1)") => `<path d="${d}" stroke="${col}"/>`, dots = (d, col) => `<path d="${d}" stroke="${col || "currentColor"}" class="dot"/>`;
+  const sun = '<circle cx="16" cy="16" r="5.500"/><path d="M16 4.500v2.500M16 25v2.500M4.500 16H7M25 16h2.500M7.900 7.900l1.700 1.700M22.400 22.400l1.700 1.700M7.900 24.100l1.700-1.700M22.400 9.600l1.700-1.700"/>', moon = '<path d="M25 19.500A10 10 0 0 1 12.500 7a10 10 0 1 0 12.500 12.500z"/>';
+  return { sun, moon, cloud: `<g transform="translate(0 -1)">${c}</g>`, partday: low + '<path d="M16.300 8.700a4.800 4.800 0 1 1 7.300 6M20.500 2.500v1.800M28.500 10.500h1.800M14.800 4.800l1.300 1.300M26.200 4.800l-1.300 1.300"/>', partnight: low + '<path d="M16.800 8.300a7 7 0 0 1 4.700-5.300 6 6 0 0 0 7.600 7.700 7 7 0 0 1-4 4.700"/>',
+    drizzle: up + fall("M13 22l-1.200 3.500M20 22l-1.200 3.500"), rain: up + fall("M11 22l-2 5.500M17 22l-2 5.500M23 22l-2 5.500"), heavy: up + fall("M9 21.500l-2.500 7M14 21.500l-2.500 7M19 21.500l-2.500 7M24 21.500l-2.500 7"),
+    snow: up + dots("M10 23v.1M16 23v.1M22 23v.1M13 27.500v.1M19 27.500v.1"), heavysnow: up + dots("M8 22v.1M13.500 22v.1M19 22v.1M24.500 22v.1M10.700 25.500v.1M16.200 25.500v.1M21.700 25.500v.1M13.500 29v.1M19 29v.1"),
+    ice: up + fall("M11 22l-2 5.500M23 22l-2 5.500") + dots("M16.500 23v.1M15.500 27.500v.1", "#ec4899"), fog: up + '<path d="M6 22.500h20M9 27h14"/>', storm: up + fall("M16.500 20.500l-3 4.500h4.500l-3 4.500", "var(--c2)") };
 })();
 function wxArt(f, day) {                   // the picture for one observation or forecast period
   const w = f.wxString || "", c = (f.clouds || []).map(q => q[0]);
@@ -1239,7 +1239,7 @@ function cityAt(a, ms) {
   const i = Math.floor(x), n = Math.round(x), day = sunElev(a.lat, a.lon, ms) > -0.833 ? 0 : 1, [art, word] = CSKY[c[1][n]], of = v => Array.isArray(v) ? v[day] : v;
   return { temp: Math.round(c[0][i] + ((c[0][i + 1] ?? c[0][i]) - c[0][i]) * (x - i)), art: of(art), word: of(word), gust: c[2][n] };
 }
-const deg = v => `${v}\u00b0`.replace("-", "\u2212"), wxPic = k => `<svg viewBox="0 0 32 32" aria-hidden="true">${WX_ART[k]}</svg>`;
+const deg = v => `${v}\u00b0`.replace("-", "\u2212"), wxPic = k => `<svg class="wxi" viewBox="0 0 32 32" aria-hidden="true">${WX_ART[k]}</svg>`;
 // The Weather sheet: where you land (now, once landed) big on top with its next hours, then a line each for what matters on the way.
 function drawWeather(st) {
   const P = D.points; if (P.length < 3) return; cityGet();
