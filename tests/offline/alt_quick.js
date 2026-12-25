@@ -32,7 +32,7 @@ const WF = { name: "", from: { code: "LAX", icao: "KLAX", name: "Los Angeles", l
     check(s.S.fl === 390 && s.own === "Set by you" && s.val === "39,000 ft", `${width}: kept after a reload`, s);
     await page.click("#posBtn"); await page.click("#altQuick button:has-text('Auto')"); await sleep(300); s = await st();
     check(s.S.alt === "auto" && s.sel === "auto" && s.own === "GPS or plan", `${width}: Auto goes back to GPS or plan`, s);
-    const baro = async v => { await page.fill("#baro", v); await page.press("#baro", "Enter"); await sleep(300); return { ...await st(), msg: await page.textContent("#baroMsg") }; };
+    const baro = async v => { if (!await page.isVisible("#baro")) await page.click("#baroMore summary"); await page.fill("#baro", v); await page.press("#baro", "Enter"); await sleep(300); return { ...await st(), msg: await page.textContent("#baroMsg") }; };
     s = await baro("1010");
     check(s.S.alt === "auto" && /fit/.test(s.msg), `${width}: a ground-level pressure sets nothing`, s);
     s = await baro("790"); const fl = s.S.fl;

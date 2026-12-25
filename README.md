@@ -31,8 +31,8 @@ The official forecast reaches about two days ahead, so open the page within two 
 
 In the air:
 
-- Airplane mode leaves GPS on. The page uses your position to find where you are along the route, and GPS altitude for your flight level when the phone reports it. Without GPS, **Position → Cabin hPa** takes a cabin pressure typed in from a barometer app and gives a rough altitude (±2,000 to 4,000 ft, cruise only).
-- **No GPS fix?** Under **Position → Seat-back screen**, type the distance the in-flight map shows to one, two or three cities (city name or airport code). One distance places you along the planned route. Two or more also show how far off it you are. The page then sets its clock from that fix, so the position keeps moving.
+- Airplane mode leaves GPS on. The page uses your position to find where you are along the route, and GPS altitude for your flight level when the phone reports it. Without GPS, **Position → From cabin pressure** takes a cabin pressure typed in from a barometer app and gives a rough altitude (±2,000 to 4,000 ft, cruise only).
+- **No GPS fix?** Under **Position → Distances to cities**, type the distance the in-flight map shows to one, two or three cities (city name or airport code). One distance places you along the planned route. Two or more also show how far off it you are. The page then sets its clock from that fix, so the position keeps moving.
 - Without either, it goes by the clock. Tap **Position → Took off now** when the wheels leave the ground.
 
 How it times the flight:
