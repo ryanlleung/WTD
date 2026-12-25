@@ -862,6 +862,33 @@ def test_extrapolate_past_forecast():
     assert r.returncode == 0 and "FAIL" not in r.stdout, r.stdout + r.stderr
 
 
+def test_flown_routes():
+    """tools/flown_routes.py: a made-up takeoff and landing at a real airport, cut, told apart by runway and grouped."""
+    try:
+        import numpy  # noqa: F401
+    except ImportError:
+        return
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+    import flown_routes as fr
+    c, (end, ax, ay, ux, uy, n) = "LAX", next(e for e in fr.ends("LAX") if e[0] == "25R")
+    o, elev = fr.ORIGIN[c], fr.INFO[c][0]
+
+    def point(t, along, side, ft):         # metres out from the threshold along the runway, and right of it
+        x, y = ax + along * ux + side * uy, ay + along * uy - side * ux
+        return [t, o[0] + y / 110574, o[1] + x / (fr.math.cos(fr.math.radians(o[0])) * 111320), "ground" if ft is None else ft + elev]
+    out = [point(i * 10, n + i * 1000, max(0, i - 20) * 500, 300 + i * 150) for i in range(120)]
+    trace = out + [point(5000 + i * 10, -(120 - i) * 1000, min(0, (i - 90) * 200), (120 - i) * 170) for i in range(120)] + [point(6200 + i, 200 + 60 * i, 0, None) for i in range(6)]
+    got = fr.one_aircraft(json.dumps({"trace": trace}).encode())
+    assert [(g[0], g[1], g[2]) for g in got] == [("LAX", "25R", 0), ("LAX", "25R", 1)], got
+    dep, arr = got[0][3], got[1][3]
+    assert all(abs(fr.math.hypot(*g[-1][:2]) - fr.RADIUS) < 400 for g in (dep, arr)), "cut on the circle"
+    ways = fr.group([(fr.finish(c, "25R", 0, dep), 250)] * 5 + [(None, 10)])
+    assert len(ways) == 1 and ways[0][0] == 5 and ways[0][2][17] == 5 and ways[0][1][0][:2] == [round(ax), round(ay)], ways
+    # last heard abeam the runway: brought in by a base leg, marked as a guess, onto the centreline
+    lost = fr.finish(c, "25R", 1, [[round(ax), round(ay), 0, 0], [round(ax - 1000 * ux), round(ay - 1000 * uy), 170, 0], [round(ax + 20000 * ux + 30000 * uy), round(ay + 20000 * uy - 30000 * ux), 7000, 1]])
+    assert [p[3] for p in lost] == [0, 0, 1, 1, 1] and [p[2] for p in lost] == sorted(p[2] for p in lost), lost
+
+
 def test_ils_approaches():
     """The route's ends paired with runways and landings flown as an ILS (tests/ils.mjs)."""
     import shutil

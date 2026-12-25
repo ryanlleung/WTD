@@ -56,6 +56,12 @@ jobs:
           path: .terrain
           key: terrain-${{ hashFiles('tools/terrain.py') }}
 
+      - name: Keep the terrain round airports between runs
+        uses: actions/cache@v4
+        with:
+          path: .apterrain
+          key: apterrain-${{ hashFiles('tools/airport_terrain.py', 'tools/terrain.py', 'site/flown/*.json', 'site/rwgeo.json') }}
+
       - name: Gather everything the site shows
         run: |
           mkdir -p _site
