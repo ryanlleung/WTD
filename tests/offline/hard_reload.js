@@ -32,6 +32,13 @@ const look = page => page.evaluate(async () => {
   // the header's refresh button: nothing new, then offline (a new page version is tried at the end)
   await page.click('nav [data-go=""]:visible'); await page.click("#fresh"); await page.waitForFunction(() => /Up to date/.test(document.getElementById("updMsg").textContent), null, { timeout: 15000 }).catch(() => {});
   const sr = await look(page); ok["refresh: nothing new, says so"] = /Up to date/.test(sr.upd) && sr.url === s0.url && !sr.wide;
+  ok["refresh: names the run"] = /\d\dZ run/.test(sr.upd);
+  await page.waitForFunction(() => !document.getElementById("fresh").dataset.busy, null, { timeout: 5000 }).catch(() => {});
+  // the site doesn't answer: never "up to date"
+  await page.route("**/data/wafs/index.json?check=*", r => r.abort());
+  await page.click("#fresh"); await page.waitForFunction(() => /check/.test(document.getElementById("updMsg").textContent), null, { timeout: 15000 }).catch(() => {});
+  const sf = await look(page); ok["refresh, site down: couldn't check"] = /Couldn't check/.test(sf.upd) && !/Up to date/.test(sf.upd);
+  await page.unroute("**/data/wafs/index.json?check=*");
   await page.waitForFunction(() => !document.getElementById("fresh").dataset.busy, null, { timeout: 5000 }).catch(() => {});
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
   await ctx.setOffline(true); await page.click("#fresh"); await sleep(300); ok["refresh offline: says so"] = /offline/i.test((await look(page)).upd); await ctx.setOffline(false);

@@ -4904,10 +4904,17 @@ async function checkNew() {
   if (updating || !navigator.onLine) return false;
   lastCheck = Date.now();
   try {
-    const r = await fetch("data/wafs/index.json", { cache: "no-store" }); if (!r.ok) return false;
-    const j = await r.json(); if (!j || !j.generated_utc || (WX && j.generated_utc === WX.generated_utc)) return false;
-  } catch (e) { return false; }
+    const r = await fetch("data/wafs/index.json?check=" + Date.now(), { cache: "no-store", signal: AbortSignal.timeout(10000) }); if (!r.ok) return null;
+    const j = await r.json(); if (!j || !j.generated_utc) return null;
+    if (WX && j.generated_utc === WX.generated_utc) return false;
+  } catch (e) { return null; }   // null: couldn't check, never "up to date"
   return startWorld();
+}
+// The newest NOAA run in the copy, as "00Z".
+function runTag() { const r = WX && WX.times && WX.times.map(x => x.run).filter(Boolean).sort().pop(), m = r && /T(\d\d)/.exec(r); return m ? m[1] + "Z" : ""; }
+function haveSay(got, made) {
+  const what = got === null ? "Couldn't check." : stageFailed ? "Newer forecast didn't download; using saved." : got ? "New forecast." : "Up to date with site.";
+  return what + (runTag() ? ` ${runTag()} run` : "") + (made ? `, copied ${fromNow(made)}.` : ".");
 }
 setInterval(() => { if (document.visibilityState === "visible") checkNew(); }, 10 * 60000);
 addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Date.now() - lastCheck > 5 * 60000) checkNew().then(askFresh); });
@@ -4926,7 +4933,7 @@ async function updateNow() {
   if (!ghTok()) {                          // no token: just fetch what the site has (it updates itself)
     if (!navigator.onLine) { updSay("You're offline."); return; }
     updSay("Checking…"); const got = WX ? await checkNew() : (tiles.clear(), await startWorld() || await fetchSite(true)), made = WX && Date.parse(WX.generated_utc);
-    updSay((stageFailed ? "A newer forecast didn't finish downloading; still using the saved one." : got ? "New forecast loaded." : "Up to date.") + (made ? ` Copied ${fromNow(made)}.` : ""));
+    updSay(haveSay(got, made));
     return;
   }
   if (!navigator.onLine) { updSay("You're offline."); return; }
@@ -4963,7 +4970,8 @@ async function refreshNow() {
     if (v && !$("appjs").getAttribute("src").endsWith("?v=" + v[1])) { await hardReload(); return; }
     if (ghTok() && WX) {
       const got = await checkNew(), made = Date.parse(WX.generated_utc);
-      if (got || Date.now() - made < 20 * 60000) { updSay(`${got ? "New forecast loaded" : "Up to date"}. Copied ${fromNow(made)}.`); return; }
+      if (got === null) { updSay(haveSay(null, made)); return; }
+      if (got || Date.now() - made < 20 * 60000) { updSay(haveSay(got, made)); return; }
     }
     await updateNow();
   } finally { refreshing = false; delete f.dataset.busy; }

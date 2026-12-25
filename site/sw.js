@@ -60,7 +60,7 @@ self.addEventListener("fetch", e => {
   const req = e.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
-  if (/\/sw\.js$/.test(url.pathname)) return;   // asked for to see what the site has (refreshNow, hardReload): never from the phone's copy
+  if (/\/sw\.js$/.test(url.pathname) || url.searchParams.has("check")) return;   // ?check: checkNew asks what the site has, never the phone's copy   // asked for to see what the site has (refreshNow, hardReload): never from the phone's copy
   if (url.origin === self.location.origin && (/\/data\/wafs\/[^/]+\.gz$|\.woff2$/.test(url.pathname) || (/\/(app\.js|geo\/land\/.+\.json|geo\/terrain\/.+\.bin)$/.test(url.pathname) && url.search && url.search !== "?v=dev" && !/index\.json$/.test(url.pathname)))) {
     // Fonts come new with each version of the page (CORE). Forecast files are named by run, app.js by version (not in a local preview, ?v=dev) and coastline and terrain tiles by build, so they never change: from the phone when it has them.
     e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(res => {
