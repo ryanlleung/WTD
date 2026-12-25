@@ -29,6 +29,7 @@ const wf = { name: "TST555", from: { code: "LHR", icao: "EGLL", name: "London", 
     return { ctx, page, errors, msg: () => page.evaluate(() => document.getElementById("qMsg").textContent), kind: () => page.evaluate(() => (JSON.parse(localStorage.getItem("wtd:data") || "null") || {}).route_kind) };
   };
   let o = await open(false);
+  for (let i = 0; i < 40 && !/token/.test(await o.msg()); i++) await sleep(250);   // a busy machine can take longer than the 4 s to get there
   check(/token/.test(await o.msg()) && !asks.length, "without a token: says to add one, asks nothing", await o.msg()); await o.ctx.close();
   o = await open(true);
   check(/Fetching past routes/.test(await o.msg()), "with a token: says the routes are being fetched", await o.msg());
