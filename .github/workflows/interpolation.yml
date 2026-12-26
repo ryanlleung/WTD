@@ -3,7 +3,7 @@ name: Score the interpolation
 # Only on a pull request that changes the scoring itself. Reads NOAA's public maps, prints scores, publishes nothing.
 on:
   pull_request:
-    paths: ["tools/interpolation/**"]
+    paths: ["tools/interpolation/**", "tools/learn_between.py"]
 
 permissions:
   contents: read
@@ -21,8 +21,8 @@ jobs:
         with: { python-version: "3.12", cache: pip }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: pip install -r requirements.txt scikit-learn
+      - run: pip install -r requirements.txt scikit-learn lightgbm
       - if: matrix.what == 'rules'
         run: python tools/interpolation/fetch.py /tmp/maps && node tools/interpolation/score.mjs /tmp/maps
       - if: matrix.what == 'learned'
-        run: python tools/interpolation/learn.py
+        run: python tools/learn_between.py --score

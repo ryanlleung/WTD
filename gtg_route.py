@@ -852,21 +852,24 @@ BETWEEN_GAIN, BETWEEN_SMOOTH = 0.75, 3           # the estimate averaged over 3 
 CALM = 0.12             # what a blank place on the official maps (below 0.14) counts as; CALM in site/app.js
 
 
-def fetch_between(run, fhr):
-    """WTD's estimate at BETWEEN and BETWEEN_BY for one GFS file, on the maps' pixels: {FL: 600x900}."""
+def fetch_between(run, fhr, want=None):
+    """WTD's estimate and what it is made of at BETWEEN and BETWEEN_BY (or want) for one GFS file, on the maps' pixels:
+    ({FL: 600x900}, {FL: [BETWEEN_PARTS, 600, 900]})."""
     import numpy as np
-    want = {**BETWEEN, **BETWEEN_BY}
+    want = want or {**BETWEEN, **BETWEEN_BY}
     hpa = range(min(want.values()) - 25, max(want.values()) + 26, 25)
     ymd, hh, err = run.strftime("%Y%m%d"), run.strftime("%H"), None
+    pick = [PREDICTORS.index(n) for n in BETWEEN_PARTS]
     for m in GFS_MIRRORS:
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 pairs = []
                 for t in GFS_FILES:
                     pairs += fetch_gfs_file(m.format(ymd=ymd, hh=hh) + t.format(hh=hh, fhr=fhr), Window(-90, 90, 0, 359.75), tmp, hpa)
-            edr, _ = gfs_hour_fields(pairs)
-            return {fl: gfs_on_wafs(np.nan_to_num(edr[p].data if edr[p].lats[0] > edr[p].lats[-1] else edr[p].data[::-1])[:, :1440])
-                    for fl, p in want.items()}
+            edr, _, parts = gfs_hour_fields(pairs, want_predictors=True)
+            on = lambda p, a: gfs_on_wafs(np.nan_to_num(a if edr[p].lats[0] > edr[p].lats[-1] else a[::-1])[:, :1440])
+            return ({fl: on(p, edr[p].data) for fl, p in want.items()},
+                    {fl: np.stack([on(p, parts[p][k]) for k in pick]).astype("float32") for fl, p in want.items()})
         except Exception as e:
             err = e
     raise WafsMapError(f"GFS {run:%d %b %HZ} +{fhr} h: {err}")
@@ -875,15 +878,79 @@ def fetch_between(run, fhr):
 def between(lo, hi, w, est=None):
     """A level a share w of the way from the official map lo to hi, as the maps show it (0 below WAFS_MIN, steps
     of 0.02). est: the estimate at (lo, the level, hi), fitted to the maps; without it a plain line."""
+    return between_step(between_line(lo, hi, w, est))
+
+
+def between_line(lo, hi, w, est=None):
     import numpy as np
     if est is None:
-        v = np.where(lo > 0, lo, CALM) * (1 - w) + np.where(hi > 0, hi, CALM) * w
-    else:
-        e0, em, e1 = est
-        full = lambda o, e: np.where(o > 0, o, np.minimum(e, WAFS_MIN - 0.01))
-        v = full(lo, e0) * (1 - w) + full(hi, e1) * w + BETWEEN_GAIN * (em - e0 * (1 - w) - e1 * w)
+        return np.where(lo > 0, lo, CALM) * (1 - w) + np.where(hi > 0, hi, CALM) * w
+    e0, em, e1 = est
+    full = lambda o, e: np.where(o > 0, o, np.minimum(e, WAFS_MIN - 0.01))
+    return full(lo, e0) * (1 - w) + full(hi, e1) * w + BETWEEN_GAIN * (em - e0 * (1 - w) - e1 * w)
+
+
+def between_step(v):
+    import numpy as np
     step = np.floor(np.round(v / 0.02, 4))
     return np.where(v >= WAFS_MIN - 1e-6, np.minimum(step * 0.02 + 0.01, EDR_MAX), 0).astype("float32")
+
+
+# Better than the rule above: a model learned from the maps themselves (tools/learn_between.py), each inner level held back
+# and worked out from the ones either side. It answers with the EDR to expect; cuts turn that into the maps' steps, so that as
+# much is rough as on the maps. Without a model (lightgbm missing, nothing published yet) the rule stands.
+LEVEL_HPA = {240: 400, 270: 350, 300: 300, 340: 250, 390: 200, 450: 150, **BETWEEN}
+BETWEEN_LOW = 0.10      # what a blank place counts as when learning
+BETWEEN_PARTS = ("ellrod1", "brown2", "frontRi", "shear", "deformation", "stability", "speed", "theta_gradient",
+                 "divergence", "vorticity", "mountain_wave", "storm")
+BETWEEN_INPUTS = ("rule", "line", "below", "above", "below max", "below mean", "above max", "above mean", "rule max 5", "rule mean 5",
+                  "line mean 9", "next below", "next above", "est", "est mean 7", "est below", "est above", "share", "gap", "latitude",
+                  *("p " + n for n in BETWEEN_PARTS), *("d below " + n for n in BETWEEN_PARTS[:8]), *("d above " + n for n in BETWEEN_PARTS[:8]))
+
+
+def wafs_lats():
+    """Latitude of each row of the maps' pixels."""
+    import numpy as np
+    top = math.log(math.tan(math.pi / 4 + math.radians(WAFS_LAT) / 2))
+    return np.degrees(2 * np.arctan(np.exp(top - (np.arange(WAFS_SIZE[1]) + 0.5) / WAFS_SIZE[1] * 2 * top)) - np.pi / 2)
+
+
+def spread(a, k, biggest=False):
+    """The mean (or largest) of k x k pixels round each, across 180 degrees too."""
+    import numpy as np
+    r = k // 2
+    for ax in (0, 1):
+        q = np.pad(a, ((r, r), (0, 0)), mode="edge") if ax == 0 else np.pad(a, ((0, 0), (r, r)), mode="wrap")
+        n, cut = a.shape[ax], lambda i: q[i:i + a.shape[0]] if ax == 0 else q[:, i:i + a.shape[1]]
+        out = cut(0).copy()
+        for i in range(1, k):
+            np.maximum(out, cut(i), out=out) if biggest else np.add(out, cut(i), out=out)
+        a = out if biggest else out / k
+    return a
+
+
+def between_inputs(edr, est, parts, fl):
+    """What the model sees for level fl, [pixels, BETWEEN_INPUTS]. edr: the official levels (fl itself isn't looked at);
+    est: fit_between(...); parts: from fetch_between."""
+    import numpy as np
+    lev = [x for x in sorted(edr) if x >= 180 and x != fl]
+    a, b = max(x for x in lev if x < fl), min(x for x in lev if x > fl)
+    lo, hi, w = edr[a], edr[b], (fl - a) / (b - a)
+    two, top = edr[max([x for x in lev if x < a], default=a)], edr[min([x for x in lev if x > b], default=b)]
+    rule, line = between_line(lo, hi, w, (est[a], est[fl], est[b])), between_line(lo, hi, w)
+    shape = lo.shape
+    rows = [rule, line, lo, hi, spread(lo, 3, True), spread(lo, 3), spread(hi, 3, True), spread(hi, 3), spread(rule, 5, True), spread(rule, 5),
+            spread(line, 9), two, top, est[fl], spread(est[fl], 7), est[a], est[b], np.full(shape, w), np.full(shape, b - a),
+            np.repeat(np.abs(wafs_lats())[:, None], shape[1], 1), *parts[fl]]
+    rows += [parts[fl][k] - parts[x][k] for x in (a, b) for k in range(8)]
+    return np.stack([r.ravel() for r in rows], 1).astype("float32")
+
+
+def between_values(p, cuts):
+    """The model's answers as the maps show EDR. cuts: [[EDR, the answer from which it is shown], ...]."""
+    import numpy as np
+    at = np.searchsorted(np.maximum.accumulate([c for _, c in cuts]), p, side="right")
+    return np.array([0.0] + [v for v, _ in cuts], "float32")[at]
 
 
 def fit_between(est, edr):
