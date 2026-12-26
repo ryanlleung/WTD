@@ -53,11 +53,13 @@ const avoid = (l, m, dl, dm) => ({ flown: { light: l, moderate: m }, direct: { l
     const L = await air(), lt = await text("#sh-air"); await shot("landing");
     check(/^NRT 12:30 AM local$/.test(L.page) && /^(34|16)[LR]$/.test(on(L)) && /headwind \d+ knots, suggested$/.test(L.rw[0][2]) && on(L) === L.rw[0][0] && L.rw.length === 4 && L.label === `ILS approach to runway ${on(L)}, from above` && fits(L), w + "landing first in the air: the runway into the wind, all four ends", L);
     check(/Storms at times/.test(lt) && /6° Rain/.test(lt) && /22 kt cross 1\d/.test(lt) && /descent|bumps/.test(lt) && clean(lt), w + "landing: sky, wind and descent, storms at times", lt);
+    { const t = await page.getAttribute('#sh-air .apf svg[aria-label="Wind from 20 degrees"] path', "transform", { timeout: 2000 }).catch(() => null); check(t === "rotate(200 12 12)", w + "the wind's arrow stands beside its speed and points the way it blows", t); }
     const other = L.rw[3][0]; await page.click(`[data-rw="${other}"]`); await sleep(300); const L2 = await air();
     check(on(L2) === other && L2.label.includes(other) && L2.rw[0][0] === L.rw[0][0], w + "another runway is one tap", L2);
     await page.click('[data-end="0"]'); await sleep(300); const T = await air(), tt = await text("#sh-air"); await shot("takeoff");
     check(/^LAX 9:20 PM/.test(T.page) && /^2[45][LR]$/.test(on(T)) && T.rw.length === 8 && T.label === `Takeoff from runway ${on(T)}, from above` && fits(T), w + "takeoff's page: the runway into the wind of eight ends", T);
     check(/Fair/.test(tt) && /14 kt cross \d/.test(tt) && /climb|bumps/.test(tt) && clean(tt), w + "takeoff: sky, wind and climb", tt);
+    { const t = await page.getAttribute('#sh-air .apf svg[aria-label="Wind from 250 degrees"] path', "transform", { timeout: 2000 }).catch(() => null); check(t === "rotate(70 12 12)", w + "the wind's arrow stands beside its speed and points the way it blows", t); }
     if (width === 412) { await page.reload(); await page.waitForSelector("#stage", { state: "visible", timeout: 60000 }); await sleep(2500); await page.click('nav [data-go="air"]'); await sleep(500); check(on(await air()) === other, w + "the chosen runway is kept after a reload"); }
     await page.click('[data-end="1"]'); await page.click(`[data-rw="${L.rw[0][0]}"]`); await sleep(200); check(await page.evaluate(() => !(JSON.parse(localStorage.getItem("wtd:state")).rwy || {})[1]), w + "back to the suggestion follows the wind again");
     check(await page.locator(".apo").isVisible(), w + "what is on the ground is drawn, with its credit");

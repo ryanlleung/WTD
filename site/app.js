@@ -1463,11 +1463,10 @@ function apRoutes(cv, st, n, p) {          // the routes near the airport: the o
     g.fillStyle = css("--you"); g.strokeStyle = css("--card"); g.lineWidth = 2.5; g.beginPath(); g.arc(x, z, 7, 0, 7); g.fill(); g.stroke();
   }
 }
-const WCOL = 62;                           // the wind arrow's own column, left of the runways: one place at every airport
-function apRunways(cv, n, p, from) {       // the runways close up, to scale, their numbers at the ends; the one used in colour, with the beam in or the way out
-  const rows = RWG[p.code], left = from == null ? 0 : WCOL, v = apView(cv, p, rows.flatMap(q => [[q[2], q[3]], [q[4], q[5]]]), [38, 46, 38, 46 + left]); APHIT = []; if (!v) return;
+function apRunways(cv, n, p) {             // the runways close up, to scale, their numbers at the ends; the one used in colour, with the beam in or the way out
+  const rows = RWG[p.code], v = apView(cv, p, rows.flatMap(q => [[q[2], q[3]], [q[4], q[5]]]), [38, 46, 38, 46]); APHIT = []; if (!v) return;
   const { g, W, H, X, Y, s } = v, acc = css("--acc"), ink = css("--ink"), wide = Math.max(7, Math.min(14, 60 * s));
-  g.save(); g.beginPath(); g.rect(left, 0, W - left, H); g.clip();
+  g.save();
   if (n) apBeam(v, p, 2 * Math.hypot(W, H) / s, 200 / s);
   else { g.globalAlpha = 0.9; v.line([[p.bx, p.by], [p.bx + p.ux * 2 * W / s, p.by + p.uy * 2 * W / s]], acc, 2.5, [2, 8]); g.globalAlpha = 1; }
   const mine = q => q[0] === p.end || q[1] === p.end;
@@ -1479,7 +1478,7 @@ function apRunways(cv, n, p, from) {       // the runways close up, to scale, th
   for (const [end, x, y, ux, uy] of ends) { // outward from the end; where two would touch, further out, then to the side
     const w = g.measureText(end).width + 12, h = 22; let b = null;
     for (const [out, side] of [[20, 0], [20, 14], [20, -14], [34, 0], [34, 22], [34, -22], [46, 0], [46, 30], [46, -30]]) {
-      const cx = Math.max(left + w / 2 + 3, Math.min(W - w / 2 - 3, X(x) + ux * out - uy * side)), cy = Math.max(h / 2 + 3, Math.min(H - h / 2 - 3, Y(y) - uy * out - ux * side)), c = [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2];
+      const cx = Math.max(w / 2 + 3, Math.min(W - w / 2 - 3, X(x) + ux * out - uy * side)), cy = Math.max(h / 2 + 3, Math.min(H - h / 2 - 3, Y(y) - uy * out - ux * side)), c = [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2];
       if (!put.some(o => c[0] < o[2] + 2 && c[2] > o[0] - 2 && c[1] < o[3] + 2 && c[3] > o[1] - 2)) { b = c; break; }
     }
     if (!b) continue; put.push(b); APHIT.push([end, ...b]);
@@ -1487,11 +1486,6 @@ function apRunways(cv, n, p, from) {       // the runways close up, to scale, th
     g.fillStyle = on ? css("--onacc") : ink; g.fillText(end, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2 + 0.5);
   }
   g.textAlign = "left"; v.planes(p.code); g.restore();
-  if (left) {                              // the wind, blowing the way it blows
-    const c1 = css("--c1"), kx = left / 2, ky = H / 2, r = 23; g.strokeStyle = css("--line"); g.lineWidth = 1; g.beginPath(); g.moveTo(left - 0.5, 0); g.lineTo(left - 0.5, H); g.stroke();
-    g.beginPath(); g.arc(kx, ky, r, 0, 7); g.strokeStyle = c1; g.lineWidth = 1.2; g.stroke();
-    g.save(); g.translate(kx, ky); g.rotate((from + 180) * rad); g.strokeStyle = g.fillStyle = c1; g.lineWidth = 3; g.beginPath(); g.moveTo(0, 15); g.lineTo(0, -4); g.stroke(); g.beginPath(); g.moveTo(0, -17); g.lineTo(8, -3); g.lineTo(-8, -3); g.closePath(); g.fill(); g.restore();
-  }
 }
 function drawAirports(st) {
   const card = $("apCard"), box = $("apBox"); if (!D || !D.from || !D.to) { card.hidden = true; return; }
@@ -1526,7 +1520,7 @@ function drawAirports(st) {
     return `<button type="button" data-rw="${esc(q.end)}" aria-pressed="${q.end === pk.end}" aria-label="Runway ${esc(q.end)}${q.why === "live" ? ", in use now" : t ? `, ${h < 0 ? "tail" : "head"}wind ${Math.abs(h)} knots` : ""}${q === pk.all[0] ? ", suggested" : ""}"><b>${esc(q.end)}</b>${t ? `<small${h <= -5 && q.why !== "live" ? ' class="bad"' : ""}>${t}</small>` : ""}</button>`; }).join("") : "");
   const fact = (icon, val, sub, col) => `<div>${icon}<span><b${col ? ` style="color:${col}"` : ""}>${val}</b><small>${sub || "&nbsp;"}</small></span></div>`;
   set(".apf", fact(wxPic(sky ? sky.art : "cloud"), temp || word, temp ? word : "") +
-    (f && f.wspd != null ? fact(uico("wind"), f.wspd ? `${f.wspd} kt` : "Calm", !f.wspd ? "" : cross > 15 ? `cross ${Math.round(cross)}` : f.wgst ? `gusts ${f.wgst}` : from == null ? "all round" : pk ? `cross ${Math.round(cross)}` : "", col) : "") +
+    (f && f.wspd != null ? fact(from == null ? uico("wind") : `<svg viewBox="0 0 24 24" role="img" aria-label="Wind from ${from} degrees"><path transform="rotate(${(from + 180) % 360} 12 12)" d="M12 21V4M5.500 10.500L12 4l6.500 6.500" fill="none" stroke="var(--c1)" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/></svg>`, f.wspd ? `${f.wspd} kt` : "Calm", !f.wspd ? "" : cross > 15 ? `cross ${Math.round(cross)}` : f.wgst ? `gusts ${f.wgst}` : from == null ? "all round" : pk ? `cross ${Math.round(cross)}` : "", col) : "") +
     (bump >= 0 ? fact(`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${bump ? "M2 14c2-6 4-6 6 0s4 6 6 0 4-6 6 0" : "M2 12h20"}" fill="none" stroke="var(--c${bump})" stroke-width="2.400" stroke-linecap="round"/></svg>`, CATS[bump], bump ? "bumps" : n ? "descent" : "climb", bump > 1 ? `var(--c${bump})` : "") : ""));
   const real = pk && pk.way, guess = pk && (!real || real[1].some(q => q[3])), key = (t, dash) => `<span><svg viewBox="0 0 24 8" aria-hidden="true"><path d="M1 4h22"${dash ? ' stroke-dasharray="6 5"' : ""}/></svg>${t}</span>`;
   set(".apsrc", (real ? key("Flown") : "") + (guess ? key("Guess", true) : ""));   // whether the path drawn is real or made up
@@ -1539,7 +1533,7 @@ function drawAirports(st) {
     const kx = Math.cos(a.lat * rad) * 111320, v = apView(m, { o: [a.lat, a.lon], kx, ky: 110574 }, [[-46000, -46000], [46000, 46000]], [40, 10, 10, 10], true, APM);   // no runways known: the area and the route
     if (v) v.line(D.points.map(q => v.m(q.lat, q.lon)), css("--acc"), 3);
   };
-  APM.draw(); if (pk) apRunways(r, n, pk, from);
+  APM.draw(); if (pk) apRunways(r, n, pk);
 }
 // ---------- what the Weather and Airports sheets share
 const uico = n => `<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;
