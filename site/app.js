@@ -4545,8 +4545,10 @@ async function askTracks(nm, from, to) {
 }
 // The bar under the header while past routes are fetched: the GitHub runs' progress, then the file.
 // p: 0..1, null hides it; bad: a run failed.
+let trkShut = false;                     // closed with its ×: stays closed until this fetch ends
 function trkShow(p, bad) {
-  const e = $("trkProg"); e.hidden = p == null; if (p == null) return;
+  const e = $("trkProg"); if (p == null) trkShut = false; e.hidden = p == null || (trkShut && !bad); if (p == null) return;
+  if (!e.querySelector(".nx")) closeX(e, () => { trkShut = true; });
   e.querySelector("b").textContent = bad ? "Past routes: fetch failed" : `Fetching past routes ${Math.round(p * 100)}%`;
   e.classList.toggle("bad", !!bad); e.querySelector("i").style.width = Math.round(p * 100) + "%"; e.setAttribute("aria-valuenow", Math.round(p * 100));
 }
@@ -5287,10 +5289,17 @@ const REPO = (() => { const h = location.hostname, p = location.pathname.split("
 const WF_FILE = "forecast.yml", GH_API = `https://api.github.com/repos/${REPO}/actions`, GH_PAGE = `https://github.com/${REPO}/actions/workflows/${WF_FILE}`;
 const ghTok = () => { try { return localStorage.getItem("wtd:ghtoken") || ""; } catch (e) { return ""; } };
 let updHide = 0;
+// A small × on a notice that floats over the page: it closes until something new is said.
+function closeX(el, done) {
+  const x = document.createElement("button"); x.type = "button"; x.className = "ib nx"; x.setAttribute("aria-label", "Close"); x.title = "Close";
+  x.innerHTML = '<svg class="i" aria-hidden="true"><use href="#i-x"/></svg>';
+  x.addEventListener("click", e => { e.stopPropagation(); el.hidden = true; if (done) done(); }); el.appendChild(x);
+}
 function updSay(text, link) {
   const m = $("updMsg"); m.textContent = text || ""; m.hidden = !text; clearTimeout(updHide);
   if (text && !updating) updHide = setTimeout(() => { m.hidden = true; }, link ? 30000 : 10000);   // an answer goes by itself, so it doesn't keep a line of the screen
   if (text && link) { const a = document.createElement("a"); a.href = GH_PAGE; a.target = "_blank"; a.rel = "noopener"; a.textContent = " Open on GitHub"; m.appendChild(a); }
+  if (text) closeX(m, () => clearTimeout(updHide));
 }
 async function gh(path, opt = {}) {
   const r = await fetch(GH_API + path, { ...opt, cache: "no-store", headers: { Accept: "application/vnd.github+json", Authorization: "Bearer " + ghTok(), "X-GitHub-Api-Version": "2022-11-28", ...(opt.body ? { "Content-Type": "application/json" } : {}) } });
@@ -5601,7 +5610,7 @@ if ("serviceWorker" in navigator) {
     if (!touched && performance.now() < 15000) { location.reload(); return; }
     addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") location.reload(); });   // or quietly the next time it's put away
     const m = $("updMsg"), b = document.createElement("button"); b.type = "button"; b.className = "ib primary"; b.innerHTML = '<svg class="i" aria-hidden="true"><use href="#i-reload"/></svg><span>New version</span>'; b.title = "New version: reload";
-    b.addEventListener("click", () => location.reload()); clearTimeout(updHide); m.textContent = ""; m.appendChild(b); m.hidden = false;
+    b.addEventListener("click", () => location.reload()); clearTimeout(updHide); m.textContent = ""; m.appendChild(b); closeX(m); m.hidden = false;
   });
   // Whatever the page fetched before the offline helper took charge is fetched once more, so it is saved too.
   // Without this, the first visit (and the first after an update) left the lists of forecast images unsaved.
