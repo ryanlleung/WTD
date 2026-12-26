@@ -37,7 +37,7 @@ let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "F
   await page.fill("#qNo", "QQ117"); for (let i = 0; i < 20 && (await sleep(250), r = await rows(), i < 1 || !r.length || /^ZZ/.test(r[0])); i++); check(r.join() === "QQ117 Look it up", "a number not on the list can be looked up", r);
   await page.fill("#qNo", "zz"); for (let i = 0; i < 20 && (await sleep(250), r = await rows(), i < 1 || r.length < 2); i++); check((await rows()).length === 5, "an airline code alone lists its flights", await rows());
   await page.click("#qX"); await page.locator("#sh-fly .sh").click(); await sleep(200);
-  await end("#qFrom", "LAX"); await end("#qTo", "NRT"); c = await fly();
+  await end("#qFrom", "LAX"); await end("#qTo", "NRT"); for (let i = 0; i < 20 && (await sleep(250), c = await fly(), i < 1 || c.length < 2); i++);
   check(c.slice(0, 2).join() === "Sample Jet,XX7" && c.includes("ZZ62"), "the flight with past routes comes first", c);
   await page.locator("#qFly .fb", { hasText: "ZZ62" }).click(); await sleep(3000); let w = await wf();
   check(w && w.name === "ZZ62" && w.callsign === "TSA62" && w.from.code === "LAX" && w.to.code === "NRT", "a tap shows that flight", w);

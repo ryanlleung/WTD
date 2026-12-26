@@ -4743,7 +4743,7 @@ async function buildWorld(lead = "") {
         tracks = [...tracks.filter(t => t.hand), ...tracks.filter(t => !t.hand).map(t => [(t.other ? 0 : 8) + (trackOk(whole(t)) ? 4 : 0) + Math.round(trackCover(whole(t)) * 4), t]).sort((a, b) => b[0] - a[0] || b[1].day - a[1].day).map(x => x[1])];   // the fullest first, then the newest
         if (tracks.length) {
           const flown = whole(tracks[0]), cover = trackCover(flown);
-          if (tracks[0].hand) { path = flown; kind = "track"; throw { sparse: "Route: traced from a recent flight, good to about 100 km. ", done: true }; }
+          if (tracks[0].hand) { path = flown; kind = "track"; throw { sparse: "Route: entered by hand.", done: true }; }
           if (!trackOk(flown)) throw { sparse: `Receivers on the ground saw only ${Math.round(cover * 100)}% of this flight's latest path, mostly near the airports, which is too little to follow. ` };
           path = flown; kind = "track";
           how = `Route: as ${file && file.pair || tracks[0].other ? "others on this route" : nm} flew on ${new Date(tracks[0].day).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}.`;
