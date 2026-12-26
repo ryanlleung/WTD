@@ -11,7 +11,8 @@ def dump(name, b):
     for i in range(0, len(t), 4000): print("@@" + t[i:i + 4000])
     print("@@END", name, flush=True)
 ix = get("wafs/index.json"); I = json.loads(ix); dump("wafs/index.json", ix)
-for p in ("sigmet/latest.json", "wind/index.json"):
+W = json.loads(get("wind/index.json")); wf = ["wind/" + t["file"] for t in W.get("times", []) if isinstance(t, dict) and "file" in t]
+for p in ["sigmet/latest.json", "wind/index.json", "wx/airports.json", "pirep/latest.json"] + wf:
     try: dump(p, get(p))
     except Exception as e: print(p, e)
 T = I["times"]; LV = I["levels_fl"]; print("levels", LV, "keys", list(I)); print(json.dumps({k: v for k, v in T[0].items() if k != "flow"}))
