@@ -530,6 +530,9 @@ function worstSpell(at, dur) {
   }
   return [c, a, b];
 }
+// Whether hour h of a flight has room for its label: every hour, else every 2nd, 4th, 8th, each kept clear of the rounder hours
+// either side (takeoff and landing count), whether or not those show. So zooming in only adds labels. far(a, b): points between two minutes.
+const hourFits = (h, dur, gap, far) => { const k = h & -h; return far((h - k) * 60, h * 60) >= gap && far(h * 60, Math.min(dur, (h + k) * 60)) >= gap; };
 const hm = m => { m = Math.max(0, Math.round(m)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h` + (m % 60 ? " " + pad(m % 60) : ""); };   // "2 h 05", for tight places; never 2:05, which reads as a time of day
 // ---------- rendering
 let rq = 0, mq = 0;                        // redraws asked for by things arriving in the background: one per frame
@@ -893,8 +896,8 @@ function drawSection(st) {
   const fs = z === 1 ? 100 : [10, 20, 50, 100].find(f => Y(0) - Y(f) >= 60) || 100;   // a line every so many hundred feet
   for (let f = fs; f <= f1; f += fs) if (f > f0) { g.beginPath(); g.moveTo(0, Y(f)); g.lineTo(W, Y(f)); g.globalAlpha = .6; g.stroke(); g.globalAlpha = 1; }
   g.restore(); g.font = "12px B612,system-ui,sans-serif"; g.fillStyle = sub; g.textAlign = "center"; g.textBaseline = "top";
-  { let last = -99; const end = X(dur), had = [X(0) + 8, end + 14]; g.textAlign = "left"; g.fillText("0", X(0), H - b + 4); g.textAlign = "center";   // hours, where there is room
-    for (let h = 1; h * 60 < dur; h++) { const x = X(h * 60); if (x - Math.max(last, X(0)) < 30 || x > end - 8) continue; g.fillText(`+${h}h`, x, H - b + 4); had.push(last = x); }
+  { const end = X(dur), had = [X(0) + 8, end + 14]; g.textAlign = "left"; g.fillText("0", X(0), H - b + 4); g.textAlign = "center";   // hours, where there is room
+    for (let h = 1; h * 60 < dur; h++) { const x = X(h * 60); if (x > end - 8 || !hourFits(h, dur, 30, (a, b) => Math.abs(X(a) - X(b)))) continue; g.fillText(`+${h}h`, x, H - b + 4); had.push(x); }
     if (z > 1) for (const q of [30, 10, 5]) for (let m = q; m < dur; m += q) {   // and parts of an hour between them as they come apart
       const x = X(m); if (had.some(o => Math.abs(o - x) < 52)) continue; had.push(x); if (x > -40 && x < W + 40) g.fillText(m < 60 ? `+${m}m` : `+${m / 60 | 0}h${String(m % 60).padStart(2, "0")}`, x, H - b + 4); } }
   // the tropopause (dotted) and night (dark strip under the chart)
@@ -2065,18 +2068,16 @@ function drawMap(st, quick) {
   }
   { // hour marks: a tick across the line each hour after takeoff, with the hours gone and, where there is room, the clock time
     const at = m => { const [i0, i1, w] = bracket(P, m, "t"); return [Xraw(lonsU[i0] + (lonsU[i1] - lonsU[i0]) * w), Y(P[i0].lat + (P[i1].lat - P[i0].lat) * w)]; };
-    const ends = [at(0), at(st.dur)]; let last = null;
+    const ends = [at(0), at(st.dur)];
     g.save(); g.strokeStyle = css("--ink"); g.fillStyle = css("--ink"); g.lineWidth = 1.5; g.lineCap = "butt"; g.font = "10px B612,system-ui,sans-serif"; g.textBaseline = "middle";
     for (let h = 1; h * 60 < st.dur; h++) {
       const [x, y] = at(h * 60), [xa, ya] = at(h * 60 - 5), [xb, yb] = at(Math.min(st.dur, h * 60 + 5));
       if (ends.some(e => Math.hypot(e[0] - x, e[1] - y) < 22)) continue;
       let nx = -(yb - ya), ny = xb - xa; const n = Math.hypot(nx, ny) || 1; nx /= n; ny /= n; if (nx < 0) { nx = -nx; ny = -ny; }   // across the line, pointing east
       g.beginPath(); g.moveTo(x - nx * 5, y - ny * 5); g.lineTo(x + nx * 5, y + ny * 5); g.stroke();
-      const gap = last ? Math.hypot(last[0] - x, last[1] - y) : Infinity, hour = Math.hypot(xb - xa, yb - ya) * 6;   // pixels to the last label; pixels per hour here
       const lx = x + nx * 9, ly = y + ny * 9;
-      if (gap < 24 || ends.some(e => lx > e[0] - 30 && lx < e[0] + 90 && ly > e[1] - 12 && ly < e[1] + 26)) continue;   // too crowded, or on top of an airport's name and wind
+      if (!hourFits(h, st.dur, 24, (a, b) => { const p = at(a), q = at(b); return Math.hypot(p[0] - q[0], p[1] - q[1]); }) || ends.some(e => lx > e[0] - 30 && lx < e[0] + 90 && ly > e[1] - 12 && ly < e[1] + 26)) continue;   // too crowded, or on top of an airport's name and wind
       g.fillText(`+${h}h`, lx, ly);
-      last = [x, y];
     }
     g.restore();
   }
@@ -4180,15 +4181,18 @@ function drawGlobe(g, W, H, st, o) {
     g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
   }
   g.fillStyle = css("--ink");
-  { // a dot each hour, labelled +Nh where there is room
-    const ends = [P[0], P[P.length - 1]].map(p => pj(p.lat, p.lon)); let last = null;
+  { // a dot each hour, labelled +Nh where there is room on the ground at this zoom, so turning the globe swaps none; seen so much
+    // from the side that it would run into the next one, or into an airport's name, a label fades
+    const ends = [P[0], P[P.length - 1]].map(p => pj(p.lat, p.lon)), far = (a, b) => gcKm(trackAt(a), trackAt(b)) / 6371 * r;
+    const clear = (a, b, w, h) => Math.min(1, Math.max(0, (Math.max(Math.abs(a[0] - b[0]) / w, Math.abs(a[1] - b[1]) / h) - .4) / .6, -5 * b[2]));   // one gone round the back counts less and less
     g.save(); g.font = "10px B612,system-ui,sans-serif"; g.textBaseline = "middle";
     for (let h = 1; h * 60 < st.dur; h++) {
       const t = trackAt(h * 60), q = on(t.lat, t.lon, plan(h * 60)); if (q[2] <= 0) continue;
       g.beginPath(); g.arc(q[0], q[1], 2.5, 0, 7); g.fill();
-      const lx = q[0] + 7, ly = q[1] - 7;
-      if ((last && Math.hypot(last[0] - q[0], last[1] - q[1]) < 24) || ends.some(e => e[2] > 0 && lx > e[0] - 30 && lx < e[0] + 50 && ly > e[1] - 14 && ly < e[1] + 14)) continue;
-      g.fillText(`+${h}h`, lx, ly); last = q;
+      if (!hourFits(h, st.dur, 28, far)) continue;
+      const k = h & -h, near = [h - k, h + k].filter(n => n > 0 && n * 60 < st.dur).map(n => { const t = trackAt(n * 60); const b = on(t.lat, t.lon, plan(n * 60)); return clear(q, [b[0], b[1], pj(t.lat, t.lon)[2]], 28, 12); });
+      g.globalAlpha = Math.min(...near, ...ends.map(e => clear(q, e, 40, 24)));
+      if (g.globalAlpha > 0) g.fillText(`+${h}h`, q[0] + 7, q[1] - 7); g.globalAlpha = 1;
     }
     g.restore(); }
   for (const [i, name] of [[0, D.from.code], [P.length - 1, D.to.code]]) { const on = p => pj(p.lat, p.lon), q = on(P[i]); if (q[2] <= 0) continue;
