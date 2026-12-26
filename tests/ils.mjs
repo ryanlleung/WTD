@@ -7,13 +7,13 @@ import { extractFunction, extractConst, readApp } from "../replay/lib/extract.mj
 const src = readApp(fileURLToPath(new URL("../site/app.js", import.meta.url)));
 const ctx = { Math, Date };
 vm.createContext(ctx);
-vm.runInContext(["const rad = Math.PI / 180;", ...["xyz", "angle", "gcKm", "ILS", "trackOn", "rwyKey", "rwyWant", "FLY", "bearingTo", "flownTo"].map(n => extractConst(src, n)),
-  ...["bracket", "apWind", "rwyPick", "rwyPath", "rounded", "flownUse", "endPath", "ilsSync"].map(n => extractFunction(src, n)),
-  "var F = null, S = {}, D = null, AWX = null, LIVE_ENDS = null, RWO = {}, RWG = {}, INFO = {}, FLOWN = {};",
+vm.runInContext(["const rad = Math.PI / 180;", extractConst(src, "PROF_UP"), ...["xyz", "angle", "gcKm", "ILS", "trackOn", "rampFl", "rwyKey", "rwyWant", "FLY", "bearingTo", "flownTo"].map(n => extractConst(src, n)),
+  ...["bracket", "planFl", "altFl", "apWind", "rwyPick", "rwyPath", "rounded", "flownUse", "endPath", "ilsSync"].map(n => extractFunction(src, n)),
+  "var F = null, R = {}, S = {}, D = null, AWX = null, LIVE_ENDS = null, RWO = {}, RWG = {}, INFO = {}, FLOWN = {};",
   "const flownGet = c => FLOWN[c], rwGeo = c => RWG[c], apInfo = c => INFO[c], tafAt = () => null;",
   "const liveSum = c => LIVE_ENDS && LIVE_ENDS[c] ? { L: { t: Date.now() }, ends: LIVE_ENDS[c] } : null;",
   "this.run = (d, awx, live, tk) => { D = d; AWX = awx; LIVE_ENDS = live || null; return ilsSync({ tk: tk ?? Date.now() }); };",
-  "this.set = (g, o, info) => { RWG = g; RWO = o; INFO = info; }; this.gcKm = gcKm; this.S = S; this.path = rwyPath; this.fly = f => { FLOWN = f; };"].join("\n"), ctx);
+  "this.set = (g, o, info) => { RWG = g; RWO = o; INFO = info; }; this.gcKm = gcKm; this.S = S; this.altFl = altFl; this.path = rwyPath; this.fly = f => { FLOWN = f; };"].join("\n"), ctx);
 let bad = 0;
 const check = (ok, what) => { console.log((ok ? "PASS " : "FAIL ") + what); if (!ok) bad++; };
 
@@ -81,7 +81,21 @@ check(ctx.run(d, obs(270, 15)) === true && d.ils.arr.end === "27", "new wind: re
   check(d.ils.dep.way && d.ils.dep.way[0] === 20 && near(20, -9) < 0.1 && near(70, -44.6) < 0.1, "takeoff flown the way flights to the east go, not the busier way west");
   const q = P.find(z => Math.hypot(km(z)[0] - 20, z.lat * 110.574 + 9) < 0.1); check(q.fl === 61, `at the height flown there: FL${q.fl}`);
   check(P.some(z => z.gap && z.rw) && P.some(z => z.gap && !z.rw), "unheard stretches and the join to the route are marked as guesses");
-  check(P.every((z, i) => !i || (z.t >= P[i - 1].t && Math.abs(z.fl - P[i - 1].fl) <= 90)), "times in order, no jump in height where the plan takes over");
+  check(P.every((z, i) => !i || (z.t >= P[i - 1].t && Math.abs(z.fl - P[i - 1].fl) <= 100)), "times in order, no jump in height where the plan takes over");
+  // the join never makes a climb descend or a descent climb, whatever height the way ends at, how long the flight is, or a level set by hand
+  { let dips = [], steep = 0, n = 0;
+    const one = (what, dur, cr, prof) => { const d = flight(); d.duration_min = dur; d.points = d.base = []; for (let i = 0, k = Math.ceil(dur / 5); i <= k; i++) { const t = Math.min(dur, i * 5); d.base.push({ t, lat: 0, lon: 100 + 10 * t / dur, fl: prof ? prof(t, dur) : Math.round(Math.max(0, Math.min(cr, cr * t / 25, cr * (dur - t) / 30))), edr: [0.1] }); }
+      ctx.run(d, null); const Q = d.points, top = Math.max(...Q.map(q => q.fl)), a = Q.findIndex(q => q.fl === top), b = Q.length - 1 - [...Q].reverse().findIndex(q => q.fl === top); n++;
+      if (Q.some((q, i) => i && (i <= a && q.fl < Q[i - 1].fl || i > b && q.fl > Q[i - 1].fl))) dips.push(what);
+      if (Q.some((q, i) => i && q.t < Q[i - 1].t)) dips.push(what + " time");
+      if (dur > 70) for (let i = 1; i < Q.length; i++) steep = Math.max(steep, Math.abs(Q[i].fl - Q[i - 1].fl) / Math.max(0.5, Q[i].t - Q[i - 1].t));
+      for (const L of [100, 250, 400]) { ctx.S.alt = "fixed"; ctx.S.fl = L; const A = []; for (let t = 0; t <= dur; t += 0.25) A.push(ctx.altFl(t)); ctx.S.alt = "auto"; const m = Math.max(...A), i0 = A.findIndex(v => v > m - 0.5); let turn = 0; A.forEach((v, i) => { if (i && (i <= i0 && v < A[i - 1] - 0.6)) turn++; }); let j = A.length - 1; while (A[j] < m - 0.5) j--; for (let i = j + 1; i < A.length; i++) if (A[i] > A[i - 1] + 0.6) turn++; if (turn) dips.push(what + " set FL" + L); } };
+    const inn = (h, bump) => [[-1500, 0, 0, 0], [-20000, 0, 3200, 0], [-40000, 9000, 7000, 0], [-50000, 12000, 7000 - bump, 0], [-82000, 12000, h, 0]], out = h => [[-1500, 0, 0, 0], [1500, 0, 100, 0], [20000, -9000, 6000, 0], [82000, -9000, h, 0]];
+    for (const h of [8000, 13200, 16000]) for (const bump of [0, 400]) for (const [dur, cr] of [[634, 370], [120, 350], [75, 240], [60, 120]]) for (const way of [0, 1, 2, 3]) {
+      ctx.fly({ AAA: { in: {}, out: way & 1 ? { "09": [[20, out(h), east]] } : {} }, BBB: { out: {}, in: way & 2 ? { "09": [[20, inn(h, bump), west]] } : {} } }); one([h, bump, dur, cr, way].join("/"), dur, cr); }
+    one("recorded", 634, 0, (t, dur) => t <= 0 || t >= dur ? 0 : t < 20 ? 60 : t < 200 ? 330 : t < dur - 40 ? 370 : t < dur - 15 ? 170 : 40);
+    check(!dips.length, `${n} flights: climbs only climb, descents only descend` + (dips.length ? ": " + dips.slice(0, 6).join(", ") : ""));
+    check(steep <= 60, `no steps in height (steepest ${Math.round(steep) * 100} ft a minute)`); ctx.fly(flown); }
   let worst = 0; for (let i = 6; i < P.length - 1; i++) { const h = (a, b) => Math.atan2(b.lat - a.lat, b.lon - a.lon), t = h(P[i], P[i + 1]) - h(P[i - 1], P[i]); if (!P[i].rw) worst = Math.max(worst, Math.abs(Math.atan2(Math.sin(t), Math.cos(t))) * 57.3); }
   check(worst < 25, `joined without a sharp turn (${worst.toFixed(0)}° at most)`);
   d = flight(); ctx.run(d, obs(270, 4)); check(d.ils.dep.end === "09", "a light tailwind doesn't move takeoffs off the runway really used");

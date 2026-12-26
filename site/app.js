@@ -309,11 +309,15 @@ function edrAt2(P, i, fl) {
 }
 function planFl(t) { const P = D.points, [i0, i1, w] = bracket(P, t, "t"); return P[i0].fl * (1 - w) + P[i1].fl * w; }
 // the level used along the flight: the plan, or a level set by hand as the cruise, with the climb and descent kept round it
+// The heights between the two ends' paths (D.ramp, from ilsSync: [minute, FL] where the way out ends and the way in begins):
+// the highest you can be, climbing from the one at PROF_UP and coming down to the other at PROF_DN, so a climb only climbs
+// and a descent only descends. Steeper when the time between is too short for that.
+const rampFl = ([[ta, ha], [tb, hb]], t) => { const g = (hb - ha) / Math.max(0.1, tb - ta); return Math.min(ha + Math.max(PROF_UP, g) * (t - ta), hb + Math.max(PROF_DN, -g) * (tb - t)); };
 function altFl(t) {
   if (S.alt !== "fixed") return planFl(t);
+  if (D.ramp) return Math.min(S.fl, t > D.ramp[0][0] && t < D.ramp[1][0] ? rampFl(D.ramp, t) : planFl(t));
   const dur = D.duration_min, climb = (R && R.climb_min) || 25, descent = (R && R.descent_min) || 30;
-  const ils = D.ils && D.ils.arr && t > D.ils.t1 ? planFl(t) : Infinity;   // on the final approach: the glide path
-  return t <= 0 || t >= dur ? 0 : Math.min(S.fl, S.fl * t / climb, S.fl * (dur - t) / descent, ils);
+  return t <= 0 || t >= dur ? 0 : Math.min(S.fl, S.fl * t / climb, S.fl * (dur - t) / descent);
 }
 // Where you are (or were, or will be) at minute tv: the route, shifted by how far your position is off it now.
 function youAt(st, tv) {
@@ -1022,7 +1026,9 @@ function rwyPath(p, land) {
 // point then [x, y, kt, ft above the field, 1 where nothing was heard on the leg that ends at it], else the standard one.
 function endPath(p, land) {
   if (!p.way) return rwyPath(p, land);
-  const w = p.way[1], kt = ft => land ? (ft < 3000 ? 150 : ft < 10000 ? 220 : 290) : ft < 1 ? ILS.roll : ft < 1500 ? 165 : ft < 10000 ? 240 : 320;
+  // heights evened out so they only rise with the distance from the runway (midway between the highest so far and the lowest still to come)
+  const H = p.way[1].map(q => q[2]), up = H.map((_, i) => Math.max(...H.slice(0, i + 1))), dn = H.map((_, i) => Math.min(...H.slice(i)));
+  const w = p.way[1].map((q, i) => [q[0], q[1], (up[i] + dn[i]) / 2, q[3]]), kt = ft => land ? (ft < 3000 ? 150 : ft < 10000 ? 220 : 290) : ft < 1 ? ILS.roll : ft < 1500 ? 165 : ft < 10000 ? 240 : 320;
   const out = w.map((q, i) => [q[0], q[1], kt(w[Math.max(0, i - 1)][2]), q[2], q[3]]);
   if (!land) return out;
   return out.map((q, i) => [q[0], q[1], i + 1 < w.length ? out[i + 1][2] : 0, q[3], i + 1 < w.length ? w[i + 1][3] : 0]).reverse();
@@ -1061,7 +1067,7 @@ function ilsSync(st) {
   const key = [B.length, dep && dep.end, arr && arr.end, arr && Math.round(arr.ex), eA, dep && !!dep.way, arr && !!arr.way].join("|");
   if (D.ilsK === key) { if (D.ils) { D.ils.dep = dep; D.ils.arr = arr; } return false; }   // the same runways: only the winds on them may be newer
   D.ilsK = key;
-  if (!dep && !arr) { const ch = D.points !== B; D.points = B; D.ils = null; return ch; }
+  if (!dep && !arr) { const ch = D.points !== B; D.points = B; D.ils = null; D.ramp = null; return ch; }
   const ll = (p, x, y) => ({ lat: p.o[0] + y / p.ky, lon: p.o[1] + x / p.kx });
   const near = t => { const [i0, i1, w] = bracket(B, t, "t"); return B[w < 0.5 ? i0 : i1]; };
   const lift = t => { const [i0, i1, w] = bracket(B, t, "t"); return B[i0].fl * (1 - w) + B[i1].fl * w; };
@@ -1083,8 +1089,7 @@ function ilsSync(st) {
   // rest of the route is fitted in between (a few minutes over hours of cruise)
   const pathD = dep && endPath(dep, false), pathA = arr && endPath(arr, true);
   const far = 380;                          // kt on the way from there to the route
-  // A flown way ends 83 km out, seldom right on the route: a smooth curve joins it to the route further on, climbing or
-  // descending at most 2,000 ft a minute towards the plan's height there.
+  // A flown way ends 83 km out, seldom right on the route: a smooth curve joins it to the route further on.
   const join = (p, path, end) => {
     if (!p.way) return [];
     const P = end ? [...path].reverse() : path, e = P[P.length - 1], b = P[P.length - 2], xy = q => [((((q.lon - p.o[1]) + 540) % 360) - 180) * p.kx, (q.lat - p.o[0]) * p.ky];
@@ -1092,28 +1097,37 @@ function ilsSync(st) {
     if (end) te = t; else tx = t;
     const L = Math.hypot(j[0] - e[0], j[1] - e[1]), u = (a, b) => { const h = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / h * L, (b[1] - a[1]) / h * L]; }, v0 = u(b, e), v1 = u(j, f), out = [];
     for (let i = 1; i <= 12; i++) { const w = i / 12, a = (1 + 2 * w) * (1 - w) ** 2, c = w * (1 - w) ** 2, d = w * w * (3 - 2 * w), g = w * w * (w - 1); out.push([0, 1].map(k => a * e[k] + c * v0[k] + d * j[k] + g * v1[k])); }
-    const m = L / 1852 / far * 60; const h = e[3] ?? 0, up = Math.max(-2000 * m, Math.min(2000 * m, lift(t) * 100 - (end ? eA : eD) - h));
-    return out.map((q, i) => [...q, h + up * (i + 1) / 12]);
+    return out;
   };
   const jd = dep ? join(dep, pathD, 0) : [], ja = arr ? join(arr, pathA, 1).reverse() : [];
-  const pd = dep && timed(pathD.concat(jd.map(q => [q[0], q[1], far, q[2], 2])), 0, false);
-  const pa = arr && timed(ja.map(q => [q[0], q[1], far, q[2], 2]).concat(pathA.map((q, i) => i ? q : [q[0], q[1], far, q[3], ja.length ? 2 : 0])), 0, true);
+  const pd = dep && timed(pathD.concat(jd.map(q => [q[0], q[1], far, 0, 2])), 0, false);
+  const pa = arr && timed(ja.map(q => [q[0], q[1], far, 0, 2]).concat(pathA.map((q, i) => i ? q : [q[0], q[1], far, q[3], ja.length ? 2 : 0])), 0, true);
   let d0 = pd ? pd.mins : 0, d1 = pa ? pa.mins : 0;
   const c0 = dep ? tx : 0, c1 = arr ? te : dur;
   if (d0 + d1 > 0.5 * dur) { const f = 0.5 * dur / (d0 + d1); d0 *= f; d1 *= f; }   // a short flight: the paths faster, never more than half of it
   const s0 = pd ? d0 / pd.mins : 1, s1 = pa ? d1 / pa.mins : 1, a0 = d0, a1 = dur - d1;
   const map = t => a0 + (t - c0) * (a1 - a0) / ((c1 - c0) || 1);   // plain route time -> new time
   const mk = (q, from, fl, p) => ({ ...near(from), t: Math.round(q.t * 100) / 100, ...ll(p, q.x, q.y), fl: Math.max(0, Math.round(fl)), rw: q.gap === 2 ? 0 : 1, gap: q.gap ? 1 : 0 });
-  const cap = Math.max(...B.map(q => q.fl)), high = (q, e) => Math.min(cap, (e + Math.max(0, q.ft)) / 100);   // a flown way has its own heights
-  let pts = B.filter(q => q.t > c0 && q.t < c1).map(q => ({ ...q, t: Math.round(map(q.t) * 100) / 100 }));
-  for (const [p, P, t, e, k] of [[dep, jd[jd.length - 1], a0, eD, 1], [arr, ja[0], a1, eA, -1]]) if (p && p.way) {   // and the plan takes over from its last height within a quarter of an hour
-    const off = high({ ft: P[2] }, e) - lift(k > 0 ? tx : te);
-    for (const q of pts) { const w = 1 - (q.t - t) * k / 15; if (w > 0) q.fl = Math.max(0, Math.min(cap, Math.round(q.fl + off * w))); }
+  // The cruise levels alone, without the plain route's own climb and descent: those run by its clock, not by the paths'
+  const peak = (P, last) => P.reduce((m, q) => q.fl > m.fl || last && q.fl === m.fl ? q : m), p0 = peak(B.filter(q => q.t <= Math.max(5, Math.min(40, dur / 2)))), p1 = peak(B.filter(q => q.t >= Math.min(dur - 5, Math.max(dur - 45, dur / 2))), true);
+  const cruise = t => t <= p0.t ? p0.fl : t >= p1.t ? p1.fl : lift(t);
+  // On a path: the heights flown there, else climbing about 500 ft a nm once off the runway, or down the 3° glide path
+  const on = dep ? Math.hypot(dep.bx - dep.ax, dep.by - dep.ay) / 1852 : 0, back = t => c0 + (t - a0) * (c1 - c0) / ((a1 - a0) || 1);
+  const high = (q, p, e, land) => (e + (p.way ? Math.max(0, q.ft) : land ? ILS.gs * q.dn : 500 * Math.max(0, q.dn - on))) / 100;
+  const qd = pd ? pd.out.map(q => ({ ...q, from: tx * q.t / (pd.mins || 1), t: q.t * s0 })) : [], qa = pa ? pa.out.map(q => ({ ...q, from: te + (dur - te) * q.t / (pa.mins || 1), t: a1 + q.t * s1 })) : [];
+  const e0 = qd.filter(q => q.gap !== 2).pop(), e1 = [...qa].reverse().find((q, i, A) => i === A.length - 1 || q.gap === 2);   // where they meet the climb and the descent
+  const R0 = [[e0 ? e0.t : 0, e0 ? Math.min(cruise(e0.from), high(e0, dep, eD)) : 0], [e1 ? e1.t : dur, e1 ? Math.min(cruise(e1.from), high(e1, arr, eA, 1)) : 0]];
+  const mid = (t, from) => Math.max(0, Math.min(cruise(from), rampFl(R0, t)));
+  const fl = (q, p, e, land) => q.gap === 2 && q !== e1 ? mid(q.t, q.from) : Math.min(cruise(q.from), high(q, p, e, land));
+  let pts = B.filter(q => (dep ? q.t > c0 : q.t >= c0) && (arr ? q.t < c1 : q.t <= c1)).map(q => { const t = map(q.t); return { ...q, t: Math.round(t * 100) / 100, fl: Math.round(mid(t, q.t)) }; });
+  // and a point where the climb reaches the cruise and where the descent leaves it
+  for (let t = a0 + 0.25, was = null; t < a1; t += 0.25) {
+    const now = rampFl(R0, t) < cruise(back(t)); if (was !== null && now !== was && !pts.some(q => Math.abs(q.t - t) < 0.3)) pts.push({ ...near(back(t)), ...trackOn(B, back(t)), t: Math.round(t * 100) / 100, fl: Math.round(mid(t, back(t))) });
+    was = now;
   }
-  if (pd) { const top = lift(tx), on = Math.hypot(dep.bx - dep.ax, dep.by - dep.ay) / 1852;   // climbing about 500 ft a nm once off the runway
-    pts = pd.out.map(q => mk({ ...q, t: q.t * s0 }, tx * q.t / (pd.mins || 1), dep.way ? high(q, eD) : Math.min(top, (eD + 500 * Math.max(0, q.dn - on)) / 100), dep)).concat(pts); }
-  if (pa) { const top = lift(te);            // level at the plain route's height where it joins, then down the 3° glide path
-    pts = pts.concat(pa.out.map(q => mk({ ...q, t: a1 + q.t * s1 }, te + (dur - te) * q.t / (pa.mins || 1), arr.way ? high(q, eA) : Math.min(top, (eA + ILS.gs * q.dn) / 100), arr))); }
+  pts.sort((a, b) => a.t - b.t);
+  pts = [...qd.map(q => mk(q, q.from, fl(q, dep, eD), dep)), ...pts, ...qa.map(q => mk(q, q.from, fl(q, arr, eA, 1), arr))];
+  D.ramp = R0;
   pts[0].t = 0; pts[pts.length - 1].t = dur;   // exactly takeoff and landing
   D.points = pts;
   D.ils = { dep, arr, eA, t1: a1 };
