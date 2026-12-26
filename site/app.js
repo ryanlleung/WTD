@@ -2587,6 +2587,13 @@ function layPair(lay, minute, k) {
   const [t0, t1, w] = bracket(lay.T, minute), a = lay.tl[t0], b = lay.tl[t1], A = a || b || nearTile(lay, minute), B = b || A, wt = A === B ? 0 : w, sh = flowShare(k), F = a && b && t1 === t0 + 1 && wt > 0 && sh > 0 && lay.flow && lay.flow[t0];
   return { A, B, wt, F: F || null, sh: sh / lay.step };
 }
+// flowRead for a whole row of the layer at once, in cells (U east, V north), columns c0 to c1: about a quarter of the work.
+function flowRow(lay, Q, y, c0, c1, U, V) {
+  const F = Q.F, o = F.o, X = lay.fx || (lay.fx = Float32Array.from({ length: lay.nx }, (_, x) => ((lay.lo0 + (x + .5) * lay.step + 180) / FLOWQ - .5 + 2 * FLOWW) % FLOWW));
+  const r = Math.max(0, Math.min(F.h - 1, (lay.la0 + (y + .5) * lay.step + FLOWLA) / FLOWQ - .5)), r0 = Math.min(F.h - 2, Math.floor(r)), b = r - r0, i = 2 * r0 * FLOWW, d = 2 * FLOWW, N = lay.fn || (lay.fn = new Float32Array(2 * FLOWW + 2));
+  for (let n = 0; n < d; n++) N[n] = (o[i + n] * (1 - b) + o[i + d + n] * b) * Q.sh; N[d] = N[0]; N[d + 1] = N[1];
+  for (let x = c0; x < c1; x++) { const f = X[x], n = f | 0, a = f - n; U[x] = N[2 * n] + (N[2 * n + 2] - N[2 * n]) * a; V[x] = N[2 * n + 1] + (N[2 * n + 3] - N[2 * n + 1]) * a; }
+}
 const MV2 = [0, 0];
 // Where cell (x, y) of the layer is on the two maps: the four file pixels round it on each and their weights, into m (12 numbers).
 function layPlace(lay, Q, x, y, m, sh = Q.sh) {
@@ -2815,7 +2822,7 @@ function layerImage(lay, k, when, win) {
   let [j0, j1, wj] = bracket(LL, k);
   const Q = layPair(lay, minute, k), { A, B, wt } = Q; if (!A) return null;   // a map not in yet: the other one stands in
   if (j0 === j1) wj = 0;
-  const calm = CALM * 100, l0 = T.light * 100, l1 = T.moderate * 100, l2 = T.severe * 100, uj = 1 - wj, more = MORE * wt * (1 - wt), F = Q.F;
+  const calm = CALM * 100, l0 = T.light * 100, l1 = T.moderate * 100, l2 = T.severe * 100, uj = 1 - wj, more = MORE * wt * (1 - wt), F = Q.F, U1 = F && new Float32Array(nx), V1 = F && new Float32Array(nx), wn = 1 - wt;
   const P = lay.plane, o0 = j0 * P, o1 = j1 * P, ro = lay.rowOff, co = lay.cols, w = c1 - c0, h = r1 - r0;
   // the forecast before this one, at the nearer time and level: 0 = same category (or none), else 1 + its category
   const Tn = wt < 0.5 ? A : B, pv = lay.pp && Tn.length >= (lay.pp + LL.length) * P ? (lay.pp + (wj < 0.5 ? j0 : j1)) * P : -1;
@@ -2826,12 +2833,13 @@ function layerImage(lay, k, when, win) {
   const im = cx.createImageData(w, h), d = new Uint32Array(im.data.buffer), M = new Uint8Array(w * h), sure = U.sure, less = lessC;
   const xt = minute > lay.T[lay.T.length - 1];   // after the last map: it is held, so less sure
   for (let rr = 0; rr < h; rr++) {
-    const yy = ny - 1 - r0 - rr, rb = ro[yy], out = rr * w, la = lay.la0 + (yy + .5) * lay.step;
+    const yy = ny - 1 - r0 - rr, rb = ro[yy], out = rr * w, near = v => { const y = (v + .5) | 0; return y < 0 ? 0 : y >= ny ? ny - 1 : y; };
+    if (F) flowRow(lay, Q, yy, c0, c1, U1, V1);
     for (let cc = 0; cc < w; cc++) {
       const i = rb + co[c0 + cc]; let ia = i, ib = i;
       if (F) {                               // moved, to the nearest cell: this picture is only drawn small
-        flowRead(F, la, lay.lo0 + (c0 + cc + .5) * lay.step, MV2); const u = MV2[0] * Q.sh, v = MV2[1] * Q.sh;
-        if (u || v) { ia = ro[Math.max(0, Math.min(ny - 1, Math.round(yy - v * wt)))] + co[(Math.round(c0 + cc - u * wt) + nx) % nx]; ib = ro[Math.max(0, Math.min(ny - 1, Math.round(yy + v * (1 - wt))))] + co[(Math.round(c0 + cc + u * (1 - wt)) + nx) % nx]; }
+        const x = c0 + cc, u = U1[x], v = V1[x], xa = (x - u * wt + nx + .5 | 0) % nx, xb = (x + u * wn + nx + .5 | 0) % nx;
+        ia = ro[near(yy - v * wt)] + co[xa]; ib = ro[near(yy + v * wn)] + co[xb];
       }
       const a = A[o0 + ia], b = A[o1 + ia], c = B[o0 + ib], e = B[o1 + ib], q = pv >= 0 ? Tn[pv + (wt < 0.5 ? ia : ib)] : 0;
       const cw = co2 >= 0 ? Tn[co2 + i] : 0; if (cw && cw < 3) d[out + cc] = cl[cw];   // cloud, under any turbulence

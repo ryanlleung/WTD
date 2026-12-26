@@ -6,7 +6,7 @@ import fs from "node:fs";
 import * as L from "./lib.mjs";
 const { grid, plane, max3, join, score, perRun, said } = L, dir = process.argv[2], FL = [240, 270, 300, 340, 390, 450], CALM = L.CALM * 100;
 const mean = (a, b, w) => a * (1 - w) + b * w, page = L.betweenMaps;
-const VARIANTS = ["as the site does", "gain 0.75", "gain 0.5, est 3x3", "gain 0.75, est 3x3", "gain 1, est 3x3", "gain 0.75, est 5x5", "gain 1, est 5x5"];
+const VARIANTS = ["map, as the site does", "gain 0.5, est as it is", "gain 0.5, est 3x3", "gain 1, est 3x3", "gain 0.75, est 5x5"];
 for (const r of new Set(fs.readdirSync(dir).map(f => f.split("_")[0]))) {
   const T = {}, M = {}, flow = JSON.parse(fs.readFileSync(`${dir}/${r}_flow.json`)); for (const h of [12, 15, 18, 24, 27, 30]) { T[h] = L.npy(`${dir}/${r}_${h}_off.npy`); M[h] = L.npy(`${dir}/${r}_${h}_mid.npy`); }
   for (const [a, m, b] of [[12, 15, 18], [24, 27, 30]]) {

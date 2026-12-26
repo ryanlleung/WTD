@@ -848,7 +848,7 @@ def improves(valid, now, have=None, exists=http_exists):
 # official levels left out (tools/interpolation, Dec 2026).
 BETWEEN = {320: 275, 363: 225, 414: 175}         # flight level -> GFS pressure level
 BETWEEN_BY = {300: 300, 340: 250, 390: 200, 450: 150}   # the official levels either side, the same
-BETWEEN_GAIN = 0.5
+BETWEEN_GAIN, BETWEEN_SMOOTH = 0.75, 3           # the estimate averaged over 3 x 3 pixels first: it is patchier than the maps
 CALM = 0.12             # what a blank place on the official maps (below 0.14) counts as; CALM in site/app.js
 
 
@@ -891,7 +891,7 @@ def fit_between(est, edr):
     import numpy as np
     a, b = [np.stack([x[fl][::3, ::3] for fl in BETWEEN_BY]).ravel() for x in (est, edr)]
     fit = fit_to_official(a, b)
-    return {fl: rescale_values(e, fit) for fl, e in est.items()}
+    return {fl: smooth(rescale_values(e, fit), BETWEEN_SMOOTH).astype("float32") for fl, e in est.items()}
 
 
 def add_between(edr, est=None):

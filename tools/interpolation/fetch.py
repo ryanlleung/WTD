@@ -20,7 +20,7 @@ import gtg_route as G  # noqa: E402
 
 LEVELS = {240: 400, 270: 350, 300: 300, 340: 250, 390: 200, 450: 150}   # flight level -> GFS pressure level
 HOURS = (12, 15, 18, 24, 27, 30)
-VARIANTS = ((0.5, 1), (0.75, 1), (0.5, 3), (0.75, 3), (1.0, 3), (0.75, 5), (1.0, 5))   # gain, cells the estimate is averaged over
+VARIANTS = ((G.BETWEEN_GAIN, G.BETWEEN_SMOOTH), (0.5, 1), (0.5, 3), (1.0, 3), (0.75, 5))   # gain, cells the estimate is averaged over
 G.WIND_HPA = list(range(125, 451, 25))
 
 

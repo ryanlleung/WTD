@@ -7,7 +7,7 @@ import { extractFunction, extractConst, readApp } from "../replay/lib/extract.mj
 const src = readApp(fileURLToPath(new URL("../site/app.js", import.meta.url)));
 const ctx = { Math };
 vm.createContext(ctx);
-vm.runInContext(["const rad = Math.PI / 180;", ...["xyz", "angle", "gcKm", "EXTRA", "TAXI_OUT"].map(n => extractConst(src, n)),
+vm.runInContext(["const rad = Math.PI / 180;", ...["xyz", "angle", "gcKm", "EXTRA", "TAXI_OUT", "CALM"].map(n => extractConst(src, n)),
   ...["bracket", "extrapolator", "fcDep"].map(n => extractFunction(src, n)),
   "const soon = () => 42;", "this.extrapolator = extrapolator; this.fcDep = fcDep;"].join("\n"), ctx);
 const { extrapolator, fcDep } = ctx;
