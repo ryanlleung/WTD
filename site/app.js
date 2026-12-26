@@ -1313,26 +1313,11 @@ function apRoutes(cv, st, n, p) {          // the routes near the airport: the o
     g.fillStyle = css("--you"); g.strokeStyle = css("--card"); g.lineWidth = 2.5; g.beginPath(); g.arc(x, z, 7, 0, 7); g.fill(); g.stroke();
   }
 }
-// Where a round mark fits in a picture W by H clear of boxes [x0, y0, x1, y1] and lines [x0, y0, x1, y1, half width]: [x, y, radius].
-// In a corner if one is free, else the nearest free spot to one, else the roomiest, smaller if it must be.
-function windSpot(W, H, boxes, lines) {
-  const room = (x, y) => Math.min(...boxes.map(b => Math.hypot(Math.max(b[0] - x, 0, x - b[2]), Math.max(b[1] - y, 0, y - b[3]))), ...lines.map(l => {
-    const dx = l[2] - l[0], dy = l[3] - l[1], t = Math.max(0, Math.min(1, ((x - l[0]) * dx + (y - l[1]) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(x - l[0] - t * dx, y - l[1] - t * dy) - l[4]; }));
-  let best = null;
-  for (let r = 23; r >= 11; r -= 3) {
-    for (const [x, y] of [[34, 34], [W - 34, 34], [34, H - 34], [W - 34, H - 34]]) if (r === 23 && room(x, y) >= r + 7) return [x, y, r];
-    const e = r + 8, nx = Math.max(1, Math.ceil((W - 2 * e) / 7)), ny = Math.max(1, Math.ceil((H - 2 * e) / 7));
-    for (let i = 0; i <= nx; i++) for (let j = 0; j <= ny; j++) {
-      const x = e + (W - 2 * e) * i / nx, y = e + (H - 2 * e) * j / ny, c = room(x, y) - r - 4, v = c >= 0 ? 1e4 - Math.hypot(Math.min(x, W - x) - e, Math.min(y, H - y) - e) + Math.min(c, 30) / 100 : c;
-      if (!best || v > best[3]) best = [x, y, r, v];
-    }
-    if (best[3] > 0) break;
-  }
-  return best;
-}
+const WCOL = 62;                           // the wind arrow's own column, left of the runways: one place at every airport
 function apRunways(cv, n, p, from) {       // the runways close up, to scale, their numbers at the ends; the one used in colour, with the beam in or the way out
-  const rows = RWG[p.code], v = apView(cv, p, rows.flatMap(q => [[q[2], q[3]], [q[4], q[5]]]), [38, 46, 38, 46]); APHIT = []; if (!v) return;
+  const rows = RWG[p.code], left = from == null ? 0 : WCOL, v = apView(cv, p, rows.flatMap(q => [[q[2], q[3]], [q[4], q[5]]]), [38, 46, 38, 46 + left]); APHIT = []; if (!v) return;
   const { g, W, H, X, Y, s } = v, acc = css("--acc"), ink = css("--ink"), wide = Math.max(7, Math.min(14, 60 * s));
+  g.save(); g.beginPath(); g.rect(left, 0, W - left, H); g.clip();
   if (n) apBeam(v, p, 2 * Math.hypot(W, H) / s, 200 / s);
   else { g.globalAlpha = 0.9; v.line([[p.bx, p.by], [p.bx + p.ux * 2 * W / s, p.by + p.uy * 2 * W / s]], acc, 2.5, [2, 8]); g.globalAlpha = 1; }
   const mine = q => q[0] === p.end || q[1] === p.end;
@@ -1344,20 +1329,18 @@ function apRunways(cv, n, p, from) {       // the runways close up, to scale, th
   for (const [end, x, y, ux, uy] of ends) { // outward from the end; where two would touch, further out, then to the side
     const w = g.measureText(end).width + 12, h = 22; let b = null;
     for (const [out, side] of [[20, 0], [20, 14], [20, -14], [34, 0], [34, 22], [34, -22], [46, 0], [46, 30], [46, -30]]) {
-      const cx = Math.max(w / 2 + 3, Math.min(W - w / 2 - 3, X(x) + ux * out - uy * side)), cy = Math.max(h / 2 + 3, Math.min(H - h / 2 - 3, Y(y) - uy * out - ux * side)), c = [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2];
+      const cx = Math.max(left + w / 2 + 3, Math.min(W - w / 2 - 3, X(x) + ux * out - uy * side)), cy = Math.max(h / 2 + 3, Math.min(H - h / 2 - 3, Y(y) - uy * out - ux * side)), c = [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2];
       if (!put.some(o => c[0] < o[2] + 2 && c[2] > o[0] - 2 && c[1] < o[3] + 2 && c[3] > o[1] - 2)) { b = c; break; }
     }
     if (!b) continue; put.push(b); APHIT.push([end, ...b]);
     const on = end === p.end; g.fillStyle = on ? acc : css("--card"); g.strokeStyle = on ? acc : css("--edge"); g.lineWidth = 1; g.beginPath(); g.rect(b[0], b[1], w, h); g.fill(); g.stroke();
     g.fillStyle = on ? css("--onacc") : ink; g.fillText(end, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2 + 0.5);
   }
-  g.textAlign = "left"; v.planes(p.code);
-  if (from != null) {                      // the wind, blowing the way it blows, where nothing is under it
-    const L = rows.map(q => [X(q[2]), Y(q[3]), X(q[4]), Y(q[5]), wide / 2]), far = 2 * Math.hypot(W, H) / s, o = n ? [p.ax, p.ay, -far] : [p.bx, p.by, far];
-    L.push([X(o[0]), Y(o[1]), X(o[0] + p.ux * o[2]), Y(o[1] + p.uy * o[2]), n ? 6 : 2], [hx - p.ux * 9 * k, hy + p.uy * 9 * k, hx + p.ux * 9 * k, hy - p.uy * 9 * k, 14 * k]);
-    const [kx, ky, r] = windSpot(W, H, put, L);
-    const c1 = css("--c1"); g.fillStyle = css("--card"); g.globalAlpha = 0.85; g.beginPath(); g.arc(kx, ky, r, 0, 7); g.fill(); g.globalAlpha = 1; g.strokeStyle = c1; g.lineWidth = 1.2; g.stroke();
-    g.save(); g.translate(kx, ky); g.scale(r / 23, r / 23); g.rotate((from + 180) * rad); g.strokeStyle = g.fillStyle = c1; g.lineWidth = 3; g.beginPath(); g.moveTo(0, 15); g.lineTo(0, -4); g.stroke(); g.beginPath(); g.moveTo(0, -17); g.lineTo(8, -3); g.lineTo(-8, -3); g.closePath(); g.fill(); g.restore();
+  g.textAlign = "left"; v.planes(p.code); g.restore();
+  if (left) {                              // the wind, blowing the way it blows
+    const c1 = css("--c1"), kx = left / 2, ky = H / 2, r = 23; g.strokeStyle = css("--line"); g.lineWidth = 1; g.beginPath(); g.moveTo(left - 0.5, 0); g.lineTo(left - 0.5, H); g.stroke();
+    g.beginPath(); g.arc(kx, ky, r, 0, 7); g.strokeStyle = c1; g.lineWidth = 1.2; g.stroke();
+    g.save(); g.translate(kx, ky); g.rotate((from + 180) * rad); g.strokeStyle = g.fillStyle = c1; g.lineWidth = 3; g.beginPath(); g.moveTo(0, 15); g.lineTo(0, -4); g.stroke(); g.beginPath(); g.moveTo(0, -17); g.lineTo(8, -3); g.lineTo(-8, -3); g.closePath(); g.fill(); g.restore();
   }
 }
 function drawAirports(st) {
