@@ -961,9 +961,37 @@ def fit_between(est, edr):
     return {fl: smooth(rescale_values(e, fit), BETWEEN_SMOOTH).astype("float32") for fl, e in est.items()}
 
 
-def add_between(edr, est=None):
-    """The official levels and those of BETWEEN. est: fit_between(...) or None."""
+def learned_level(model, X):
+    """A level as the maps would show it, from its inputs. model: (booster, cuts)."""
+    import numpy as np
+    out, some = np.zeros(len(X), "float32"), X[:, BETWEEN_INPUTS.index("rule max 5")] >= 0.11   # nothing near: blank, and no need to ask
+    if some.any():
+        out[some] = between_values(model[0].predict(X[some]), model[1])
+    return out
+
+
+def between_model(site):
+    """The published model of tools/learn_between.py, or None."""
+    import gzip
+    try:
+        import lightgbm
+        get = lambda name: http_get(f"{site.rstrip('/')}/data/model/{name}", timeout=60, tries=2)
+        ix = json.loads(get("index.json"))
+        if ix["inputs"] != list(BETWEEN_INPUTS):
+            return None
+        return lightgbm.Booster(model_str=gzip.decompress(get("model.txt.gz")).decode()), ix["cuts"]
+    except Exception as e:
+        log(f"  no model for the levels between the maps' own, so the rule: {e}")
+        return None
+
+
+def add_between(edr, est=None, parts=None, model=None):
+    """The official levels and those of BETWEEN. est: fit_between(...) or None; with parts and a model the learned way."""
     out = dict(edr)
+    if est and model:
+        for fl in BETWEEN:
+            out[fl] = learned_level(model, between_inputs(edr, est, parts, fl)).reshape(est[fl].shape)
+        return dict(sorted(out.items()))
     for fl in BETWEEN:
         a, b = max(x for x in edr if x < fl), min(x for x in edr if x > fl)
         out[fl] = between(edr[a], edr[b], (fl - a) / (b - a), est and (est[a], est[fl], est[b]))
@@ -1083,8 +1111,10 @@ def mirror(out_dir, hours=51, now=None, low=True, site=None):
     ix = site_index(site, "wafs")            # the published copy, if its files have the same layout as ours will
     old = {x["utc"]: x for x in ix["times"]} if ix and bool(ix.get("low_run")) == low else {}
     copy = lambda o: o if o and site_file(site, "wafs", o["file"], out_dir, lambda body: bool(gzip.decompress(body))) else None
+    model = between_model(site) if low and site else None
+    mend = lambda o: not o.get("between") or model and o["between"] != "learned"    # its levels in between can be better now
     with ThreadPoolExecutor(6) as ex:
-        better = dict(zip(valid, ex.map(lambda t: improves(t, now, old.get(iso(t))) or low and iso(t) in old and not old[iso(t)].get("between"), valid)))
+        better = dict(zip(valid, ex.map(lambda t: improves(t, now, old.get(iso(t))) or low and iso(t) in old and mend(old[iso(t)]), valid)))
         kept = dict(zip(valid, ex.map(lambda t: None if better[t] else copy(old.get(iso(t))), valid)))
     fresh = [t for t in valid if better[t] or not kept[t] and iso(t) in old]   # better at NOAA, or lost on the way from the site
     lows, low_run = fetch_low(fresh, now) if low and fresh else ({}, None)
@@ -1105,19 +1135,20 @@ def mirror(out_dir, hours=51, now=None, low=True, site=None):
         edr, cb, run = got
         pr, pf = run - timedelta(hours=6), int((t - run).total_seconds() // 3600) + 6
         prev = fetch_wafs_levels(pr, pf) if pf in WAFS_HOURS else None   # the run before, for how sure it is
-        est = None
+        est = parts = None
         for back in (0, 6) if low else ():   # the maps' own GFS run, else the one before
             try:
-                est = fit_between(fetch_between(run - timedelta(hours=back), int((t - run).total_seconds() // 3600) + back), edr)
+                est, parts = fetch_between(run - timedelta(hours=back), int((t - run).total_seconds() // 3600) + back)
+                est = fit_between(est, edr)
                 break
             except Exception as e:
                 log(f"  between the maps' levels for {t:%d %b %H:%MZ}: {e}")
         if low:
-            edr, prev = add_between(edr, est), prev and add_between(prev, est)
-        name = save_mirror_tile(out_dir, t, run, edr, cb, prev, lows.get(t), ("m" if est else "l") if low else "")
+            edr, prev = add_between(edr, est, parts, model), prev and add_between(prev, est, parts, model)
+        name = save_mirror_tile(out_dir, t, run, edr, cb, prev, lows.get(t), ("b" if est and model else "m" if est else "l") if low else "")
         log(f"  {t:%d %b %H:%MZ} from the {run:%d %b %HZ} run" + (f", compared with the {pr:%HZ} run" if prev is not None else ""))
         return {"utc": iso(t), "file": name, "run": run.strftime("%Y-%m-%dT%HZ"),
-                "storms": cb is not None, "prev_run": pr.strftime("%Y-%m-%dT%HZ") if prev is not None else None, "between": bool(est)}
+                "storms": cb is not None, "prev_run": pr.strftime("%Y-%m-%dT%HZ") if prev is not None else None, "between": ("learned" if model else "rule") if est else False}
     with ThreadPoolExecutor(2) as ex:        # two times at once, four images each
         kept.update(zip(fresh, ex.map(one, fresh)))
     times = [kept[t] for t in valid if kept.get(t)]

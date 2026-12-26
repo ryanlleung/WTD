@@ -1,10 +1,9 @@
-"""How far the gaps between NOAA's maps can be filled at all, and whether a model learned from the maps does it better than the
-site's rules. For recent runs: the official maps and WTD's GFS estimate with its predictors, an hour apart by three.
+"""How far the gaps between NOAA's maps can be filled at all, and whether a model learned from the maps fills those between times
+better than the site's rules. For recent runs: the official maps and WTD's GFS estimate with its predictors, an hour apart by three.
 Prints, light or worse | moderate or worse, on 0.5 degree cells between 70S and 70N, by area:
   CEILING  the official map against NOAA's own run six hours before for the same moment, and against itself a pixel (40 km) over
   TIME     maps held back 3 h and 6 h from the ones used, so the site's real 1.5 h can be judged from the way it goes
-  HEIGHT   levels held back, by how far off the ones used are
-Models are trained on some runs and scored on the others.
+The model is trained on some runs and scored on the others. Heights: tools/learn_between.py --score.
 
     python tools/interpolation/learn.py [runs]
 """
@@ -165,22 +164,6 @@ def main(want=6):
     if len(runs) < 2:
         raise SystemExit("not enough runs")
     show("CEILING")
-
-    # ---------- heights
-    def height(r, q):
-        f, i = q[0], q[1]; o, e = OFF[r][f], EST[r][f]; lo, hi = o[i - 1], o[i + 1]; w = (FLS[i] - FLS[i - 1]) / (FLS[i + 1] - FLS[i - 1])
-        G.BETWEEN_GAIN, s = .75, e[:, 1]
-        full = lambda a, b: np.where(a > 0, a, np.minimum(b, G.WAFS_MIN - .01))
-        v = full(lo, s[i - 1]) * (1 - w) + full(hi, s[i + 1]) * w + .75 * (s[i] - s[i - 1] * (1 - w) - s[i + 1] * w)
-        c = [v, lo, hi, *around(lo), *around(hi), *around(calm(lo) * (1 - w) + calm(hi) * w, 2), *around(e[i, 0], 1), *(e[j, k] for j in (i - 1, i, i + 1) for k in range(3)), *e[i, 3:],
-             o[max(i - 2, 0)], o[min(i + 2, 5)], *(e[i, 3 + k] - e[j, 3 + k] for j in (i - 1, i + 1) for k in range(8)), np.full_like(lo, w), np.full_like(lo, FLS[i + 1] - FLS[i - 1]), np.repeat(LA[:, None], len(LO), 1)]
-        return np.stack([flat(a) for a in c], 1).astype("float32"), flat(o[i])
-    KH = [(f, i, f" {FLS[i - 1]}-{FLS[i]}-{FLS[i + 1]}") for f in (12, 18, 24, 30) for i in (1, 2, 3, 4)]
-    for r in runs:
-        for q in KH:
-            X, t = height(r, q); score("HEIGHT site" + q[2], X[:, 0], t); i = q[1]; w = (FLS[i] - FLS[i - 1]) / (FLS[i + 1] - FLS[i - 1])
-            score("HEIGHT line" + q[2], calm(X[:, 1]) * (1 - w) + calm(X[:, 2]) * w, t)
-    learned("HEIGHT learned", height, runs, KH); show("HEIGHT")
 
     # ---------- times
     flows = {}

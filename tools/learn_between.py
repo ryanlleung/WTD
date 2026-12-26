@@ -38,7 +38,7 @@ def official(run, hours=HOURS):
 def cases(run, fhr, off, rows):
     """[(level, places, inputs, official EDR)] of one map; rows: how many places to take, None for all."""
     g.WIND_HPA = list(range(125, 451, 25))
-    est, parts = g.fetch_between(run, fhr, {fl: p for fl, p in g.LEVEL_HPA.items() if fl in g.WAFS_LEVELS})
+    est, parts = g.fetch_between(run, fhr, {fl: p for fl, p in g.LEVEL_HPA.items() if fl not in g.BETWEEN})
     est, out = g.fit_between(est, off), []
     rng = np.random.default_rng(fhr)
     for fl in HELD:
@@ -108,19 +108,16 @@ def score():
             a, b = f >= thr, t >= thr
             s[c] += W[a & b].sum(), W[a & ~b].sum(), W[b & ~a].sum()
     lev = np.concatenate([np.full(ROWS, c[0]) for r in old for c in runs[r]])
-    drop = lambda *w: [i for i, n in enumerate(names) if not n.startswith(w)]
-    every, plain = drop(), drop("share", "gap")
-    ways = [("all", every, 300, 0), ("all, 600 trees", every, 600, 0), ("without the differences", drop("d "), 300, 0), ("without share and gap", plain, 300, 0)]
-    ways += [(f"FL{fl} never seen", k, 300, fl) for fl in (300, 340) for k in (every,)] + [(f"FL{fl} never seen, without share and gap", plain, 300, fl) for fl in (300, 340)]
-    for way, keep, trees, unseen in ways:
-        ok = lev != unseen; m, cuts = teach(X[ok][:, keep], y[ok], trees); say(way, "learned")
+    ways = [("all", 0)] + [(f"FL{fl} never seen", fl) for fl in (300, 340)]
+    for way, unseen in ways:
+        ok = lev != unseen; m, cuts = teach(X[ok], y[ok]); say(way, "learned")
         if way == "all":
             gain = m.feature_importance("gain"); print("  ".join(f"{names[i]} {100 * gain[i] / gain.sum():.1f}" for i in np.argsort(-gain)[:30]), flush=True)
         for r in new:
             for fl, n, x, t in runs[r]:
                 if unseen and fl != unseen:
                     continue
-                f = g.between_values(m.predict(x[:, keep]), cuts); add(way, f, t)
+                f = g.learned_level((m, cuts), x); add(way, f, t)
                 if way == "all":
                     add(f"  FL{fl} learned", f, t); add(f"  FL{fl} rule", g.between_step(x[:, 0]), t); add("rule", g.between_step(x[:, 0]), t)
     print("light or worse | moderate or worse | EDR 0.30 or more")

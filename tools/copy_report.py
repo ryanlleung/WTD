@@ -65,9 +65,10 @@ def main():
     times = index["times"]
     runs = collections.Counter(t["run"] for t in times)
     kb = sum(os.path.getsize(os.path.join(dir_, t["file"])) for t in times) / 1024
-    print("::notice title=Forecast copied::%d times, %s to %s; runs %s; storm cover on %d; compared with the run before on %d; below FL140 from GFS %s; %.0f KB" % (
+    print("::notice title=Forecast copied::%d times, %s to %s; runs %s; storm cover on %d; compared with the run before on %d; below FL140 from GFS %s; levels in between: %s; %.0f KB" % (
         len(times), times[0]["utc"][5:16], times[-1]["utc"][5:16], ", ".join("%s x%d" % rn for rn in sorted(runs.items(), reverse=True)),
-        sum(t["storms"] for t in times), sum(bool(t.get("prev_run")) for t in times), index.get("low_run", "missing"), kb))
+        sum(t["storms"] for t in times), sum(bool(t.get("prev_run")) for t in times), index.get("low_run", "missing"),
+        ", ".join("%s x%d" % (k or "plain lines", n) for k, n in collections.Counter(t.get("between") for t in times).items()), kb))
     tiles = [(datetime.strptime(t["utc"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc), lambda t=t: load(dir_, index, t["file"])) for t in times]
     print("::notice title=How much is coloured::" + area_report(index, tiles))
 
