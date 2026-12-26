@@ -55,6 +55,8 @@ Copy `latest.json` to your phone and load it under **Setup → Load a file**. Th
 
 The takeoff and landing routes in `site/flown/` are derived from [adsb.lol](https://www.adsb.lol/)'s daily archive (`tools/flown_routes.py`) and, like it, are under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). They are for looking at, not for flying.
 
+The roads, rivers, lakes, towns, peaks and islands in `site/places/` are © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, taken from [Overture Maps](https://overturemaps.org/) (`tools/airport_places.py`), and are under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The built-up areas in the same files are © ESA WorldCover 2021, contains modified Copernicus Sentinel data ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+
 The runway list in `site/rwgeo.json` comes from [OurAirports](https://ourairports.com/data/) (public domain). The airport list in `site/airports.json` comes from [mwgg/Airports](https://github.com/mwgg/Airports) (MIT licence).
 
 Run `python tests/test_gtg_route.py` for the offline tests (`pip install -r requirements.txt`), and `tests/offline/all.sh` for the checks of the page in a browser. `python gtg_route.py --calibrate` and `python tools/fit_to_gtg.py` redo the scaling against current data.

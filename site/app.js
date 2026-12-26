@@ -1252,6 +1252,41 @@ function apGestures(cv) {                  // a finger or the mouse drags, two f
   cv.addEventListener("wheel", e => { e.preventDefault(); apMove(0, 0, e.deltaY < 0 ? 1.25 : 0.8, ...at(e.clientX, e.clientY)); }, { passive: false });
 }
 // A view from above in metres from the airport's middle: the canvas ready with land drawn, fitted to the points given (and moved by hand).
+// What is on the ground round an airport (tools/airport_places.py, from OpenStreetMap): places/<code>.gz, or null until it is here.
+// { r: roads, w: lakes and wide rivers, v: rivers, u: built-up areas: drawn shapes; t, p, i: towns, peaks and islands }, in metres.
+const PLC = new Map();
+function apPlaces(code) {
+  const t = PLC.get(code); if (t) return t.paths ? t : null;
+  PLC.set(code, {});
+  fetch(`places/${code}.gz`).then(r => r.ok ? r.arrayBuffer() : r.status === 404 ? null : Promise.reject()).then(async b => {
+    if (!b) return;
+    const j = JSON.parse(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).text()), q = j.q;
+    const run = (P, a, from) => { let x = 0, y = 0; for (let i = from; i < a.length; i += 2) { x += a[i]; y += a[i + 1]; if (i === from) P.moveTo(x * q, y * q); else P.lineTo(x * q, y * q); } };
+    const paths = { r: [new Path2D(), new Path2D(), new Path2D()], w: new Path2D(), v: new Path2D(), u: new Path2D() }, names = [];
+    for (const a of j.r) run(paths.r[a[0]], a, 1);
+    for (const a of j.u) for (const h of a) { run(paths.u, h, 0); paths.u.closePath(); }
+    for (const a of j.w) { for (const h of a.slice(3)) { run(paths.w, h, 0); paths.w.closePath(); } if (a[0]) names.push({ k: "w", n: a[0], x: a[1] * q, y: a[2] * q, v: 4 }); }
+    for (const a of j.v) { run(paths.v, a, 1); if (a[0]) { let x = 0, y = 0; const mid = Math.floor((a.length - 1) / 4) * 2; for (let i = 1; i <= mid; i += 2) { x += a[i]; y += a[i + 1]; } names.push({ k: "w", n: a[0], x: x * q, y: y * q, v: 3.2 }); } }
+    for (const [n, v, x, y] of j.t) names.push({ k: "t", n, x: x * q, y: y * q, v: Math.log10(v) });
+    for (const [n, v, x, y] of j.i) names.push({ k: "i", n, x: x * q, y: y * q, v: v > 60 ? 5 : 4 });
+    j.p.forEach(([n, v, x, y], i) => names.push({ k: "p", n: `${n}  ${v.toLocaleString("en")} ft`, x: x * q, y: y * q, v: i < 2 ? 4.9 : i < 8 ? 3.9 : 3.3 }));
+    names.sort((a, b) => b.v - a.v);
+    for (const k of PLC.keys()) if (PLC.size > 4 && k !== code) PLC.delete(k);
+    PLC.set(code, { paths, names }); drawAirportsSoon();
+  }).catch(() => { setTimeout(() => PLC.delete(code), 30000); });
+  return null;
+}
+// The names that fit at a scale (px a metre), chosen on the ground, so none comes or goes while the map is dragged; more as it is zoomed in.
+function apNames(t, g, sc, busy) {
+  const key = sc.toFixed(7); if (t.sel && t.sel.key === key) return t.sel;
+  const put = busy.map(b => [b[0] * sc - b[2], b[1] * sc - b[2], b[0] * sc + b[2], b[1] * sc + b[2]]), sel = [], air = Math.max(4, Math.min(26, 0.07 / sc)); g.font = "12px B612,system-ui,sans-serif";
+  for (const a of t.names) {
+    const w = g.measureText(a.n).width, x = a.x * sc, y = -a.y * sc, dot = a.k === "t" || a.k === "p", b = dot ? [x - 4, y - 8, x + w + 8, y + 8] : [x - w / 2, y - 8, x + w / 2, y + 8];
+    if (put.some(o => b[0] - air < o[2] && b[2] + air > o[0] && b[1] - air * 0.6 < o[3] && b[3] + air * 0.6 > o[1])) continue;
+    put.push(b); sel.push(a);
+  }
+  sel.key = key; return t.sel = sel;
+}
 function apView(cv, p, pts, pad, terrain, mv) {
   const [g, W, H] = sizeCanvas(cv); if (!(W > 0 && H > 0)) return null;
   const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
@@ -1264,6 +1299,13 @@ function apView(cv, p, pts, pad, terrain, mv) {
     terrFill(g, ...box, tf);
     const t = apTerr(p.code);              // finer round the airport, over the map's own
     if (t) { g.imageSmoothingQuality = "high"; g.drawImage(terrShade(t), 1, 1, t.n, t.n, X(-t.m), Y(t.m), 2 * t.m * s, 2 * t.m * s); }
+  }
+  const pl = terrain && apPlaces(p.code);
+  if (pl) {
+    const q = pl.paths, near = Math.min(2.2, Math.max(1, Math.sqrt(s / 0.0025))); g.save(); g.transform(s, 0, 0, -s, ox, oy); g.lineCap = "round"; g.lineJoin = "round";
+    g.fillStyle = css("--town"); g.fill(q.u, "evenodd"); g.fillStyle = css("--sea"); g.fill(q.w, "evenodd");
+    g.strokeStyle = css("--river"); g.lineWidth = 1.1 * near / s; g.stroke(q.v);
+    g.strokeStyle = css("--road"); [1.5, 0.9, 0.7].forEach((w, i) => { g.globalAlpha = i ? 0.7 : 1; g.lineWidth = w * near / s; g.stroke(q.r[i]); }); g.restore();
   }
   g.lineCap = "round"; g.lineJoin = "round"; g.textBaseline = "middle";
   const line = (P, col, w, dash) => { g.strokeStyle = col; g.lineWidth = w; g.setLineDash(dash || []); g.beginPath(); P.forEach((q, i) => i ? g.lineTo(X(q[0]), Y(q[1])) : g.moveTo(X(q[0]), Y(q[1]))); g.stroke(); g.setLineDash([]); };
@@ -1286,26 +1328,41 @@ function apRoutes(cv, st, n, p) {          // the routes near the airport: the o
   const other = p.way || flown.length ? [] : p.all.filter(q => q.end !== p.end && (!q.wind || q.head > -5)).slice(0, 3).map(q => rwyPath(q, !!n));
   const v = apView(cv, p, [...path, ...other.flat()], [76, 34, 40, 34], true, APM); if (!v) return;
   const { g, W, H, X, Y } = v, acc = css("--acc"), sub = css("--sub"), ink = css("--ink");
-  if (ov("cities")) { const keep = CITYSEL, kx = p.kx * v.sc, ky = p.ky * v.sc; CITYSEL = APCITY; const list = citySel(5, (la, lo) => lo * kx, la => -la * ky, "ap" + p.code + v.sc.toFixed(6), [p.o]); APCITY = CITYSEL; CITYSEL = keep;
+  const all = D.points.map(q => v.m(q.lat, q.lon)), near = all.filter((q, i) => D.points[i].rw && (n ? D.points[i].t > D.duration_min / 2 : D.points[i].t < D.duration_min / 2));
+  // heights along it: where it joins or leaves the route, and landing at 10 and 5 nm to go, takeoff at the first turn
+  const N = near.length, cum = [0]; for (let i = 1; i < N; i++) cum.push(cum[i - 1] + Math.hypot(near[i][0] - near[i - 1][0], near[i][1] - near[i - 1][1]) / nm);
+  const pts = D.points.filter(q => q.rw && (n ? q.t > D.duration_min / 2 : q.t < D.duration_min / 2)), put = [], tags = [], marks = n ? [[0, ""], [cum[N - 1] - 10, "10 nm"], [cum[N - 1] - 5, "5 nm"]] : [[cum[N - 1], ""], [p.L / nm + ILS.out, ""]];
+  for (const [d, t] of N > 1 ? marks : []) {
+    const [i, j, w] = bracket(cum, d), q = [0, 1].map(k => near[i][k] + (near[j][k] - near[i][k]) * w), fl = pts[i].fl + (pts[j].fl - pts[i].fl) * w, x = X(q[0]), y = Y(q[1]), text = (t ? t + "  " : "") + feet(fl);
+    g.font = "12px B612,system-ui,sans-serif"; const tw = g.measureText(text).width, fx = v.fit(q[0], q[1])[0] - x, fy = v.fit(q[0], q[1])[1] - y;   // the edges count as when fitted, so a label keeps its side while the map is dragged
+    const hit = b => put.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]) || b[0] + fx < 4 || b[2] + fx > W - 4 || b[1] + fy < 4 || b[3] + fy > H - 4;
+    const over = b => near.filter((z, k) => k % 2 === 0 && X(z[0]) > b[0] && X(z[0]) < b[2] && Y(z[1]) > b[1] && Y(z[1]) < b[3]).length;   // off the route's own line where there is room
+    const b = [[x + 11, y], [x - 11 - tw, y], [x - tw / 2, y - 17], [x - tw / 2, y + 17]].map(([a, c]) => [a, c - 8, a + tw, c + 8]).filter(b => !hit(b)).sort((a, c) => over(a) - over(c))[0];
+    if (b) put.push(b); tags.push([x, y, text, b]);
+  }
+  const pl = apPlaces(p.code);
+  if (pl && ov("cities")) {
+    const sel = apNames(pl, g, v.sc, [[(p.ax + p.bx) / 2, -(p.ay + p.by) / 2, 22]]); g.save(); g.font = "12px B612,system-ui,sans-serif"; g.lineWidth = 3; g.lineJoin = "round"; g.strokeStyle = css("--card"); g.textBaseline = "middle";
+    for (const a of sel) {
+      const x = X(a.x), y = Y(a.y); if (x < -200 || x > W + 100 || y < -12 || y > H + 12) continue;
+      const w = g.measureText(a.n).width, l = a.k === "t" || a.k === "p" ? x - 4 : x - w / 2; if (tags.some(t => (t[3] && l < t[3][2] + 4 && l + w + 11 > t[3][0] - 4 && y - 8 < t[3][3] && y + 8 > t[3][1]) || (l < t[0] + 8 && l + w + 11 > t[0] - 8 && Math.abs(y - t[1]) < 15))) continue;   // the route's own heights come first
+      g.fillStyle = css(a.k === "t" ? "--ink" : a.k === "w" ? "--water" : "--sub"); g.globalAlpha = a.k === "t" && a.v < 5 ? 0.8 : 1;
+      if (a.k === "t") { g.beginPath(); g.arc(x, y, 2, 0, 7); g.fill(); } else if (a.k === "p") { g.beginPath(); g.moveTo(x, y - 4); g.lineTo(x + 4, y + 3); g.lineTo(x - 4, y + 3); g.closePath(); g.fill(); }
+      g.textAlign = a.k === "t" || a.k === "p" ? "left" : "center"; const tx = g.textAlign === "left" ? x + 7 : x; g.strokeText(a.n, tx, y); g.fillText(a.n, tx, y);
+    }
+    g.restore();
+  }
+  if (!pl && ov("cities")) { const keep = CITYSEL, kx = p.kx * v.sc, ky = p.ky * v.sc; CITYSEL = APCITY; const list = citySel(5, (la, lo) => lo * kx, la => -la * ky, "ap" + p.code + v.sc.toFixed(6), [p.o]); APCITY = CITYSEL; CITYSEL = keep;
     g.save(); g.globalAlpha = 1; drawCities(g, W, H, list, (la, lo) => { const q = v.m(la, lo); return [X(q[0]), Y(q[1]), 0.55]; }); g.restore(); }
   // solid where aircraft really flew, dashed where it is a guess; w: [x, y, ..., guess] in the order flown
   const drawn = (w, gap, col, wide) => { for (let i = 1, a = 0; i < w.length; i++) if (i === w.length - 1 || gap(w[i + 1]) !== gap(w[i])) { v.line(w.slice(a, i + 1), col, wide, gap(w[i]) ? [wide * 2.5, wide * 2.5] : null); a = i; } };
   g.globalAlpha = 0.75; for (const w of ways) drawn(w[1], q => !!q[3], sub, 1.4); for (const t of flown) v.line(t[key].map(q => v.m(q[0], q[1])), sub, 1.4); for (const o of other) v.line(o, sub, 1.4, [5, 5]); g.globalAlpha = 1;
   if (n) apBeam(v, p, ILS.faf * nm, 700);
   for (const q of RWG[p.code]) v.line([[q[2], q[3]], [q[4], q[5]]], ink, 3);
-  const all = D.points.map(q => v.m(q.lat, q.lon)), near = all.filter((q, i) => D.points[i].rw && (n ? D.points[i].t > D.duration_min / 2 : D.points[i].t < D.duration_min / 2));
   v.line(all, css("--card"), 6); drawn(all.map((q, i) => [q[0], q[1], D.points[i]]), q => !!q[2].gap || (!!q[2].rw && !p.way), acc, 3);
-  // heights along it: where it joins or leaves the route, and landing at 10 and 5 nm to go, takeoff at the first turn
-  const N = near.length, cum = [0]; for (let i = 1; i < N; i++) cum.push(cum[i - 1] + Math.hypot(near[i][0] - near[i - 1][0], near[i][1] - near[i - 1][1]) / nm);
-  const pts = D.points.filter(q => q.rw && (n ? q.t > D.duration_min / 2 : q.t < D.duration_min / 2)), put = [], marks = n ? [[0, ""], [cum[N - 1] - 10, "10 nm"], [cum[N - 1] - 5, "5 nm"]] : [[cum[N - 1], ""], [p.L / nm + ILS.out, ""]];
-  for (const [d, t] of N > 1 ? marks : []) {
-    const [i, j, w] = bracket(cum, d), q = [0, 1].map(k => near[i][k] + (near[j][k] - near[i][k]) * w), fl = pts[i].fl + (pts[j].fl - pts[i].fl) * w, x = X(q[0]), y = Y(q[1]), text = (t ? t + "  " : "") + feet(fl);
+  for (const [x, y, text, b] of tags) {
     g.fillStyle = css("--card"); g.strokeStyle = acc; g.lineWidth = 2.5; g.beginPath(); g.arc(x, y, 5, 0, 7); g.fill(); g.stroke();
-    g.font = "12px B612,system-ui,sans-serif"; const tw = g.measureText(text).width, fx = v.fit(q[0], q[1])[0] - x, fy = v.fit(q[0], q[1])[1] - y;   // the edges count as when fitted, so a label keeps its side while the map is dragged
-    const hit = b => put.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]) || b[0] + fx < 4 || b[2] + fx > W - 4 || b[1] + fy < 4 || b[3] + fy > H - 4;
-    const over = b => near.filter((z, k) => k % 2 === 0 && X(z[0]) > b[0] && X(z[0]) < b[2] && Y(z[1]) > b[1] && Y(z[1]) < b[3]).length;   // off the route's own line where there is room
-    const b = [[x + 11, y], [x - 11 - tw, y], [x - tw / 2, y - 17], [x - tw / 2, y + 17]].map(([a, c]) => [a, c - 8, a + tw, c + 8]).filter(b => !hit(b)).sort((a, c) => over(a) - over(c))[0];
-    if (b) { put.push(b); v.words(text, b[0], y === (b[1] + b[3]) / 2 ? y : (b[1] + b[3]) / 2, ink); }
+    if (b) v.words(text, b[0], (b[1] + b[3]) / 2, ink);
   }
   v.planes(p.code);
   if (st.t >= 0 && st.t <= st.dur) {       // you
@@ -1348,7 +1405,7 @@ function drawAirports(st) {
   wxMore(); cityGet(); card.hidden = false; if (!AP) airports().then(renderSoon).catch(() => {});
   rwGeo(D.from.code); rwGeo(D.to.code); if (!box.clientWidth) return;   // drawn only while open
   if (!box.firstChild) {
-    box.innerHTML = '<div class="apt" role="group" aria-label="Takeoff or landing"></div><div class="apm"><canvas role="img"></canvas><div class="aph"></div><div class="apl"></div><div class="apsrc"></div><div class="ctl"><button type="button" data-fit="1" aria-label="Show the whole route here again" title="Whole route" hidden><svg class="i" aria-hidden="true"><use href="#i-fit"/></svg></button></div></div><div class="apr"><canvas role="img"></canvas></div><div class="rwc" role="group" aria-label="Runway"></div><div class="apf"></div>';
+    box.innerHTML = '<div class="apt" role="group" aria-label="Takeoff or landing"></div><div class="apm"><canvas role="img"></canvas><div class="aph"></div><div class="apl"></div><div class="apsrc"></div><a class="apo" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" hidden>© OpenStreetMap</a><div class="ctl"><button type="button" data-fit="1" aria-label="Show the whole route here again" title="Whole route" hidden><svg class="i" aria-hidden="true"><use href="#i-fit"/></svg></button></div></div><div class="apr"><canvas role="img"></canvas></div><div class="rwc" role="group" aria-label="Runway"></div><div class="apf"></div>';
     apGestures(box.querySelector(".apm canvas"));
     box.addEventListener("click", e => {
       const b = e.target.closest("button"), n = apPage(current());
@@ -1380,6 +1437,7 @@ function drawAirports(st) {
     (bump >= 0 ? fact(`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${bump ? "M2 14c2-6 4-6 6 0s4 6 6 0 4-6 6 0" : "M2 12h20"}" fill="none" stroke="var(--c${bump})" stroke-width="2.400" stroke-linecap="round"/></svg>`, CATS[bump], bump ? "bumps" : n ? "descent" : "climb", bump > 1 ? `var(--c${bump})` : "") : ""));
   const real = pk && pk.way, guess = pk && (!real || real[1].some(q => q[3])), key = (t, dash) => `<span><svg viewBox="0 0 24 8" aria-hidden="true"><path d="M1 4h22"${dash ? ' stroke-dasharray="6 5"' : ""}/></svg>${t}</span>`;
   set(".apsrc", (real ? key("Flown") : "") + (guess ? key("Guess", true) : ""));   // whether the path drawn is real or made up
+  setProp(box.querySelector(".apo"), "hidden", !apPlaces(a.code));
   const [m, r] = box.querySelectorAll("canvas"); setProp(r.parentElement, "hidden", !pk);
   m.setAttribute("aria-label", pk ? `${n ? "ILS approach to" : "Takeoff from"} runway ${pk.end}, from above` : `${name}, from above`); r.setAttribute("aria-label", `Runways, ${pk ? pk.end + " used" : ""}`);
   const k = [rwyKey(), n, a.code, pk && pk.end].join(); if (APM.k !== k) Object.assign(APM, { k, z: 1, x: 0, y: 0 });
@@ -5392,6 +5450,7 @@ async function keepOffline() {
     const want = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", ...FONTS, "airports.json", "apinfo.json", "rwgeo.json", "data/wx/airports.json", "data/sigmet/latest.json", "data/pirep/latest.json", "data/sat/index.json", LAND_URL, "geo/borders.json", "geo/regions.json", "geo/cities.json"]);
     if (SAT) want.add("data/sat/now.png?" + encodeURIComponent(SAT.meta.made));
     if (D) for (const e of [D.from, D.to]) if (FLW[e.code.slice(0, 2)]) want.add("flown/" + e.code.slice(0, 2) + ".json");
+    if (D) for (const e of [D.from, D.to]) if ((PLC.get(e.code) || {}).paths) want.add(`places/${e.code}.gz`);
     if (D && await apTerrIx()) for (const e of [D.from, D.to]) { want.add("geo/airports/index.json"); if (ATX.set.has(e.code)) want.add(`geo/airports/${e.code}.bin?v=${ATX.id}`); }
     if (D) for (const e of [D.from, D.to]) if (CITY[e.code[0]]) want.add("data/city/" + e.code[0] + ".json");
     if (D && AP) for (const e of [D.from, D.to]) { const ap = AP.get(e.code); if (ap && ap.icao && WXR.has(ap.icao[0])) want.add("data/wx/r/" + ap.icao[0] + ".json"); }   // airport weather beyond the main list
