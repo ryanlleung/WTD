@@ -1076,6 +1076,34 @@ def test_levels_between_the_maps():
     assert t.shape == ((2 * 11 + 1) * 600, 900)
 
 
+def test_levels_between_learned():
+    """The learned way: the model's answers become the maps' steps, nothing where no rough air is near, and never the held-back level."""
+    import numpy as np
+    cuts = [[0.15, 0.13], [0.17, 0.15], [0.21, 0.19]]
+    assert np.allclose(g.between_values(np.array([0.1, 0.13, 0.16, 0.5]), cuts), [0, 0.15, 0.17, 0.21])
+    shape = (g.WAFS_SIZE[1], g.WAFS_SIZE[0]); edr = {fl: np.zeros(shape, "float32") for fl in g.WAFS_LEVELS}
+    for fl in (300, 340, 390):
+        edr[fl][200:260, 0:40] = 0.21
+    est = {fl: np.full(shape, 0.05, "float32") for fl in (*g.BETWEEN, *g.BETWEEN_BY)}
+    parts = {fl: np.ones((len(g.BETWEEN_PARTS), *shape), "float32") * fl for fl in est}
+    X = g.between_inputs(edr, est, parts, 320)
+    col = lambda n: X[:, g.BETWEEN_INPUTS.index(n)].reshape(shape)
+    assert X.shape == (shape[0] * shape[1], len(g.BETWEEN_INPUTS)) and np.allclose(col("p shear"), 320) and np.allclose(col("d below shear"), 20)
+    assert col("below max")[230, -1] > 0.2 and col("share")[0, 0] == 0.5            # neighbours across 180 degrees count
+    held = g.between_inputs({**edr, 340: edr[340] + 1}, est, {**parts, 390: parts[390]}, 340)
+    assert np.array_equal(held, g.between_inputs(edr, est, parts, 340))            # what is being learned never leaks in
+
+    class Model:
+        asked = 0
+
+        def predict(self, x):
+            Model.asked += len(x)
+            return np.full(len(x), 0.2)
+    full = g.add_between(edr, est, parts, (Model(), cuts))
+    assert list(full) == sorted([*g.WAFS_LEVELS, *g.BETWEEN]) and abs(full[320][230, 5] - 0.21) < 1e-6 and full[320][500, 500] == 0
+    assert 0 < Model.asked < shape[0] * shape[1] * 3 / 20
+
+
 def test_flow_between_maps():
     """A narrow band that jumps its own width between two maps is followed, across 180 degrees too; a still one stays."""
     import base64

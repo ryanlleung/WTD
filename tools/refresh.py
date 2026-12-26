@@ -25,6 +25,7 @@ LETTERS = [f"r/{c}.json" for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"]
 JOBS = [
     ("tests", ["tests/test_gtg_route.py"], None, 5, None),
     ("forecast maps", ["gtg_route.py", "--mirror", "{}"], "data/wafs", 20, None),
+    ("levels between", ["tools/learn_between.py", "{}"], "data/model", 15, ["index.json", "model.txt.gz"]),   # for the next refresh's forecast maps
     ("winds", ["gtg_route.py", "--mirror-winds", "{}"], "data/wind", 10, ["index.json"]),
     ("warnings", ["tools/sigmets.py", "{}"], "data/sigmet", 4, ["latest.json"]),
     ("reports", ["tools/pireps.py", "{}"], "data/pirep", 5, ["latest.json"]),

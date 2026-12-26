@@ -852,21 +852,24 @@ BETWEEN_GAIN, BETWEEN_SMOOTH = 0.75, 3           # the estimate averaged over 3 
 CALM = 0.12             # what a blank place on the official maps (below 0.14) counts as; CALM in site/app.js
 
 
-def fetch_between(run, fhr):
-    """WTD's estimate at BETWEEN and BETWEEN_BY for one GFS file, on the maps' pixels: {FL: 600x900}."""
+def fetch_between(run, fhr, want=None):
+    """WTD's estimate and what it is made of at BETWEEN and BETWEEN_BY (or want) for one GFS file, on the maps' pixels:
+    ({FL: 600x900}, {FL: [BETWEEN_PARTS, 600, 900]})."""
     import numpy as np
-    want = {**BETWEEN, **BETWEEN_BY}
+    want = want or {**BETWEEN, **BETWEEN_BY}
     hpa = range(min(want.values()) - 25, max(want.values()) + 26, 25)
     ymd, hh, err = run.strftime("%Y%m%d"), run.strftime("%H"), None
+    pick = [PREDICTORS.index(n) for n in BETWEEN_PARTS]
     for m in GFS_MIRRORS:
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 pairs = []
                 for t in GFS_FILES:
                     pairs += fetch_gfs_file(m.format(ymd=ymd, hh=hh) + t.format(hh=hh, fhr=fhr), Window(-90, 90, 0, 359.75), tmp, hpa)
-            edr, _ = gfs_hour_fields(pairs)
-            return {fl: gfs_on_wafs(np.nan_to_num(edr[p].data if edr[p].lats[0] > edr[p].lats[-1] else edr[p].data[::-1])[:, :1440])
-                    for fl, p in want.items()}
+            edr, _, parts = gfs_hour_fields(pairs, want_predictors=True)
+            on = lambda p, a: gfs_on_wafs(np.nan_to_num(a if edr[p].lats[0] > edr[p].lats[-1] else a[::-1])[:, :1440])
+            return ({fl: on(p, edr[p].data) for fl, p in want.items()},
+                    {fl: np.stack([on(p, parts[p][k]) for k in pick]).astype("float32") for fl, p in want.items()})
         except Exception as e:
             err = e
     raise WafsMapError(f"GFS {run:%d %b %HZ} +{fhr} h: {err}")
@@ -875,15 +878,79 @@ def fetch_between(run, fhr):
 def between(lo, hi, w, est=None):
     """A level a share w of the way from the official map lo to hi, as the maps show it (0 below WAFS_MIN, steps
     of 0.02). est: the estimate at (lo, the level, hi), fitted to the maps; without it a plain line."""
+    return between_step(between_line(lo, hi, w, est))
+
+
+def between_line(lo, hi, w, est=None):
     import numpy as np
     if est is None:
-        v = np.where(lo > 0, lo, CALM) * (1 - w) + np.where(hi > 0, hi, CALM) * w
-    else:
-        e0, em, e1 = est
-        full = lambda o, e: np.where(o > 0, o, np.minimum(e, WAFS_MIN - 0.01))
-        v = full(lo, e0) * (1 - w) + full(hi, e1) * w + BETWEEN_GAIN * (em - e0 * (1 - w) - e1 * w)
+        return np.where(lo > 0, lo, CALM) * (1 - w) + np.where(hi > 0, hi, CALM) * w
+    e0, em, e1 = est
+    full = lambda o, e: np.where(o > 0, o, np.minimum(e, WAFS_MIN - 0.01))
+    return full(lo, e0) * (1 - w) + full(hi, e1) * w + BETWEEN_GAIN * (em - e0 * (1 - w) - e1 * w)
+
+
+def between_step(v):
+    import numpy as np
     step = np.floor(np.round(v / 0.02, 4))
     return np.where(v >= WAFS_MIN - 1e-6, np.minimum(step * 0.02 + 0.01, EDR_MAX), 0).astype("float32")
+
+
+# Better than the rule above: a model learned from the maps themselves (tools/learn_between.py), each inner level held back
+# and worked out from the ones either side. It answers with the EDR to expect; cuts turn that into the maps' steps, so that as
+# much is rough as on the maps. Without a model (lightgbm missing, nothing published yet) the rule stands.
+LEVEL_HPA = {240: 400, 270: 350, 300: 300, 340: 250, 390: 200, 450: 150, **BETWEEN}
+BETWEEN_LOW = 0.10      # what a blank place counts as when learning
+BETWEEN_PARTS = ("ellrod1", "brown2", "frontRi", "shear", "deformation", "stability", "speed", "theta_gradient",
+                 "divergence", "vorticity", "mountain_wave", "storm")
+BETWEEN_INPUTS = ("rule", "line", "below", "above", "below max", "below mean", "above max", "above mean", "rule max 5", "rule mean 5",
+                  "line mean 9", "next below", "next above", "est", "est mean 7", "est below", "est above", "share", "gap", "latitude",
+                  *("p " + n for n in BETWEEN_PARTS), *("d below " + n for n in BETWEEN_PARTS[:8]), *("d above " + n for n in BETWEEN_PARTS[:8]))
+
+
+def wafs_lats():
+    """Latitude of each row of the maps' pixels."""
+    import numpy as np
+    top = math.log(math.tan(math.pi / 4 + math.radians(WAFS_LAT) / 2))
+    return np.degrees(2 * np.arctan(np.exp(top - (np.arange(WAFS_SIZE[1]) + 0.5) / WAFS_SIZE[1] * 2 * top)) - np.pi / 2)
+
+
+def spread(a, k, biggest=False):
+    """The mean (or largest) of k x k pixels round each, across 180 degrees too."""
+    import numpy as np
+    r = k // 2
+    for ax in (0, 1):
+        q = np.pad(a, ((r, r), (0, 0)), mode="edge") if ax == 0 else np.pad(a, ((0, 0), (r, r)), mode="wrap")
+        n, cut = a.shape[ax], lambda i: q[i:i + a.shape[0]] if ax == 0 else q[:, i:i + a.shape[1]]
+        out = cut(0).copy()
+        for i in range(1, k):
+            np.maximum(out, cut(i), out=out) if biggest else np.add(out, cut(i), out=out)
+        a = out if biggest else out / k
+    return a
+
+
+def between_inputs(edr, est, parts, fl):
+    """What the model sees for level fl, [pixels, BETWEEN_INPUTS]. edr: the official levels (fl itself isn't looked at);
+    est: fit_between(...); parts: from fetch_between."""
+    import numpy as np
+    lev = [x for x in sorted(edr) if x >= 180 and x != fl]
+    a, b = max(x for x in lev if x < fl), min(x for x in lev if x > fl)
+    lo, hi, w = edr[a], edr[b], (fl - a) / (b - a)
+    two, top = edr[max([x for x in lev if x < a], default=a)], edr[min([x for x in lev if x > b], default=b)]
+    rule, line = between_line(lo, hi, w, (est[a], est[fl], est[b])), between_line(lo, hi, w)
+    shape = lo.shape
+    rows = [rule, line, lo, hi, spread(lo, 3, True), spread(lo, 3), spread(hi, 3, True), spread(hi, 3), spread(rule, 5, True), spread(rule, 5),
+            spread(line, 9), two, top, est[fl], spread(est[fl], 7), est[a], est[b], np.full(shape, w), np.full(shape, b - a),
+            np.repeat(np.abs(wafs_lats())[:, None], shape[1], 1), *parts[fl]]
+    rows += [parts[fl][k] - parts[x][k] for x in (a, b) for k in range(8)]
+    return np.stack([r.ravel() for r in rows], 1).astype("float32")
+
+
+def between_values(p, cuts):
+    """The model's answers as the maps show EDR. cuts: [[EDR, the answer from which it is shown], ...]."""
+    import numpy as np
+    at = np.searchsorted(np.maximum.accumulate([c for _, c in cuts]), p, side="right")
+    return np.array([0.0] + [v for v, _ in cuts], "float32")[at]
 
 
 def fit_between(est, edr):
@@ -894,9 +961,37 @@ def fit_between(est, edr):
     return {fl: smooth(rescale_values(e, fit), BETWEEN_SMOOTH).astype("float32") for fl, e in est.items()}
 
 
-def add_between(edr, est=None):
-    """The official levels and those of BETWEEN. est: fit_between(...) or None."""
+def learned_level(model, X):
+    """A level as the maps would show it, from its inputs. model: (booster, cuts)."""
+    import numpy as np
+    out, some = np.zeros(len(X), "float32"), X[:, BETWEEN_INPUTS.index("rule max 5")] >= 0.11   # nothing near: blank, and no need to ask
+    if some.any():
+        out[some] = between_values(model[0].predict(X[some]), model[1])
+    return out
+
+
+def between_model(site):
+    """The published model of tools/learn_between.py, or None."""
+    import gzip
+    try:
+        import lightgbm
+        get = lambda name: http_get(f"{site.rstrip('/')}/data/model/{name}", timeout=60, tries=2)
+        ix = json.loads(get("index.json"))
+        if ix["inputs"] != list(BETWEEN_INPUTS):
+            return None
+        return lightgbm.Booster(model_str=gzip.decompress(get("model.txt.gz")).decode()), ix["cuts"]
+    except Exception as e:
+        log(f"  no model for the levels between the maps' own, so the rule: {e}")
+        return None
+
+
+def add_between(edr, est=None, parts=None, model=None):
+    """The official levels and those of BETWEEN. est: fit_between(...) or None; with parts and a model the learned way."""
     out = dict(edr)
+    if est and model:
+        for fl in BETWEEN:
+            out[fl] = learned_level(model, between_inputs(edr, est, parts, fl)).reshape(est[fl].shape)
+        return dict(sorted(out.items()))
     for fl in BETWEEN:
         a, b = max(x for x in edr if x < fl), min(x for x in edr if x > fl)
         out[fl] = between(edr[a], edr[b], (fl - a) / (b - a), est and (est[a], est[fl], est[b]))
@@ -1016,8 +1111,10 @@ def mirror(out_dir, hours=51, now=None, low=True, site=None):
     ix = site_index(site, "wafs")            # the published copy, if its files have the same layout as ours will
     old = {x["utc"]: x for x in ix["times"]} if ix and bool(ix.get("low_run")) == low else {}
     copy = lambda o: o if o and site_file(site, "wafs", o["file"], out_dir, lambda body: bool(gzip.decompress(body))) else None
+    model = between_model(site) if low and site else None
+    mend = lambda o: not o.get("between") or model and o["between"] != "learned"    # its levels in between can be better now
     with ThreadPoolExecutor(6) as ex:
-        better = dict(zip(valid, ex.map(lambda t: improves(t, now, old.get(iso(t))) or low and iso(t) in old and not old[iso(t)].get("between"), valid)))
+        better = dict(zip(valid, ex.map(lambda t: improves(t, now, old.get(iso(t))) or low and iso(t) in old and mend(old[iso(t)]), valid)))
         kept = dict(zip(valid, ex.map(lambda t: None if better[t] else copy(old.get(iso(t))), valid)))
     fresh = [t for t in valid if better[t] or not kept[t] and iso(t) in old]   # better at NOAA, or lost on the way from the site
     lows, low_run = fetch_low(fresh, now) if low and fresh else ({}, None)
@@ -1038,19 +1135,20 @@ def mirror(out_dir, hours=51, now=None, low=True, site=None):
         edr, cb, run = got
         pr, pf = run - timedelta(hours=6), int((t - run).total_seconds() // 3600) + 6
         prev = fetch_wafs_levels(pr, pf) if pf in WAFS_HOURS else None   # the run before, for how sure it is
-        est = None
+        est = parts = None
         for back in (0, 6) if low else ():   # the maps' own GFS run, else the one before
             try:
-                est = fit_between(fetch_between(run - timedelta(hours=back), int((t - run).total_seconds() // 3600) + back), edr)
+                est, parts = fetch_between(run - timedelta(hours=back), int((t - run).total_seconds() // 3600) + back)
+                est = fit_between(est, edr)
                 break
             except Exception as e:
                 log(f"  between the maps' levels for {t:%d %b %H:%MZ}: {e}")
         if low:
-            edr, prev = add_between(edr, est), prev and add_between(prev, est)
-        name = save_mirror_tile(out_dir, t, run, edr, cb, prev, lows.get(t), ("m" if est else "l") if low else "")
+            edr, prev = add_between(edr, est, parts, model), prev and add_between(prev, est, parts, model)
+        name = save_mirror_tile(out_dir, t, run, edr, cb, prev, lows.get(t), ("b" if est and model else "m" if est else "l") if low else "")
         log(f"  {t:%d %b %H:%MZ} from the {run:%d %b %HZ} run" + (f", compared with the {pr:%HZ} run" if prev is not None else ""))
         return {"utc": iso(t), "file": name, "run": run.strftime("%Y-%m-%dT%HZ"),
-                "storms": cb is not None, "prev_run": pr.strftime("%Y-%m-%dT%HZ") if prev is not None else None, "between": bool(est)}
+                "storms": cb is not None, "prev_run": pr.strftime("%Y-%m-%dT%HZ") if prev is not None else None, "between": ("learned" if model else "rule") if est else False}
     with ThreadPoolExecutor(2) as ex:        # two times at once, four images each
         kept.update(zip(fresh, ex.map(one, fresh)))
     times = [kept[t] for t in valid if kept.get(t)]
