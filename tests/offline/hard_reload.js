@@ -33,6 +33,8 @@ const look = page => page.evaluate(async () => {
   await page.click('nav [data-go=""]:visible'); await page.click("#fresh"); await page.waitForFunction(() => /Up to date/.test(document.getElementById("updMsg").textContent), null, { timeout: 15000 }).catch(() => {});
   const sr = await look(page); ok["refresh: nothing new, says so"] = /Up to date/.test(sr.upd) && sr.url === s0.url && !sr.wide;
   ok["refresh: names the run"] = /\d\dZ run/.test(sr.upd);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace(/\.png$/, "-x.png") });
+  await page.click("#updMsg .nx"); ok["notice closes with its ×"] = await page.evaluate(() => document.getElementById("updMsg").hidden);
   await page.waitForFunction(() => !document.getElementById("fresh").dataset.busy, null, { timeout: 5000 }).catch(() => {});
   // the site doesn't answer: never "up to date"
   await page.route("**/data/wafs/index.json?check=*", r => r.abort());

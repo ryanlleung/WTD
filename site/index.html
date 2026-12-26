@@ -61,7 +61,7 @@ h1{font:700 21px/1.15 var(--mono);white-space:nowrap;overflow:hidden;text-overfl
 /* one-line notices */
 .note{flex:none;display:flex;align-items:center;gap:8px;width:100%;min-height:32px;padding:5px var(--pad);border:0;border-top:1px solid var(--line);border-radius:0;background:var(--card);font-size:13px;text-align:left}
 .note .i{width:17px;height:17px;color:var(--c2)}.note>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#updMsg button{min-height:34px;margin-left:auto}
+#updMsg button{min-height:34px;margin-left:auto}.note .nx,.prog .nx{flex:none;min-width:34px;min-height:30px;padding:0;margin-left:auto;border:0;background:none;color:var(--sub)}#updMsg .primary~.nx{margin-left:4px}.prog .nx .i,.note .nx .i{width:16px;height:16px;color:var(--sub)}
 #pops{position:relative;height:0;z-index:40}#pops>*{position:absolute;left:var(--pad);right:var(--pad);top:4px;width:auto;border:1px solid var(--line);border-radius:10px;background:var(--card);box-shadow:0 4px 14px rgb(0 0 0/.35)}#pops>#updMsg:not([hidden])~#warnTop:not([hidden]),#pops>#updMsg:not([hidden])~#trkProg{top:44px}
 .prog{flex:none;display:flex;gap:8px;align-items:center;color:var(--sub);padding:3px var(--pad)}.prog .i{width:15px;height:15px}.prog span{flex:1;height:4px;border-radius:2px;background:var(--line);overflow:hidden}.prog b{font-size:12px;font-weight:400}.prog i{display:block;height:100%;width:0;background:var(--acc);transition:width .8s}.prog.bad i{background:var(--c3)}
 main:not([data-sheet=""],[data-sheet=prof]) #warnTop{display:none}
