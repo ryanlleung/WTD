@@ -12,9 +12,9 @@ const spy = () => { const C = CanvasRenderingContext2D.prototype, S = window.SPY
 (async () => {
   if (OUT) require("fs").mkdirSync(OUT, { recursive: true });
   const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
-  const open = async (from, to, hours, dur, nogl) => {
+  const open = async (from, to, hours, dur, nogl, low) => {
     const ctx = await browser.newContext({ viewport: { width: 412, height: 820 }, colorScheme: "dark", hasTouch: true, serviceWorkers: "block" }); await ctx.clock.setFixedTime(NOW); await ctx.route("https://**", r => r.abort());
-    const p = await ctx.newPage(); p.errs = []; p.on("pageerror", e => p.errs.push(String(e))); if (nogl) await p.addInitScript("window.NOGL = 1"); await p.addInitScript(spy);
+    const p = await ctx.newPage(); p.errs = []; p.on("pageerror", e => p.errs.push(String(e))); if (nogl) await p.addInitScript("window.NOGL = 1"); if (low) await p.addInitScript(() => { const P = WebGLRenderingContext.prototype, f = P.shaderSource; P.shaderSource = function (s, t) { if (t.includes("vec2(255.0, 3.0)")) window.LOW = 1; return f.call(this, s, t.replace("vec2(255.0, 3.0)", "vec2(254.9999, 3.0)")); }; }); await p.addInitScript(spy);
     const WF = { name: "TST123", from: A[from], to: A[to], depMs: NOW - hours * 3600e3, dur, cruise: 370, follow: false, src: "public" };
     await p.addInitScript(`localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify(WF))})`);
     await p.goto(BASE + "/WTD/"); await p.waitForSelector("#stage", { state: "visible", timeout: 60000 }); await sleep(1500); await p.click('[data-view="globe"]'); await sleep(900);
@@ -58,5 +58,10 @@ const spy = () => { const C = CanvasRenderingContext2D.prototype, S = window.SPY
     const s = await seen(p); check(s.rim && s.rim.every(Number.isFinite) && s.hours.flat().every(Number.isFinite) && !p.errs.length, "dragged and zoomed over the pole: nothing breaks", [s, p.errs]); await p.context().close();
   };
   const plain = async () => { const p = await open("LHR", "IST", -2, 220, true); check(await p.$eval("#layerBox", e => !e.hidden) && !await p.locator("#gTilt").isVisible() && !p.errs.length, "without a graphics chip: straight down, no tilt button", p.errs); await p.context().close(); };
-  await Promise.all([short(), touch(), pole(), plain()]); await browser.close(); process.exit(bad ? 1 : 0);
+  const phone = async () => {                // a phone's chip reads whole numbers a hair low: that once drew one meridian's weather all round the world
+    const q = await Promise.all([false, true].map(async low => { const p = await open("LAX", "NRT", -2, 640, false, low); await set(p, "mapT", 0.5); await p.click("#zWorld"); await sleep(1500);
+      const d = await p.evaluate(() => { const c = document.getElementById("map"); return [...c.getContext("2d").getImageData(0, 0, c.width, c.height).data]; }), was = await p.evaluate(() => window.LOW); await p.context().close(); return [d, was]; }));
+    let n = 0; for (let i = 0; i < q[0][0].length; i += 4) if (Math.abs(q[0][0][i] - q[1][0][i]) + Math.abs(q[0][0][i + 2] - q[1][0][i + 2]) > 40) n++;
+    check(q[1][1] === 1 && n < 200, "a chip that rounds a little low draws the same picture", [q[1][1], n]); };
+  await Promise.all([short(), touch(), pole(), plain()]); await phone(); await browser.close(); process.exit(bad ? 1 : 0);
 })();
