@@ -60,6 +60,18 @@ const avoid = (l, m, dl, dm) => ({ flown: { light: l, moderate: m }, direct: { l
     check(/Fair/.test(tt) && /14 kt cross \d/.test(tt) && /climb|bumps/.test(tt) && clean(tt), w + "takeoff: sky, wind and climb", tt);
     if (width === 412) { await page.reload(); await page.waitForSelector("#stage", { state: "visible", timeout: 60000 }); await sleep(2500); await page.click('nav [data-go="air"]'); await sleep(500); check(on(await air()) === other, w + "the chosen runway is kept after a reload"); }
     await page.click('[data-end="1"]'); await page.click(`[data-rw="${L.rw[0][0]}"]`); await sleep(200); check(await page.evaluate(() => !(JSON.parse(localStorage.getItem("wtd:state")).rwy || {})[1]), w + "back to the suggestion follows the wind again");
+    // the routes' map: a drag moves everything by as much, two fingers and the wheel zoom about where they are, the button brings it back
+    { const cv = page.locator(".apm canvas"), bx = await cv.boundingBox(), cx = Math.round(bx.x + bx.width / 2), cy = Math.round(bx.y + bx.height / 2), fit = page.locator("[data-fit]");
+      const grab = k => page.evaluate(k => { const c = document.querySelector(".apm canvas"); (window.PIC = window.PIC || {})[k] = c.getContext("2d").getImageData(0, 0, c.width, c.height); }, k);
+      const same = (a, b, dx, dy) => page.evaluate(([a, b, dx, dy]) => { const A = PIC[a], B = PIC[b], W = A.width, H = A.height; let n = 0, ok = 0; for (let y = Math.max(0, dy); y < Math.min(H, H + dy); y += 2) for (let x = Math.max(0, dx); x < Math.min(W, W + dx); x += 2) { const i = (y * W + x) * 4, j = ((y - dy) * W + x - dx) * 4; n++; if (Math.abs(B.data[i] - A.data[j]) + Math.abs(B.data[i + 1] - A.data[j + 1]) + Math.abs(B.data[i + 2] - A.data[j + 2]) < 24) ok++; } return +(ok / n).toFixed(3); }, [a, b, dx, dy]);
+      await grab("a"); const hid = await fit.isHidden();
+      await page.mouse.move(cx, cy); await page.mouse.down(); for (let i = 1; i <= 10; i++) await page.mouse.move(cx + 6 * i, cy - 4 * i); await page.mouse.up(); await sleep(150); await grab("b"); if (OUT) await shot("dragged");
+      const moved = await same("a", "b", 120, -80), still = await same("a", "b", 0, 0); check(hid && await fit.isVisible() && moved > .97 && still < moved, w + "the airport map follows a drag", [hid, moved, still]);
+      const cdp = await ctx.newCDPSession(page), touch = (type, d) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: d ? [{ x: cx - d, y: cy, id: 1 }, { x: cx + d, y: cy, id: 2 }] : [] });
+      await touch("touchStart", 30); for (let d = 35; d <= 75; d += 5) await touch("touchMove", d); await touch("touchEnd"); await sleep(150); await grab("c"); if (OUT) await shot("zoomed");
+      await page.mouse.move(cx, cy); await page.mouse.wheel(0, 100); await sleep(150); await grab("d");
+      check(await same("b", "c", 0, 0) < .99 && await same("c", "d", 0, 0) < .995, w + "two fingers and the wheel zoom it", [await same("b", "c", 0, 0), await same("c", "d", 0, 0)]);
+      await fit.click(); await sleep(150); await grab("e"); check(await fit.isHidden() && await same("a", "e", 0, 0) === 1, w + "a tap brings the whole route back", await same("a", "e", 0, 0)); }
     check(await page.evaluate(() => !document.querySelector("#sh-air [aria-expanded], #sh-air details")), w + "nothing opens on a tap");
     await page.click("#flyBtn"); await sleep(300); check(/A350/.test(await page.innerText("#acCard")), w + "the aircraft is on the Flight sheet"); if (OUT) await page.screenshot({ path: path.join(OUT, `flight_${width}.png`) });
     check(!errs.length, w + "no page errors", errs); await ctx.close();

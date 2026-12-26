@@ -1226,12 +1226,37 @@ function rwySet(n, end) {                  // fly this runway end; the suggested
   if (end === p.all[0].end) delete w[n]; else w[n] = end;
   S.rwy = w; save("wtd:state", S); render();
 }
-// A view from above in metres from the airport's middle: the canvas ready with land drawn, fitted to the points given.
-function apView(cv, p, pts, pad, terrain) {
+// The routes' map moved by hand: how far its middle is from the fitted one's (metres east, north) and how much closer, until another
+// page or runway is opened. at: the view last drawn { s0 its scale when fitted, W, H }; draw: draws it again.
+const APM = { k: "", z: 1, x: 0, y: 0, at: null, draw: null, raf: 0 };
+const apMoved = () => APM.z !== 1 || APM.x !== 0 || APM.y !== 0;
+function apMove(dx, dy, f, px, py) {       // by dx, dy pixels, then f times closer about the point px, py
+  const a = APM.at; if (!a) return;
+  const z = Math.max(0.35, Math.min(Math.max(1, 0.12 / a.s0), APM.z * f)), s = a.s0 * APM.z, k = 1 / s - 1 / (a.s0 * z), lim = v => Math.max(-150000, Math.min(150000, v));
+  APM.x = lim(APM.x - dx / s + (px - a.W / 2) * k); APM.y = lim(APM.y + dy / s - (py - a.H / 2) * k); APM.z = z;
+  if (!APM.raf) APM.raf = requestAnimationFrame(() => { APM.raf = 0; if (APM.draw) APM.draw(); });
+}
+function apGestures(cv) {                  // a finger or the mouse drags, two fingers pinch, the wheel and a double tap zoom
+  const pts = new Map(), at = (x, y) => { const b = cv.getBoundingClientRect(); return [x - b.left, y - b.top]; }; let tap = null;
+  const mid = () => { const [a, b] = [...pts.values()]; return [(a.x + b.x) / 2, (a.y + b.y) / 2, Math.hypot(a.x - b.x, a.y - b.y)]; };
+  cv.addEventListener("pointerdown", e => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, on: pts.size > 0 }); for (const q of pts.values()) if (pts.size > 1) q.on = true; });
+  cv.addEventListener("pointermove", e => {
+    const q = pts.get(e.pointerId); if (!q || (!q.on && Math.hypot(e.clientX - q.x0, e.clientY - q.y0) < 6)) return;   // still a tap
+    q.on = true; const was = pts.size > 1 && mid(), dx = e.clientX - q.x, dy = e.clientY - q.y; q.x = e.clientX; q.y = e.clientY;
+    if (pts.size === 1) apMove(dx, dy, 1, 0, 0); else if (pts.size === 2) { const m = mid(); apMove(m[0] - was[0], m[1] - was[1], was[2] > 10 ? m[2] / was[2] : 1, ...at(m[0], m[1])); }
+  });
+  for (const ev of ["pointerup", "pointercancel"]) cv.addEventListener(ev, e => {
+    const q = pts.get(e.pointerId); pts.delete(e.pointerId); if (!q || q.on || ev !== "pointerup") { tap = null; return; }
+    if (tap && e.timeStamp - tap.t < 350 && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 30) { apMove(0, 0, 2, ...at(e.clientX, e.clientY)); tap = null; } else tap = { t: e.timeStamp, x: e.clientX, y: e.clientY };
+  });
+  cv.addEventListener("wheel", e => { e.preventDefault(); apMove(0, 0, e.deltaY < 0 ? 1.25 : 0.8, ...at(e.clientX, e.clientY)); }, { passive: false });
+}
+// A view from above in metres from the airport's middle: the canvas ready with land drawn, fitted to the points given (and moved by hand).
+function apView(cv, p, pts, pad, terrain, mv) {
   const [g, W, H] = sizeCanvas(cv); if (!(W > 0 && H > 0)) return null;
   const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-  const s = Math.min((W - pad[1] - pad[3]) / Math.max(1, x1 - x0), (H - pad[0] - pad[2]) / Math.max(1, y1 - y0));
-  const ox = (pad[3] + W - pad[1]) / 2 - (x0 + x1) / 2 * s, oy = (pad[0] + H - pad[2]) / 2 + (y0 + y1) / 2 * s, kx = p.kx * s, ky = p.ky * s;
+  const s0 = Math.min((W - pad[1] - pad[3]) / Math.max(1, x1 - x0), (H - pad[0] - pad[2]) / Math.max(1, y1 - y0)), ox0 = (pad[3] + W - pad[1]) / 2 - (x0 + x1) / 2 * s0, oy0 = (pad[0] + H - pad[2]) / 2 + (y0 + y1) / 2 * s0;
+  const s = mv ? s0 * mv.z : s0, ox = mv ? W / 2 - ((W / 2 - ox0) / s0 + mv.x) * s : ox0, oy = mv ? H / 2 + ((oy0 - H / 2) / s0 + mv.y) * s : oy0, kx = p.kx * s, ky = p.ky * s;
   const X = x => ox + x * s, Y = y => oy - y * s, m = (la, lo) => [(((lo - p.o[1] + 540) % 360) - 180) * p.kx, (la - p.o[0]) * p.ky];
   const box = [1 / ky, p.o[1] - ox / kx, p.o[1] + (W - ox) / kx, p.o[0] - (H - oy) / ky, p.o[0] + oy / ky], tf = shift => g.transform(kx, 0, 0, -ky, ox + (shift - p.o[1]) * kx, oy + p.o[0] * ky);
   g.fillStyle = css("--sea"); g.fillRect(0, 0, W, H); g.fillStyle = css("--land"); landFill(g, ...box, tf);
@@ -1245,7 +1270,8 @@ function apView(cv, p, pts, pad, terrain) {
   const words = (t, x, y, col, font) => { g.font = font || "12px B612,system-ui,sans-serif"; g.lineWidth = 4; g.strokeStyle = css("--land"); g.strokeText(t, x, y); g.fillStyle = col; g.fillText(t, x, y); };
   const planes = c => { for (const v of LIVE[c] ? LIVE[c].seen.values() : []) { if (Date.now() - v.t > 30 * 60000) continue;   // seen by Live
     g.save(); g.translate(X(v.x), Y(v.y)); g.rotate(v.trk * rad); g.fillStyle = css("--good"); g.strokeStyle = css("--land"); g.lineWidth = 2; g.beginPath(); g.moveTo(0, -8); g.lineTo(6, 7); g.lineTo(0, 4); g.lineTo(-6, 7); g.closePath(); g.stroke(); g.fill(); g.restore(); } };
-  return { g, W, H, s, X, Y, m, line, words, planes };
+  if (mv) mv.at = { s0, W, H };
+  return { g, W, H, s, X, Y, m, line, words, planes, fit: (x, y) => [ox0 + x * s0, oy0 - y * s0], sc: s0 * (mv ? 2 ** (Math.floor(Math.log2(mv.z) * 4 + 1e-6) / 4) : 1) };   // fit: where a place is when fitted; sc: the scale in steps
 }
 // The ILS beam: from the threshold out along the approach, len metres, the wedge pilots know from charts
 function apBeam(v, p, len, half) {
@@ -1258,9 +1284,9 @@ function apRoutes(cv, st, n, p) {          // the routes near the airport: the o
   const flown = same && Array.isArray(R.tracks) ? R.tracks.filter(t => Array.isArray(t[key]) && t[key].length > 4) : [];
   const ways = p.way ? (((flownGet(p.code) || {})[key] || {})[p.end] || []).filter(w => w !== p.way) : [];
   const other = p.way || flown.length ? [] : p.all.filter(q => q.end !== p.end && (!q.wind || q.head > -5)).slice(0, 3).map(q => rwyPath(q, !!n));
-  const v = apView(cv, p, [...path, ...other.flat()], [76, 34, 40, 34], true); if (!v) return;
+  const v = apView(cv, p, [...path, ...other.flat()], [76, 34, 40, 34], true, APM); if (!v) return;
   const { g, W, H, X, Y } = v, acc = css("--acc"), sub = css("--sub"), ink = css("--ink");
-  if (ov("cities")) { const keep = CITYSEL, kx = p.kx * v.s, ky = p.ky * v.s; CITYSEL = APCITY; const list = citySel(5, (la, lo) => lo * kx, la => -la * ky, "ap" + p.code + v.s.toFixed(6), [p.o]); APCITY = CITYSEL; CITYSEL = keep;
+  if (ov("cities")) { const keep = CITYSEL, kx = p.kx * v.sc, ky = p.ky * v.sc; CITYSEL = APCITY; const list = citySel(5, (la, lo) => lo * kx, la => -la * ky, "ap" + p.code + v.sc.toFixed(6), [p.o]); APCITY = CITYSEL; CITYSEL = keep;
     g.save(); g.globalAlpha = 1; drawCities(g, W, H, list, (la, lo) => { const q = v.m(la, lo); return [X(q[0]), Y(q[1]), 0.55]; }); g.restore(); }
   // solid where aircraft really flew, dashed where it is a guess; w: [x, y, ..., guess] in the order flown
   const drawn = (w, gap, col, wide) => { for (let i = 1, a = 0; i < w.length; i++) if (i === w.length - 1 || gap(w[i + 1]) !== gap(w[i])) { v.line(w.slice(a, i + 1), col, wide, gap(w[i]) ? [wide * 2.5, wide * 2.5] : null); a = i; } };
@@ -1275,7 +1301,8 @@ function apRoutes(cv, st, n, p) {          // the routes near the airport: the o
   for (const [d, t] of N > 1 ? marks : []) {
     const [i, j, w] = bracket(cum, d), q = [0, 1].map(k => near[i][k] + (near[j][k] - near[i][k]) * w), fl = pts[i].fl + (pts[j].fl - pts[i].fl) * w, x = X(q[0]), y = Y(q[1]), text = (t ? t + "  " : "") + feet(fl);
     g.fillStyle = css("--card"); g.strokeStyle = acc; g.lineWidth = 2.5; g.beginPath(); g.arc(x, y, 5, 0, 7); g.fill(); g.stroke();
-    g.font = "12px B612,system-ui,sans-serif"; const tw = g.measureText(text).width, hit = b => put.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]) || b[0] < 4 || b[2] > W - 4 || b[1] < 4 || b[3] > H - 4;
+    g.font = "12px B612,system-ui,sans-serif"; const tw = g.measureText(text).width, fx = v.fit(q[0], q[1])[0] - x, fy = v.fit(q[0], q[1])[1] - y;   // the edges count as when fitted, so a label keeps its side while the map is dragged
+    const hit = b => put.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]) || b[0] + fx < 4 || b[2] + fx > W - 4 || b[1] + fy < 4 || b[3] + fy > H - 4;
     const over = b => near.filter((z, k) => k % 2 === 0 && X(z[0]) > b[0] && X(z[0]) < b[2] && Y(z[1]) > b[1] && Y(z[1]) < b[3]).length;   // off the route's own line where there is room
     const b = [[x + 11, y], [x - 11 - tw, y], [x - tw / 2, y - 17], [x - tw / 2, y + 17]].map(([a, c]) => [a, c - 8, a + tw, c + 8]).filter(b => !hit(b)).sort((a, c) => over(a) - over(c))[0];
     if (b) { put.push(b); v.words(text, b[0], y === (b[1] + b[3]) / 2 ? y : (b[1] + b[3]) / 2, ink); }
@@ -1285,6 +1312,23 @@ function apRoutes(cv, st, n, p) {          // the routes near the airport: the o
     const y = st.at || trackAt(st.tc), q = v.m(y.lat, y.lon), x = X(q[0]), z = Y(q[1]);
     g.fillStyle = css("--you"); g.strokeStyle = css("--card"); g.lineWidth = 2.5; g.beginPath(); g.arc(x, z, 7, 0, 7); g.fill(); g.stroke();
   }
+}
+// Where a round mark fits in a picture W by H clear of boxes [x0, y0, x1, y1] and lines [x0, y0, x1, y1, half width]: [x, y, radius].
+// In a corner if one is free, else the nearest free spot to one, else the roomiest, smaller if it must be.
+function windSpot(W, H, boxes, lines) {
+  const room = (x, y) => Math.min(...boxes.map(b => Math.hypot(Math.max(b[0] - x, 0, x - b[2]), Math.max(b[1] - y, 0, y - b[3]))), ...lines.map(l => {
+    const dx = l[2] - l[0], dy = l[3] - l[1], t = Math.max(0, Math.min(1, ((x - l[0]) * dx + (y - l[1]) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(x - l[0] - t * dx, y - l[1] - t * dy) - l[4]; }));
+  let best = null;
+  for (let r = 23; r >= 11; r -= 3) {
+    for (const [x, y] of [[34, 34], [W - 34, 34], [34, H - 34], [W - 34, H - 34]]) if (r === 23 && room(x, y) >= r + 7) return [x, y, r];
+    const e = r + 8, nx = Math.max(1, Math.ceil((W - 2 * e) / 7)), ny = Math.max(1, Math.ceil((H - 2 * e) / 7));
+    for (let i = 0; i <= nx; i++) for (let j = 0; j <= ny; j++) {
+      const x = e + (W - 2 * e) * i / nx, y = e + (H - 2 * e) * j / ny, c = room(x, y) - r - 4, v = c >= 0 ? 1e4 - Math.hypot(Math.min(x, W - x) - e, Math.min(y, H - y) - e) + Math.min(c, 30) / 100 : c;
+      if (!best || v > best[3]) best = [x, y, r, v];
+    }
+    if (best[3] > 0) break;
+  }
+  return best;
 }
 function apRunways(cv, n, p, from) {       // the runways close up, to scale, their numbers at the ends; the one used in colour, with the beam in or the way out
   const rows = RWG[p.code], v = apView(cv, p, rows.flatMap(q => [[q[2], q[3]], [q[4], q[5]]]), [38, 46, 38, 46]); APHIT = []; if (!v) return;
@@ -1308,10 +1352,12 @@ function apRunways(cv, n, p, from) {       // the runways close up, to scale, th
     g.fillStyle = on ? css("--onacc") : ink; g.fillText(end, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2 + 0.5);
   }
   g.textAlign = "left"; v.planes(p.code);
-  if (from != null) {                      // the wind, blowing the way it blows, in the corner with the most room
-    const k = [[34, 34], [W - 34, 34], [34, H - 34], [W - 34, H - 34]].map(c => [Math.min(...put.map(b => Math.hypot(Math.max(b[0] - c[0], 0, c[0] - b[2]), Math.max(b[1] - c[1], 0, c[1] - b[3]))), ...rows.flatMap(q => [0, 0.25, 0.5, 0.75, 1].map(w => Math.hypot(X(q[2] + (q[4] - q[2]) * w) - c[0], Y(q[3] + (q[5] - q[3]) * w) - c[1])))), c]).sort((x, y) => y[0] - x[0])[0][1];
-    const c1 = css("--c1"); g.fillStyle = css("--card"); g.globalAlpha = 0.85; g.beginPath(); g.arc(k[0], k[1], 23, 0, 7); g.fill(); g.globalAlpha = 1; g.strokeStyle = c1; g.lineWidth = 1.2; g.stroke();
-    g.save(); g.translate(k[0], k[1]); g.rotate((from + 180) * rad); g.strokeStyle = g.fillStyle = c1; g.lineWidth = 3; g.beginPath(); g.moveTo(0, 15); g.lineTo(0, -4); g.stroke(); g.beginPath(); g.moveTo(0, -17); g.lineTo(8, -3); g.lineTo(-8, -3); g.closePath(); g.fill(); g.restore();
+  if (from != null) {                      // the wind, blowing the way it blows, where nothing is under it
+    const L = rows.map(q => [X(q[2]), Y(q[3]), X(q[4]), Y(q[5]), wide / 2]), far = 2 * Math.hypot(W, H) / s, o = n ? [p.ax, p.ay, -far] : [p.bx, p.by, far];
+    L.push([X(o[0]), Y(o[1]), X(o[0] + p.ux * o[2]), Y(o[1] + p.uy * o[2]), n ? 6 : 2], [hx - p.ux * 9 * k, hy + p.uy * 9 * k, hx + p.ux * 9 * k, hy - p.uy * 9 * k, 14 * k]);
+    const [kx, ky, r] = windSpot(W, H, put, L);
+    const c1 = css("--c1"); g.fillStyle = css("--card"); g.globalAlpha = 0.85; g.beginPath(); g.arc(kx, ky, r, 0, 7); g.fill(); g.globalAlpha = 1; g.strokeStyle = c1; g.lineWidth = 1.2; g.stroke();
+    g.save(); g.translate(kx, ky); g.scale(r / 23, r / 23); g.rotate((from + 180) * rad); g.strokeStyle = g.fillStyle = c1; g.lineWidth = 3; g.beginPath(); g.moveTo(0, 15); g.lineTo(0, -4); g.stroke(); g.beginPath(); g.moveTo(0, -17); g.lineTo(8, -3); g.lineTo(-8, -3); g.closePath(); g.fill(); g.restore();
   }
 }
 function drawAirports(st) {
@@ -1319,10 +1365,11 @@ function drawAirports(st) {
   wxMore(); cityGet(); card.hidden = false; if (!AP) airports().then(renderSoon).catch(() => {});
   rwGeo(D.from.code); rwGeo(D.to.code); if (!box.clientWidth) return;   // drawn only while open
   if (!box.firstChild) {
-    box.innerHTML = '<div class="apt" role="group" aria-label="Takeoff or landing"></div><div class="apm"><canvas role="img"></canvas><div class="aph"></div><div class="apl"></div><div class="apsrc"></div></div><div class="apr"><canvas role="img"></canvas></div><div class="rwc" role="group" aria-label="Runway"></div><div class="apf"></div>';
+    box.innerHTML = '<div class="apt" role="group" aria-label="Takeoff or landing"></div><div class="apm"><canvas role="img"></canvas><div class="aph"></div><div class="apl"></div><div class="apsrc"></div><div class="ctl"><button type="button" data-fit="1" aria-label="Show the whole route here again" title="Whole route" hidden><svg class="i" aria-hidden="true"><use href="#i-fit"/></svg></button></div></div><div class="apr"><canvas role="img"></canvas></div><div class="rwc" role="group" aria-label="Runway"></div><div class="apf"></div>';
+    apGestures(box.querySelector(".apm canvas"));
     box.addEventListener("click", e => {
       const b = e.target.closest("button"), n = apPage(current());
-      if (b && b.dataset.live) liveRunway(b.dataset.live); else if (b && b.dataset.end) { APV = { k: rwyKey(), n: +b.dataset.end }; drawAirports(current()); } else if (b && b.dataset.rw) rwySet(n, b.dataset.rw);
+      if (b && b.dataset.fit) { APM.z = 1; APM.x = APM.y = 0; APM.draw(); } else if (b && b.dataset.live) liveRunway(b.dataset.live); else if (b && b.dataset.end) { APV = { k: rwyKey(), n: +b.dataset.end }; drawAirports(current()); } else if (b && b.dataset.rw) rwySet(n, b.dataset.rw);
       else if (e.target.parentElement.className === "apr") { const r = e.target.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, h = APHIT.find(q => x > q[1] - 9 && x < q[3] + 9 && y > q[2] - 9 && y < q[4] + 9); if (h) rwySet(n, h[0]); }
     });
   }
@@ -1352,9 +1399,13 @@ function drawAirports(st) {
   set(".apsrc", (real ? key("Flown") : "") + (guess ? key("Guess", true) : ""));   // whether the path drawn is real or made up
   const [m, r] = box.querySelectorAll("canvas"); setProp(r.parentElement, "hidden", !pk);
   m.setAttribute("aria-label", pk ? `${n ? "ILS approach to" : "Takeoff from"} runway ${pk.end}, from above` : `${name}, from above`); r.setAttribute("aria-label", `Runways, ${pk ? pk.end + " used" : ""}`);
-  if (pk) { apRoutes(m, st, n, pk); apRunways(r, n, pk, from); }
-  else { const kx = Math.cos(a.lat * rad) * 111320, v = apView(m, { o: [a.lat, a.lon], kx, ky: 110574 }, [[-46000, -46000], [46000, 46000]], [40, 10, 10, 10], true);   // no runways known: the area and the route
-    if (v) v.line(D.points.map(q => v.m(q.lat, q.lon)), css("--acc"), 3); }
+  const k = [rwyKey(), n, a.code, pk && pk.end].join(); if (APM.k !== k) Object.assign(APM, { k, z: 1, x: 0, y: 0 });
+  APM.draw = () => {
+    setProp(box.querySelector("[data-fit]"), "hidden", !apMoved()); if (pk) { apRoutes(m, st, n, pk); return; }
+    const kx = Math.cos(a.lat * rad) * 111320, v = apView(m, { o: [a.lat, a.lon], kx, ky: 110574 }, [[-46000, -46000], [46000, 46000]], [40, 10, 10, 10], true, APM);   // no runways known: the area and the route
+    if (v) v.line(D.points.map(q => v.m(q.lat, q.lon)), css("--acc"), 3);
+  };
+  APM.draw(); if (pk) apRunways(r, n, pk, from);
 }
 // ---------- what the Weather and Airports sheets share
 const uico = n => `<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;
