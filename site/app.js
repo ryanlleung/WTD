@@ -158,6 +158,9 @@ function buildFlight() {
     }
     return w ? s / w : null;
   };
+  // the turbulence at a moment: the maps either side, or the steps an hour apart worked out between them (R.mv, stepsBetween)
+  const frames = (edr, mv, k0, k1, wk) => { const m = mv && k1 === k0 + 1 && mv[k0]; if (!m) return [edr[k0], edr[k1], wk]; const F = [edr[k0], ...m, edr[k1]], q = Math.min(F.length - 2, Math.floor(wk * (F.length - 1))); return [F[q], F[q + 1], wk * (F.length - 1) - q]; };
+  const orCalm = v => v == null ? null : v > 0 ? v : CALM;
   // the cruise levels this flight flew before, when the site has them: [[share of the flight, FL]]
   const prof = R.world && !F.rev && Array.isArray(R.profile) && R.profile.length ? R.profile : null;
   // between two recorded points: a straight line when they are close; across a gap where no receiver saw the aircraft
@@ -173,7 +176,7 @@ function buildFlight() {
   };
   const ownRamp = !!prof && prof[0][1] < 100;   // a recorded profile already has its climb and descent
   const steps = Math.max(2, Math.ceil(dur / 5));
-  const cut = (route, edr, cb, wind, sky, hi, pc, wx, air) => {
+  const cut = (route, edr, cb, wind, sky, hi, pc, wx, air, mv) => {
     const n = route.length, pts = [], xp = extrapolator(route, edr, hi, T);
     for (let q = 0; q <= steps; q++) {
       const t = Math.min(dur, q * 5), f = t / dur, x = (F.rev ? 1 - f : f) * (n - 1);
@@ -181,10 +184,11 @@ function buildFlight() {
       const a = route[i0], b = route[i1], dl = ((b.lon - a.lon + 540) % 360) - 180;
       const when = offMs + t * 60000, past = when > tEnd && xp, inside = when >= T[0] && (when <= tEnd || !!past);   // past the end: the rest held at the last map
       const [k0, k1, wk] = bracket(T, when), xv = past ? R.levels_fl.map((_, j) => xp(j, x, (when - tEnd) / 3.6e6)) : null;
+      const [e0, e1, we] = frames(edr, mv, k0, k1, wk), E = [e0, e1];
       pts.push({ ...(past ? { xt: 1 } : {}),
         t, lat: a.lat + (b.lat - a.lat) * wi, lon: a.lon + dl * wi,
         fl: t <= 0 || t >= dur ? 0 : Math.round(ownRamp ? level(f) : Math.min(level(f), level(0) * t / climb, level(1) * (dur - t) / descent)),
-        edr: R.levels_fl.map((_, j) => { const v = xv ? xv[j][0] : inside ? mix((k, i) => edr[k][i][j], i0, i1, wi, k0, k1, wk) : null; return v == null ? null : Math.round(v * 1000) / 1000; }),
+        edr: R.levels_fl.map((_, j) => { const v = xv ? xv[j][0] : inside ? mix((k, i) => orCalm(E[k][i][j]), i0, i1, wi, 0, 1, we) : null; return v == null ? null : Math.round(v * 1000) / 1000; }),
         cb: inside && cb ? mix((k, i) => cb[k][i], i0, i1, wi, k0, k1, wk) : null,
         // how sure: the worst within about 100 km at either time, and the forecast before this one's category (nearer time)
         hi: xv ? xv.map(a => a[1]) : inside && hi && hi[k0] && hi[k1] ? R.levels_fl.map((_, j) => Math.max(hi[k0][i0][j] ?? 0, hi[k0][i1][j] ?? 0, hi[k1][i0][j] ?? 0, hi[k1][i1][j] ?? 0)) : null,
@@ -202,7 +206,7 @@ function buildFlight() {
     }
     return pts;
   };
-  const pts = cut(R.route, R.edr, R.cb, R.world && !F.rev ? R.wind : null, R.world && !F.rev ? R.sky : null, R.hi, R.pc, R.wx, R.world && !F.rev ? R.air : null);
+  const pts = cut(R.route, R.edr, R.cb, R.world && !F.rev ? R.wind : null, R.world && !F.rev ? R.sky : null, R.hi, R.pc, R.wx, R.world && !F.rev ? R.air : null, R.mv);
   const alts = R.world && !F.rev && Array.isArray(R.alts) ? R.alts.map(a => ({ day: a.day, hand: a.hand, points: cut(a.route, a.edr, null) })) : [];
   const levelNote = prof ? ` Altitudes from past flights: ${[...new Set(prof.map(q => "FL" + q[1]))].slice(0, 5).join(", ")}.` : "";
   D = {
@@ -245,16 +249,16 @@ function extrapolator(route, edr, hi, T) {
   const km = [0]; for (let i = 1; i < n; i++) km.push(km[i - 1] + gcKm(route[i - 1], route[i]));
   const L = B[0].length, H = hi && hi[nT - 1];
   const at = (F, j, x) => {                 // a map's value at x km along the route (straight line between points; calm off the ends)
-    if (x < 0 || x > km[n - 1]) return 0;
+    if (x < 0 || x > km[n - 1]) return CALM;
     let i = bracket(km, x)[0]; const i1 = Math.min(n - 1, i + 1), w = km[i1] > km[i] ? (x - km[i]) / (km[i1] - km[i]) : 0;
-    return (F[i][j] || 0) * (1 - w) + (F[i1][j] || 0) * w;
+    return (F[i][j] || CALM) * (1 - w) + (F[i1][j] || CALM) * w;
   };
   let u = 0;                                // km/h along the route
   if (A && A.some(p => p && p.some(v => v != null))) {
     const dh = (T[nT - 1] - T[nT - 2]) / 3.6e6, lim = Math.min(EXTRA.kmh * dh, 300), err = s => {
       let e = 0, c = 0;
       for (let i = 0; i < n; i++) { const x = km[i] - s; if (x < 0 || x > km[n - 1]) continue;
-        for (let j = 0; j < L; j++) { const d = (B[i][j] || 0) - at(A, j, x); e += d * d; } c++; }
+        for (let j = 0; j < L; j++) { const d = (B[i][j] || CALM) - at(A, j, x); e += d * d; } c++; }
       return c > n / 2 ? e / c : Infinity;
     };
     const e0 = err(0); let best = 0, eb = e0;
@@ -266,10 +270,28 @@ function extrapolator(route, edr, hi, T) {
     const src = p - u * h, r = Math.min(EXTRA.maxSpread, EXTRA.spread * h + 30);
     let mx = 0;
     for (let i = 0; i < n; i++) if (Math.abs(km[i] - src) <= r) { mx = Math.max(mx, B[i][j] || 0, H && H[i] ? H[i][j] || 0 : 0); }
-    const v = at(B, j, src);
+    const a = at(B, j, src), v = a > CALM + 1e-9 ? a : 0;
     return [Math.round(v * 1000) / 1000, Math.max(v, mx)];
   };
 }
+
+// ---------- how the rough air moves from one map to the next (worked out with the maps: flow in gtg_route.py)
+// The text: a byte east and a byte north, 128 + 16 a degree, for a node every 6 degrees from 180W and 75S, rows from the south.
+// A place c at share w of the way shows the earlier map at c - w m and the later one at c + (1 - w) m, m the way there.
+const FLOWQ = 6, FLOWW = 360 / FLOWQ, FLOWLA = 75;
+function flowGrid(text) {
+  if (!text) return null;
+  const b = atob(text), o = new Float32Array(b.length); let any = false; for (let i = 0; i < b.length; i++) if ((o[i] = (b.charCodeAt(i) - 128) / 16)) any = true;
+  return any ? { o, h: b.length / 2 / FLOWW, b } : null;
+}
+function flowRead(F, lat, lon, m) {         // m: degrees east and north
+  const y = Math.max(0, Math.min(F.h - 1, (lat + FLOWLA) / FLOWQ - .5)), x = ((lon + 180) / FLOWQ - .5 + 2 * FLOWW) % FLOWW, y0 = Math.min(F.h - 2, Math.floor(y)), x0 = Math.floor(x), b = y - y0, a = x - x0, x1 = (x0 + 1) % FLOWW, o = F.o;
+  const i = 2 * (y0 * FLOWW + x0), j = 2 * (y0 * FLOWW + x1), d = 2 * FLOWW, w0 = (1 - a) * (1 - b), w1 = a * (1 - b), w2 = (1 - a) * b, w3 = a * b;
+  m[0] = o[i] * w0 + o[j] * w1 + o[i + d] * w2 + o[j + d] * w3; m[1] = o[i + 1] * w0 + o[j + 1] * w1 + o[i + d + 1] * w2 + o[j + d + 1] * w3; return m;
+}
+// How much of it counts at a flight level: all from FL140; none up to 10,000 ft, where the ground and the sun make the rough air.
+const flowShare = fl => Math.max(0, Math.min(1, (fl - 100) / 40));
+// ---------- end of the moves
 
 // ---------- interpolation over (time, flight level)
 function bracket(arr, v, key) {
@@ -280,10 +302,14 @@ function bracket(arr, v, key) {
   while (hi - lo > 1) { const m = (lo + hi) >> 1; if (g(m) <= v) lo = m; else hi = m; }
   return [lo, hi, (v - g(lo)) / ((g(hi) - g(lo)) || 1)];
 }
-// EDR at any flight level from one point's values at the forecast's levels: a straight line between the
-// level below and the level above. The official maps only say "below 0.14" where it is calm, so a calm level
-// counts as CALM here; with zero instead, a patch would vanish a few hundred feet off its own level.
-const CALM = 0.10;
+// The official maps only say "below 0.14" where it is calm, so a calm place counts as CALM wherever two values are put
+// together: between places, levels and times alike. 0.12 gives back about as much light turbulence as the official maps have
+// when one of them is held back (tools/interpolation); with zero, a patch would vanish as soon as you left its level or hour.
+const CALM = 0.12;
+// Two maps' values a share w of the way from one to the next, in every view: half way a little nearer the rougher of the two, since
+// a plain mean is smoother than either map and moderate patches would shrink and swell once a map.
+const MORE = 0.6, betweenMaps = (a, b, w) => a * (1 - w) + b * w + MORE * w * (1 - w) * Math.abs(a - b);
+// EDR at any flight level from one point's values at the forecast's levels: a straight line between the level below and the level above.
 function edrFl(e, fl) {
   const [j0, j1, wj] = bracket(D.levels_fl, fl), a = e[j0], b = e[j1];
   if (a == null || b == null || j0 === j1 || wj === 0) return a == null ? b : a;
@@ -2345,6 +2371,13 @@ function tileValue(t, k, lat, lon) {
   }
   return m < 0 ? null : m / 100;
 }
+// The route's turbulence an hour and two after a map, from it (ta) and the next (tb), moved along the way between them as on the maps.
+function stepsBetween(ta, tb, flow, route, L) {
+  const F = flowGrid(flow), m = [0, 0], sh = L.map(flowShare), or = v => v > 0 ? v : CALM;
+  return [1 / 3, 2 / 3].map(w => route.map(p => { if (F) flowRead(F, p.lat, p.lon, m); return L.map((_, k) => {
+    const u = m[0] * sh[k], v = m[1] * sh[k], a = tileValue(ta, k, p.lat - v * w, p.lon - u * w), b = tileValue(tb, k, p.lat + v * (1 - w), p.lon + u * (1 - w));
+    if (a == null || b == null) return a == null ? b : a; const x = betweenMaps(or(a), or(b), w); return a > 0 || b > 0 ? Math.round(x * 1000) / 1000 : 0; }); }));
+}
 // The largest value within r pixels (one pixel is about 40 km), for the "could be bumpy" zone along the route.
 function tileNear(t, k, lat, lon, r) {
   if (Math.abs(lat) > WX.lat) return null;
@@ -2526,7 +2559,7 @@ async function makeLayer(run) {
   SNAP = null;                             // the real shading from here on
   const lay = LAYER = { id: Math.random(), la0, la1, lo0, step, nx, ny, T: Tl, tl, plane: w * h, L, nd: WX.no_data,
             files, fA, fB, ask: files.map((_, k) => tl[k] || (k >= fA && k <= fB) ? 1 : 0),
-            pp: WX.prev_planes || 0, prev: WX.times.map(x => !!x.prev_run),
+            pp: WX.prev_planes || 0, prev: WX.times.map(x => !!x.prev_run), flow: WX.times.map(x => flowGrid(x.flow)),
             rowOff: Int32Array.from(rows, r => r * w), cols: Int32Array.from(cols), wind: null, busy: 0 };
   files.forEach((f, k) => { if (!tl[k] && k >= fA && k <= fB) loadTile(f).then(t => { if (LAYER !== lay) return; tl[k] = t; if (shown().includes(k)) renderSoon(); }).catch(() => { lay.ask[k] = 0; }); });
   if (S.windOn) layerWind(LAYER);
@@ -2549,6 +2582,29 @@ function layerTrim(lay) {                  // besides the flight's own maps, 4 a
   for (const k of o.slice(4)) { lay.tl[k] = null; lay.ask[k] = 0; }
 }
 const nearTile = (lay, ms) => { let best = null, bd = Infinity; lay.tl.forEach((t, k) => { const d = Math.abs(lay.T[k] - ms); if (t && d < bd) { bd = d; best = t; } }); return best; };   // stands in while a map comes
+// The two maps round a minute, the share of the later one, and the way between them at level k in cells (null: they fade).
+function layPair(lay, minute, k) {
+  const [t0, t1, w] = bracket(lay.T, minute), a = lay.tl[t0], b = lay.tl[t1], A = a || b || nearTile(lay, minute), B = b || A, wt = A === B ? 0 : w, sh = flowShare(k), F = a && b && t1 === t0 + 1 && wt > 0 && sh > 0 && lay.flow && lay.flow[t0];
+  return { A, B, wt, F: F || null, sh: sh / lay.step };
+}
+const MV2 = [0, 0];
+// Where cell (x, y) of the layer is on the two maps: the four file pixels round it on each and their weights, into m (12 numbers).
+function layPlace(lay, Q, x, y, m, sh = Q.sh) {
+  const { ny, nx, rowOff: ro, cols: co } = lay; let u = 0, v = 0;
+  if (Q.F && sh) { flowRead(Q.F, lay.la0 + (y + .5) * lay.step, lay.lo0 + (x + .5) * lay.step, MV2); u = MV2[0] * sh; v = MV2[1] * sh; }
+  if (!u && !v) { m[0] = m[1] = m[2] = m[3] = m[6] = m[7] = m[8] = m[9] = ro[y] + co[x]; m[4] = m[5] = m[10] = m[11] = 0; return m; }
+  for (let q = 0; q < 12; q += 6) {
+    const s = q ? 1 - Q.wt : -Q.wt, X = x + u * s, Y = Math.max(0, Math.min(ny - 1, y + v * s)), x0 = Math.floor(X), y0 = Math.min(ny - 2, Math.floor(Y)), a = co[(x0 + nx) % nx], b = co[(x0 + 1 + nx) % nx];
+    m[q] = ro[y0] + a; m[q + 1] = ro[y0] + b; m[q + 2] = ro[y0 + 1] + a; m[q + 3] = ro[y0 + 1] + b; m[q + 4] = X - x0; m[q + 5] = Y - y0;
+  }
+  return m;
+}
+// The value there on one map (q 0 the earlier, 6 the later) with its level's offset o, blended between the four; calm for none.
+function layRead(T, o, m, q, calm) {
+  const a = T[o + m[q]], b = T[o + m[q + 1]], c = T[o + m[q + 2]], d = T[o + m[q + 3]]; if ((a | b | c | d) === 0) return calm;
+  const x = m[q + 4], y = m[q + 5]; return ((a || calm) * (1 - x) + (b || calm) * x) * (1 - y) + ((c || calm) * (1 - x) + (d || calm) * x) * y;
+}
+const layNear = (m, q) => m[q + (m[q + 4] >= .5 ? 1 : 0) + (m[q + 5] >= .5 ? 2 : 0)];   // the nearest of the four
 // Winds on a 2 degree grid round the route, for the map's arrows: only built when the arrows are on.
 // Wind arrows round the route, at the map's moment (blended between the wind images either side, as the
 // turbulence is), every 2 degrees. The area is worked out once per flight; the grid again when the minute changes.
@@ -2756,10 +2812,10 @@ function layerImage(lay, k, when, win) {
   let [c0, c1, r0, r1] = win || [0, nx, 0, ny];
   if (win) { const ew = (c1 - c0) >> 2, eh = (r1 - r0) >> 2; c0 = Math.max(0, c0 - ew); c1 = Math.min(nx, c1 + ew); r0 = Math.max(0, r0 - eh); r1 = Math.min(ny, r1 + eh); }
   const full = !win || (c1 - c0) * (r1 - r0) > 0.6 * nx * ny; if (full) [c0, c1, r0, r1] = [0, nx, 0, ny];
-  let [j0, j1, wj] = bracket(LL, k), [t0, t1, wt] = bracket(lay.T, minute);
-  const A = lay.tl[t0] || lay.tl[t1] || nearTile(lay, minute), B = lay.tl[t1] || A; if (!A) return null;   // a map not in yet: the other one stands in
-  if (j0 === j1) wj = 0; if (A === B) wt = 0;
-  const calm = CALM * 100, l0 = T.light * 100, l1 = T.moderate * 100, l2 = T.severe * 100, uj = 1 - wj, ut = 1 - wt;
+  let [j0, j1, wj] = bracket(LL, k);
+  const Q = layPair(lay, minute, k), { A, B, wt } = Q; if (!A) return null;   // a map not in yet: the other one stands in
+  if (j0 === j1) wj = 0;
+  const calm = CALM * 100, l0 = T.light * 100, l1 = T.moderate * 100, l2 = T.severe * 100, uj = 1 - wj, more = MORE * wt * (1 - wt), F = Q.F;
   const P = lay.plane, o0 = j0 * P, o1 = j1 * P, ro = lay.rowOff, co = lay.cols, w = c1 - c0, h = r1 - r0;
   // the forecast before this one, at the nearer time and level: 0 = same category (or none), else 1 + its category
   const Tn = wt < 0.5 ? A : B, pv = lay.pp && Tn.length >= (lay.pp + LL.length) * P ? (lay.pp + (wj < 0.5 ? j0 : j1)) * P : -1;
@@ -2770,9 +2826,14 @@ function layerImage(lay, k, when, win) {
   const im = cx.createImageData(w, h), d = new Uint32Array(im.data.buffer), M = new Uint8Array(w * h), sure = U.sure, less = lessC;
   const xt = minute > lay.T[lay.T.length - 1];   // after the last map: it is held, so less sure
   for (let rr = 0; rr < h; rr++) {
-    const rb = ro[ny - 1 - r0 - rr], out = rr * w;
+    const yy = ny - 1 - r0 - rr, rb = ro[yy], out = rr * w, la = lay.la0 + (yy + .5) * lay.step;
     for (let cc = 0; cc < w; cc++) {
-      const i = rb + co[c0 + cc], a = A[o0 + i], b = A[o1 + i], c = B[o0 + i], e = B[o1 + i], q = pv >= 0 ? Tn[pv + i] : 0;
+      const i = rb + co[c0 + cc]; let ia = i, ib = i;
+      if (F) {                               // moved, to the nearest cell: this picture is only drawn small
+        flowRead(F, la, lay.lo0 + (c0 + cc + .5) * lay.step, MV2); const u = MV2[0] * Q.sh, v = MV2[1] * Q.sh;
+        if (u || v) { ia = ro[Math.max(0, Math.min(ny - 1, Math.round(yy - v * wt)))] + co[(Math.round(c0 + cc - u * wt) + nx) % nx]; ib = ro[Math.max(0, Math.min(ny - 1, Math.round(yy + v * (1 - wt))))] + co[(Math.round(c0 + cc + u * (1 - wt)) + nx) % nx]; }
+      }
+      const a = A[o0 + ia], b = A[o1 + ia], c = B[o0 + ib], e = B[o1 + ib], q = pv >= 0 ? Tn[pv + (wt < 0.5 ? ia : ib)] : 0;
       const cw = co2 >= 0 ? Tn[co2 + i] : 0; if (cw && cw < 3) d[out + cc] = cl[cw];   // cloud, under any turbulence
       if (J) { const jv = J[(ny - 1 - r0 - rr) * nx + c0 + cc]; if (jv >= JET_KT) d[out + cc] = jl[jv]; }   // the jet stream, under it too
       if (SP) { const sv = SP[(ny - 1 - r0 - rr) * nx + c0 + cc]; if (sv) d[out + cc] = sl[sv]; }   // storm tops from the satellites, over the jet
@@ -2781,7 +2842,7 @@ function layerImage(lay, k, when, win) {
       if (mx < l0) { if (q > 1) M[out + cc] = q - 1; continue; }   // the forecast before had rough air here
       const qc = q ? q - 1 : 0, mc = mx >= l2 ? 3 : mx >= l1 ? 2 : 1;
       M[out + cc] = mc > qc ? mc : qc;        // the worst at either time or level, or in the forecast before
-      const v = ((a || calm) * uj + (b || calm) * wj) * ut + ((c || calm) * uj + (e || calm) * wj) * wt;
+      const a1 = a || calm, b1 = b || calm, c1 = c || calm, e1 = e || calm, v = (a1 + (c1 - a1) * wt + more * Math.abs(a1 - c1)) * uj + (b1 + (e1 - b1) * wt + more * Math.abs(b1 - e1)) * wj;   // betweenMaps at either level
       if (v >= l0) d[out + cc] = (xt || q && qc < (v >= l2 ? 3 : v >= l1 ? 2 : 1) ? less : sure)[v | 0];
     }
   }
@@ -2801,10 +2862,10 @@ function layerFine(lay, k, when, win, sub) {
   const LL = D.levels_fl, T = D.thresholds, U = edrLut(), minute = Math.round(when / 60000) * 60000, nx = lay.nx, ny = lay.ny, mg = 3;
   const c0 = Math.max(0, win[0] - mg), c1 = Math.min(nx, win[1] + mg), r0 = Math.max(0, win[2] - mg), r1 = Math.min(ny, win[3] + mg), w = c1 - c0, h = r1 - r0;
   if (w <= 0 || h <= 0) return null;
-  let [j0, j1, wj] = bracket(LL, k), [t0, t1, wt] = bracket(lay.T, minute);
-  const A = lay.tl[t0] || lay.tl[t1] || nearTile(lay, minute), B = lay.tl[t1] || A; if (!A) return null;
-  if (j0 === j1) wj = 0; if (A === B) wt = 0;
-  const calm = CALM * 100, l0 = T.light * 100, l1 = T.moderate * 100, l2 = T.severe * 100, uj = 1 - wj, ut = 1 - wt;
+  let [j0, j1, wj] = bracket(LL, k);
+  const Q = layPair(lay, minute, k), { A, B, wt } = Q, m = new Float64Array(12); if (!A) return null;
+  if (j0 === j1) wj = 0;
+  const calm = CALM * 100, l0 = T.light * 100, l1 = T.moderate * 100, l2 = T.severe * 100;
   const P = lay.plane, o0 = j0 * P, o1 = j1 * P, ro = lay.rowOff, co = lay.cols;
   const Tn = wt < 0.5 ? A : B, pv = lay.pp && Tn.length >= (lay.pp + LL.length) * P ? (lay.pp + (wj < 0.5 ? j0 : j1)) * P : -1, maybe = ov("maybe");
   const V = new Float32Array(w * h).fill(calm), LS = new Uint8Array(w * h), M = maybe ? new Uint8Array(w * h) : null, xt = minute > lay.T[lay.T.length - 1];
@@ -2816,18 +2877,17 @@ function layerFine(lay, k, when, win, sub) {
   const SP0 = satPlane(lay, minute), SPw = SP0 ? new Uint8Array(w * h) : null, sl = U.storm;
   if (SPw) for (let rr = 0; rr < h; rr++) SPw.set(SP0.subarray((ny - 1 - r0 - rr) * nx + c0, (ny - 1 - r0 - rr) * nx + c1), rr * w);
   for (let rr = 0; rr < h; rr++) {          // each cell: its value, whether less sure, and (for "maybe") the worst nearby
-    const rb = ro[ny - 1 - r0 - rr], out = rr * w;
+    const yy = ny - 1 - r0 - rr, rb = ro[yy], out = rr * w;
     for (let cc = 0; cc < w; cc++) {
-      const i = rb + co[c0 + cc], a = A[o0 + i], b = A[o1 + i], c = B[o0 + i], e = B[o1 + i], q = pv >= 0 ? Tn[pv + i] : 0;
+      layPlace(lay, Q, c0 + cc, yy, m); const i = rb + co[c0 + cc], ia = layNear(m, 0), ib = layNear(m, 6), q = pv >= 0 ? Tn[pv + (wt < 0.5 ? ia : ib)] : 0;
       if (C) { const cw = Tn[co2 + i]; if (cw < 3) C[out + cc] = cw;
         if (tb) { const x1 = A[coA + i], x2 = B[coB + i]; CF[out + cc] = (x1 && x1 < 3 ? wA : 0) + (x2 && x2 < 3 ? wB : 0); if (!C[out + cc] && CF[out + cc]) C[out + cc] = x1 && x1 < 3 ? x1 : x2; }
         else CF[out + cc] = C[out + cc] ? 255 : 0; }
-      if ((a | b | c | e | q) === 0) continue;
-      let mx = a > b ? a : b; if (c > mx) mx = c; if (e > mx) mx = e;
       const qc = q ? q - 1 : 0;
-      if (M) { const mc = mx >= l2 ? 3 : mx >= l1 ? 2 : mx >= l0 ? 1 : 0; M[out + cc] = mc > qc ? mc : qc; }
-      if ((a | b | c | e) === 0) continue;
-      const v = ((a || calm) * uj + (b || calm) * wj) * ut + ((c || calm) * uj + (e || calm) * wj) * wt;
+      if (M) { const mx = Math.max(A[o0 + ia], A[o1 + ia], B[o0 + ib], B[o1 + ib]), mc = mx >= l2 ? 3 : mx >= l1 ? 2 : mx >= l0 ? 1 : 0; M[out + cc] = mc > qc ? mc : qc; }
+      const a = layRead(A, o0, m, 0, calm), b = layRead(A, o1, m, 0, calm), c = layRead(B, o0, m, 6, calm), e = layRead(B, o1, m, 6, calm);
+      if (a === calm && b === calm && c === calm && e === calm) continue;
+      const v = betweenMaps(a, c, wt) * (1 - wj) + betweenMaps(b, e, wt) * wj;
       V[out + cc] = v; if (xt || q && qc < (v >= l2 ? 3 : v >= l1 ? 2 : v >= l0 ? 1 : 0)) LS[out + cc] = 1;
     }
   }
@@ -3060,26 +3120,17 @@ function v3Sheet(lay, minute, G, every = 20) {   // every layer of the region, s
   const LL = D.levels_fl, colors = [1, 2, 3].map(c => catColor(c));
   const M = v3Mask(lay, G), key = [lay.id, minute, G.x0, G.x1, G.y0, G.y1, colors.join(), lay.tl.map(t => t ? 1 : 0).join(""), every, !!M].join("|");
   if (V3IMG.key === key) return V3IMG;
-  const [t0, t1, wt0] = bracket(lay.T, minute), A = lay.tl[t0] || lay.tl[t1] || nearTile(lay, minute), B = lay.tl[t1] || A; if (!A) return null;
+  const lev = v3Levels(lay, minute, G, M, 0); if (!lev) return null;
   const w = G.x1 - G.x0, h = G.y1 - G.y0, fls = []; for (let f = LL[0]; f <= LL[LL.length - 1]; f += every) fls.push(f);   // every 2,000 ft: still finer than the 8 forecast levels
   const cv = V3IMG.cv || document.createElement("canvas"); cv.width = w; cv.height = h * fls.length;
   const g = cv.getContext("2d"), im = g.createImageData(w, h * fls.length), d = new Uint32Array(im.data.buffer);
-  const T = D.thresholds, calm = CALM * 100, l0 = T.light * 100, l1 = T.moderate * 100, l2 = T.severe * 100, P = lay.plane, wt = A === B ? 0 : wt0;
+  const T = D.thresholds, calm = CALM * 100, l0 = T.light * 100, l1 = T.moderate * 100, l2 = T.severe * 100;
   const px = colors.map(rgbOf).map(([r, gg, b], k) => ((Math.min(255, Math.round([34, 62, 135][k] * every / 20)) << 24) | (b << 16) | (gg << 8) | r) >>> 0);   // light faint, severe strong
-  // each forecast level blended between the two times once (0: nothing at either time), then each
-  // layer drawn between the level below and above it: the same values, half the work
-  const lev = LL.map((_, j) => {
-    const q = new Float32Array(w * h), o = j * P;
-    for (let yy = 0; yy < h; yy++) {
-      const rb = lay.rowOff[G.y1 - 1 - yy], out = yy * w, mr = (h - 1 - yy) * w;
-      for (let xx = 0; xx < w; xx++) { if (M && !M[mr + xx]) continue; const i = rb + lay.cols[G.x0 + xx], a = A[o + i], c = B[o + i]; if (a | c) q[out + xx] = (a || calm) * (1 - wt) + (c || calm) * wt; }
-    }
-    return q;
-  });
+  // each layer drawn between the forecast level below and above it, each blended between the two times once
   fls.forEach((f, s) => {
     let [j0, j1, wj] = bracket(LL, f); if (j0 === j1) wj = 0; const p0 = lev[j0], p1 = lev[j1], u = 1 - wj, out = s * h * w;
     for (let i = 0; i < w * h; i++) {
-      const a = p0[i], b = p1[i]; if (a === 0 && b === 0) continue;
+      const a = p0[h * w - w * (1 + (i / w | 0)) + i % w], b = p1[h * w - w * (1 + (i / w | 0)) + i % w]; if (a === 0 && b === 0) continue;   // rows from the north
       const v = (a || calm) * u + (b || calm) * wj;
       if (v >= l0) d[out + i] = v >= l2 ? px[2] : v >= l1 ? px[1] : px[0];
     }
@@ -3092,16 +3143,23 @@ function v3Sheet(lay, minute, G, every = 20) {   // every layer of the region, s
 // see-through so the severe cores show inside. The grid and shapes are in grid units and placed by the shader, so a
 // turn, a zoom or a new height only redraws; a new time rebuilds them. Without WebGL the stacked layers stand in.
 const V3GL = { gl: null, failed: false, mesh: null, floor: null };
+// Each forecast level between the two maps round a minute for the cells of the region G, rows from the south, moved like the map's.
+// M: how much of each cell counts (v3Mask). none: what a cell with nothing on either map gets.
+function v3Levels(lay, minute, G, M, none) {
+  const LL = D.levels_fl, calm = CALM * 100, w = G.x1 - G.x0, h = G.y1 - G.y0, Q = layPair(lay, minute, LL[LL.length - 1]), { A, B, wt } = Q; if (!A) return null;
+  const o = LL.map(() => new Float32Array(w * h).fill(none)), m = new Float64Array(12), sh = LL.map(flowShare), P = lay.plane;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const n = y * w + x, k = M ? M[n] : 1; if (!k) continue; let was = -1;
+    for (let j = 0; j < LL.length; j++) {
+      if (sh[j] !== was) layPlace(lay, Q, G.x0 + x, G.y0 + y, m, Q.sh * (was = sh[j]));
+      const a = layRead(A, j * P, m, 0, calm), c = layRead(B, j * P, m, 6, calm); if (a !== calm || c !== calm) o[j][n] = calm + (betweenMaps(a, c, wt) - calm) * k;
+    }
+  }
+  return o;
+}
 const V3H = [0.4, 0.85, 1.2, 1.6];        // heights the Height button steps through, as a share of the flight's length on screen
 function v3Field(lay, minute, G) {
-  const LL = D.levels_fl, P = lay.plane, calm = CALM * 100;
-  const [t0, t1, wt0] = bracket(lay.T, minute), A = lay.tl[t0] || lay.tl[t1] || nearTile(lay, minute), B = lay.tl[t1] || A; if (!A) return null;
-  const wt = A === B ? 0 : wt0, w = G.x1 - G.x0, h = G.y1 - G.y0, M = v3Mask(lay, G);   // M: corridor mode, cells away from the route stay calm
-  const lev = LL.map((_, j) => {           // each forecast level blended between the two times, rows from the south (calm where neither has anything)
-    const q = new Float32Array(w * h).fill(calm), o = j * P;
-    for (let yy = 0; yy < h; yy++) { const rb = lay.rowOff[G.y0 + yy], out = yy * w; for (let xx = 0; xx < w; xx++) { if (M && !M[out + xx]) continue; const i = rb + lay.cols[G.x0 + xx], a = A[o + i], c = B[o + i]; if (a | c) q[out + xx] = calm + ((a || calm) * (1 - wt) + (c || calm) * wt - calm) * (M ? M[out + xx] : 1); } }
-    return q;
-  });
+  const LL = D.levels_fl, calm = CALM * 100, w = G.x1 - G.x0, h = G.y1 - G.y0, M = v3Mask(lay, G), lev = v3Levels(lay, minute, G, M, calm); if (!lev) return null;   // M: corridor mode, cells away from the route stay calm
   const DF = 20, fls = []; for (let f = LL[0]; f <= LL[LL.length - 1]; f += DF) fls.push(f);   // every 2,000 ft
   // nodes every q cells: between the cells on a short route, so its shapes are smooth; every second cell on a long one (the
   // larger of the four kept). About as many nodes, and so as much work, either way.
@@ -3756,17 +3814,18 @@ function showPick(st, when, H) {
   let head = "No forecast here", hc = -1; const lines = [];
   if (lay) {
     const y = Math.floor((lat - lay.la0) / lay.step), x = Math.min(lay.nx - 1, Math.floor((((lon - lay.lo0) % 360) + 360) % 360 / lay.step));
-    const [t0, t1, wt] = bracket(lay.T, minute), A = lay.tl[t0], B = lay.tl[t1], calm = CALM * 100;
+    const [t0, t1, wt] = bracket(lay.T, minute), A = lay.tl[t0], B = lay.tl[t1], calm = CALM * 100, Q = layPair(lay, minute, LL[LL.length - 1]), m = new Float64Array(12);
     if ((A || B) && y >= 0 && y < lay.ny) {
       const i = lay.rowOff[y] + lay.cols[x], px = (T, j) => { if (!T) return 0; const v = T[j * lay.plane + i]; return v === lay.nd ? 0 : v; };
-      const at = j => ((px(A, j) || calm) * (1 - wt) + (px(B, j) || calm) * wt) / 100, [j0, j1, wj] = bracket(LL, k);
+      const at = j => { layPlace(lay, Q, x, y, m, Q.sh * flowShare(LL[j])); return betweenMaps(layRead(Q.A, j * lay.plane, m, 0, calm), layRead(Q.B, j * lay.plane, m, 6, calm), Q.wt) / 100; }, [j0, j1, wj] = bracket(LL, k);
       hc = cat(at(j0) * (1 - wj) + at(j1) * wj); head = hc > 0 ? CATS[hc] + " turbulence" : "Smooth";
       const rough = LL.map((fl, j) => [fl, cat(at(j))]).filter(z => z[1] > 0), worst = Math.max(0, ...rough.map(z => z[1]));
       lines.push(!rough.length ? "Smooth at every level." : (rough.length === 1 ? `Bumpy only at ${feet(rough[0][0])}` : `Bumpy ${feet(rough[0][0]).replace(" ft", "")}–${feet(rough[rough.length - 1][0])}`) + (worst > 1 ? `, worst ${CATS[worst].toLowerCase()}.` : "."));
       // how sure: the forecast before this one (NOAA's run 6 h older), and anything rough close by
       const kn = wt < 0.5 ? t0 : t1, Tn = wt < 0.5 ? A : B, jn = wj < 0.5 ? j0 : j1, T3 = D.thresholds;
       const prevOk = Tn && lay.pp && lay.prev[kn] && Tn.length >= (lay.pp + LL.length) * lay.plane;
-      const q = prevOk ? Tn[(lay.pp + jn) * lay.plane + i] : 0, qc = q ? q - 1 : hc;
+      if (prevOk) layPlace(lay, Q, x, y, m, Q.sh * flowShare(LL[jn]));
+      const q = prevOk ? Tn[(lay.pp + jn) * lay.plane + layNear(m, wt < 0.5 ? 0 : 6)] : 0, qc = q ? q - 1 : hc;
       const rc = v => v >= T3.severe * 100 ? 3 : v >= T3.moderate * 100 ? 2 : v >= T3.light * 100 ? 1 : 0;
       let near = 0;
       for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
@@ -4254,9 +4313,9 @@ precision mediump float;
 // One forecast map as that picture: the levels in fours (red to alpha), the last of one tile again the first of the next, so the two levels
 // round any height are always in one tile; two tiles a row, half a degree a cell from the south, a column of the other side at each edge. It fades out over
 // the last 4 degrees north and south, where the forecast ends, instead of standing there as a wall.
-// EDR x 400, calm 0.10, smoothed over a cell or two; a patch too small to survive that keeps its cells. Runs on a background thread.
+// EDR x 400, calm as CALM, smoothed over a cell or two; a patch too small to survive that keeps its cells. Runs on a background thread.
 function gBake({ px, rowOff, cols, L, plane, nd, calm, T }) {
-  const nx = cols.length, ny = rowOff.length, nt = Math.max(1, Math.ceil((L - 1) / 3)), tw = nx + 2, w = 2 * tw, h = ny * Math.ceil(nt / 2), out = new Uint8Array(w * h * 4).fill(calm * 4), mw = nx >> 1, mh = ny >> 1, sum = new Float32Array(mw * mh);
+  const nx = cols.length, ny = rowOff.length, nt = Math.max(1, Math.ceil((L - 1) / 3)), tw = nx + 2, w = 2 * tw, h = ny * Math.ceil(nt / 2), out = new Uint8Array(w * h * 4).fill(calm * 4);
   const n = nx * ny, raw = new Float32Array(n), a = new Float32Array(n), b = new Float32Array(n), cat = v => v >= T[2] ? 3 : v >= T[1] ? 2 : v >= T[0] ? 1 : 0;
   const blur = (s, t) => {                 // 1 2 1 across, then up; round the world
     for (let y = 0; y < ny; y++) { const o = y * nx; for (let x = 0; x < nx; x++) t[o + x] = (s[o + (x ? x - 1 : nx - 1)] + 2 * s[o + x] + s[o + (x + 1 < nx ? x + 1 : 0)]) / 4; }
@@ -4271,39 +4330,23 @@ function gBake({ px, rowOff, cols, L, plane, nd, calm, T }) {
       if (lost) b[i] = T[c - 1] + 0.5; else b[i] = 0;
     }
     for (let y = 2; y < ny - 2; y++) for (let x = 0; x < nx; x++) { const i = y * nx + x; if (cat(raw[i]) > cat(a[i]) && b[i] > a[i] && b[i] === T[cat(raw[i]) - 1] + 0.5) a[i] = b[i]; }
-    for (let y = 0; y < 2 * mh; y++) for (let x = 0; x < nx; x++) sum[(y >> 1) * mw + (x >> 1)] += (a[y * nx + x] - calm) / 4;
     for (let t = Math.max(0, Math.ceil(j / 3) - 1); t <= Math.floor(j / 3) && t < nt; t++) {
       const x0 = (t % 2) * tw, y0 = (t >> 1) * ny, ch = j - 3 * t;
       for (let y = 0; y < ny; y++) { let o = ((y0 + y) * w + x0) * 4 + ch; for (let x = -1; x <= nx; x++, o += 4) out[o] = Math.min(255, Math.round(a[y * nx + (x + nx) % nx] * 4)); }
     }
   }
-  return { out, w, h, sum, mw, mh };
+  return { out, w, h };
 }
-// How the rough air moves from one map to the next, so that between them it travels: fading one map into the other made narrow patches
-// vanish half way and come back three hours on. For a node every 6 degrees, the shift of its surroundings (sums over all heights, a
-// degree a cell) that fits the next map best, up to 8 degrees along and 3 up, a short one preferred; then evened out between the nodes.
-// Red and green: cells of half a degree east and north, x 8 + 128.
-function gFlow({ a, b, mw, mh, la0 }) {
-  const Q = 6, R = 7, fw = mw / Q, fh = Math.ceil(mh / Q), n = fw * fh, U = new Float32Array(n), V = new Float32Array(n), M = new Float32Array(n);
-  for (let j = 0; j < fh; j++) for (let i = 0; i < fw; i++) {
-    const cx = i * Q + Q / 2, cy = j * Q + Q / 2, y0 = Math.max(3, cy - R), y1 = Math.min(mh - 4, cy + R), k = Math.max(0.2, Math.cos((la0 + cy) * Math.PI / 180)), far = Math.min(8, Math.round(4 / k));
-    let e = 0; for (let y = y0; y <= y1; y++) for (let x = cx - R; x <= cx + R; x++) { const o = y * mw + (x + mw) % mw; e += a[o] * a[o] + b[o] * b[o]; }
-    if (e < 1) continue;
-    const cost = (dx, dy) => { let c = 0; for (let y = y0; y <= y1; y++) for (let x = cx - R; x <= cx + R; x++) { const d = a[y * mw + (x + mw) % mw] - b[(y + dy) * mw + (x + dx + 2 * mw) % mw]; c += d * d; } return c + e * 0.004 * (dx * dx * k * k + dy * dy); };
-    let best = cost(0, 0), bx = 0, by = 0; for (let dy = -3; dy <= 3; dy++) for (let dx = -far; dx <= far; dx++) { const c = cost(dx, dy); if (c < best) { best = c; bx = dx; by = dy; } }
-    const sub = (l, r) => { const q = l + r - 2 * best; return q > 0 ? Math.max(-0.5, Math.min(0.5, (l - r) / (2 * q))) : 0; };
-    U[j * fw + i] = (bx + sub(cost(bx - 1, by), cost(bx + 1, by))) * e; V[j * fw + i] = (by + (Math.abs(by) < 3 ? sub(cost(bx, by - 1), cost(bx, by + 1)) : 0)) * e; M[j * fw + i] = e;
-  }
-  const even = f => { const t = f.slice(); for (let j = 0; j < fh; j++) for (let i = 0; i < fw; i++) { let v = 0; for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) v += t[Math.max(0, Math.min(fh - 1, j + y)) * fw + (i + x + fw) % fw] * (2 - Math.abs(x)) * (2 - Math.abs(y)) / 16; f[j * fw + i] = v; } };
-  for (const f of [U, V, M]) { even(f); even(f); }
-  const w = fw + 2, out = new Uint8Array(w * fh * 4), q = v => Math.max(0, Math.min(255, Math.round(v * 16 + 128)));
-  for (let j = 0; j < fh; j++) for (let i = -1; i <= fw; i++) { const c = j * fw + (i + fw) % fw, o = (j * w + i + 1) * 4, m = M[c] || 1; out[o] = q(U[c] / m); out[o + 1] = q(V[c] / m); out[o + 3] = 255; }
-  return { out, w, h: fh };
+// The way the rough air moves to the next map (flowGrid) as a picture, a column of the other side at each edge.
+function gFlowTex(F) {
+  const w = FLOWW + 2, out = new Uint8Array(w * F.h * 4);
+  for (let j = 0; j < F.h; j++) for (let i = 0; i < w; i++) for (const c of [0, 1]) { const o = (j * w + i) * 4; out[o + c] = F.b.charCodeAt(2 * (j * FLOWW + (i - 1 + FLOWW) % FLOWW) + c); out[o + 3] = 255; }
+  return { out, w, h: F.h };
 }
 let gbWk = null, gbBusy = false;           // the thread; false once it has failed: then on the page itself
 const gBakeOff = (m, give) => new Promise(res => {
-  const here = () => res(m.b ? gFlow(m) : gBake(m));
-  if (gbWk == null) try { gbWk = new Worker(URL.createObjectURL(new Blob([gBake.toString() + "\n" + gFlow.toString() + "\nonmessage = e => { const r = e.data.b ? gFlow(e.data) : gBake(e.data); postMessage(r, [r.out.buffer]); };"], { type: "text/javascript" }))); } catch (e) { gbWk = false; }
+  const here = () => res(gBake(m));
+  if (gbWk == null) try { gbWk = new Worker(URL.createObjectURL(new Blob([gBake.toString() + "\nonmessage = e => { const r = gBake(e.data); postMessage(r, [r.out.buffer]); };"], { type: "text/javascript" }))); } catch (e) { gbWk = false; }
   if (!gbWk) return here();
   gbWk.onmessage = e => res(e.data); gbWk.onerror = () => { gbWk = false; gbBusy = false; mapSoon(); }; gbWk.postMessage(m, give || []);
 });
@@ -4311,22 +4354,20 @@ const gTex = (r, filter) => {
   const gl = GG.gl, t = gl.createTexture(); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, t); for (const [p, v] of [[gl.TEXTURE_MIN_FILTER, filter || gl.LINEAR], [gl.TEXTURE_MAG_FILTER, filter || gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, p, v);
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, r.w, r.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, r.out); return t;
 };
-// The pictures a moment needs and the way from one to the next, one at a time, the nearest first; then the rest of the flight's, or in 2 days
+// The pictures a moment needs, one at a time, the nearest first; then the rest of the flight's, or in 2 days
 // every map there is, so a drag never meets one that isn't made.
 const GBMAX = 20;
 function gbWant(WD, lay, ms) {
   if (WD.id !== lay.id) { for (const x of WD.tex.values()) GG.gl.deleteTexture(x.t); for (const t of WD.flow.values()) GG.gl.deleteTexture(t); WD.tex.clear(); WD.flow.clear(); WD.id = lay.id; }
   if (gbBusy) return;
   const [a, b] = bracket(lay.T, ms), far = k => k === a || k === b ? 0 : Math.abs(lay.T[k] - ms), all = allTab(), job = [];
-  if (WD.tex.size < GBMAX) lay.files.forEach((f, k) => { if (!WD.tex.has(k) && (lay.tl[k] || (all && !WD.bad.has(f)))) job.push([far(k), k, 0]); });
-  for (const k of WD.tex.keys()) if (WD.tex.has(k + 1) && !WD.flow.has(k)) job.push([(k === a ? 0 : far(k)) + 1, k, 1]);
-  if (!job.length) return; const [, k, way] = job.sort((x, y) => x[0] - y[0])[0], T = D.thresholds, ok = () => GG.wd === WD && WD.id === lay.id;
+  if (WD.tex.size < GBMAX) lay.files.forEach((f, k) => { if (!WD.tex.has(k) && (lay.tl[k] || (all && !WD.bad.has(f)))) job.push([far(k), k]); });
+  if (!job.length) return; const [, k] = job.sort((x, y) => x[0] - y[0])[0], T = D.thresholds, ok = () => GG.wd === WD && WD.id === lay.id;
   gbBusy = true;
-  const done = () => { gbBusy = false; if (!ok()) return mapSoon(); const now = MV.when != null ? MV.when : ms, [i, j] = bracket(lay.T, now); if (k === i || (!way && k === j) || WD.tex.size === 1) mapSoon(); gbWant(WD, lay, now); };
-  if (way) return void gBakeOff({ a: WD.tex.get(k).sum, b: WD.tex.get(k + 1).sum, mw: WD.tex.get(k).mw, mh: WD.tex.get(k).mh, la0: lay.la0 }).then(r => { if (ok()) WD.flow.set(k, gTex(r)); done(); });
+  const done = () => { gbBusy = false; if (!ok()) return mapSoon(); const now = MV.when != null ? MV.when : ms, [i, j] = bracket(lay.T, now); if (k === i || k === j || WD.tex.size === 1) mapSoon(); gbWant(WD, lay, now); };
   Promise.resolve(lay.tl[k] || loadTile(lay.files[k])).then(tl => { const px = tl.slice(0, lay.L * lay.plane);
     return gBakeOff({ px, rowOff: lay.rowOff, cols: lay.cols, L: lay.L, plane: lay.plane, nd: lay.nd, calm: CALM * 100, T: [T.light, T.moderate, T.severe].map(x => x * 100) }, [px.buffer]); })
-    .then(r => { if (ok()) WD.tex.set(k, { t: gTex(r), w: r.w, h: r.h, sum: r.sum, mw: r.mw, mh: r.mh }); }, () => WD.bad.add(lay.files[k])).then(done);
+    .then(r => { if (ok()) WD.tex.set(k, { t: gTex(r), w: r.w, h: r.h }); }, () => WD.bad.add(lay.files[k])).then(done);
 }
 function globeWorld(g, o) {                // false: this chip can't (the shapes near the route stand in)
   const gl = GG.gl, lay = o.lay3, LL = D.levels_fl, T = D.thresholds;
@@ -4336,17 +4377,17 @@ function globeWorld(g, o) {                // false: this chip can't (the shapes
     gl.attachShader(pr, comp(gl.VERTEX_SHADER, "attribute vec2 p; uniform vec4 V; varying vec2 q; void main() { q = V.xy + p * V.zw; gl_Position = vec4(p, 0.0, 1.0); }"));
     gl.attachShader(pr, comp(gl.FRAGMENT_SHADER, `#extension GL_OES_standard_derivatives : enable
       precision highp float;
-      varying vec2 q; uniform mat3 A; uniform vec4 H; uniform vec4 G; uniform vec3 S; uniform vec3 M;
+      varying vec2 q; uniform mat3 A; uniform vec4 H; uniform vec4 G; uniform vec3 S; uniform vec3 M; uniform vec2 O;
       uniform sampler2D ta; uniform sampler2D tb; uniform sampler2D tl; uniform sampler2D tm; uniform vec3 T; uniform vec3 c1; uniform vec3 c2; uniform vec3 c3; vec2 mv;
       // EDR x 400 at a place. H: FL a radius, lowest and highest FL, the share of the later map. G: west edge, south edge (radians), cells a radian, rows. S: the
-      // picture's size, highest FL there is. tl: the tile a height is in and how far up it. mv: how far the rough air here moves to the next map (tm, M its size), in cells
+      // picture's size, highest FL there is. tl: the tile a height is in and how far up it. mv: how far the rough air here moves to the next map (tm, M its size, O from the grid's corner to its), in cells; less and less from FL140 down to FL100 (flowShare)
       vec2 cell(vec3 P, float R) { return vec2(mod(atan(P.y, P.x) - G.x, 6.28318531), asin(clamp(P.z / R, -1.0, 1.0)) - G.y) * G.z; }
       float F(vec3 P) {
         float R = length(P); vec2 l = texture2D(tl, vec2(clamp((R - 1.0) * H.x, H.y, H.z) / S.z, 0.5)).xy * vec2(255.0, 3.0), c = cell(P, R); l.x = floor(l.x + 0.5);   // whole again: a phone's chip can give 1.9999 for tile 2, which would read past the picture's edge
         vec2 o = vec2(mod(l.x, 2.0) * S.x * 0.5, floor(l.x * 0.5) * G.w);
-        vec2 a = c - mv * H.w, b = a + mv; a = vec2(mod(a.x, 720.0) + 1.0, clamp(a.y, 0.5, G.w - 0.5)); b = vec2(mod(b.x, 720.0) + 1.0, clamp(b.y, 0.5, G.w - 0.5));
+        vec2 my = mv * clamp(((R - 1.0) * H.x - 100.0) / 40.0, 0.0, 1.0), a = c - my * H.w, b = a + my; a = vec2(mod(a.x, 720.0) + 1.0, clamp(a.y, 0.5, G.w - 0.5)); b = vec2(mod(b.x, 720.0) + 1.0, clamp(b.y, 0.5, G.w - 0.5));
         vec4 w = clamp(1.0 - abs(l.y - vec4(0.0, 1.0, 2.0, 3.0)), 0.0, 1.0); float u = dot(texture2D(ta, (a + o) / S.xy), w), v = dot(texture2D(tb, (b + o) / S.xy), w);
-        return (mix(u, v, H.w) + 0.6 * H.w * (1.0 - H.w) * abs(u - v)) * 255.0;   // half way a little nearer the rougher of the two: a plain mean is smoother than either map, and every patch would shrink and swell once a map
+        return (mix(u, v, H.w) + ${MORE} * H.w * (1.0 - H.w) * abs(u - v)) * 255.0;   // betweenMaps
       }
       vec3 at(float z) { return A * vec3(q, z); }
       float lit(float z) {                 // the tops in the key's colour, the sides darker
@@ -4356,7 +4397,7 @@ function globeWorld(g, o) {                // false: this chip can't (the shapes
       void main() {
         float d = dot(q, q), Ro = 1.0 + H.z / H.x; if (d >= Ro * Ro) discard;
         float z0 = sqrt(Ro * Ro - d), z1 = d < 1.0 ? sqrt(1.0 - d) : -z0, z = z0, pz, n = floor(clamp((z0 - z1) * 90.0 * M.z, 20.0 * M.z, 56.0)), dz = (z0 - z1) / n;
-        vec3 P = at((z0 + z1) * 0.5); vec2 c = cell(P, length(P)) / 12.0; mv = (texture2D(tm, vec2(c.x + 1.0, c.y) / M.xy).xy * 255.0 - 128.0) / 8.0;
+        vec3 P = at((z0 + z1) * 0.5); vec2 c = cell(P, length(P)) + O; c = vec2(mod(c.x, 720.0), c.y) / 12.0; mv = (texture2D(tm, vec2(c.x + 1.0, c.y) / M.xy).xy * 255.0 - 128.0) / 8.0;
         float v = F(at(z0)), pv, vm = v, zm = z0; vec3 hit = vec3(z0), done = step(T, vec3(v)); vec2 deep = vec2(0.0);
         for (int i = 1; i <= 56; i++) {    // more looks along a line that grazes the edge of the globe
           if (done.z > 0.5 || float(i) > n) break;
@@ -4371,7 +4412,7 @@ function globeWorld(g, o) {                // false: this chip can't (the shapes
         gl_FragColor = vec4(col, a);
       }`));
     gl.linkProgram(pr); if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
-    const U = {}; for (const k of ["V", "A", "H", "G", "S", "M", "ta", "tb", "tl", "tm", "T", "c1", "c2", "c3"]) U[k] = gl.getUniformLocation(pr, k);
+    const U = {}; for (const k of ["V", "A", "H", "G", "S", "M", "O", "ta", "tb", "tl", "tm", "T", "c1", "c2", "c3"]) U[k] = gl.getUniformLocation(pr, k);
     GG.wd = { pr, U, ap: gl.getAttribLocation(pr, "p"), tex: new Map(), flow: new Map(), bad: new Set(), id: null, px: 2.5e5, n: 0, ms: 1e9, gap: [], look: 1 };
     const lv = new Uint8Array(1024 * 4), top = LL[LL.length - 1], nt = Math.max(1, Math.ceil((LL.length - 1) / 3));   // height to tile and level: uneven levels in one look
     for (let i = 0; i < 1024; i++) { const [j0, j1, w] = bracket(LL, (i + 0.5) / 1024 * top), v = j0 + (j1 === j0 ? 0 : w), t = Math.min(nt - 1, Math.floor(v / 3)); lv[4 * i] = t; lv[4 * i + 1] = Math.round((v - 3 * t) * 85); lv[4 * i + 3] = 255; }
@@ -4380,11 +4421,13 @@ function globeWorld(g, o) {                // false: this chip can't (the shapes
   const WD = GG.wd; if (!WD) return false;
   gbWant(WD, lay, o.minute); if (!WD.tex.size) return true;
   const [t0, t1, wt] = bracket(lay.T, o.minute), near = () => WD.tex.get([...WD.tex.keys()].sort((x, y) => Math.abs(lay.T[x] - o.minute) - Math.abs(lay.T[y] - o.minute))[0]);   // the nearest stands in while one is made
-  const a = WD.tex.get(t0) || WD.tex.get(t1) || near(), b = WD.tex.get(t1) || a, mv = a !== b && WD.flow.get(t0), U = WD.U, W = o.W, H = o.H;
+  const a = WD.tex.get(t0) || WD.tex.get(t1) || near(), b = WD.tex.get(t1) || a, F = a !== b && a === WD.tex.get(t0) && lay.flow && lay.flow[t0], U = WD.U, W = o.W, H = o.H;
+  if (F && !WD.flow.has(t0)) WD.flow.set(t0, gTex(gFlowTex(F)));
+  const mv = F && WD.flow.get(t0);
   const sc = Math.min(2, devicePixelRatio || 1, Math.sqrt(WD.px / (W * H))), w = Math.min(GG.cv.width, Math.round(W * sc)), h = Math.min(GG.cv.height, Math.round(H * sc));   // as many lines of sight whether it moves or not
   gl.useProgram(WD.pr); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
   gl.bindBuffer(gl.ARRAY_BUFFER, GG.b); gl.enableVertexAttribArray(WD.ap); gl.vertexAttribPointer(WD.ap, 2, gl.FLOAT, false, 0, 0);
-  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, a.t); gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, b.t); gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, WD.tl); gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, mv || WD.still); gl.uniform1i(U.ta, 2); gl.uniform1i(U.tb, 3); gl.uniform1i(U.tl, 4); gl.uniform1i(U.tm, 5); gl.uniform3f(U.M, 62, Math.ceil((lay.ny >> 1) / 6), WD.look);
+  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, a.t); gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, b.t); gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, WD.tl); gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, mv || WD.still); gl.uniform1i(U.ta, 2); gl.uniform1i(U.tb, 3); gl.uniform1i(U.tl, 4); gl.uniform1i(U.tm, 5); gl.uniform3f(U.M, FLOWW + 2, mv ? F.h : 1, WD.look); gl.uniform2f(U.O, (lay.lo0 + 180) / lay.step, (lay.la0 + FLOWLA) / lay.step);
   gl.uniform4f(U.V, (W / 2 - o.cx) / o.r, (o.cy - H / 2) / o.r, W / 2 / o.r, H / 2 / o.r); gl.uniformMatrix3fv(U.A, false, new Float32Array([...o.A.R, ...o.A.U, ...o.A.V]));
   gl.uniform4f(U.H, 100 / o.hOf(100), LL[0], v3TopFl(), a === b ? 0 : wt); gl.uniform4f(U.G, lay.lo0 * rad, lay.la0 * rad, 1 / (lay.step * rad), lay.ny); gl.uniform3f(U.S, a.w, a.h, LL[LL.length - 1]);
   for (let i = 0; i < 3; i++) { gl.uniform3fv(U["c" + (i + 1)], rgbOf(catColor(i + 1)).map(x => x / 255)); }
@@ -4668,6 +4711,7 @@ async function buildWorld(lead = "") {
       } catch (e) { how = e.done ? e.sparse : (e.sparse || `Couldn't load flown paths (${e.message || "no answer"}). `) + how; }
     }
     let route = densify(path), base = null, bent = null;
+    const mv = {}; let was = null;         // was: the map before, if wanted
     const L = WX.levels_fl, edr = [], cb = [], hi = [], pc = [], wxs = [], WL = WX.wx_planes ? WX.wx_levels_fl : null;
     if (bend && (bend.key !== WF.from.code + WF.to.code || Date.now() - bend.ts > 30 * 60000)) bend = null;
     if (bend) {                            // through where you really are
@@ -4689,6 +4733,8 @@ async function buildWorld(lead = "") {
       // below the official maps: cloud and icing at each wx level, then the weather at the ground (the worst in the 3x3 pixels)
       wxs.push(out || !WL ? null : route.map(p => [...WL, 0].map((_, k) => Math.round((tileValue(t, WX.wx_planes + k, p.lat, p.lon) || 0) * 100))));
       for (const a of alts) a.edr.push(a.route.map(p => L.map((_, k) => out ? null : tileValue(t, k, p.lat, p.lon))));
+      if (t && was && T[i] - T[i - 1] <= 3 * 3600e3) mv[i - 1] = stepsBetween(was, t, WX.times[i - 1].flow, route, L);
+      was = t;
     }
     if (run !== worldRun) return;
     const r3 = pts => pts.map(p => ({ lat: +p.lat.toFixed(3), lon: +p.lon.toFixed(3) }));
@@ -4696,7 +4742,7 @@ async function buildWorld(lead = "") {
       version: 2, world: true, from: WF.from, to: WF.to,
       default_flight: { flight: WF.name, from: WF.from.code, dep_utc: new Date(WF.depMs).toISOString(), duration_min: WF.dur, cruise_fl: WF.cruise, guess: !!WF.guess },
       corridor_km: 60, thresholds: WX.thresholds, levels_fl: L, times_utc: WX.times.map(x => x.utc),
-      route: r3(route), edr, cb, hi, pc, wx: WL ? wxs : null, wx_levels_fl: WL, est_below_fl: WX.est_below_fl || null, wind: null, sky: [], wind_levels_fl: null, wind_run: null, tracks, flown, planes, route_kind: kind, base: base && r3(base), bend: bent,
+      route: r3(route), edr, mv, cb, hi, pc, wx: WL ? wxs : null, wx_levels_fl: WL, est_below_fl: WX.est_below_fl || null, wind: null, sky: [], wind_levels_fl: null, wind_run: null, tracks, flown, planes, route_kind: kind, base: base && r3(base), bend: bent,
       alts: alts.map(a => ({ day: a.day, hand: a.hand, route: r3(a.route), edr: a.edr })), profile: WF.own ? null : prof,
       source: { kind: "wafs-maps", note: WX.note + " " + how, official_from_utc: WX.times[0].utc, official_to_utc: WX.times[WX.times.length - 1].utc,
                 wafs_runs: [...new Set(WX.times.map(x => x.run))], run_utc: WX.times[WX.times.length - 1].run },
@@ -4728,7 +4774,7 @@ function worldEdited(id) {
 }
 // What a built flight depends on: the forecast files and the flight. The same again means
 // the saved flight is still right and only the map layer needs reading.
-const BUILD = 8;                           // bump when buildWorld changes what it makes, so saved flights are built again
+const BUILD = 9;                           // bump when buildWorld changes what it makes, so saved flights are built again
 const worldSig = () => JSON.stringify([BUILD, WX && WX.generated_utc, WX && WX.times.map(x => x.file).join(), WF]);
 let layerFor = null, loaded = false;
 function layerNow() {                      // the map layer for the saved flight, without building it again

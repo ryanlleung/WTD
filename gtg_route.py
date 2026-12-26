@@ -725,8 +725,9 @@ def grow(a, r=2):
 
 
 def mirror_tile(edr, cb, prev=None, low=None):
-    """One valid time as a single grey image: the 8 levels stacked top to bottom, then
-    the storm cover, then 8 planes comparing NOAA's previous run (6 h older) for the same
+    """One valid time as a single grey image: the levels in edr (the official 8, or with BETWEEN's
+    11) stacked top to bottom, then
+    the storm cover, then a plane a level comparing NOAA's previous run (6 h older) for the same
     time. Pixel value = EDR * 100 (or cover in percent); 255 = no storm image. In the
     comparison planes, 1 + the previous run's category (1 smooth, 2 light, 3 moderate,
     4 severe) where the two really differ, else 0: where this run has rough air and the
@@ -738,16 +739,16 @@ def mirror_tile(edr, cb, prev=None, low=None):
     be bumpy".
 
     With low = low_tiles(...) (WTD's estimate from GFS below the official maps), its
-    LOW_LEVELS go first, so the levels run LOW_LEVELS + WAFS_LEVELS; their comparison
+    LOW_LEVELS go first, so the levels run LOW_LEVELS, then edr's; their comparison
     planes say 1 (the run before had it smooth) everywhere, so the page draws
     all of the estimate as "less sure"; then come the cloud and icing planes for WX_LEVELS
     and the weather at the ground (low_fields)."""
     import numpy as np
-    tiles = ([low[0][fl] for fl in LOW_LEVELS] if low else []) + [np.clip(np.rint(edr[fl] * 100), 0, 200) for fl in WAFS_LEVELS]
+    tiles = ([low[0][fl] for fl in LOW_LEVELS] if low else []) + [np.clip(np.rint(edr[fl] * 100), 0, 200) for fl in sorted(edr)]
     tiles.append(np.full(tiles[0].shape, MIRROR_NO_DATA) if cb is None else np.clip(np.rint(cb * 100), 0, 100))
     if low:
         tiles += [np.ones(tiles[0].shape) for fl in LOW_LEVELS]   # one run each: "the run before had it smooth"
-    for fl in WAFS_LEVELS:
+    for fl in sorted(edr):
         if prev is None:
             tiles.append(np.zeros(tiles[0].shape))
         else:
@@ -789,23 +790,23 @@ def decode_runs(body, size):
     import struct
     import numpy as np
     count, lg, ln = struct.unpack_from("<III", body)
-    out, pos, pg, pn, pv = np.zeros(size, "uint8"), 0, 12, 12 + lg, 12 + lg + ln
+    b = np.frombuffer(body, "uint8")
 
-    def read(p):
-        v = s = 0
-        while True:
-            c = body[p]; p += 1; v |= (c & 127) << s; s += 7
-            if not c & 128:
-                return v, p
-    for _ in range(count):
-        gap, pg = read(pg)
-        n, pn = read(pn)
-        pos += gap
-        out[pos:pos + n] = body[pv]; pv += 1; pos += n
-    return out
+    def varints(x):
+        last = x < 128                       # each number ends with a byte below 128
+        first = np.concatenate([[0], np.flatnonzero(last)[:-1] + 1]).astype(np.int64)
+        place = np.arange(x.size) - np.repeat(first, np.diff(np.concatenate([first, [x.size]])))
+        return np.add.reduceat((x & 127).astype(np.int64) << (7 * place), first)
+    if not count:
+        return np.zeros(size, "uint8")
+    gap, n = varints(b[12:12 + lg]), varints(b[12 + lg:12 + lg + ln])
+    val = b[12 + lg + ln:12 + lg + ln + count]
+    lens = np.stack([gap, n], 1).ravel()     # zeros, run, zeros, run, ...
+    out = np.repeat(np.stack([np.zeros_like(val), val], 1).ravel(), lens)
+    return np.concatenate([out, np.zeros(max(0, size - out.size), "uint8")])
 
 
-def save_mirror_tile(out_dir, valid, run, edr, cb, prev=None, low=None):
+def save_mirror_tile(out_dir, valid, run, edr, cb, prev=None, low=None, between=""):
     """Write one valid time for the page: mirror_tile as runs (encode_runs), gzipped.
     Named by valid time and run, so a file never changes once written and the page's
     service worker can keep it. The browser unzips it natively and fills the runs in
@@ -813,9 +814,10 @@ def save_mirror_tile(out_dir, valid, run, edr, cb, prev=None, low=None):
     is a little smaller than the PNG was. Returns the file name: "s" in it once the storm
     image was there, "c" once the previous run was compared, so a file that gains either
     gets a new name (a phone keeps a file by name and would never fetch it again); "g"
-    once it has the levels below the official maps (WTD's estimate from GFS)."""
+    once it has the levels below the official maps (WTD's estimate from GFS). between: "m" with the
+    levels of BETWEEN, "l" when those are plain lines for lack of GFS."""
     import gzip
-    name = f"{valid:%Y%m%d%H}_{run:%Y%m%d%H}{'s' if cb is not None else ''}{'c' if prev is not None else ''}{'g' if low else ''}.gz"
+    name = f"{valid:%Y%m%d%H}_{run:%Y%m%d%H}{'s' if cb is not None else ''}{'c' if prev is not None else ''}{'g' if low else ''}{between}.gz"
     with open(os.path.join(out_dir, name), "wb") as f:
         f.write(gzip.compress(encode_runs(mirror_tile(edr, cb, prev, low)), 9, mtime=0))
     return name
@@ -839,10 +841,165 @@ def improves(valid, now, have=None, exists=http_exists):
     return False
 
 
+# ---------- the heights between the official maps' levels
+# Straight lines between levels 4,000 to 6,000 ft apart lose much of the rough air between them, which is thin. NOAA's
+# GFS has the wind in between, so the official maps say how rough and GFS how that changes on the way: the line between
+# the two maps, plus BETWEEN_GAIN of what WTD's own estimate has there beyond a line between its own values. Tried on
+# official levels left out (tools/interpolation, Dec 2026).
+BETWEEN = {320: 275, 363: 225, 414: 175}         # flight level -> GFS pressure level
+BETWEEN_BY = {300: 300, 340: 250, 390: 200, 450: 150}   # the official levels either side, the same
+BETWEEN_GAIN = 0.5
+CALM = 0.12             # what a blank place on the official maps (below 0.14) counts as; CALM in site/app.js
+
+
+def fetch_between(run, fhr):
+    """WTD's estimate at BETWEEN and BETWEEN_BY for one GFS file, on the maps' pixels: {FL: 600x900}."""
+    import numpy as np
+    want = {**BETWEEN, **BETWEEN_BY}
+    hpa = range(min(want.values()) - 25, max(want.values()) + 26, 25)
+    ymd, hh, err = run.strftime("%Y%m%d"), run.strftime("%H"), None
+    for m in GFS_MIRRORS:
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                pairs = []
+                for t in GFS_FILES:
+                    pairs += fetch_gfs_file(m.format(ymd=ymd, hh=hh) + t.format(hh=hh, fhr=fhr), Window(-90, 90, 0, 359.75), tmp, hpa)
+            edr, _ = gfs_hour_fields(pairs)
+            return {fl: gfs_on_wafs(np.nan_to_num(edr[p].data if edr[p].lats[0] > edr[p].lats[-1] else edr[p].data[::-1])[:, :1440])
+                    for fl, p in want.items()}
+        except Exception as e:
+            err = e
+    raise WafsMapError(f"GFS {run:%d %b %HZ} +{fhr} h: {err}")
+
+
+def between(lo, hi, w, est=None):
+    """A level a share w of the way from the official map lo to hi, as the maps show it (0 below WAFS_MIN, steps
+    of 0.02). est: the estimate at (lo, the level, hi), fitted to the maps; without it a plain line."""
+    import numpy as np
+    if est is None:
+        v = np.where(lo > 0, lo, CALM) * (1 - w) + np.where(hi > 0, hi, CALM) * w
+    else:
+        e0, em, e1 = est
+        full = lambda o, e: np.where(o > 0, o, np.minimum(e, WAFS_MIN - 0.01))
+        v = full(lo, e0) * (1 - w) + full(hi, e1) * w + BETWEEN_GAIN * (em - e0 * (1 - w) - e1 * w)
+    step = np.floor(np.round(v / 0.02, 4))
+    return np.where(v >= WAFS_MIN - 1e-6, np.minimum(step * 0.02 + 0.01, EDR_MAX), 0).astype("float32")
+
+
+def fit_between(est, edr):
+    """The estimate at every level, rescaled to the official maps where both have one."""
+    import numpy as np
+    a, b = [np.stack([x[fl][::3, ::3] for fl in BETWEEN_BY]).ravel() for x in (est, edr)]
+    fit = fit_to_official(a, b)
+    return {fl: rescale_values(e, fit) for fl, e in est.items()}
+
+
+def add_between(edr, est=None):
+    """The official levels and those of BETWEEN. est: fit_between(...) or None."""
+    out = dict(edr)
+    for fl in BETWEEN:
+        a, b = max(x for x in edr if x < fl), min(x for x in edr if x > fl)
+        out[fl] = between(edr[a], edr[b], (fl - a) / (b - a), est and (est[a], est[fl], est[b]))
+    return dict(sorted(out.items()))
+
+
+# ---------- how the rough air moves from one map to the next
+# Between two maps three hours apart a patch travels; fading one map into the other made narrow patches vanish half way.
+# For a node every 6 degrees, the shift of its surroundings (EDR above calm summed over the official heights, a degree a
+# cell) that fits the next map best, up to 8 degrees along (more towards the poles, 4 degrees' worth at least) and 3 up,
+# a short one preferred; then evened out between the nodes. The page moves the patches along it (flow in index.json).
+FLOW_NODE, FLOW_LAT = 6, 75
+
+
+def flow_sum(tile, levels):
+    """EDR x 100 above calm over the levels (indices of planes) of a mirror file: a degree a cell, rows from 75S, columns from 180W."""
+    import numpy as np
+    w, h = WAFS_SIZE
+    la, lo = np.arange(-FLOW_LAT + 0.25, FLOW_LAT, 0.5), np.arange(-179.75, 180, 0.5)
+    row, col = wafs_pixels(la, lo)
+    v = tile.reshape(-1, h, w)[np.ix_(levels, row, col)].astype("float32")
+    v = np.maximum(v - CALM * 100, 0).sum(0)
+    return v.reshape(2 * FLOW_LAT, 2, 360, 2).mean((1, 3))
+
+
+def flow(a, b):
+    """The way from map a to the next, b (flow_sum of each): (rows, columns, 2) in degrees east and north, a node every
+    FLOW_NODE degrees, the first half a node from the south-west corner."""
+    import numpy as np
+    q, r, up = FLOW_NODE, 7, 3
+    nh, nw = a.shape[0] // q, a.shape[1] // q
+    box = lambda f: np.pad(f, ((r + up, r + up), (0, 0)))
+    pa, pb, out, mass = box(a), box(b), np.zeros((nh, nw, 2)), np.zeros((nh, nw))
+    cols = (np.arange(nw)[:, None] * q + q // 2 + np.arange(-r, r + 1)) % a.shape[1]
+    for j in range(nh):
+        cy = j * q + q // 2
+        k = max(0.2, math.cos(math.radians(cy - FLOW_LAT)))
+        far, ys = min(8, round(4 / k)), np.arange(cy - r, cy + r + 1) + r + up
+        A = pa[ys][:, cols]                                        # (window rows, nodes, window columns)
+        e = (A ** 2).sum((0, 2)) + (pb[ys][:, cols] ** 2).sum((0, 2))
+        cost = np.empty((2 * up + 3, 2 * far + 3, nw)); cost[:] = np.inf
+        for dy in range(-up, up + 1):
+            for dx in range(-far, far + 1):
+                B = pb[ys + dy][:, (cols + dx) % a.shape[1]]
+                cost[dy + up + 1, dx + far + 1] = ((A - B) ** 2).sum((0, 2)) + e * 0.004 * (dx * dx * k * k + dy * dy)
+        for i in np.flatnonzero(e >= 1):
+            c = cost[:, :, i]
+            y, x = np.unravel_index(np.argmin(c), c.shape)
+            if c[up + 1, far + 1] <= c[y, x]:
+                y, x = up + 1, far + 1
+
+            def part(l, m):                  # between the whole degrees, from the cost either side
+                d = l + m - 2 * c[y, x]
+                return float(np.clip((l - m) / (2 * d), -0.5, 0.5)) if 0 < d < np.inf else 0.0
+            out[j, i] = (x - far - 1 + part(c[y, x - 1], c[y, x + 1])) * e[i], (y - up - 1 + part(c[y - 1, x], c[y + 1, x])) * e[i]
+            mass[j, i] = e[i]
+
+    def even(f):
+        for _ in range(2):
+            for ax in (0, 1):
+                g = np.pad(f, ((1, 1), (0, 0)), mode="edge") if ax == 0 else np.pad(f, ((0, 0), (1, 1)), mode="wrap")
+                f = (g[:-2] + 2 * g[1:-1] + g[2:]) / 4 if ax == 0 else (g[:, :-2] + 2 * g[:, 1:-1] + g[:, 2:]) / 4
+        return f
+    m = even(mass)
+    return np.stack([np.where(m > 0, even(out[..., c]) / np.where(m > 0, m, 1), 0) for c in (0, 1)], -1)
+
+
+def flow_text(f):
+    """flow as text for index.json: base64 of a byte each, 128 + 16 a degree, east then north for each node."""
+    import base64
+    import numpy as np
+    return base64.b64encode(np.clip(np.rint(f * 16 + 128), 0, 255).astype("uint8").tobytes()).decode()
+
+
+def add_flow(times, out_dir, levels, old=()):
+    """Give each entry of times (3 h apart, in order) its flow to the next; one whose two files are the published ones
+    keeps the published flow."""
+    import gzip
+    pub = {(a["file"], b["file"]): a["flow"] for a, b in zip(old, old[1:]) if a.get("flow")}
+    size, sums = WAFS_SIZE[0] * WAFS_SIZE[1] * (max(levels) + 1), {}
+
+    def total(name):
+        if name not in sums:
+            with open(os.path.join(out_dir, name), "rb") as f:
+                sums[name] = flow_sum(decode_runs(gzip.decompress(f.read()), size)[:size], levels)
+        return sums[name]
+    for a, b in zip(times, times[1:]):
+        a.pop("flow", None)
+        if parse_utc(b["utc"]) - parse_utc(a["utc"]) == timedelta(hours=3):
+            a["flow"] = pub.get((a["file"], b["file"])) or flow_text(flow(total(a["file"]), total(b["file"])))
+    if times:
+        times[-1].pop("flow", None)
+
+
+def parse_utc(text):
+    return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
 def mirror(out_dir, hours=51, now=None, low=True, site=None):
     """Copy the official forecast for the next two days into out_dir, in a form a web
     page on the same site can read: one file per valid time plus index.json. With low,
-    WTD's estimate below the official maps goes in too (fetch_low), when GFS answers.
+    what GFS adds goes in too: WTD's estimate below the official maps (fetch_low), when GFS answers, and the
+    levels between the maps' own (BETWEEN; plain lines for a time GFS can't give).
     With site (the published site's address), times NOAA has nothing newer for are taken from
     there, so a refresh takes seconds when nothing is new, and a time never goes back to an older run."""
     import gzip
@@ -860,7 +1017,7 @@ def mirror(out_dir, hours=51, now=None, low=True, site=None):
     old = {x["utc"]: x for x in ix["times"]} if ix and bool(ix.get("low_run")) == low else {}
     copy = lambda o: o if o and site_file(site, "wafs", o["file"], out_dir, lambda body: bool(gzip.decompress(body))) else None
     with ThreadPoolExecutor(6) as ex:
-        better = dict(zip(valid, ex.map(lambda t: improves(t, now, old.get(iso(t))), valid)))
+        better = dict(zip(valid, ex.map(lambda t: improves(t, now, old.get(iso(t))) or low and iso(t) in old and not old[iso(t)].get("between"), valid)))
         kept = dict(zip(valid, ex.map(lambda t: None if better[t] else copy(old.get(iso(t))), valid)))
     fresh = [t for t in valid if better[t] or not kept[t] and iso(t) in old]   # better at NOAA, or lost on the way from the site
     lows, low_run = fetch_low(fresh, now) if low and fresh else ({}, None)
@@ -881,29 +1038,41 @@ def mirror(out_dir, hours=51, now=None, low=True, site=None):
         edr, cb, run = got
         pr, pf = run - timedelta(hours=6), int((t - run).total_seconds() // 3600) + 6
         prev = fetch_wafs_levels(pr, pf) if pf in WAFS_HOURS else None   # the run before, for how sure it is
-        name = save_mirror_tile(out_dir, t, run, edr, cb, prev, lows.get(t))
+        est = None
+        for back in (0, 6) if low else ():   # the maps' own GFS run, else the one before
+            try:
+                est = fit_between(fetch_between(run - timedelta(hours=back), int((t - run).total_seconds() // 3600) + back), edr)
+                break
+            except Exception as e:
+                log(f"  between the maps' levels for {t:%d %b %H:%MZ}: {e}")
+        if low:
+            edr, prev = add_between(edr, est), prev and add_between(prev, est)
+        name = save_mirror_tile(out_dir, t, run, edr, cb, prev, lows.get(t), ("m" if est else "l") if low else "")
         log(f"  {t:%d %b %H:%MZ} from the {run:%d %b %HZ} run" + (f", compared with the {pr:%HZ} run" if prev is not None else ""))
         return {"utc": iso(t), "file": name, "run": run.strftime("%Y-%m-%dT%HZ"),
-                "storms": cb is not None, "prev_run": pr.strftime("%Y-%m-%dT%HZ") if prev is not None else None}
+                "storms": cb is not None, "prev_run": pr.strftime("%Y-%m-%dT%HZ") if prev is not None else None, "between": bool(est)}
     with ThreadPoolExecutor(2) as ex:        # two times at once, four images each
         kept.update(zip(fresh, ex.map(one, fresh)))
     times = [kept[t] for t in valid if kept.get(t)]
     log(f"  {len(times)} times, {len(fresh)} of them looked up at NOAA, the rest as already published")
     if not times:
         raise SystemExit("NOAA's WAFS maps had nothing for the next two days.")
-    LV = (list(LOW_LEVELS) if has_low else []) + list(WAFS_LEVELS)
+    LV = (list(LOW_LEVELS) if has_low else []) + sorted([*WAFS_LEVELS, *(BETWEEN if low else ())])
+    add_flow(times, out_dir, [k for k, fl in enumerate(LV) if fl in WAFS_LEVELS], ix["times"] if old else ())
     index = {
         "version": 2, "code": code_id(), "generated_utc": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "times": times, "coding": "runs",
         "format": "gzip of encode_runs: the 900x600 levels stacked top to bottom, then the storm cover, then the "
                   "previous run's category where it differs (mirror_tile), as runs of equal non-zero values",
         "planes": 2 * len(LV) + 1 + ((len(WX_LEVELS) + 1) if has_low else 0), "prev_planes": len(LV) + 1,
         "levels_fl": LV, "size": list(WAFS_SIZE), "lat": WAFS_LAT, "lon": WAFS_LON,
-        "min_edr": WAFS_MIN, "no_data": MIRROR_NO_DATA, "thresholds": DEFAULT_THRESHOLDS,
+        "flow_node": FLOW_NODE, "flow_lat": FLOW_LAT, "min_edr": WAFS_MIN, "no_data": MIRROR_NO_DATA, "thresholds": DEFAULT_THRESHOLDS,
         "note": "Turbulence: the official WAFS forecast from NOAA and the UK Met Office (Turbli uses NOAA's GTG, "
                 f"which goes into it), read from NOAA's public maps. Those maps show EDR from {WAFS_MIN:.2f} up in steps of 0.02, "
                 "at 8 flight levels, for about two days ahead; anything lighter counts as smooth. Storm strip: "
                 "storm-cloud cover from the same official maps.",
     }
+    if low:
+        index["note"] += " Between those levels, from 30,000 ft, NOAA's GFS wind forecast says how the turbulence changes with height."
     if has_low:
         index["note"] += (" Below 14,000 ft there is no official forecast: WTD's own estimate from NOAA's GFS (wind near the "
                           "ground, rising air on sunny days, wind shear, mountain waves, showers), with cloud, icing and rain.")
@@ -1097,7 +1266,7 @@ GFS_LOW_SFC = {("HGT", "surface"), ("FRICV", "surface"), ("SHTFL", "surface"), (
                ("CFRZR", "surface"), ("CICEP", "surface")}
 LOW_MIX_L = 40.0        # mixing length (m) for shear turbulence above the mixed layer
 LOW_RI_CRIT = 1.0       # shear turbulence fades out by this Richardson number (GFS layers are thick)
-LOW_EDR_MIN = 0.10      # lighter is stored as calm (keeps the files small)
+LOW_EDR_MIN = 0.12      # lighter is stored as calm (keeps the files small; the page counts calm as 0.12)
 GRIB_LOCK = __import__("threading").Lock()
 
 
@@ -1648,13 +1817,14 @@ def gfs_hours(n0, n1, step=GFS_STEP_H):
     return list(range(h0, h1 + 1, step))
 
 
-def pick_gfs_records(recs):
-    """Wind and temperature on WIND_HPA levels, the low-level wind and terrain height
+def pick_gfs_records(recs, hpa=None):
+    """Wind and temperature on WIND_HPA levels (or those given), the low-level wind and terrain height
     for mountain waves, and the convective-cloud records."""
+    hpa = hpa or WIND_HPA
     out = []
     for r in recs:
         m = LEVEL_RE.match(r.level)
-        if r.var in ("UGRD", "VGRD", "TMP") and m and float(m.group(1)) in WIND_HPA:
+        if r.var in ("UGRD", "VGRD", "TMP") and m and float(m.group(1)) in hpa:
             out.append(r)
         elif r.var in ("UGRD", "VGRD") and m and float(m.group(1)) == LOW_HPA:
             out.append(r)
@@ -1690,10 +1860,10 @@ def choose_gfs_cycle(dep, arr, now=None, back=8):
     raise SystemExit("Couldn't find a GFS run on AWS or NOMADS. Try again later.")
 
 
-def fetch_gfs_file(url, win, workdir):
+def fetch_gfs_file(url, win, workdir, hpa=None):
     """Download and decode the wind and convective-cloud records of one GFS file."""
     from concurrent.futures import ThreadPoolExecutor
-    recs = pick_gfs_records(parse_idx(http_get(url + ".idx", timeout=60).decode("utf-8", "replace")))
+    recs = pick_gfs_records(parse_idx(http_get(url + ".idx", timeout=60).decode("utf-8", "replace")), hpa)
     if not recs:
         return []
     with ThreadPoolExecutor(6) as ex:
@@ -1702,7 +1872,8 @@ def fetch_gfs_file(url, win, workdir):
     with open(path, "wb") as f:
         for part in parts:
             f.write(part)
-    pairs = decode_fields(path, recs, win)
+    with GRIB_LOCK:                          # downloads may overlap; decoding takes turns
+        pairs = decode_fields(path, recs, win)
     os.remove(path)
     if len(pairs) != len(recs):
         raise SystemExit(f"Decoded {len(pairs)} of {len(recs)} records from {url}")

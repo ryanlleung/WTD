@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import gtg_route as G  # noqa: E402
 
-CALM = 10                                       # a level the maps leave blank, as the page counts it (EDR 0.10)
+CALM = 12                                       # a level the maps leave blank, as the page counts it (EDR 0.12)
 
 
 def load(dir_, index, name):
