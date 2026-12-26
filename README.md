@@ -86,7 +86,7 @@ The repository, the site and the workflow logs are public, so none of them says 
 - **Categories** are by EDR: light from 0.14, moderate from 0.20 and severe from 0.45. Light starts at 0.14 because that is the lowest value the official maps show. Change them with `--thresholds`. EDR is the same for any aircraft, and large jets such as the 777 and A350 usually feel less than the category suggests.
 - **Each value** is the highest within 40 km of the track (`--corridor-km`), blended between forecast hours.
 - **The planned profile** assumes a 25-minute climb to `--cruise-fl` and a 30-minute descent.
-- **Differences from Turbli:** Turbli has the official forecast as numbers at every altitude, follows the route the pilots filed and adjusts for each aircraft's wing loading. WTD reads the same forecast from map images (8 flight levels, nothing below EDR 0.14), uses the great-circle route and shows the raw EDR.
+- **Differences from Turbli:** Turbli has the official forecast as numbers at every altitude, follows the route the pilots filed and adjusts for each aircraft's wing loading. WTD reads the same forecast from map images (8 flight levels, with three more worked out between them, nothing below EDR 0.14), uses the great-circle route and shows the raw EDR.
 
 ## Status
 
