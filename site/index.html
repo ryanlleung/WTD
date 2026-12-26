@@ -94,8 +94,8 @@ main[data-sheet=prof] #chart{flex:1;height:auto;min-height:0}
 #pickBox .ib{min-height:36px;margin-top:6px}
 #v3Note{position:absolute;left:var(--pad);bottom:6px;font-size:12px;color:var(--sub);pointer-events:none}
 /* chart and sliders: one set of columns */
-#chart{position:relative;flex:none;height:clamp(124px,21.5dvh,210px)}
-#chart canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block}
+#chart{position:relative;overflow:hidden;flex:none;height:clamp(124px,21.5dvh,210px)}
+#chart canvas{touch-action:none;position:absolute;left:0;top:0;width:100%;height:100%;display:block}
 #xsT,#xsA{position:absolute;left:0;top:0;pointer-events:none}#xsT{width:2px;margin-left:-1px;background:var(--acc)}#xsA{height:0;border-top:1.5px dashed var(--ink);opacity:.7}
 .legend{position:absolute;right:calc(var(--pad) + 52px);top:0;height:27px;display:flex;align-items:center;gap:9px;font-size:11px;color:var(--sub);pointer-events:none}.legend.l2{top:52px}
 .legend span{display:flex;align-items:center;gap:4px}.legend i{width:11px;height:8px;border-radius:2px}
@@ -268,7 +268,7 @@ main #home #chart{display:block}#stage{grid-row:1/4;min-height:0}#status{grid-co
     <div id="pickBox" role="status" hidden><button type="button" id="pickX" class="ib" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button><div id="pickBody"></div>
       <button type="button" id="pickHere" class="ib" aria-label="I'm here: set my position to this spot"><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg><span>I'm here</span></button><button type="button" id="pickDel" class="ib" aria-label="Delete this entered position" hidden><svg class="i" aria-hidden="true"><use href="#i-x"/></svg><span>Delete</span></button></div>
   </section>
-  <section id="chart"><canvas id="xs" role="img" aria-label="Turbulence by flight time and altitude"></canvas><div id="xsT" hidden></div><div id="xsA" hidden></div></section>
+  <section id="chart"><canvas id="xs" role="img" aria-label="Turbulence by flight time and altitude. Pinch to zoom, drag to move."></canvas><div id="xsT" hidden></div><div id="xsA" hidden></div><div class="ctl" style="right:var(--pad);bottom:64px"><button type="button" id="xsFit" aria-label="Show the whole flight" title="Whole flight" hidden><svg class="i" aria-hidden="true"><use href="#i-fit"/></svg></button></div></section>
   <section id="sliders">
     <div class="legend"><span title="Stay strapped in"><i style="background:var(--c3)"></i>Severe</span><span title="Hard to walk"><i style="background:var(--c2)"></i>Mod</span><span title="Drinks ripple"><i style="background:var(--c1)"></i>Light</span></div>
     <div class="legend l2"><span id="lgJet" hidden title="Jet stream: wind of 80 kt or more, not turbulence"><i style="background:light-dark(rgba(124,58,237,.3),rgba(196,181,253,.4))"></i>Jet stream</span><span id="lgCloud" hidden title="Cloud"><i style="background:light-dark(rgba(100,116,139,.45),rgba(226,232,240,.45))"></i>Cloud</span><span id="lgIce" hidden title="Icing in cloud"><b style="color:light-dark(#0369a1,#7dd3fc)">✱</b>Icing</span><span id="lgStorm" hidden title="Storm cloud"><i style="background:#8b5cf6"></i>Storm</span><span id="lgNone" hidden title="No forecast for this time"><i class="hatch"></i>No data</span></div>

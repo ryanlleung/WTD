@@ -623,7 +623,7 @@ function sizeCanvas(cv) {                  // a fresh drawing surface; the memor
 let XS_STALE = false;
 function sectionIfSeen(st) {
   const r = $("xs").getBoundingClientRect(); if (!r.height || (r.bottom < -80 || r.top > innerHeight + 80)) { XS_STALE = true; return; }
-  XS_STALE = false; drawSection(st); legendSync(st);
+  XS_STALE = false; drawSection(st); xsLines(mapMoment(st)); legendSync(st);
 }
 if ("IntersectionObserver" in window) new IntersectionObserver(es => { if (XS_STALE && D && es.some(x => x.isIntersecting)) { XS_STALE = false; drawSection(current()); } }).observe($("xs"));
 // Ground height (m) along the route at 240 points from takeoff to landing, once the tiles under it are here.
@@ -642,25 +642,42 @@ function groundAlong() {
 // own stretched scale, so a place on the slider is right under the same time on the chart. The shading runs on to the screen's
 // edges, as the map does; the altitudes stand inside it.
 const XPAD = 12;
+// The chart zoomed by hand: z times closer, x and y the left and top edge of what shows as a share of the whole chart. Time and
+// altitude zoom together; the ground strip and the hours keep their height and zoom along the flight only. Whole again for another flight.
+const XV = { k: "", z: 1, x: 0, y: 0, at: 0, timer: 0, down: new Set() }, XVMAX = 8;
+function xvMove(dx, dy, f, px, py) {       // by dx, dy pixels, then f times closer about the point px, py
+  const W = $("xs").clientWidth, H = $("xs").clientHeight; if (!D || !W || !H) return;
+  const h = xsAxes(W, H).pb, z = Math.max(1, Math.min(XVMAX, XV.z * f)), k = 1 / XV.z - 1 / z, lim = v => Math.max(0, Math.min(1 - 1 / z, v));
+  XV.x = lim(XV.x - dx / W / XV.z + px / W * k); XV.y = lim(XV.y - dy / h / XV.z + Math.min(py, h) / h * k); XV.z = z; XV.at = performance.now(); xsSoon();
+}
+function xvShow(t, fl) {                   // zoomed in, a moment or an altitude set elsewhere is brought back into view
+  if (XV.z === 1 || !D || !$("xs").clientHeight) return;
+  const W = $("xs").clientWidth, A = xsAxes(W, $("xs").clientHeight), by = (v, n) => v < n * .12 ? n * .12 - v : v > n * .88 ? n * .88 - v : 0;
+  const dx = t == null ? 0 : by(A.X(t), W), dy = fl == null ? 0 : by(A.Y(Math.max(A.f0, fl)), A.pb); if (dx || dy) xvMove(dx, dy, 1, 0, 0);
+}
 function xsAxes(W, H) {
   const L = D.levels_fl, dur = D.duration_min, step = L.length > 1 ? (L[L.length - 1] - L[0]) / (L.length - 1) : 50, w = W - 2 * XPAD, t = 0, b = 17, wx = D.wx_levels_fl && D.points.some(p => p.wx && p.wx[D.wx_levels_fl.length]) ? 15 : 0, gs = 24 + wx, pb = H - b - gs;   // gs: the ground strip under the chart, wx: a row above it for the weather on the ground
   const f0 = L[0] <= 30 ? 0 : L[0] - step / 2, f1 = L[L.length - 1] + step / 2;   // with the levels below FL140, from the ground
-  return { l: XPAD, r: XPAD, t, b, wx, pb, f0, f1, dur, X: m => XPAD + tsFrac(m, dur) * w, T: x => tsMin((x - XPAD) / w * TS_N, dur), Y: f => t + (1 - (f - f0) / (f1 - f0)) * (pb - t) };
+  const z = XV.z, e0 = -XV.x * W * z, y0 = -XV.y * (pb - t) * z;   // e0, e1: where the whole chart's edges are, off the screen when zoomed in
+  return { l: XPAD, r: XPAD, t, b, wx, pb, f0, f1, dur, z, e0, e1: e0 + W * z, y0, X: m => e0 + (XPAD + tsFrac(m, dur) * w) * z, T: x => tsMin(((x - e0) / z - XPAD) / w * TS_N, dur), Y: f => t + y0 + (1 - (f - f0) / (f1 - f0)) * (pb - t) * z };
 }
 // The sliders' tracks, coloured by the turbulence along them, and their lines on the chart: the time shown, an altitude set by hand.
 let TRACKS = "";
 function tracks(st, mm) {
   const LL = D.levels_fl, lo = LL[0], hi = LL[LL.length - 1], set = S.layerFl, key = [R && R.sig, D.generated_utc, D.dep_utc, D.points.length, D.from.code, S.alt, S.fl, set, S.v3top, up3(), warnsAhead(st).map(w => w.s.hazard + w.t0 + "-" + w.t1).join("/"), Math.round(st.t), Math.round(mm.tv), mm.ring, mm.all, viewNow(), darkNow(), $("xs").clientWidth, $("xs").clientHeight].join();
-  if (TRACKS === key) return; TRACKS = key;
+  xsLines(mm); if (TRACKS === key) return; TRACKS = key;
   const grad = (n, f) => { const out = []; let was = null, i0 = 0; for (let i = 0; i <= n; i++) { const c = i < n ? f((i + .5) / n) : null; if (c !== was) { if (was) out.push(`${was} ${i0 / n * 100}% ${i / n * 100}%`); was = c; i0 = i; } } return `linear-gradient(90deg,${out.join()})`; };
   const col = (t, fl) => { const c = t < 0 || t > st.dur ? -1 : cat(edrAt(t, fl)); return c < 0 ? css("--na") : catColor(c); };
   $("mapTG").style.background = grad(90, f => { const t = mm.all ? (mm.T0 + f * (mm.T1 - mm.T0) - st.tk) / 60000 : tsMin(f * TS_N, st.dur); return col(t, set != null ? set : mm.all ? layerLevel(st) : futureFl(st, Math.max(0, Math.min(st.dur, t)))); });
   { const at = t => (mm.all ? (st.tk + t * 60000 - mm.T0) / (mm.T1 - mm.T0) : tsFrac(t, st.dur)) * 100;   // warnings: a dashed line over the time they cover
     $("mapTW").innerHTML = warnsAhead(st).map(w => { const a = Math.max(0, at(w.t0)), b = Math.min(100, at(w.t1)); return b < 0 || a > 100 ? "" : `<i style="left:${a}%;width:${Math.max(1.5, b - a)}%;--h:${HAZ[w.s.hazard][1]}"></i>`; }).join(""); }
   $("layerFlG").style.background = $("v3TopG").style.background = grad(48, f => col(mm.all && !mm.ring ? -1 : mm.tv, lo + f * (hi - lo)));
-  const W = $("xs").clientWidth, H = $("xs").clientHeight, A = xsAxes(W, H), a = $("xsT"), b = $("xsA"), at = mm.set && mm.ring ? A.X(mm.tv) : null, fl = up3() ? S.v3top : set;
-  setProp(a, "hidden", at == null); if (at != null) a.style.cssText = `transform:translate(${at.toFixed(1)}px,${A.t}px);height:${H - A.b - A.t}px`;
-  setProp(b, "hidden", fl == null); if (fl != null) b.style.cssText = `transform:translate(0,${A.Y(Math.max(A.f0, fl)).toFixed(1)}px);width:${W}px`;
+}
+function xsLines(mm) {
+  const W = $("xs").clientWidth, H = $("xs").clientHeight, A = xsAxes(W, H), a = $("xsT"), b = $("xsA"), at = mm.set && mm.ring ? A.X(mm.tv) : null, fl = up3() ? S.v3top : S.layerFl, y = fl == null ? null : A.Y(Math.max(A.f0, fl));
+  const noT = at == null || at < 0 || at > W, noA = y == null || y < A.t || y > A.pb + .5;   // zoomed in they can be off the chart
+  setProp(a, "hidden", noT); if (!noT) a.style.cssText = `transform:translate(${at.toFixed(1)}px,${A.t}px);height:${H - A.b - A.t}px`;
+  setProp(b, "hidden", noA); if (!noA) b.style.cssText = `transform:translate(0,${y.toFixed(1)}px);width:${W}px`;
 }
 let XSH = null;
 function xsHatch(g, col) {                 // diagonal lines, one tile repeated, made once per colour
@@ -705,11 +722,11 @@ function xsCurve(x, v) {                    // slopes at the points of a curve t
   return d;
 }
 const xsOn = (a, b, da, db, h, w) => { const u = w * w, c = u * w; return a * (2 * c - 3 * u + 1) + b * (3 * u - 2 * c) + h * (da * (c - 2 * u + w) + db * (c - u)); };
-let XSF = null;
-function xsField(W, A) {
+let XSF = null, XSZ = null;                // the whole chart, and the part in view at the zoom it was made for
+function xsField(W, A, was) {
   W = Math.round(W);
-  const P = D.points, L = D.levels_fl, H = Math.round((A.pb - A.t) / 2), T = D.thresholds, maybe = ov("maybe"), lut = edrLut(), key = [W, H, D.duration_min, maybe, lut.key].join();
-  if (XSF && XSF.P === P && XSF.key === key) return XSF;
+  const P = D.points, L = D.levels_fl, H = Math.round((A.pb - A.t) / 2), T = D.thresholds, maybe = ov("maybe"), lut = edrLut(), key = [W, H, D.duration_min, maybe, lut.key, A.f0, A.f1, A.T(0), A.T(W)].join();
+  if (was && was.P === P && was.key === key) return was;
   const n = P.length, fl = r => A.f1 - (r + .5) / H * (A.f1 - A.f0), B = Array.from({ length: H }, (_, r) => bracket(L, fl(r)));
   const V = new Float32Array(n * H).fill(NaN), Q = new Float32Array(n * H), M = maybe ? new Float32Array(n * H) : null, X = P.map(p => A.X(p.t));
   P.forEach((p, i) => {                     // each route point's own column, between the levels
@@ -762,7 +779,29 @@ function xsField(W, A) {
       d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = 255 * Math.max(al, m ? .22 : 0);
     }
   }
-  g.putImageData(im, 0, 0); return XSF = { P, key, c, none };
+  g.putImageData(im, 0, 0); return { P, key, c, none };
+}
+// The turbulence on the chart. Zoomed in, the part in view and some way round it is worked out again at that zoom, a moment
+// after the fingers have left it; until then the pictures there are stand in, stretched.
+function xsPaint(g, W, A, hatch) {
+  const { t, pb, f0, f1, z, e0, y0 } = A, h = pb - t, X1 = m => (A.X(m) - e0) / z, T1 = x => A.T(e0 + x * z); let none = false;
+  XSF = xsField(W, { X: X1, T: T1, t, pb, f0, f1 }, XSF);
+  const put = (F, x, y, w, hh, k) => { g.drawImage(F.c, x, y, w, hh); g.fillStyle = hatch; for (const [a, b] of F.none) { none = true; g.fillRect(x + a * k, y, (b - a) * k, hh); } };
+  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+  if (z === 1) { XSZ = null; put(XSF, 0, t, W, h, 1); return none; }
+  const vx = -e0, vy = -y0, U = W * z, V = h * z, out = m => !XSZ || XSZ.z !== z || XSZ.F.P !== XSF.P || XSZ.base !== XSF.key || XSZ.u0 > Math.max(0, vx - m * W) || XSZ.u1 < Math.min(U, vx + W + m * W) - 1 || XSZ.v0 > Math.max(0, vy - m * h) || XSZ.v1 < Math.min(V, vy + h + m * h) - 1;
+  if (out(.12)) {
+    const still = performance.now() - XV.at; clearTimeout(XV.timer);
+    if (!XV.down.size && still < 140) XV.timer = setTimeout(xsSoon, 150 - still);
+    else if (!XV.down.size) {
+      const u0 = Math.max(0, Math.floor(vx - W * .4)), u1 = Math.min(Math.ceil(U), Math.ceil(vx + W * 1.4)), v0 = Math.max(0, Math.floor((vy - h * .3) / 2) * 2), v1 = v0 + Math.ceil((Math.min(V, vy + h * 1.3) - v0) / 2) * 2, fl = v => f1 - v / V * (f1 - f0);
+      XSZ = { z, base: XSF.key, u0, u1, v0, v1, F: xsField(u1 - u0, { X: m => X1(m) * z - u0, T: x => T1((x + u0) / z), t: 0, pb: v1 - v0, f0: fl(v1), f1: fl(v0) }) };
+    }
+  }
+  const Q = XSZ && XSZ.F.P === XSF.P && XSZ.base === XSF.key ? XSZ : null, k = Q && z / Q.z, r = Q && [e0 + Q.u0 * k, t + y0 + Q.v0 * k, (Q.u1 - Q.u0) * k, (Q.v1 - Q.v0) * k];
+  if (out(0)) { g.save(); g.beginPath(); g.rect(0, t, W, h); if (r) g.rect(...r); g.clip("evenodd"); put(XSF, e0, t + y0, U, V, z); g.restore(); }
+  if (r) put(Q.F, ...r, k);
+  return none;
 }
 function xsBlur(a, W, H, r, q) {            // the mean of 2r + 1 values along, then 2q + 1 up and down (columns of H)
   const b = new Float32Array(a.length), c = new Float32Array(a.length), k = 2 * r + 1, cl = (v, n) => v < 0 ? 0 : v >= n ? n - 1 : v;
@@ -777,10 +816,12 @@ function legendSync(st) {                  // the second key: only what the scre
   setProp($("lgJet"), "hidden", !(stage && !up3() && WN && LAYER && ov("jet") && layerLevel(st) >= JET_FL));
 }
 function drawSection(st) {
+  { const k = D.from.code + D.to.code + D.dep_utc.slice(0, 10); if (XV.k !== k) Object.assign(XV, { k, z: 1, x: 0, y: 0 }); setProp($("xsFit"), "hidden", XV.z === 1); }
   const [g, W, H] = sizeCanvas($("xs")), P = D.points, L = D.levels_fl, dur = D.duration_min;
-  const ink = css("--ink"), sub = css("--sub"), line = css("--line"), { l, r, t, b, wx, pb, f0, f1, X, Y, T: Tx } = xsAxes(W, H);
-  const xa = i => i ? X((P[i - 1].t + P[i].t) / 2) : 0, xb = i => i < P.length - 1 ? X((P[i].t + P[i + 1].t) / 2) : W;   // a point's column; the first and last reach the edges
-  g.clearRect(0, 0, W, H);
+  const ink = css("--ink"), sub = css("--sub"), line = css("--line"), A = xsAxes(W, H), { l, r, t, b, wx, pb, f0, f1, X, Y, T: Tx, z, e0, e1 } = A;
+  const z2 = 2 ** Math.floor(Math.log2(z) + 1e-6), clip = () => { g.save(); if (z > 1) { g.beginPath(); g.rect(0, t, W, pb - t); g.clip(); } };   // z2: icons on a grid halve its squares at each doubling, so zooming only adds
+  const xa = i => i ? X((P[i - 1].t + P[i].t) / 2) : e0, xb = i => i < P.length - 1 ? X((P[i].t + P[i + 1].t) / 2) : e1;   // a point's column; the first and last reach the edges
+  g.clearRect(0, 0, W, H); clip();
   // cloud and icing below the official maps, under the turbulence: soft shapes, read between the wx levels every
   // 250 ft into a small picture (a column per route point) that is drawn stretched and smoothed
   const WL = D.wx_levels_fl, seen = { cloud: false, ice: false, storm: false, gnd: new Set() }, ICE = [], PB = D.base || P;   // the cloud picture: a column per plain route point (evenly spaced)
@@ -806,9 +847,9 @@ function drawSection(st) {
       for (let i = 0; i < n; i++) { const k = (r * n + i) * 4, a = al[Math.max(0, i - 1)], b = al[Math.min(n - 1, i + 1)], v = (a + 2 * al[i] + b) / 4; if (v && !al[i]) { const s = a ? k - 4 : k + 4; d[k] = d[s] || cl[0]; d[k + 1] = d[s + 1] || cl[1]; d[k + 2] = d[s + 2] || cl[2]; } d[k + 3] = v; } } }   // softer along the route
     x.putImageData(im, 0, 0); iceTop = top;
     const e = tsEnds(dur), cuts = e ? [0, e[0], dur - e[1], dur] : [0, dur], cx = m => .5 + m / dur * (PB.length - 1);   // the scale is straight between these
-    const q = document.createElement("canvas"), y0 = Y(top), hq = Math.max(1, Math.round(Y(0) - y0)); q.width = W; q.height = hq; const z = q.getContext("2d"); z.imageSmoothingQuality = "high";
-    for (let i = 0; i < cuts.length - 1; i++) { const a = Math.round(X(cuts[i])); z.drawImage(c, cx(cuts[i]), 0, cx(cuts[i + 1]) - cx(cuts[i]), nr, a, 0, Math.round(X(cuts[i + 1])) - a, hq); }
-    z.drawImage(c, 0, 0, 1, nr, 0, 0, l, hq); z.drawImage(c, PB.length - 1, 0, 1, nr, W - r, 0, r, hq);
+    const q = document.createElement("canvas"), y0 = Y(top), hq = Math.max(1, Math.round(Y(0) - y0)); q.width = W; q.height = hq; const o = q.getContext("2d"); o.imageSmoothingQuality = "high";
+    for (let i = 0; i < cuts.length - 1; i++) { const a = Math.round(X(cuts[i])); o.drawImage(c, cx(cuts[i]), 0, cx(cuts[i + 1]) - cx(cuts[i]), nr, a, 0, Math.round(X(cuts[i + 1])) - a, hq); }
+    o.drawImage(c, 0, 0, 1, nr, e0, 0, l * z, hq); o.drawImage(c, PB.length - 1, 0, 1, nr, e1 - r * z, 0, r * z, hq);
     g.save(); g.beginPath(); g.rect(0, t, W, pb - t); g.clip(); g.filter = "blur(4px)";   // soft edges (left out where the browser can't)
     g.drawImage(q, 0, y0, W, Y(0) - y0); g.restore();
   }
@@ -816,16 +857,13 @@ function drawSection(st) {
   for (let i = 0; i < P.length; i++) if (P[i].top >= 250) {
     let j = i; while (j < P.length - 1 && P[j + 1].top >= 250) j++;
     const pt = []; for (let q = i; q <= j; q++) pt.push([X(P[q].t), Y(Math.min(f1, P[q].top))]);
-    const x0 = Math.min(xa(i), pt[0][0] - 4), x1 = Math.max(xb(j), pt[pt.length - 1][0] + 4), yt = Math.min(...pt.map(q => q[1])), low = Math.min(pb, Math.max(...pt.map(q => q[1])) + (Y(0) - Y(110))), k = Math.min(7, (x1 - x0) / 2);
+    const x0 = Math.min(xa(i), pt[0][0] - 4), x1 = Math.max(xb(j), pt[pt.length - 1][0] + 4), yt = Math.min(...pt.map(q => q[1])), low = Math.min(Y(f0), Math.max(...pt.map(q => q[1])) + (Y(0) - Y(110))), k = Math.min(7, (x1 - x0) / 2);
     const gr = g.createLinearGradient(0, yt, 0, low); gr.addColorStop(0, "rgba(139,92,246,.45)"); gr.addColorStop(.7, "rgba(139,92,246,.45)"); gr.addColorStop(1, "rgba(139,92,246,0)");
     g.beginPath(); g.moveTo(x0, low); g.lineTo(x0, pt[0][1] + k); g.quadraticCurveTo(x0, pt[0][1], Math.max(x0 + k, pt[0][0]), pt[0][1]);
     for (let q = 1; q < pt.length; q++) { const m = (pt[q - 1][0] + pt[q][0]) / 2; g.bezierCurveTo(m, pt[q - 1][1], m, pt[q][1], pt[q][0], pt[q][1]); }
     const e = pt[pt.length - 1][1]; g.lineTo(Math.max(pt[pt.length - 1][0], x1 - k), e); g.quadraticCurveTo(x1, e, x1, e + k); g.lineTo(x1, low); g.closePath(); g.fillStyle = gr; g.fill(); seen.storm = true; i = j;
   }
-  let none = false; const hatch = xsHatch(g, sub);   // no forecast for that time: hatched, not a colour
-  { const fld = xsField(W, { X, T: Tx, t, pb, f0, f1 });
-    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high"; g.drawImage(fld.c, 0, t, W, pb - t);
-    g.fillStyle = hatch; for (const [a, b] of fld.none) { none = true; g.fillRect(a, t, b - a, pb - t); } }
+  const none = xsPaint(g, W, A, xsHatch(g, sub));   // no forecast for a time: hatched, not a colour
   g.globalAlpha = 1; LG.none = none;
   { const xs = P.find(p => p.xt);            // from here on: the last map carried forward
     if (xs) { const x = Math.round(X(xs.t)) + .5; g.save(); g.setLineDash([2, 3]); g.strokeStyle = sub; g.globalAlpha = .7; g.lineWidth = 1;
@@ -836,38 +874,43 @@ function drawSection(st) {
   }
   if (seen.ice) {                            // icing: snowflakes on a grid wherever the cloud is icy
     const nr = ICE.find(Boolean).length, dark = darkNow();
-    for (let y = Y(iceTop) + 8; y < pb - 4; y += 20) for (let xx = l + 12; xx < W - r - 4; xx += 30) {
+    const sy = 20 * z / z2, sx = 30 * z / z2, m0 = Math.max(0, Math.floor((-20 - Y(iceTop) - 8 * z) / sy)), n0 = Math.max(0, Math.floor((-40 - e0 - (l + 12) * z) / sx));   // the grid stays with the chart, whatever part shows
+    for (let m = m0, y; (y = Y(iceTop) + 8 * z + m * sy) < Math.min(pb + 10, Y(f0) - 4); m++) for (let n = n0, xx; (xx = e0 + (l + 12) * z + n * sx) < Math.min(W + 10, e1 - r * z - 4); n++) {
       const tm = Tx(xx), i = bracket(PB, tm, "t")[0], col = ICE[Math.round(Math.min(PB.length - 1, i))];
-      const ff = f0 + (1 - (y - t) / (pb - t)) * (f1 - f0), rr = Math.floor((iceTop - ff) / 2.5);
-      if (col && rr >= 0 && rr < nr && col[rr] > .5) xsFlake(g, xx + ((y / 20 | 0) % 2) * 15, y, 3.2, dark ? "#7dd3fc" : "#0369a1");
+      const ff = f0 + (Y(f0) - y) / (Y(f0) - Y(f1)) * (f1 - f0), rr = Math.floor((iceTop - ff) / 2.5);
+      if (col && rr >= 0 && rr < nr && col[rr] > .5) xsFlake(g, xx + m % 2 * sx / 2, y, 3.2, dark ? "#7dd3fc" : "#0369a1");
     }
   }
   // storm-cloud strip
   const cbMax = Math.max(0, ...P.map(p => p.cb || 0)), cbScale = cbMax > 1.5 ? 100 : 1;
   if (cbMax > 0) {
-    const gr = g.createLinearGradient(0, 0, W, 0); P.forEach(p => { const v = (p.cb || 0) / cbScale; gr.addColorStop(Math.max(0, Math.min(1, X(p.t) / W)), `rgba(139,92,246,${v > 0 ? Math.min(1, .25 + v) : 0})`); });
+    const gr = g.createLinearGradient(e0, 0, e1, 0); P.forEach(p => { const v = (p.cb || 0) / cbScale; gr.addColorStop(Math.max(0, Math.min(1, (X(p.t) - e0) / (e1 - e0))), `rgba(139,92,246,${v > 0 ? Math.min(1, .25 + v) : 0})`); });
     g.fillStyle = gr; g.fillRect(0, 0, W, 7); seen.storm = true;
   }
   g.globalAlpha = 1;
   // axes
   g.font = "12px B612,system-ui,sans-serif"; g.fillStyle = sub; g.strokeStyle = line; g.lineWidth = 1;
-  for (let f = 100; f <= f1; f += 100) if (f > f0) { g.beginPath(); g.moveTo(0, Y(f)); g.lineTo(W, Y(f)); g.globalAlpha = .6; g.stroke(); g.globalAlpha = 1; }
-  g.textAlign = "center"; g.textBaseline = "top";
-  { let last = -99; const end = X(dur); g.textAlign = "left"; g.fillText("0", l, H - b + 4); g.textAlign = "center";   // hours, where there is room
-    for (let h = 1; h * 60 < dur; h++) { const x = X(h * 60); if (x - Math.max(last, l) < 30 || x > end - 8) continue; g.fillText(`+${h}h`, x, H - b + 4); last = x; } }
+  const fs = z === 1 ? 100 : [10, 20, 50, 100].find(f => Y(0) - Y(f) >= 60) || 100;   // a line every so many hundred feet
+  for (let f = fs; f <= f1; f += fs) if (f > f0) { g.beginPath(); g.moveTo(0, Y(f)); g.lineTo(W, Y(f)); g.globalAlpha = .6; g.stroke(); g.globalAlpha = 1; }
+  g.restore(); g.font = "12px B612,system-ui,sans-serif"; g.fillStyle = sub; g.textAlign = "center"; g.textBaseline = "top";
+  { let last = -99; const end = X(dur), had = [X(0) + 8, end + 14]; g.textAlign = "left"; g.fillText("0", X(0), H - b + 4); g.textAlign = "center";   // hours, where there is room
+    for (let h = 1; h * 60 < dur; h++) { const x = X(h * 60); if (x - Math.max(last, X(0)) < 30 || x > end - 8) continue; g.fillText(`+${h}h`, x, H - b + 4); had.push(last = x); }
+    if (z > 1) for (const q of [30, 10, 5]) for (let m = q; m < dur; m += q) {   // and parts of an hour between them as they come apart
+      const x = X(m); if (had.some(o => Math.abs(o - x) < 52)) continue; had.push(x); if (x > -40 && x < W + 40) g.fillText(m < 60 ? `+${m}m` : `+${m / 60 | 0}h${String(m % 60).padStart(2, "0")}`, x, H - b + 4); } }
   // the tropopause (dotted) and night (dark strip under the chart)
   const depMs = Date.parse(D.dep_utc);
   for (let i = 0; i < P.length; i++) {
     const x0 = xa(i), x1 = xb(i);
     if (!sunUp(P[i], depMs + P[i].t * 60000)) { g.fillStyle = ink; g.globalAlpha = .55; g.fillRect(x0, pb, x1 - x0 + .6, 3); g.globalAlpha = 1; }
   }
+  clip();
   if (P.some(p => p.trop != null && p.trop < f1)) {
     g.setLineDash([1, 4]); g.strokeStyle = sub; g.lineWidth = 2; g.beginPath(); let pen = false;
     P.forEach(p => { if (p.trop == null || p.trop >= f1) { pen = false; return; } const y = Y(Math.max(f0, p.trop)); pen ? g.lineTo(X(p.t), y) : g.moveTo(X(p.t), y); pen = true; });
     g.stroke(); g.setLineDash([]);
-    const q = P.filter(p => p.trop != null && p.trop < f1), tx = "Tropopause", far = p => { let d = X(p.t) < 84 || X(p.t) > W - 40 ? 0 : 99; for (const o of P) if (Math.abs(X(o.t) - X(p.t)) < 44) d = Math.min(d, Math.abs(Y(altFl(o.t)) - Y(p.trop) + 9)); return d; };   // the name goes where the path isn't
+    const q = P.filter(p => p.trop != null && p.trop < f1), tx = "Tropopause", far = p => { const x = X(p.t); let d = x - e0 < 84 || x > e1 - 40 ? 0 : 99; for (const o of P) if (Math.abs(X(o.t) - x) < 44) d = Math.min(d, Math.abs(Y(altFl(o.t)) - Y(p.trop) + 9)); return d; };   // the name goes where the path isn't
     let m = q[q.length >> 1], md = far(m); if (md < 16) for (const p of q) { const d = far(p); if (d > md + 1) { m = p; md = d; } } g.save(); g.font = "10px B612,system-ui,sans-serif"; g.textAlign = "center"; g.textBaseline = "bottom"; g.lineWidth = 3; g.lineJoin = "round"; g.strokeStyle = css("--bg"); g.fillStyle = sub;
-    const hw = g.measureText(tx).width / 2 + 2, x = Math.max(l + hw, Math.min(W - r - hw, X(m.t))), y = Math.max(t + 11, Y(m.trop) - 3); g.strokeText(tx, x, y); g.fillText(tx, x, y); g.restore();
+    const hw = g.measureText(tx).width / 2 + 2, x = Math.max(l + hw + (z > 1 ? 26 : 0), Math.min(W - r - hw, X(m.t))), [i0, i1, wi] = z > 1 ? bracket(q, Tx(x), "t") : [0, 0, 0], y = z > 1 ? Y(q[i0].trop * (1 - wi) + q[i1].trop * wi) - 3 : Math.max(t + 11, Y(m.trop) - 3);   // zoomed in it slides along the line, so it stays in view g.strokeText(tx, x, y); g.fillText(tx, x, y); g.restore();
   }
   { // where the tropopause is above the chart's top: small up-arrows along the top edge, with its height once per stretch
     const runs = []; let cur = null;
@@ -881,17 +924,18 @@ function drawSection(st) {
     }
     g.restore();
   }
+  g.restore();
   // the ground along the route, in a strip of its own under the chart, stretched to fill it (the forecast starts
   // far above most ground, so at the chart's scale it would be a hairline)
   { const G = ov("terrain") ? groundAlong() : null, y0 = pb + 5, y1 = y0 + wx, y2 = H - b - 1;
     g.strokeStyle = line; g.beginPath(); g.moveTo(0, y2 + .5); g.lineTo(W, y2 + .5); g.stroke();
     if (G && G.max > 0) {
       const top = Math.max(1500, G.max), gy = m => y2 - m / top * (y2 - y1), n = G.h.length, dark = darkNow();
-      g.beginPath(); g.moveTo(0, y2); g.lineTo(0, gy(G.h[0])); for (let i = 0; i < n; i++) g.lineTo(X(i / (n - 1) * dur), gy(G.h[i])); g.lineTo(W, gy(G.h[n - 1])); g.lineTo(W, y2); g.closePath();
+      g.beginPath(); g.moveTo(e0, y2); g.lineTo(e0, gy(G.h[0])); for (let i = 0; i < n; i++) g.lineTo(X(i / (n - 1) * dur), gy(G.h[i])); g.lineTo(e1, gy(G.h[n - 1])); g.lineTo(e1, y2); g.closePath();
       g.fillStyle = dark ? "#9c8462" : "#a08058"; g.globalAlpha = .85; g.fill(); g.globalAlpha = 1;
       const im = G.im, xm = X(im / (n - 1) * dur), lab = (Math.round(G.max * 3.28084 / 100) * 100).toLocaleString() + " ft";
       g.font = "11px B612,system-ui,sans-serif"; g.fillStyle = sub; g.textBaseline = "middle";
-      g.textAlign = xm > W - r - 70 ? "right" : "left"; const lx = xm + (xm > W - r - 70 ? -6 : 6), ly = y1 + 4;
+      g.textAlign = xm > e1 - r * z - 70 ? "right" : "left"; const lx = xm + (xm > e1 - r * z - 70 ? -6 : 6), ly = y1 + 4;
       g.lineJoin = "round"; g.lineWidth = 3; g.strokeStyle = css("--bg"); g.strokeText(lab, lx, ly); g.fillText(lab, lx, ly); g.lineWidth = 1;
     }
 
@@ -905,15 +949,16 @@ function drawSection(st) {
         const x0 = Math.round(xa(i)), w = Math.max(2, Math.round(xb(j)) - x0 - 1), q = band[c] = band[c] || new Path2D(); q.roundRect ? q.roundRect(x0, y0, w, 14, 4) : q.rect(x0, y0, w, 14); seen.gnd.add(GND[c][2]); i = j;
       }
       g.globalAlpha = .3; for (const c in band) { g.fillStyle = GND[c][1]; g.fill(band[c]); } g.globalAlpha = 1;
-      for (let xx = l + 8; xx < W - r - 4; xx += 20) { const c = at(xx); if (c && GND[c]) xsWxIcon(g, c, xx, y0 + 7); }
+      for (let n = Math.max(0, Math.floor((-20 - e0 - (l + 8) * z) / (20 * z / z2))), xx; (xx = e0 + (l + 8) * z + n * 20 * z / z2) < Math.min(W + 10, e1 - r * z - 4); n++) { const c = at(xx); if (c && GND[c]) xsWxIcon(g, c, xx, y0 + 7); }
     }
   }
   Object.assign(LG, { storm: seen.storm, cloud: seen.cloud, ice: seen.ice });
+  clip();
   // official warnings: a dashed box over the time and heights they cover, with their name
   for (const h of R && R.world && SG ? sigOnRoute(st).filter(h => st.tk + h.t0 * 60000 <= h.s.to * 1000) : []) {
-    const x0 = X(h.t0), w = Math.max(6, X(h.t1) - x0), y0 = Y(Math.min(f1, h.s.top == null ? f1 : h.s.top / 100)) + 1, y1 = Math.min(pb, Y(Math.max(f0, (h.s.base || 0) / 100))) - 1, [name, col] = HAZ[h.s.hazard];
+    const x0 = X(h.t0), w = Math.max(6, X(h.t1) - x0), y0 = Y(Math.min(f1, h.s.top == null ? f1 : h.s.top / 100)) + 1, y1 = Y(Math.max(f0, (h.s.base || 0) / 100)) - 1, [name, col] = HAZ[h.s.hazard]; if (x0 + w < 0 || x0 > W) continue;
     g.save(); g.fillStyle = col; g.strokeStyle = col; g.globalAlpha = .1; g.fillRect(x0, y0, w, y1 - y0); g.globalAlpha = 1; g.lineWidth = 1.5; g.setLineDash([5, 4]); g.strokeRect(x0, y0, w, y1 - y0); g.setLineDash([]);
-    g.font = "600 11px B612,system-ui,sans-serif"; g.textAlign = "left"; g.textBaseline = "top"; const tw = g.measureText(name).width, tx = Math.max(l + 26, Math.min(W - r - tw, x0 + 5)); g.lineWidth = 3; g.lineJoin = "round"; g.strokeStyle = css("--bg"); g.strokeText(name, tx, y0 + 5); g.fillText(name, tx, y0 + 5); g.restore();
+    g.font = "600 11px B612,system-ui,sans-serif"; g.textAlign = "left"; g.textBaseline = "top"; const tw = g.measureText(name).width, at = Math.max(l + 26, Math.min(W - r - tw, x0 + 5)), tx = z > 1 ? Math.min(at, Math.max(x0 + 5, x0 + w - tw - 5)) : at, ty = z > 1 ? Math.max(y0, Math.min(t + 6, y1 - 20)) + 5 : y0 + 5; g.lineWidth = 3; g.lineJoin = "round"; g.strokeStyle = css("--bg"); g.strokeText(name, tx, ty); g.fillText(name, tx, ty); g.restore();
   }
   // planned profile
   g.lineJoin = "round"; g.beginPath();
@@ -922,14 +967,14 @@ function drawSection(st) {
   g.setLineDash([6, 4]); g.strokeStyle = ink; g.lineWidth = 2; g.stroke(); g.setLineDash([]);
   // altitudes, on top of the shading at the left edge
   g.save(); g.font = "12px B612,system-ui,sans-serif"; g.textAlign = "left"; g.textBaseline = "middle"; g.lineWidth = 3.5; g.lineJoin = "round"; g.strokeStyle = css("--bg"); g.fillStyle = ink;
-  for (let f = 100; f <= f1 - 10; f += 100) if (f > f0 && (f % 200 === 0 || Y(0) - Y(100) > 13)) { g.strokeText(f / 10 + "k", l, Y(f)); g.fillText(f / 10 + "k", l, Y(f)); }
-  g.restore();
+  for (let f = fs; f <= f1 - 10; f += fs) if (f > f0 && (f % 200 === 0 || Y(0) - Y(100) > 13)) { g.strokeText(f / 10 + "k", l, Y(f)); g.fillText(f / 10 + "k", l, Y(f)); }
+  g.restore(); g.restore();
   // you
   if (st.t >= 0 && st.t <= dur) {
     const x = X(st.t), y = Y(Math.max(f0, Math.min(f1, st.fl)));
-    g.strokeStyle = css("--you"); g.lineWidth = 2; g.beginPath(); g.moveTo(x, t); g.lineTo(x, H - b); g.stroke();
+    g.strokeStyle = css("--you"); g.lineWidth = 2; g.beginPath(); g.moveTo(x, t); g.lineTo(x, H - b); g.stroke(); clip();
     g.fillStyle = css("--you"); g.beginPath(); g.arc(x, y, 6, 0, 7); g.fill();
-    g.strokeStyle = css("--bg"); g.lineWidth = 2; g.stroke();
+    g.strokeStyle = css("--bg"); g.lineWidth = 2; g.stroke(); g.restore();
   }
 }
 
@@ -1284,20 +1329,20 @@ function apMove(dx, dy, f, px, py) {       // by dx, dy pixels, then f times clo
   APM.x = lim(APM.x - dx / s + (px - a.W / 2) * k); APM.y = lim(APM.y + dy / s - (py - a.H / 2) * k); APM.z = z;
   if (!APM.raf) APM.raf = requestAnimationFrame(() => { APM.raf = 0; if (APM.draw) APM.draw(); });
 }
-function apGestures(cv) {                  // a finger or the mouse drags, two fingers pinch, the wheel and a double tap zoom
+function apGestures(cv, move = apMove) {                  // a finger or the mouse drags, two fingers pinch, the wheel and a double tap zoom
   const pts = new Map(), at = (x, y) => { const b = cv.getBoundingClientRect(); return [x - b.left, y - b.top]; }; let tap = null;
   const mid = () => { const [a, b] = [...pts.values()]; return [(a.x + b.x) / 2, (a.y + b.y) / 2, Math.hypot(a.x - b.x, a.y - b.y)]; };
   cv.addEventListener("pointerdown", e => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, on: pts.size > 0 }); for (const q of pts.values()) if (pts.size > 1) q.on = true; });
   cv.addEventListener("pointermove", e => {
     const q = pts.get(e.pointerId); if (!q || (!q.on && Math.hypot(e.clientX - q.x0, e.clientY - q.y0) < 6)) return;   // still a tap
     q.on = true; const was = pts.size > 1 && mid(), dx = e.clientX - q.x, dy = e.clientY - q.y; q.x = e.clientX; q.y = e.clientY;
-    if (pts.size === 1) apMove(dx, dy, 1, 0, 0); else if (pts.size === 2) { const m = mid(); apMove(m[0] - was[0], m[1] - was[1], was[2] > 10 ? m[2] / was[2] : 1, ...at(m[0], m[1])); }
+    if (pts.size === 1) move(dx, dy, 1, 0, 0); else if (pts.size === 2) { const m = mid(); move(m[0] - was[0], m[1] - was[1], was[2] > 10 ? m[2] / was[2] : 1, ...at(m[0], m[1])); }
   });
   for (const ev of ["pointerup", "pointercancel"]) cv.addEventListener(ev, e => {
     const q = pts.get(e.pointerId); pts.delete(e.pointerId); if (!q || q.on || ev !== "pointerup") { tap = null; return; }
-    if (tap && e.timeStamp - tap.t < 350 && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 30) { apMove(0, 0, 2, ...at(e.clientX, e.clientY)); tap = null; } else tap = { t: e.timeStamp, x: e.clientX, y: e.clientY };
+    if (tap && e.timeStamp - tap.t < 350 && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 30) { move(0, 0, 2, ...at(e.clientX, e.clientY)); tap = null; } else tap = { t: e.timeStamp, x: e.clientX, y: e.clientY };
   });
-  cv.addEventListener("wheel", e => { e.preventDefault(); apMove(0, 0, e.deltaY < 0 ? 1.25 : 0.8, ...at(e.clientX, e.clientY)); }, { passive: false });
+  cv.addEventListener("wheel", e => { e.preventDefault(); move(0, 0, e.deltaY < 0 ? 1.25 : 0.8, ...at(e.clientX, e.clientY)); }, { passive: false });
 }
 // A view from above in metres from the airport's middle: the canvas ready with land drawn, fitted to the points given (and moved by hand).
 // What is on the ground round an airport (tools/airport_places.py, from OpenStreetMap): places/<code>.gz, or null until it is here.
@@ -1852,7 +1897,7 @@ function panBy(dx, dy) {
   $("zMe").addEventListener("click", () => {
     if (allTab()) { const st = current(), me = st.at || trackAt(st.tc); if (S.globe) { MV.glon = me.lon; MV.glat = me.lat; } else { MV.lon = MV.mLon + ((me.lon - MV.mLon + 540) % 360) - 180; MV.lat = me.lat; } mapSoon(); return; }   // there once, without following
     MV.follow = true; if (S.globe && MV.lastMe) { MV.glon = MV.lastMe.lon; MV.glat = MV.lastMe.lat; } mapSoon(); });
-  $("layerMine").addEventListener("click", () => { S.layerFl = null; save("wtd:state", S); mapSoon(); });
+  $("layerMine").addEventListener("click", () => { xvShow(null, current().fl); S.layerFl = null; save("wtd:state", S); mapSoon(); });
   // the layers menu: icons that turn map overlays on and off (saved)
   // which views each layer reaches (data-v in index.html: f flat map, g globe, t the globe seen at an angle, d 3D view, c the altitude chart, which
   // is always on screen): the menu lists only the layers that change something you can see
@@ -1877,7 +1922,7 @@ function panBy(dx, dy) {
   }));
   $("mapT").addEventListener("input", () => {
     if (allTab()) { playStop(); MAPA = Date.parse(WX.times[0].utc) + Number($("mapT").value) * 60000; }
-    else { playStop(); MAPT = tsMin(Number($("mapT").value), current().dur); }
+    else { playStop(); MAPT = tsMin(Number($("mapT").value), current().dur); xvShow(MAPT, altFl(MAPT)); }
     mapSoon();
   });
   let was = null;                          // the Flight tab's zoom, while the 2 days tab shows the whole route
@@ -1895,8 +1940,11 @@ function panBy(dx, dy) {
     if (allTab()) { playStop(); MAPA = null; mapSoon(); return; }
     MAPT = null; MV.follow = true; if (MV.z < 3) MV.z = 3;
     if (S.mode === "manual") { S.mode = "auto"; $("mode").value = "auto"; save("wtd:state", S); }
-    render();
+    { const st = current(); xvShow(st.tc, st.fl); } render();
   });
+  apGestures($("xs"), xvMove);
+  $("xs").addEventListener("pointerdown", e => XV.down.add(e.pointerId)); for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) $("xs").addEventListener(ev, e => { if (XV.down.delete(e.pointerId) && XV.z > 1) xsSoon(); });
+  $("xsFit").addEventListener("click", () => { XV.z = 1; XV.x = XV.y = 0; xsSoon(); });
 }
 
 // quick: a redraw for a gesture on the map, without the text under it. With the globe on,
@@ -3478,7 +3526,7 @@ function draw3D(st, own) {
   for (const ev of ["pointerup", "pointercancel", "pointerleave"]) cv.addEventListener(ev, e => { pts.delete(e.pointerId); gap = 0; mid = null; });
   cv.addEventListener("wheel", e => { e.preventDefault(); V3.z = Math.max(0.6, Math.min(8, V3.z * (e.deltaY < 0 ? 1.2 : 1 / 1.2))); v3Soon(); }, { passive: false });
   $("v3Reset").addEventListener("click", () => { Object.assign(V3, { az: null, el: 0.62, z: 1, px: 0, py: 0 }); v3Soon(); });
-  $("v3Top").addEventListener("input", () => { const LL = D && D.levels_fl, v = Number($("v3Top").value); S.v3top = LL && v >= LL[LL.length - 1] ? null : v; save("wtd:state", S); mapSoon(); });
+  $("v3Top").addEventListener("input", () => { const LL = D && D.levels_fl, v = Number($("v3Top").value); S.v3top = LL && v >= LL[LL.length - 1] ? null : v; xvShow(null, S.v3top); save("wtd:state", S); mapSoon(); });
   $("v3All").addEventListener("click", () => { S.v3top = null; save("wtd:state", S); mapSoon(); });
   $("v3Near").addEventListener("click", () => { S.v3near = !v3Near(); save("wtd:state", S); v3Soon(); });
   $("v3H").addEventListener("click", () => { S.v3h = ((S.v3h != null ? S.v3h : 1) + 1) % V3H.length; save("wtd:state", S); v3Soon(); });
@@ -5290,7 +5338,7 @@ const setTheme = t => { S.theme = t; save("wtd:state", S); applyTheme(); render(
 document.querySelectorAll("#themes button").forEach(b => b.addEventListener("click", () => setTheme(b.dataset.t)));
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { applyTheme(); render(); });
 applyTheme();
-$("layerFl").addEventListener("input", () => { S.layerFl = Number($("layerFl").value); save("wtd:state", S); mapSoon(); });
+$("layerFl").addEventListener("input", () => { S.layerFl = Number($("layerFl").value); xvShow(null, S.layerFl); save("wtd:state", S); mapSoon(); });
 // ---------- Update forecast: asks GitHub to run the site's workflow now, waits for it, then reloads.
 // With a token saved on this phone it's one tap; without one it opens the workflow on GitHub.
 const REPO = (() => { const h = location.hostname, p = location.pathname.split("/").filter(Boolean)[0]; return h.endsWith(".github.io") && p ? `${h.split(".")[0]}/${p}` : "ryanlleung/WTD"; })();
