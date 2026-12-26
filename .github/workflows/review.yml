@@ -1,0 +1,53 @@
+name: Claude review
+
+# Started by hand only (Actions, Claude review, Run workflow): Claude reads one area of the code and its findings become an
+# issue. Paid with the owner's Claude API credits, so nothing else may start it: the key is a secret of the environment
+# "claude", which only main may use, and each run has a budget (tools/claude_review.py). The log and the issue are public.
+on:
+  workflow_dispatch:
+    inputs:
+      area:
+        description: "What to review"
+        type: choice
+        options: ["Position and offline", "Map, globe and profile", "Forecast and data", "Airports, weather and search", "Security and privacy"]
+      model:
+        description: "Model (fable costs twice as much)"
+        type: choice
+        options: [opus, fable]
+      budget:
+        description: "Stop at about this many dollars (50 at most)"
+        default: "10"
+
+permissions: {}
+
+concurrency:
+  group: claude-review      # one at a time
+
+jobs:
+  review:
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: claude
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }      # no GitHub token where Claude can read it
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm install -g @anthropic-ai/claude-code@2.1.358
+      - name: Review
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          AREA: ${{ inputs.area }}
+          MODEL: ${{ inputs.model }}
+          BUDGET: ${{ inputs.budget }}
+        run: python3 tools/claude_review.py "$RUNNER_TEMP/report.md"
+      - name: Post the findings as an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AREA: ${{ inputs.area }}
+        run: |
+          gh issue create -R "$GITHUB_REPOSITORY" --title "Claude review: $AREA" --body-file "$RUNNER_TEMP/report.md"

@@ -1135,6 +1135,25 @@ def test_city_weather():
         cw.g.http_get = get
 
 
+def test_claude_review_is_capped_and_shut_in():
+    sys.path.insert(0, TOOLS)
+    import claude_review as cr
+    assert cr.budget("10") == 10
+    for bad in ("0", "-1", "51", "nan", "inf"):
+        try:
+            cr.budget(bad)
+        except ValueError:
+            continue
+        raise AssertionError(bad)
+    form = (cr.ROOT / ".github/workflows/review.yml").read_text()
+    for area in cr.AREAS:
+        assert f'"{area}"' in form, area
+        cmd = cr.command(area, "opus", 10, "r.md")
+        assert cmd[cmd.index("--max-budget-usd") + 1] == "10" and "--restricted" in cmd and "Bash" not in cmd[cmd.index("--tools") + 1]
+    assert "workflow_dispatch:" in form and not any(w in form for w in ("schedule:", "repository_dispatch:", "pull_request", "push:"))
+    assert "sk-ant" not in cr.clean("bad key sk-ant-api03-Ab_c-9 given")
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
