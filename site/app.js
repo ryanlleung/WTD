@@ -953,7 +953,7 @@ function apWind(code, when) {             // wind at an airport at a moment: the
   const fc = w.taf && tafAt(w.taf, when / 1000); if (fc) return fc.base;
   return w.obs || null;                     // as the airports card does, so the two agree
 }
-// The ways aircraft really flew into and out of an airport on twelve days spread over a year, from 83 km (45 nm) out:
+// The ways aircraft really flew into and out of an airport on thirteen days spread over a year, from 83 km (45 nm) out:
 // site/flown/<first two letters>.json (tools/flown_routes.py), { in: { end: [[flights, [[x, y, ft, gap], ...], sectors], ...] }, out: ... }
 const FLW = {};
 const FLY = 83;
