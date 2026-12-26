@@ -4236,7 +4236,8 @@ function globeWorld(g, o) {                // false: this chip can't (the shapes
       // picture's size, highest FL there is. tl: the tile a height is in and how far up it. mv: how far the rough air here moves to the next map (tm, M its size), in cells
       vec2 cell(vec3 P, float R) { return vec2(mod(atan(P.y, P.x) - G.x, 6.28318531), asin(clamp(P.z / R, -1.0, 1.0)) - G.y) * G.z; }
       float F(vec3 P) {
-        float R = length(P); vec2 l = texture2D(tl, vec2(clamp((R - 1.0) * H.x, H.y, H.z) / S.z, 0.5)).xy * vec2(255.0, 3.0), c = cell(P, R), o = vec2(mod(l.x, 2.0) * S.x * 0.5, floor(l.x * 0.5) * G.w);
+        float R = length(P); vec2 l = texture2D(tl, vec2(clamp((R - 1.0) * H.x, H.y, H.z) / S.z, 0.5)).xy * vec2(255.0, 3.0), c = cell(P, R); l.x = floor(l.x + 0.5);   // whole again: a phone's chip can give 1.9999 for tile 2, which would read past the picture's edge
+        vec2 o = vec2(mod(l.x, 2.0) * S.x * 0.5, floor(l.x * 0.5) * G.w);
         vec2 a = c - mv * H.w, b = a + mv; a = vec2(mod(a.x, 720.0) + 1.0, clamp(a.y, 0.5, G.w - 0.5)); b = vec2(mod(b.x, 720.0) + 1.0, clamp(b.y, 0.5, G.w - 0.5));
         vec4 w = clamp(1.0 - abs(l.y - vec4(0.0, 1.0, 2.0, 3.0)), 0.0, 1.0); float u = dot(texture2D(ta, (a + o) / S.xy), w), v = dot(texture2D(tb, (b + o) / S.xy), w);
         return (mix(u, v, H.w) + 0.6 * H.w * (1.0 - H.w) * abs(u - v)) * 255.0;   // half way a little nearer the rougher of the two: a plain mean is smoother than either map, and every patch would shrink and swell once a map
