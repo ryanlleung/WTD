@@ -521,6 +521,15 @@ function viewSync() {
 }
 // a line under the header: an icon and one line of text; a tap opens the sheet it is about
 const note = (id, icon, text) => { const el = $(id); setProp(el, "hidden", !text); if (text && el.dataset.v !== text) { el.dataset.v = text; el.title = text; el.innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-${icon}"/></svg>`; const t = document.createElement("span"); t.textContent = text; el.append(t); } };
+// The worst category of the flight and its longest spell, the first of equals: [category, from, to] in minutes.
+function worstSpell(at, dur) {
+  let c = -1, a = 0, b = 0, t0 = null;
+  for (let t = 0; t <= dur; t += 5) {
+    const q = at(t); if (q > c) { c = q; a = b = t; t0 = null; }
+    if (q < c || c < 0) t0 = null; else { if (t0 == null) t0 = t; const e = Math.min(dur, t + 5); if (e - t0 > b - a) { a = t0; b = e; } }
+  }
+  return [c, a, b];
+}
 const hm = m => { m = Math.max(0, Math.round(m)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h` + (m % 60 ? " " + pad(m % 60) : ""); };   // "2 h 05", for tight places; never 2:05, which reads as a time of day
 // ---------- rendering
 let rq = 0, mq = 0;                        // redraws asked for by things arriving in the background: one per frame
@@ -559,7 +568,7 @@ function render() {
   const over = st.t > st.dur, flying = st.t >= 0 && !over, late = st.t < 0 && st.gate && st.depMs < Date.now();
   $("status").dataset.phase = ex ? "example" : st.t < 0 ? "before" : flying ? "air" : "over";
   let warned = false;
-  { // in flight: how it is now and for how long. Before: the worst of the flight, when and for how long
+  { // in flight: how it is now and for how long. Before: the worst of the flight, when its longest spell is and for how long
     // An official warning of severe turbulence at your height counts too, said as "possible" beside what the forecast has:
     // the bar saying "Severe turbulence now" over a big "Smooth" was two answers at once (25 Dec)
     const at = t => cat(edrAt(t, futureFl(st, t))), lc = c => c < 0 ? "no data" : CATS[c].toLowerCase(); let c, line;
@@ -569,10 +578,9 @@ function render() {
       if (w && w.t0 <= st.tc && c < 3) { warned = true; line = `forecast ${lc(c)}`; }
       else line = w && w.t0 > st.tc && w.t0 < t && c < 3 ? `${span(w.t0 - st.t)}, then a warning` : t >= st.dur ? "to landing" : `${span(t - st.t)}, then ${lc(at(t))}`;
     } else {
-      let t0 = 0; c = -1; for (let t = 0; t <= st.dur; t += 5) { const q = at(t); if (q > c) { c = q; t0 = t; } }
-      let t1 = t0; while (t1 + 5 <= st.dur && at(t1 + 5) >= c) t1 += 5;
+      const [q, t0, t1] = worstSpell(at, st.dur); c = q;
       if (w && c < 3) { warned = true; line = `${w.t0 < 3 ? "at takeoff" : "after " + hm(w.t0)}, forecast ${lc(c)}`; }
-      else line = c < 0 ? "" : !c ? "all the way" : big(t0, t1 + 5);
+      else line = c < 0 ? "" : !c ? "all the way" : big(t0, t1);
     }
     if (warned) c = 3;
     const col = c >= 0 && !over ? catColor(c) : css("--sub");
