@@ -11,13 +11,18 @@ permissions:
 jobs:
   score:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix: { what: [rules, learned] }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12", cache: pip }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: pip install -r requirements.txt
-      - run: python tools/interpolation/fetch.py /tmp/maps
-      - run: node tools/interpolation/score.mjs /tmp/maps
+      - run: pip install -r requirements.txt scikit-learn
+      - if: matrix.what == 'rules'
+        run: python tools/interpolation/fetch.py /tmp/maps && node tools/interpolation/score.mjs /tmp/maps
+      - if: matrix.what == 'learned'
+        run: python tools/interpolation/learn.py
