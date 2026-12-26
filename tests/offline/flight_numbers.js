@@ -23,14 +23,14 @@ let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "F
   const wf = () => page.evaluate(() => JSON.parse(localStorage.getItem("wtd:wf")));
   const end = async (id, t) => { await page.fill(id, t); await page.press(id, "Enter"); await sleep(600); };
   await shot("empty"); check(!(await fly()).length, "no flights before two airports", await fly());
-  await end("#qTo", "FRA"); await page.fill("#qFrom", "london"); await sleep(500); let r = await rows();
+  await end("#qTo", "FRA"); await page.fill("#qFrom", "london"); let r = []; for (let i = 0; i < 20 && (await sleep(250), r = await rows(), i < 1 || !r.length); i++);
   check(r[0] === "London LHR 3 flights" && r[1] === "London LGW 1 flight", "airports with flights to the other one come first", r);
-  await shot("places"); await page.locator("#qOut .q1").first().click(); await sleep(800); let c = await fly();
+  await shot("places"); await page.locator("#qOut .q1").first().click(); let c = []; for (let i = 0; i < 20 && (await sleep(250), c = await fly(), i < 2 || c.length < 2); i++);
   check(c[0] === "Test Air" && c[1] === "ZZ100" && c[9] === "+8" && c[10] === "Sample Jet" && c[11] === "XX5" && c[12] === "Example Airways" && c.at(-1) === "Any flight", "flights by airline, the one with most ordinary numbers first", c);
   check(await wide(), "the page doesn't scroll sideways"); await shot("flights");
   await page.locator("#qFly .more").first().click(); await sleep(300); c = await fly();
   check(c[9] === "ZZ116" && c[16] === "ZZ8001", "+8 shows the rest of an airline, four figures last", c);
-  await page.click("#qSwap"); await sleep(600); c = await fly();
+  await page.click("#qSwap"); for (let i = 0; i < 20 && (await sleep(250), c = await fly(), i < 1 || c.length < 2); i++);   // the list comes from a file
   check(c.join() === "Example Airways,YY1,YY2,YY3,Any flight", "swap turns the route round", c);
   await page.fill("#qNo", "zz 12"); for (let i = 0; i < 20 && (await sleep(250), r = await rows(), i < 1 || !r.length); i++);   // a busy machine takes longer than half a second
   check(r.join("|") === "ZZ120 LHR → FRA · Test Air|ZZ122 LHR → FRA · Test Air|ZZ1200 LHR → FRA · Test Air|ZZ12 Look it up", "the start of a number lists its flights", r); await shot("number");
