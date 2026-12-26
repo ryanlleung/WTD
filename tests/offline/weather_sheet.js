@@ -60,6 +60,7 @@ const avoid = (l, m, dl, dm) => ({ flown: { light: l, moderate: m }, direct: { l
     check(/Fair/.test(tt) && /14 kt cross \d/.test(tt) && /climb|bumps/.test(tt) && clean(tt), w + "takeoff: sky, wind and climb", tt);
     if (width === 412) { await page.reload(); await page.waitForSelector("#stage", { state: "visible", timeout: 60000 }); await sleep(2500); await page.click('nav [data-go="air"]'); await sleep(500); check(on(await air()) === other, w + "the chosen runway is kept after a reload"); }
     await page.click('[data-end="1"]'); await page.click(`[data-rw="${L.rw[0][0]}"]`); await sleep(200); check(await page.evaluate(() => !(JSON.parse(localStorage.getItem("wtd:state")).rwy || {})[1]), w + "back to the suggestion follows the wind again");
+    check(await page.locator(".apo").isVisible(), w + "what is on the ground is drawn, with its credit");
     // the routes' map: a drag moves everything by as much, two fingers and the wheel zoom about where they are, the button brings it back
     { const cv = page.locator(".apm canvas"), bx = await cv.boundingBox(), cx = Math.round(bx.x + bx.width / 2), cy = Math.round(bx.y + bx.height / 2), fit = page.locator("[data-fit]");
       const grab = k => page.evaluate(k => { const c = document.querySelector(".apm canvas"); (window.PIC = window.PIC || {})[k] = c.getContext("2d").getImageData(0, 0, c.width, c.height); }, k);
