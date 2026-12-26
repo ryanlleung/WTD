@@ -40,9 +40,26 @@ check(!asked && !wait.length && kept <= 4, "held still, it stops fetching and ke
 now = 0; m.layerWant(l, 0); for (const t of [2, 6, 9, 12, 15.5]) { now = t; m.layerWant(l, t); } check(most <= 2, "two maps at a time", most); await settle();
 check(l.tl[15] && l.tl[16], "a quick drag ends on the maps it stopped at", l.tl);
 
-// ---------- the way rough air moves from one map to the next: a narrow band that jumps its own width in three hours
-const gFlow = new Function(cut("function gFlow(", "let gbWk") + "; return gFlow;")(), band = s => { const a = new Float32Array(360 * 75); for (let y = 30; y < 50; y++) for (let x = 0; x < 3; x++) a[y * 360 + (357 + s + x) % 360] = 40; return a; };
-const fl = gFlow({ a: band(0), b: band(5), mw: 360, mh: 75, la0: -75 }), fi = (6 * fl.w + 60) * 4, fv = [0, 1].map(c => (fl.out[fi + c] - 128) / 8);
-check(Math.abs(fv[0] - 10) < 1 && Math.abs(fv[1]) < 0.5, "a band's way from one map to the next, across the edge of the map", fv);
-const st = gFlow({ a: band(0), b: band(0), mw: 360, mh: 75, la0: -75 }); check(st.out.every((v, i) => i % 4 > 1 || v === 128), "nothing moved: no way found", null);
+// ---------- between two maps rough air moves (flowGrid, layPair, layPlace, layRead) and calm air counts the same everywhere
+const K = new Function("nearTile", "const rad = Math.PI / 180;" + bracketSrc + cut("// ---------- how the rough air moves", "// ---------- interpolation over") + cut("function layPair(", "// Winds on a 2 degree grid") + "; return { flowGrid, flowRead, flowRow, layPair, layPlace, layRead, betweenMaps, CALM };")(() => null);
+const wayTo = (e, n) => { const b = new Uint8Array(25 * 60 * 2); for (let i = 0; i < b.length; i += 2) { b[i] = 128 + 16 * e; b[i + 1] = 128 + 16 * n; } return Buffer.from(b).toString("base64"); };
+const gx = 720, gy = 300, band = s => { const a = new Uint8Array(gx * gy); for (let y = 140 + s / 5; y < 180 + s / 5; y++) for (let x = 0; x < 4; x++) a[y * gx + (717 + s + x) % gx] = 30; return a; };   // 2 degrees wide, across the grid's edge
+const ly = { T: [0, 180], tl: [band(0), band(10)], nx: gx, ny: gy, la0: -75, lo0: -180, step: .5, rowOff: Int32Array.from({ length: gy }, (_, y) => y * gx), cols: Int32Array.from({ length: gx }, (_, x) => x), flow: [K.flowGrid(wayTo(5, 1)), null] };
+const rd = (t, k, y, x) => { const Q = K.layPair(ly, t, k), m = K.layPlace(ly, Q, x, y, new Float64Array(12)); return K.betweenMaps(K.layRead(Q.A, 0, m, 0, 12), K.layRead(Q.B, 0, m, 6, 12), Q.wt); };
+const middle = (t, k) => { let s = 0, n = 0; for (let x = -20; x < 40; x++) if (rd(t, k, 160, (x + gx) % gx) >= 20) { s += x; n++; } return [n, n ? s / n : 0]; };
+{ const [n, at] = middle(90, 340); check(n >= 3 && n <= 5 && Math.abs(at - 3.5) < .6, "half way between the maps a narrow band is half way there, as wide as on them", [n, at]); }
+{ let worst = 0, last = middle(0, 340)[1]; for (let t = 5; t <= 180; t += 5) { const v = middle(t, 340)[1]; worst = Math.max(worst, Math.abs(v - last)); last = v; } check(worst <= 1.01 && Math.abs(last - 8.5) < .1, "it gets there without a jump", [worst, last]); }
+check(rd(0, 340, 160, 0) === 30 && rd(180, 340, 160, 7) === 30, "at a map's own hour it is that map", [rd(0, 340, 160, 0), rd(180, 340, 160, 7)]);
+check(middle(90, 60)[0] === 8 && rd(90, 60, 160, 7) === rd(90, 60, 160, 717), "near the ground nothing is moved", middle(90, 60));
+{ const F = K.flowGrid(wayTo(3, -2)), m = K.flowRead(F, 80, 179.9, [0, 0]); check(Math.abs(m[0] - 3) < 1e-5 && Math.abs(m[1] + 2) < 1e-5 && K.flowGrid(wayTo(0, 0)) === null && K.flowGrid(undefined) === null, "the way is read past its last node and across 180 degrees; none is none", m); }
+
+{ const b = new Uint8Array(3000).map((_, i) => 60 + (i * 7919) % 140), F = K.flowGrid(Buffer.from(b).toString("base64")), U = new Float32Array(gx), V = new Float32Array(gx), m = [0, 0]; let off = 0;
+  for (const y of [0, 37, 151, 299]) { K.flowRow(ly, { F, sh: 2 }, y, 0, gx, U, V); for (let x = 0; x < gx; x++) { K.flowRead(F, -75 + (y + .5) / 2, -180 + (x + .5) / 2, m); off = Math.max(off, Math.abs(U[x] - 2 * m[0]), Math.abs(V[x] - 2 * m[1])); } } check(off < 1e-2, "a row of it at once is the same", off); }
+
+// ---------- the status and the map say the same between two maps: both count calm air as CALM
+{ const B = new Function("WX", "rad", "D", bracketSrc + cut("// ---------- how the rough air moves", "// ---------- interpolation over") + cut("function edrFl(", "function edrAt(") + cut("function tileValue(", "// The largest value within r pixels") + "; return { stepsBetween, edrFl };");
+  const [w, h] = [900, 600], tile = v => new Uint8Array(w * h * 2).fill(v), wx = { size: [w, h], lat: 75.94, lon: 179.98, no_data: 255 }, P = [{ lat: 40, lon: 10 }], f = B(wx, rad, { levels_fl: [340, 390] });
+  const [one, two] = f.stepsBetween(tile(0), tile(21), null, P, [340, 390]), want = q => K.betweenMaps(.12, .21, q);
+  check(Math.abs(one[0][0] - want(1 / 3)) < 1e-3 && Math.abs(two[0][0] - want(2 / 3)) < 1e-3, "the route's steps between two maps follow the map's rule", [one, two]);
+  check(f.edrFl([.21, 0], 360) <= f.edrFl([.21, .13], 360) + 1e-9, "a calm level is never rougher than one with a little in it", null); }
 process.exit(bad ? 1 : 0);

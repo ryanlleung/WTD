@@ -26,11 +26,14 @@ const look = p => p.evaluate(() => { const g = i => document.getElementById(i).t
 const tests = {
   async clock() {
     const f1 = wf("SYN1", "LHR", "FRA", NOW - 30 * M, 110), f2 = wf("SYN2", "LAX", "NRT", NOW + 20 * H, 640), p = await open(f1, { "wtd:flights": [f1, f2] });
-    const chip = async n => { if (!await p.locator("#sh-fly").isVisible()) await p.click("#flyBtn"); await p.click(`#qSaved button.rf:has-text("${n}")`); await sleep(1800); };
+    const chip = async (n, want) => {   // until that flight is on screen and the sheet is shut: a busy machine takes longer
+      if (!await p.locator("#sh-fly").isVisible()) await p.click("#flyBtn"); await p.click(`#qSaved button.rf:has-text("${n}")`);
+      await p.waitForFunction(w => new RegExp(w).test(document.getElementById("nowDetail").textContent.trim()) && !document.getElementById("sh-fly").offsetParent, want, { timeout: 15000 }).catch(() => {}); await sleep(300);
+    };
     await p.click("#posBtn"); await p.click('#altQuick button:has-text("32")'); await p.evaluate(() => document.getElementById("tookOff").click()); await sleep(200);
     let s = await look(p); check(/^0 min after takeoff/.test(s.det) && s.alt === "32,000 ft", "Took off and an altitude are set on the first flight", s);
-    await chip("SYN2"); s = await look(p); check(s.cat === "before" && /^Takes off in 20 h/.test(s.det) && s.alt === "", "another flight starts from its own schedule and plan", s);
-    await chip("SYN1"); s = await look(p); check(/^0 min after takeoff/.test(s.det) && s.alt === "32,000 ft", "the first flight gets its takeoff time and altitude back", s);
+    await chip("SYN2", "^Takes off"); s = await look(p); check(s.cat === "before" && /^Takes off in 20 h/.test(s.det) && s.alt === "", "another flight starts from its own schedule and plan", s);
+    await chip("SYN1", "^0 min after takeoff"); s = await look(p); check(/^0 min after takeoff/.test(s.det) && s.alt === "32,000 ft", "the first flight gets its takeoff time and altitude back", s);
     check(!p.errs.length, "no page errors", p.errs);
   },
   async stale() {                          // a takeoff time left from an earlier flight, saved by a version that didn't know whose it was

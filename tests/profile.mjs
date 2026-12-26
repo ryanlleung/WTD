@@ -11,7 +11,7 @@ const ctx = { Math, Float32Array, Float64Array, Uint8Array, Array, JSON, console
   edrLut: () => ({ key: 1, rgb: Array.from({ length: 256 }, () => COL[3]) }),
   document: { createElement: () => { const c = {}; c.getContext = () => ({ createImageData: (w, h) => (c.im = { data: new Uint8ClampedArray(w * h * 4) }), putImageData() {} }); return c; } } };
 vm.createContext(ctx);
-vm.runInContext(["let D = null; const CALM = 0.10; let XSF = null;", line("const xsOn ="), ...["bracket", "edrFl", "cat", "xsCurve", "xsField", "xsBlur"].map(f => extractFunction(src, f)),
+vm.runInContext(["let D = null; const CALM = 0.12; let XSF = null;", line("const xsOn ="), ...["bracket", "edrFl", "cat", "xsCurve", "xsField", "xsBlur"].map(f => extractFunction(src, f)),
   "this.go = (d, W, A) => { D = d; XSF = null; return xsField(W, A); };"].join("\n"), ctx);
 let bad = 0;
 const check = (ok, what) => { console.log((ok ? "PASS " : "FAIL ") + what); if (!ok) bad++; };

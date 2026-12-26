@@ -70,16 +70,18 @@ def write_run(dst, made, run, shift, low_levels=False):
     os.makedirs(dst, exist_ok=True)
     times, t = [], made
     while t <= made + timedelta(hours=48):
-        name = g.save_mirror_tile(dst, t, run, field(shift + (t - made).total_seconds() / 3600), np.zeros(g.WAFS_SIZE[::-1], "float32"), low=low(shift) if low_levels else None)
+        name = g.save_mirror_tile(dst, t, run, g.add_between(field(shift + (t - made).total_seconds() / 3600)), np.zeros(g.WAFS_SIZE[::-1], "float32"), low=low(shift) if low_levels else None)
         times.append({"utc": t.strftime("%Y-%m-%dT%H:%M:%SZ"), "file": name, "run": run.strftime("%Y-%m-%dT%HZ"), "storms": True, "prev_run": None})
         t += timedelta(hours=3)
+    lv = sorted([*g.WAFS_LEVELS, *g.BETWEEN])
+    g.add_flow(times, dst, [k + (len(g.LOW_LEVELS) if low_levels else 0) for k, fl in enumerate(lv) if fl in g.WAFS_LEVELS])
     index = {"version": 2, "generated_utc": made.strftime("%Y-%m-%dT%H:%M:%SZ"), "times": times, "coding": "runs",
-             "planes": 2 * len(g.WAFS_LEVELS) + 1, "prev_planes": len(g.WAFS_LEVELS) + 1,
-             "levels_fl": list(g.WAFS_LEVELS), "size": list(g.WAFS_SIZE), "lat": g.WAFS_LAT, "lon": g.WAFS_LON,
+             "planes": 2 * len(lv) + 1, "prev_planes": len(lv) + 1,
+             "levels_fl": lv, "size": list(g.WAFS_SIZE), "lat": g.WAFS_LAT, "lon": g.WAFS_LON,
              "min_edr": g.WAFS_MIN, "no_data": g.MIRROR_NO_DATA, "thresholds": g.DEFAULT_THRESHOLDS,
              "note": "SYNTHETIC test forecast (tests/offline/make_fixture.py), not a real forecast."}
     if low_levels:
-        lv = list(g.LOW_LEVELS) + list(g.WAFS_LEVELS)
+        lv = list(g.LOW_LEVELS) + lv
         index.update({"planes": 2 * len(lv) + 1 + len(g.WX_LEVELS) + 1, "prev_planes": len(lv) + 1, "levels_fl": lv, "est_below_fl": min(g.WAFS_LEVELS), "wx_planes": 2 * len(lv) + 1, "wx_levels_fl": list(g.WX_LEVELS)})
     with open(os.path.join(dst, "index.json"), "w") as f:
         json.dump(index, f, separators=(",", ":"))

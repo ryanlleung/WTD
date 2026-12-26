@@ -1059,6 +1059,47 @@ def test_watch_runs():
     assert asked == ["04:17", "04:49"] and stayed == 72, (asked, stayed)   # and asks once on the way, when the warnings get old
 
 
+def test_levels_between_the_maps():
+    """The levels between the official ones: a plain line without GFS, and with it more where the estimate has more."""
+    import numpy as np
+    a = lambda *v: np.array(v, "float32")
+    plain = g.between(a(0.21, 0.21, 0, 0), a(0.21, 0, 0, 0.15), 0.5)
+    assert np.allclose(plain, [0.21, 0.17, 0, 0], atol=1e-6)                       # calm counts as 0.12; under 0.14 is blank
+    lo, hi, e0, e1 = a(0.21, 0), a(0.21, 0), a(0.2, 0.1), a(0.2, 0.1)
+    same = g.between(lo, hi, 0.5, (e0, a(0.2, 0.1), e1))
+    more = g.between(lo, hi, 0.5, (e0, a(0.3, 0.25), e1))
+    assert np.allclose(same, [0.21, 0], atol=1e-6) and more[0] > 0.25 and more[1] >= 0.17
+    edr = {fl: np.full((6, 9), 0.15 if fl == 340 else 0, "float32") for fl in g.WAFS_LEVELS}
+    full = g.add_between(edr)
+    assert list(full) == sorted([*g.WAFS_LEVELS, *g.BETWEEN]) and set(edr) == set(g.WAFS_LEVELS)
+    t = g.mirror_tile({fl: np.zeros((600, 900)) for fl in full}, None)
+    assert t.shape == ((2 * 11 + 1) * 600, 900)
+
+
+def test_flow_between_maps():
+    """A narrow band that jumps its own width between two maps is followed, across 180 degrees too; a still one stays."""
+    import base64
+    import numpy as np
+
+    def band(x):
+        a = np.zeros((150, 360), "float32")
+        a[100:125, [(x + k) % 360 for k in range(3)]] = 20
+        return a
+    f = g.flow(band(358), band(3))
+    assert f.shape == (25, 60, 2) and abs(f[18, 59, 0] - 5) < 0.5 and abs(f[18, 59, 1]) < 0.3
+    assert abs(g.flow(band(100), band(100))).max() < 0.25 and not g.flow(band(0) * 0, band(0) * 0).any()
+    b = base64.b64decode(g.flow_text(f))
+    assert len(b) == 25 * 60 * 2 and abs((b[(18 * 60 + 59) * 2] - 128) / 16 - 5) < 0.5
+    # read from files: the levels asked for only, and a pair already published isn't worked out again
+    tile = np.zeros((2, 600, 900), "uint8"); tile[1, 200:220, 300:310] = 32
+    s = g.flow_sum(tile.reshape(-1, 900), [1])
+    assert s.shape == (150, 360) and s.max() == 20 and not g.flow_sum(tile.reshape(-1, 900), [0]).any()
+    old = [{"utc": "2030-01-15T00:00:00Z", "file": "a", "flow": "kept"}, {"utc": "2030-01-15T03:00:00Z", "file": "b"}]
+    new = [{k: v for k, v in x.items() if k != "flow"} for x in old]
+    g.add_flow(new, "/nowhere", [0], old)
+    assert new[0]["flow"] == "kept" and "flow" not in new[1]
+
+
 def test_copy_takes_over_what_is_current():
     """A refresh fetches from NOAA only what is better than the published copy, and never goes back to an older run."""
     import tempfile
