@@ -1448,6 +1448,9 @@ function apPlaces(code) {
     for (const a of j.r) run(paths.r[a[0]], a, 1);
     for (const a of j.u) for (const h of a) { run(paths.u, h, 0); paths.u.closePath(); }
     for (const a of j.w) { for (const h of a.slice(3)) { run(paths.w, h, 0); paths.w.closePath(); } if (a[0]) names.push({ k: "w", n: a[0], x: a[1] * q, y: a[2] * q, v: 4 }); }
+    const ends = [];                       // a river comes in pieces with short gaps: each end is joined to the nearest other piece of the same river within 1.6 km
+    for (const a of j.v) { let x = 0, y = 0; for (let i = 1; i < a.length; i += 2) { x += a[i]; y += a[i + 1]; } if (a[0] || !ends.length) ends.push([]); const e = ends[ends.length - 1]; e.push([a[1], a[2], e.length >> 1], [x, y, e.length >> 1]); }
+    for (const e of ends) for (const p of e) { let o = null, d = 1600 / q; for (const z of e) if (z[2] !== p[2]) { const m = Math.hypot(z[0] - p[0], z[1] - p[1]); if (m < d) { d = m; o = z; } } if (o && d > 0) { paths.v.moveTo(p[0] * q, p[1] * q); paths.v.lineTo(o[0] * q, o[1] * q); } }
     for (const a of j.v) { run(paths.v, a, 1); if (a[0]) { let x = 0, y = 0; const mid = Math.floor((a.length - 1) / 4) * 2; for (let i = 1; i <= mid; i += 2) { x += a[i]; y += a[i + 1]; } names.push({ k: "w", n: a[0], x: x * q, y: y * q, v: 3.2 }); } }
     for (const [n, v, x, y] of j.t) names.push({ k: "t", n, x: x * q, y: y * q, v: Math.log10(v) });
     for (const [n, v, x, y] of j.i) names.push({ k: "i", n, x: x * q, y: y * q, v: v > 60 ? 5 : 4 });
@@ -1483,11 +1486,11 @@ function apView(cv, p, pts) {
     const t = apTerr(p.code);              // finer round the airport, over the map's own
     if (t) { g.imageSmoothingQuality = "high"; g.drawImage(terrShade(t), 1, 1, t.n, t.n, X(-t.m), Y(t.m), 2 * t.m * s, 2 * t.m * s); }
   }
-  const pl = apPlaces(p.code);
+  const pl = apPlaces(p.code); if (!pl) waterFill(g, ...box, tf);
   if (pl) {
     const q = pl.paths, near = Math.min(2.2, Math.max(1, Math.sqrt(s / 0.0025))); g.save(); g.transform(s, 0, 0, -s, ox, oy); g.lineCap = "round"; g.lineJoin = "round";
     g.fillStyle = css("--town"); g.fill(q.u, "evenodd"); g.fillStyle = css("--sea"); g.fill(q.w, "evenodd");
-    g.strokeStyle = css("--river"); g.lineWidth = 1.1 * near / s; g.stroke(q.v);
+    g.strokeStyle = css("--sea"); g.lineWidth = 1.6 * near / s; g.stroke(q.w); g.stroke(q.v);   // one colour for all water; the edge keeps a wide river at least as wide as its line
     g.strokeStyle = css("--road"); [1.5, 0.9, 0.7].forEach((w, i) => { g.globalAlpha = i ? 0.7 : 1; g.lineWidth = w * near / s; g.stroke(q.r[i]); }); g.restore();
   }
   g.lineCap = "round"; g.lineJoin = "round"; g.textBaseline = "middle";
@@ -2054,10 +2057,8 @@ function drawMap(st, quick) {
   if (flat) {
   {                                        // one shape in degrees, drawn scaled for each copy of the world on screen; finer as it zooms in
     g.fillStyle = css("--land");
-    landFill(g, 1 / s, lo0 - ox / (k0 * s), lo0 + (W - ox) / (k0 * s), la1 - (H - oy) / s, la1 + oy / s,
-      shift => g.transform(k0 * s, 0, 0, -s, ox + (shift - lo0) * k0 * s, oy + la1 * s));
-    if (ov("terrain")) terrFill(g, 1 / s, lo0 - ox / (k0 * s), lo0 + (W - ox) / (k0 * s), la1 - (H - oy) / s, la1 + oy / s,
-      shift => g.transform(k0 * s, 0, 0, -s, ox + (shift - lo0) * k0 * s, oy + la1 * s));
+    const area = [1 / s, lo0 - ox / (k0 * s), lo0 + (W - ox) / (k0 * s), la1 - (H - oy) / s, la1 + oy / s, shift => g.transform(k0 * s, 0, 0, -s, ox + (shift - lo0) * k0 * s, oy + la1 * s)];
+    landFill(g, ...area); if (ov("terrain")) terrFill(g, ...area); waterFill(g, ...area);
   }
   const snap = !lay && snapFits(st, when) ? SNAP : null, geo = lay || (snap && snap.meta.geo);
   if (geo) {
@@ -3090,7 +3091,7 @@ const GEO = {}, GEOP = {}, GEOV = {};
 function geoGet(name) {
   if (name in GEO) return GEO[name];
   GEO[name] = null;
-  fetch("geo/" + name + ".json").then(r => r.ok ? r.json() : null).then(j => { if (j) { GEO[name] = j; mapSoon(); } }).catch(() => {});
+  fetch("geo/" + name + ".json").then(r => r.ok ? r.json() : null).then(j => { if (j) { GEO[name] = j; if (name === "water") landArrived(); else mapSoon(); } }).catch(() => {});
   return null;
 }
 function geoPath(name) {                  // one shape in degrees, drawn scaled, as the land
@@ -3460,6 +3461,7 @@ function v3Ground() {
   g2.fillStyle = css("--sea"); g2.fillRect(0, 0, pw, ph);   // the sea shows too: land alone was loose scraps
   g2.fillStyle = css("--land"); landFill(g2, 1 / sy, box.lon0, box.lon0 + box.lon, box.lat1 - box.lat, box.lat1, tf);
   if (ov("terrain")) { g2.setTransform(1, 0, 0, 1, 0, 0); terrFill(g2, 1 / sy, box.lon0, box.lon0 + box.lon, box.lat1 - box.lat, box.lat1, tf); }
+  g2.setTransform(1, 0, 0, 1, 0, 0); waterFill(g2, 1 / sy, box.lon0, box.lon0 + box.lon, box.lat1 - box.lat, box.lat1, tf);
   return c2;
 }
 // Draws the ground and the shapes on the graphics chip.
@@ -3798,6 +3800,41 @@ function landFill(g, dpp, lonL, lonR, latB, latT, tf) {
     const ids = landPick(dpp, [[a, b, Math.max(-90, latB), Math.min(90, latT)]]);
     const path = ids ? landPathOf(ids) : land ? landPath() : null; if (!path) continue;
     g.save(); tf(shift); g.fill(path, "evenodd"); g.restore();
+  }
+}
+// ---------- lakes and rivers (geo/water.json, tools/geo.py), over the land and its terrain in the sea's colour: the biggest first,
+// smaller ones as it zooms in. Same arguments as landFill.
+const WATER = { lakes: [[1, 0], [0.4, 1], [0.2, 3], [0.1, 5], [0.05, 7], [0, 99]], rivers: [[0.3, -1], [0.15, 3], [0.08, 4], [0.045, 6], [0.02, 8], [0, 99]] };   // [degrees a point or more, the smallest rank drawn]
+const waterRank = (k, dpp) => WATER[k].find(q => dpp >= q[0])[1];
+let WTR = null;                            // { l, r: [{ k rank, b [lon0, lat0, lon1, lat1], xy: [ring, ...] }] }, biggest first
+const WPATH = new Map();                   // the shapes for an area and size, as they are drawn again and again while it moves
+function waterGet() {
+  if (WTR) return WTR;
+  const j = geoGet("water"); if (!j || !j.l || !j.r) return null;
+  const q = j.q, one = (a, from) => { const v = new Float64Array(a.length - from); let x = 0, y = 0; for (let i = from; i < a.length; i += 2) { x += a[i]; y += a[i + 1]; v[i - from] = x / q; v[i - from + 1] = y / q; } return v; };
+  const item = (k, xy) => { const b = [999, 999, -999, -999], a = xy[0]; for (let i = 0; i < a.length; i += 2) { b[0] = Math.min(b[0], a[i]); b[2] = Math.max(b[2], a[i]); b[1] = Math.min(b[1], a[i + 1]); b[3] = Math.max(b[3], a[i + 1]); } return { k, b, xy }; };
+  GEO.water = {};                          // unpacked now
+  return (WTR = { l: j.l.map(a => item(a[0], a.slice(1).map(h => one(h, 0)))), r: j.r.map(a => item(a[0], [one(a, 1)])) });
+}
+function waterPath(k, rank, box) {         // what is in or near the box [lon0, lat0, lon1, lat1]: the area is widened to whole steps, so moving reuses it
+  const st = Math.pow(2, Math.ceil(Math.log2(Math.max(box[2] - box[0], box[3] - box[1], 0.1)))), a = Math.floor(box[0] / st) * st, b = Math.floor(box[1] / st) * st, c = Math.ceil(box[2] / st) * st, d = Math.ceil(box[3] / st) * st;
+  const key = [k, rank, a, b, c, d].join(); let p = WPATH.get(key); if (p) return p;
+  p = new Path2D();
+  for (const w of WTR[k]) {
+    if (w.k > rank) break; if (w.b[0] > c || w.b[2] < a || w.b[1] > d || w.b[3] < b) continue;
+    for (const v of w.xy) { p.moveTo(v[0], v[1]); for (let i = 2; i < v.length; i += 2) p.lineTo(v[i], v[i + 1]); if (k === "l") p.closePath(); }
+  }
+  WPATH.set(key, p); if (WPATH.size > 24) WPATH.delete(WPATH.keys().next().value); return p;
+}
+function waterFill(g, dpp, lonL, lonR, latB, latT, tf) {
+  if (!waterGet()) return;
+  const lk = waterRank("lakes", dpp), rk = waterRank("rivers", dpp); if (lk < 0) return;
+  for (const shift of [-360, 0, 360]) {
+    const box = [Math.max(-180, lonL - shift), latB, Math.min(180, lonR - shift), latT]; if (box[2] <= box[0]) continue;
+    g.save(); g.fillStyle = g.strokeStyle = css("--sea"); g.lineJoin = g.lineCap = "round"; tf(shift);
+    const M = g.getTransform(), px = Math.hypot(M.c, M.d) * dpp; g.fill(waterPath("l", lk, box), "evenodd");
+    if (rk >= 0) { const p = new Path2D(); p.addPath(waterPath("r", rk, box), M); g.setTransform(1, 0, 0, 1, 0, 0); g.lineWidth = px * Math.min(2, Math.max(1, 1.2 * Math.pow(0.05 / dpp, 0.25))); g.stroke(p); }   // a line as wide everywhere, however the map is stretched
+    g.restore();
   }
 }
 // ---------- terrain: ground height shaded on the flat map, its heights stretched upwards (tools/terrain.py, geo/terrain/)
@@ -4219,6 +4256,14 @@ function drawGlobe(g, W, H, st, o) {
     for (let la = Math.ceil(a / 10) * 10; la <= b; la += 10) line(Array.from({ length: 61 }, (_, i) => [la, MV.glon - hf + hf * i / 30]));
   }
   { const m = $("map"), v = glImg ? "1" : "0"; if (m.dataset.gl !== v) m.dataset.gl = v; }   // which way it was drawn (for checks)
+  if (!glImg && waterGet()) {              // without the graphics chip: the lakes and rivers wholly on the near side
+    const dpp = 1 / (r * rad), lk = waterRank("lakes", dpp), rk = waterRank("rivers", dpp); g.save(); g.fillStyle = g.strokeStyle = css("--sea"); g.lineWidth = 1.2;
+    for (const [k, most] of [["l", lk], ["r", rk]]) { g.beginPath();
+      for (const w of WTR[k]) { if (w.k > most) break; const a = pj(w.b[1], w.b[0]), b = pj(w.b[3], w.b[2]); if (a[2] < 0.05 || b[2] < 0.05 || Math.max(a[0], b[0]) < -99 || Math.min(a[0], b[0]) > W + 99 || a[1] < -99 || b[1] > H + 99) continue;
+        for (const v of w.xy) for (let i = 0; i < v.length; i += 2) { const q = pj(v[i + 1], v[i]); i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); } }
+      if (k === "l") g.fill("evenodd"); else g.stroke(); }
+    g.restore();
+  }
   if (laid) g.drawImage(GBUF.c, ...laid);    // smoothed up to the screen's finer pixels, so edges glide as it turns rather than step
   { // borders, and regions once zoomed in, cut where they go round the back (on the graphics chip they are in its picture)
     const c0 = Math.cos(l0), s0 = Math.sin(l0), gz = MV.gz || 1;
@@ -4455,7 +4500,7 @@ precision mediump float;
       box = [h === 180 ? -180 : glon - h, la1, 2 * h, la1 - la0, Math.max(16, Math.round(pw * q)), Math.max(16, Math.round(ph * q)), ppd, dpr];
     }
     const lines = [["regions", ov("regions") && o.gz >= 3, 0.4, 0.7], ["borders", ov("borders"), 0.75, 1]].filter(x => x[1] && (geoGet(x[0]), geoPath(x[0])));
-    const tk = box.join() + "|" + (tOn && [TGEN, texag()]) + "|" + darkNow() + "|" + LANDGEN + "|" + !!land + "|" + css("--land") + "|" + lines.map(x => x[0]) + css("--sub");
+    const tk = box.join() + "|" + (tOn && [TGEN, texag()]) + "|" + darkNow() + "|" + LANDGEN + "|" + !!land + "|" + css("--land") + css("--sea") + "|" + lines.map(x => x[0]) + css("--sub");
     if (GG.tk !== tk) {
       const c2 = GG.tc || (GG.tc = document.createElement("canvas")); c2.width = box[4]; c2.height = box[5];
       const g2 = c2.getContext("2d"); g2.clearRect(0, 0, box[4], box[5]);
@@ -4465,6 +4510,7 @@ precision mediump float;
       g2.setTransform(1, 0, 0, 1, 0, 0);
       if (tOn) terrFill(g2, dpr / sy, box[0], box[0] + box[2], box[1] - box[3], box[1], shift => g2.setTransform(sx, 0, 0, -sy, (shift - box[0]) * sx, box[1] * sy));
       g2.setTransform(1, 0, 0, 1, 0, 0);
+      waterFill(g2, dpr / sy, box[0], box[0] + box[2], box[1] - box[3], box[1], shift => g2.setTransform(sx, 0, 0, -sy, (shift - box[0]) * sx, box[1] * sy));
       for (const [name, , alpha, width] of lines) {   // borders, and regions once zoomed in, as lines in the same picture
         g2.save(); g2.strokeStyle = css("--sub"); g2.globalAlpha = alpha;
         for (const sh of [-360, 0, 360]) { if (box[0] > 180 + sh || box[0] + box[2] < -180 + sh) continue;
@@ -5726,7 +5772,7 @@ async function keepOffline() {
   if (!navigator.serviceWorker.controller) return say("The offline helper isn't running yet. Reload the page once and press this again.");
   $("keep").disabled = true;
   try {
-    const want = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", ...FONTS, "airports.json", "apinfo.json", "rwgeo.json", "data/wx/airports.json", "data/sigmet/latest.json", "data/pirep/latest.json", "data/sat/index.json", LAND_URL, "geo/borders.json", "geo/regions.json", "geo/cities.json"]);
+    const want = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", ...FONTS, "airports.json", "apinfo.json", "rwgeo.json", "data/wx/airports.json", "data/sigmet/latest.json", "data/pirep/latest.json", "data/sat/index.json", LAND_URL, "geo/borders.json", "geo/water.json", "geo/regions.json", "geo/cities.json"]);
     if (SAT) want.add("data/sat/now.png?" + encodeURIComponent(SAT.meta.made));
     if (D) for (const e of [D.from, D.to]) if (FLW[e.code.slice(0, 2)]) want.add("flown/" + e.code.slice(0, 2) + ".json");
     if (D) for (const e of [D.from, D.to]) if ((PLC.get(e.code) || {}).paths) want.add(`places/${e.code}.gz`);
