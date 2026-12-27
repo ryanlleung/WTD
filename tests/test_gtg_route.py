@@ -1235,6 +1235,20 @@ def test_claude_review_is_capped_and_shut_in():
     assert "sk-ant" not in cr.clean("bad key sk-ant-api03-Ab_c-9 given")
 
 
+def test_false_jumps_dropped_from_flown_paths():
+    import tracks as tr
+    line = [[round(60 - 0.1 * i, 2), round(30 - 0.45 * i, 2)] for i in range(60)]     # a point every 27 km, made up
+    assert tr.drop_jumps(line) == line
+    jumps = {20: [58.4, 24.0], 21: [58.7, 21.9], 23: [57.0, 20.3], 24: [57.2, 21.5]}   # sideways and backwards
+    got = tr.drop_jumps([jumps.get(i, p) for i, p in enumerate(line)])
+    assert got == [p for i, p in enumerate(line) if i not in jumps], got
+    real = line[:30] + [[round(57.1 - 0.23 * i, 2), round(16.95 - 0.1 * i, 2)] for i in range(1, 30)]   # a real turn of 45 degrees stays
+    assert tr.drop_jumps(real) == real
+    hold = line[:3] + [line[1], line[2]] + line[3:]                                    # so does holding near the airport
+    assert tr.drop_jumps(hold) == hold
+    assert tr.drop_jumps([]) == [] and tr.drop_jumps(line[:2]) == line[:2]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

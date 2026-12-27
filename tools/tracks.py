@@ -37,6 +37,9 @@ DAYS_BACK = 6           # how far back to look for a flight
 WANT = 3                # paths to keep per flight
 END_KM = 60             # the path near each airport is kept in detail this far out (cut_ends)
 MIN_GAP_KM = 25         # thin the path to points at least this far apart
+JUMP_TURN = 80          # a sharper turn than this (degrees) on the way means false positions (drop_jumps)
+JUMP_KM = 150           # but not this near the ends of the path
+JUMP_SPAN = 12          # points looked at either side of one
 FRESH_H = 20            # reuse the published file if it is newer than this
 ARCHIVE = "https://github.com/adsblol/globe_history_{y}/releases/download/{tag}/{name}"
 ARCHIVE_API = "https://api.github.com/repos/adsblol/globe_history_{y}/releases/tags/{tag}"
@@ -93,6 +96,53 @@ def km(a, b):
     la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
     h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
     return 12742 * math.asin(min(1, math.sqrt(h)))
+
+
+def bearing(a, b):
+    """Rough compass direction from a to b, good enough for points some 25 km apart."""
+    return math.degrees(math.atan2((b[1] - a[1]) * math.cos(math.radians((a[0] + b[0]) / 2)), b[0] - a[0]))
+
+
+def bend(a, b, c):
+    """How far the path a, b, c turns at b, 0 to 180 degrees."""
+    return abs((bearing(b, c) - bearing(a, b) + 180) % 360 - 180)
+
+
+def drop_jumps(pts):
+    """The path without the false positions aircraft report where GPS is jammed (over the Baltic, say): they jump
+    sideways and backwards. Only stretches with a turn no airliner makes on its way (over JUMP_TURN, more than JUMP_KM
+    from either end, where holding is normal) are touched. There the points kept are those that make the
+    longest smooth way through, each turn over 20 degrees costing a point for every further 10."""
+    n = len(pts)
+    bad = [i for i in range(1, n - 1) if bend(pts[i - 1], pts[i], pts[i + 1]) > JUMP_TURN
+           and min(km(pts[0], pts[i]), km(pts[-1], pts[i])) > JUMP_KM]
+    spans = []
+    for i in bad:                          # stretches with some good points either side; near ones together
+        lo, hi = max(0, i - JUMP_SPAN), min(n - 1, i + JUMP_SPAN)
+        if spans and lo <= spans[-1][1]:
+            spans[-1][1] = hi
+        else:
+            spans.append([lo, hi])
+    out = list(pts)
+    for lo, hi in reversed(spans):
+        w = pts[lo:hi + 1]
+        best = {(0, j): (1 if j < len(w) - 1 else 0, None) for j in range(1, len(w))}     # (last point but one, last): score, the one before
+        for j in range(1, len(w)):
+            for i in range(j):
+                if (i, j) not in best:
+                    continue
+                for k in range(j + 1, len(w)):
+                    score = best[i, j][0] + 1 - max(0, bend(w[i], w[j], w[k]) - 20) / 10
+                    if (j, k) not in best or score > best[j, k][0]:
+                        best[j, k] = (score, i)
+        at = max((e for e in best if e[1] == len(w) - 1), key=lambda e: best[e][0])
+        keep = [at[1]]
+        while at:
+            keep.append(at[0])
+            prev = best[at][1]
+            at = None if prev is None else (prev, at[0])
+        out[lo:hi + 1] = [w[i] for i in reversed(keep)]
+    return out
 
 
 def thin_path(path):
@@ -520,6 +570,10 @@ def main():
     if q:
         by_hand(routes[todo[0]["flight"]], q)
     fetch(todo, routes, airports)
+    for d in routes.values():              # saved paths too
+        for t in d["tracks"]:
+            if not t.get("hand"):
+                t["pts"] = drop_jumps(t["pts"])
     try:                                   # did each path go round the rough air? (needs numpy and pillow)
         import avoid
         avoid.add_avoid(routes, coords, time.time(), log)
