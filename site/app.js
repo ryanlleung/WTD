@@ -334,16 +334,72 @@ function edrAt2(P, i, fl) {
   return m;
 }
 function planFl(t) { const P = D.points, [i0, i1, w] = bracket(P, t, "t"); return P[i0].fl * (1 - w) + P[i1].fl * w; }
-// the level used along the flight: the plan, or a level set by hand as the cruise, with the climb and descent kept round it
 // The heights between the two ends' paths (D.ramp, from ilsSync: [minute, FL] where the way out ends and the way in begins):
 // the highest you can be, climbing from the one at PROF_UP and coming down to the other at PROF_DN, so a climb only climbs
 // and a descent only descends. Steeper when the time between is too short for that.
 const rampFl = ([[ta, ha], [tb, hb]], t) => { const g = (hb - ha) / Math.max(0.1, tb - ta); return Math.min(ha + Math.max(PROF_UP, g) * (t - ta), hb + Math.max(PROF_DN, -g) * (tb - t)); };
-function altFl(t) {
-  if (S.alt !== "fixed") return planFl(t);
-  if (D.ramp) return Math.min(S.fl, t > D.ramp[0][0] && t < D.ramp[1][0] ? rampFl(D.ramp, t) : planFl(t));
+// a cruise level with the climb and descent kept round it
+function capFl(fl, t) {
+  if (D.ramp) return Math.min(fl, t > D.ramp[0][0] && t < D.ramp[1][0] ? rampFl(D.ramp, t) : planFl(t));
   const dur = D.duration_min, climb = (R && R.climb_min) || 25, descent = (R && R.descent_min) || 30;
-  return t <= 0 || t >= dur ? 0 : Math.min(S.fl, S.fl * t / climb, S.fl * (dur - t) / descent);
+  return t <= 0 || t >= dur ? 0 : Math.min(fl, fl * t / climb, fl * (dur - t) / descent);
+}
+// Altitudes set by hand are kept with the time each was set (S.alts, oldest first: ts; fl, or null for "the plan again"; dn: going
+// down from here on; m: the minute of the flight, when the clock itself is set by hand). Each holds until the next; before the
+// first it is the plan. Their minutes follow the flight's clock, so they move with it when a position corrects it.
+let ALTK = null;
+function altSteps() {
+  const A = S.alts && S.alts.length ? S.alts : null, tk = S.takeoff || Date.parse(D.dep_utc), P = D.points, was = ALTK;
+  if (was && was.P === P && was.ramp === D.ramp && was.A === A && was.alt === S.alt && was.fl === S.fl && was.tk === tk && was.pace === S.pace) return was;
+  const dur = D.duration_min, pc = A && herePace(), top = (Q, last) => { const m = Math.max(...Q.map(p => p.fl)), W = Q.filter(p => p.fl >= m - 1); return [(last ? W[W.length - 1] : W[0]).t, m]; };
+  const [toc, c0] = top(P.filter(p => p.t <= Math.max(P[0].t, Math.min(40, dur / 2)))), [tod] = top(P.filter(p => p.t >= Math.min(dur, Math.max(dur - 45, dur / 2))), true);
+  const at = e => !e.ts ? -1 : e.m != null ? e.m : pc ? (pc.at - tk) / 60000 + (e.ts - pc.at) / 60000 * pc.k : (e.ts - tk) / 60000;
+  const L = (A || (S.alt === "fixed" ? [{ ts: 0, fl: S.fl }] : [])).map(e => ({ fl: e.fl, dn: e.dn, t: Math.max(-1, Math.min(dur, at(e))) })).sort((a, b) => a.t - b.t);
+  // set before takeoff, or in the climb far above where the plan has you: the cruise you will climb to, not where you are
+  for (const e of L) e.cruise = e.fl != null && !e.dn && (e.t <= 0 || e.t < toc && e.fl > planFl(e.t) + 60);
+  const K = ALTK = { P, ramp: D.ramp, A, alt: S.alt, fl: S.fl, tk, pace: S.pace, L, dur, toc, c0, tod, pts: null };
+  L.forEach((e, i) => { e.v = e.fl == null ? altAt(K, i - 1, e.t) : altFrom(K, i, e.t); });
+  return K;
+}
+// The height at minute t from step i alone (-1: the plan). hold: as if the descent hadn't started.
+function altFrom(K, i, t, hold) {
+  const u = hold ? Math.min(t, K.tod) : t, e = K.L[i]; if (!e) return planFl(u);
+  const T = e.t, dur = K.dur;
+  if (e.fl == null) return Math.max(e.v - Math.max(PROF_DN, e.v / Math.max(0.1, dur - T)) * (t - T), Math.min(e.v + PROF_UP * (t - T), planFl(u)));
+  if (e.cruise) return capFl(e.fl, u);
+  const v = !e.dn && T < K.toc && e.fl < K.c0 - 40 ? Math.min(K.c0, e.fl + PROF_UP * (t - T)) : e.fl; if (hold) return v;   // set in the climb: still climbing
+  const [tb, hb] = D.ramp ? D.ramp[1] : [dur, 0], need = (e.fl - hb) / Math.max(0.1, tb - T);
+  if (T < tb) return Math.min(v, t > tb ? planFl(t) : hb + Math.max(e.dn ? 0 : D.ramp ? PROF_DN : e.fl / ((R && R.descent_min) || 30), need) * (tb - t));
+  const end = planFl(dur); return Math.min(v, end + (planFl(t) - end) * Math.max(1, (e.fl - end) / Math.max(1, planFl(T) - end)));   // on the way in: as the plan, from this height
+}
+// The same, reaching the next step's height by the time it was set: a change of level is flown just before it, at the usual rates.
+function altAt(K, i, t) {
+  const n = K.L[i + 1]; if (!n || n.fl == null || n.cruise) return altFrom(K, i, t);
+  const e = K.L[i], T = e ? e.t : 0, k = Math.abs(n.fl - (e ? e.v : planFl(0))) / Math.max(0.1, n.t - T), left = Math.max(0, n.t - t);
+  return Math.max(n.fl - Math.max(PROF_UP, k) * left, Math.min(n.fl + Math.max(PROF_DN, k) * left, altFrom(K, i, t, n.fl > altFrom(K, i, n.t))));
+}
+// the level used along the flight: the plan, with the altitudes set by hand in it
+function altFl(t) {
+  const K = altSteps(); if (!K.L.length) return planFl(t);
+  let i = K.L.length - 1; while (i >= 0 && K.L[i].t > t) i--;
+  return altAt(K, i, t);
+}
+const altHand = () => altSteps().L.length > 0;
+const altKey = () => [S.alt, S.fl, S.alts && S.alts.length ? JSON.stringify(S.alts) + S.takeoff : ""].join();
+// The route's points, with one more wherever the altitudes set by hand bend the path, for drawing its height
+function flyPts() {
+  const K = altSteps(), P = D.points; if (!K.L.length) return P; if (K.pts) return K.pts;
+  const T = K.L.map(e => e.t).filter(t => t > 0 && t < K.dur); let a = altFl(0), b = altFl(1);
+  for (let t = 1; t < K.dur - 1; t++) { const c = altFl(t + 1); if (Math.abs(c - 2 * b + a) > 0.6) T.push(t); a = b; b = c; }
+  const has = new Set(P.map(p => Math.round(p.t * 4)));
+  return K.pts = [...P, ...[...new Set(T)].filter(t => !has.has(Math.round(t * 4))).map(t => { const [i0, i1, w] = bracket(P, t, "t"); return { ...P[w < 0.5 ? i0 : i1], ...trackAt(t), t }; })].sort((x, y) => x.t - y.t);
+}
+// One more altitude in the list. Within a minute of the last tap it is still the same setting (stepping to the right one).
+function altPush(A, e, now) {
+  A = A.slice(); const last = A[A.length - 1];
+  if (last && last.ts && now - last.u < 60000) { e = { ...e, ts: last.ts, m: last.m }; A.pop(); }
+  const b = A[A.length - 1]; if (e.fl == null && (!b || b.fl == null)) return A;   // the plan already
+  A.push({ ts: now, ...e, u: now }); return A.slice(-40);
 }
 // Where you are (or were, or will be) at minute tv: the route, shifted by how far your position is off it now.
 function youAt(st, tv) {
@@ -392,8 +448,27 @@ function nearestOn(P, lat, lon) {
 // route bent through the fix: the gap to the plan grows from the departure airport to
 // where you are and closes again by the destination. Works offline from the saved maps.
 let bend = null;
+// The route moved through a fix: b.f (share of the way along) by dlat, dlon, closing again by the destination. f0: where the
+// move starts, the departure airport or the last position entered before it.
+function bendBy(route, b, f0) {
+  return route.map((p, i) => { const x = i / (route.length - 1), w = x <= f0 ? 0 : x <= b.f ? (x - f0) / (b.f - f0) : (1 - x) / (1 - b.f); return { lat: Math.max(-89, Math.min(89, p.lat + b.dlat * w)), lon: p.lon + b.dlon * w }; });
+}
+// The route through every position entered by hand (E, oldest first), however old: between two of them the move goes evenly from
+// one to the other. A later one wins over an earlier one it can't follow (further along, or too far away for the time between).
+// Returns { route, at: [{ f, d }] }.
+function hereBend(route, E) {
+  const n = route.length, A = [];
+  for (const e of E) {
+    const N = nearestOn(route, e.lat, e.lon), f = N.x / (n - 1); if (f < 0.02 || f > 0.98) continue;
+    while (A.length) { const a = A[A.length - 1]; if (a.f < f - 0.002 && gcKm(a.e, e) <= 1400 * (e.ts - a.e.ts) / 3.6e6) break; A.pop(); }
+    A.push({ f, d: N.d, dlat: e.lat - N.lat, dlon: (((e.lon - N.lon) + 540) % 360) - 180, e });
+  }
+  if (!A.length) return { route, at: A };
+  const K = [{ f: 0, dlat: 0, dlon: 0 }, ...A, { f: 1, dlat: 0, dlon: 0 }];
+  return { at: A, route: route.map((p, i) => { const [a, b, w] = bracket(K, i / (n - 1), "f"), m = k => K[a][k] * (1 - w) + K[b][k] * w; return { lat: Math.max(-89, Math.min(89, p.lat + m("dlat"))), lon: p.lon + m("dlon") }; }) };
+}
 function follow() {
-  if (!R || !R.world || !WF || !WX || !F || F.rev || fixNow() !== "air") return;
+  if (!R || !R.world || !WF || !WX || !F || F.rev || pos && pos.ife || fixNow() !== "air") return;   // a position you entered: hereUse
   const base = R.base || R.route, key = WF.from.code + WF.to.code, mine = bend && bend.key === key;
   const N = nearestOn(base, pos.lat, pos.lon), f = N.x / (base.length - 1);
   if (N.d < (mine ? 25 : 40) || f < 0.02 || f > 0.98) { if (mine && N.d < 25) { bend = null; buildWorld(); } return; }
@@ -441,15 +516,15 @@ function takeFix(c, ts) {
 }
 function clockReset() { S.takeoff = null; S.takeoffHow = null; S.hereTk = null; S.pace = null; S.fixes = null; S.gpsLast = null; S.manualT = 0; }
 // The clock and a set altitude belong to one flight: put away when another is opened (wtd:clocks), and back when you return to it.
-const CLOCK = ["takeoff", "takeoffHow", "hereTk", "pace", "fixes", "gpsLast", "alt", "fl", "baro"];
+const CLOCK = ["takeoff", "takeoffHow", "hereTk", "pace", "fixes", "gpsLast", "alt", "fl", "alts", "baro"];
 function flightClock() {
   if (!WF || !WF.from || !WF.to) return;
   const k = wfKey(WF), dep = WF.depMs, was = S.flt, same = e => e.k === k && Math.abs(e.dep - dep) < 12 * 3600e3, off = () => S.takeoff && Math.abs(S.takeoff - dep) > 14 * 3600e3;
   if (was && same(was) || !was && !off()) { S.flt = { k, dep }; save("wtd:state", S); return; }
   const all = (load("wtd:clocks") || []).filter(e => e && e.k && !(was && e.k === was.k && Math.abs(e.dep - was.dep) < 12 * 3600e3)), back = all.find(same);
-  if (was && (S.takeoff || S.alt === "fixed")) all.unshift({ ...was, ...Object.fromEntries(CLOCK.map(x => [x, S[x]])) });
+  if (was && (S.takeoff || S.alt === "fixed" || S.alts && S.alts.length)) all.unshift({ ...was, ...Object.fromEntries(CLOCK.map(x => [x, S[x]])) });
   save("wtd:clocks", all.slice(0, 6));
-  clockReset(); S.alt = "auto"; S.baro = null; if (back) CLOCK.forEach(x => { if (x in back) S[x] = back[x]; });
+  clockReset(); S.alt = "auto"; S.alts = null; S.baro = null; if (back) CLOCK.forEach(x => { if (x in back) S[x] = back[x]; });
   if (off()) clockReset();
   if (S.mode === "manual") S.mode = "auto";
   for (const [id, v] of [["alt", S.alt], ["mode", S.mode]]) $(id).value = v;
@@ -473,16 +548,15 @@ function current() {
   const tc = Math.max(0, Math.min(dur, t));
   let fl, flHow, gpsFl = null;
   if (fix === "air" && pos.alt != null && pos.alt > 1500) gpsFl = pos.alt * 3.28084 / 100;
-  if (S.alt === "fixed") { fl = altFl(tc); flHow = "fixed"; }
+  if (S.alt === "fixed") { const L = altSteps().L; fl = altFl(S.mode === "manual" ? tc : Math.max(tc, L[L.length - 1].t)); flHow = "fixed"; }   // never from before it was set
   else if (S.alt === "auto" && gpsFl != null) { fl = gpsFl; flHow = "GPS altitude"; }
-  else { fl = planFl(tc); flHow = "planned"; }
+  else { fl = altFl(tc); flHow = "planned"; }
   // takeoff is worked back from the minute shown, so every clock time on the page (the map's label, landing, the
   // forecast's moment) agrees with the phone's clock
   return { t, tc, dur, how, off, at, gate: fix === "gate", fl, flHow, gpsFl, depMs, tk: now - t * 60000 };
 }
 function futureFl(st, tt) {
-  if (S.alt === "fixed") return altFl(tt);
-  const p = planFl(tt);
+  const p = altFl(tt); if (S.alt === "fixed") return p;
   if (st.flHow === "GPS altitude" && p >= st.fl - 20) return st.fl;
   return p;
 }
@@ -667,7 +741,7 @@ function xsAxes(W, H) {
 // The sliders' tracks, coloured by the turbulence along them, and their lines on the chart: the time shown, an altitude set by hand.
 let TRACKS = "";
 function tracks(st, mm) {
-  const LL = D.levels_fl, lo = LL[0], hi = LL[LL.length - 1], set = S.layerFl, key = [R && R.sig, D.generated_utc, D.dep_utc, D.points.length, D.from.code, S.alt, S.fl, set, S.v3top, up3(), warnsAhead(st).map(w => w.s.hazard + w.t0 + "-" + w.t1).join("/"), Math.round(st.t), Math.round(mm.tv), mm.ring, mm.all, viewNow(), darkNow(), $("xs").clientWidth, $("xs").clientHeight].join();
+  const LL = D.levels_fl, lo = LL[0], hi = LL[LL.length - 1], set = S.layerFl, key = [R && R.sig, D.generated_utc, D.dep_utc, D.points.length, D.from.code, altKey(), set, S.v3top, up3(), warnsAhead(st).map(w => w.s.hazard + w.t0 + "-" + w.t1).join("/"), Math.round(st.t), Math.round(mm.tv), mm.ring, mm.all, viewNow(), darkNow(), $("xs").clientWidth, $("xs").clientHeight].join();
   xsLines(mm); if (TRACKS === key) return; TRACKS = key;
   const grad = (n, f) => { const out = []; let was = null, i0 = 0; for (let i = 0; i <= n; i++) { const c = i < n ? f((i + .5) / n) : null; if (c !== was) { if (was) out.push(`${was} ${i0 / n * 100}% ${i / n * 100}%`); was = c; i0 = i; } } return `linear-gradient(90deg,${out.join()})`; };
   const col = (t, fl) => { const c = t < 0 || t > st.dur ? -1 : cat(edrAt(t, fl)); return c < 0 ? css("--na") : catColor(c); };
@@ -718,7 +792,9 @@ function xsWxIcon(g, c, x, y) {
 // The turbulence on the chart as one smooth picture (before 23 Dec a bar per 5-minute route point, which looked like blocks,
 // most of all in the stretched climb and descent). The forecast's values at the route points and levels are joined by curves
 // that pass through every value and never go past it (xsCurve), so a patch is no larger or stronger than the forecast says.
-// Worked out once per flight, size and colours, at one sample per screen point across and one per two up.
+// Worked out once per flight, size and colours, at one sample per screen point across and one per two up. Zoomed in (A.z times) the
+// rounding is as wide on the chart as on the whole one, not on the screen, so a patch has the same shape at every zoom.
+// A.crop: the samples to draw (first and last across, then up and down); those round them are only there for the rounding.
 function xsCurve(x, v) {                    // slopes at the points of a curve through them that doesn't overshoot
   const n = x.length, d = new Float64Array(n), s = i => (v[i + 1] - v[i]) / (x[i + 1] - x[i] || 1);
   for (let i = 1; i < n - 1; i++) { const a = s(i - 1), b = s(i); d[i] = a * b > 0 ? 2 * a * b / (a + b) : 0; }
@@ -728,7 +804,7 @@ const xsOn = (a, b, da, db, h, w) => { const u = w * w, c = u * w; return a * (2
 let XSF = null, XSZ = null;                // the whole chart, and the part in view at the zoom it was made for
 function xsField(W, A, was) {
   W = Math.round(W);
-  const P = D.points, L = D.levels_fl, H = Math.round((A.pb - A.t) / 2), T = D.thresholds, maybe = ov("maybe"), lut = edrLut(), key = [W, H, D.duration_min, maybe, lut.key, A.f0, A.f1, A.T(0), A.T(W)].join();
+  const P = D.points, L = D.levels_fl, H = Math.round((A.pb - A.t) / 2), T = D.thresholds, maybe = ov("maybe"), lut = edrLut(), zm = A.z || 1, [cx0, cx1, cy0, cy1] = A.crop || [0, W, 0, H], key = [W, H, D.duration_min, maybe, lut.key, A.f0, A.f1, A.T(0), A.T(W)].join();
   if (was && was.P === P && was.key === key) return was;
   const n = P.length, fl = r => A.f1 - (r + .5) / H * (A.f1 - A.f0), B = Array.from({ length: H }, (_, r) => bracket(L, fl(r)));
   const V = new Float32Array(n * H).fill(NaN), Q = new Float32Array(n * H), M = maybe ? new Float32Array(n * H) : null, X = P.map(p => A.X(p.t));
@@ -749,7 +825,7 @@ function xsField(W, A, was) {
     const m = Math.max(0, Math.min(P[n - 1].t, A.T(x + .5))); while (k < n - 2 && t[k + 1] <= m) k++;
     const a = k * H, k1 = Math.min(n - 1, k + 1), b = k1 * H, h = t[k1] - t[k], w = h ? Math.min(1, (m - t[k]) / h) : 0, na = V[a] !== V[a], nb = V[b] !== V[b], o = x * H;
     if (w < .5 ? na : nb) { bad[x] = 1; const u = none[none.length - 1]; if (u && u[1] === x) u[1]++; else none.push([x, x + 1]); if (x) { F.copyWithin(o, o - H, o); G.copyWithin(o, o - H, o); } continue; }
-    const near = []; for (const i of [k - 1, k, k + 1, k + 2]) if (i >= 0 && i < n && V[i * H] === V[i * H] && Math.abs(X[i] - x - .5) <= 1.5) near.push([i * H, Math.abs(X[i] - x - .5) <= 1]);   // a short patch still gets two or three points of width
+    const near = []; for (const i of [k - 1, k, k + 1, k + 2]) if (i >= 0 && i < n && V[i * H] === V[i * H] && Math.abs(X[i] - x - .5) <= 1.5 * zm) near.push([i * H, Math.abs(X[i] - x - .5) <= zm]);   // a short patch still gets two or three points of width
     for (let r = 0; r < H; r++) {
       let v = na ? V[b + r] : nb ? V[a + r] : xsOn(V[a + r], V[b + r], dT[a + r], dT[b + r], h, w); for (const [i, one] of near) { const u = V[i + r]; if (u > v && (one || u >= T.moderate)) v = u; }
       F[o + r] = v; G[o + r] = Q[a + r] * (1 - w) + Q[b + r] * w; if (U) U[o + r] = M[a + r] * (1 - w) + M[b + r] * w;
@@ -758,34 +834,37 @@ function xsField(W, A, was) {
   }
   // rounded off over a few screen points, since the maps' own cells (40 km, 0.02 steps) are as wide as that; a patch too small to
   // survive it keeps its own shape
-  const S2 = xsBlur(xsBlur(F, W, H, 3, 1), W, H, 3, 2), G2 = xsBlur(G, W, H, 3, 2), U2 = U && xsBlur(xsBlur(U, W, H, 4, 2), W, H, 4, 2), K = new Uint8Array(W * H), K2 = new Uint8Array(W * H);
+  const soft = (a, r, q) => xsBlur(a, W, H, ((2 * r + 1) * zm - 1) / 2, ((2 * q + 1) * zm - 1) / 2), S2 = soft(soft(F, 3, 1), 3, 2), G2 = soft(G, 3, 2), U2 = U && soft(soft(U, 4, 2), 4, 2), K = new Uint8Array(W * H), K2 = new Uint8Array(W * H);
   const lev = v => v < T.light ? 0 : v < T.moderate ? 1 : v < T.severe ? 2 : 3, N = K.length, near6 = (a, b, step, len, z) => {   // the roughest within z samples either way
-    for (let i = 0; i < N; i++) if (a[i]) { const u = step === 1 ? i % H : i / H | 0, v = a[i]; for (let q = -Math.min(z, u); q <= Math.min(z, len - 1 - u); q++) if (b[i + q * step] < v) b[i + q * step] = v; } };
+    for (let o = 0; o < N; o += step === 1 ? H : 1) { if (step > 1 && o >= H) break;
+      for (let c = 1; c < 4; c++) for (const [i0, by] of [[0, 1], [len - 1, -1]]) for (let q = 0, i = i0, last = -1e9; q < len; q++, i += by) { const n = o + i * step; if (a[n] >= c) last = q; if (q - last <= z && b[n] < c) b[n] = c; } } };
   let some = false; for (let i = 0; i < N; i++) if ((K[i] = lev(S2[i])) || F[i] >= T.light) some = true;
-  if (some) { const K1 = new Uint8Array(N); near6(K, K1, H, W, 6); near6(K1, K2, 1, H, 3); for (let i = 0; i < N; i++) if (F[i] >= T.light && lev(F[i]) > K2[i]) S2[i] = F[i]; }
-  // drawn flat, two samples per screen point: one colour per category up to a clean edge, light stripes where the forecast
-  // before this one had it smoother, one paler tone past the last map and for WTD's estimate (shading by strength, before 24 Dec, made the patches look raised)
-  const OW = 2 * W, OH = 4 * H, c = document.createElement("canvas"); c.width = OW; c.height = OH;
-  const g = c.getContext("2d"), im = g.createImageData(OW, OH), d = im.data, C = [0, 1, 2, 3].map(q => rgbOf(catColor(q))), ink = rgbOf(css("--ink")), TT = [0, T.light, T.moderate, T.severe];
+  if (some) { const K1 = new Uint8Array(N); near6(K, K1, H, W, Math.round(6 * zm)); near6(K1, K2, 1, H, Math.round(3 * zm)); for (let i = 0; i < N; i++) if (F[i] >= T.light && lev(F[i]) > K2[i]) S2[i] = F[i]; }
+  // drawn two samples per screen point, in the flat map's and globe's own colours (edrLut) as they look on the land there, up to a
+  // clean edge; light stripes where the forecast before this one had it smoother, paler past the last map and for WTD's estimate
+  const OW = 2 * (cx1 - cx0), OH = 4 * (cy1 - cy0), c = document.createElement("canvas"); c.width = OW; c.height = OH;
+  const g = c.getContext("2d"), im = g.createImageData(OW, OH), d = im.data, C = [0, 1, 2, 3].map(q => rgbOf(catColor(q))), ink = rgbOf(css("--ink")), TT = [0, T.light, T.moderate, T.severe], TI = [0, T.light, T.moderate, T.severe, 2.55].map(v => Math.round(v * 100));
+  const alpha = a => (a[1] >>> 24) / 255, sure = alpha(lut.sure), faint = alpha(lut.est), hal = alpha(lut.halo), land = rgbOf(css("--land")), full = lut.rgb.map(a => a.map((v, n) => land[n] + (v - land[n]) * sure));
+  const shade = (pal, v, q) => { const f = Math.max(TI[q], Math.min(TI[q + 1] - 1, v * 100)), i = Math.floor(f), a = pal[i], b = pal[Math.min(255, i + 1)], w = f - i; return w ? [a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w, a[2] + (b[2] - a[2]) * w] : a; };   // a value's colour, kept inside category q; between the maps' steps blended, or they show as rings
   const xp = P.find(p => p.xt), xt = xp ? xp.t : null, sx = (A.sx || 0) + (A.sy || 0), estR = D.est_below_fl ? (A.f1 - D.est_below_fl) / (A.f1 - A.f0) * H : Infinity;   // from that row down it is WTD's estimate
-  for (let X2 = 0; X2 < OW; X2++) {
-    const x = X2 >> 1; if (bad[x]) continue; const past = xt != null && A.T(x + .5) >= xt;
+  for (let X3 = 0; X3 < OW; X3++) {
+    const X2 = X3 + 2 * cx0, x = X2 >> 1; if (bad[x]) continue; const past = xt != null && A.T(x + .5) >= xt;
     const fx = Math.max(0, Math.min(W - 1, X2 / 2 - .25)), x0 = Math.min(W - 2, Math.floor(fx)), u = fx - x0, i0 = x0 * H, i1 = i0 + H;
-    for (let Y2 = 0; Y2 < OH; Y2++) {
-      const fy = Math.max(0, Math.min(H - 1, Y2 / 4 - .375)), y0 = Math.min(H - 2, Math.floor(fy)), w = fy - y0, a = S2[i0 + y0], b = S2[i1 + y0], a1 = S2[i0 + y0 + 1], b1 = S2[i1 + y0 + 1];
+    for (let Y3 = 0; Y3 < OH; Y3++) {
+      const Y2 = Y3 + 4 * cy0, fy = Math.max(0, Math.min(H - 1, Y2 / 4 - .375)), y0 = Math.min(H - 2, Math.floor(fy)), w = fy - y0, a = S2[i0 + y0], b = S2[i1 + y0], a1 = S2[i0 + y0 + 1], b1 = S2[i1 + y0 + 1];
       const near = i0 + y0 + (u > .5 ? H : 0) + (w > .5 ? 1 : 0), m = U2 ? lev(U2[near]) : 0; if (!m && a < T.light && b < T.light && a1 < T.light && b1 < T.light) continue;
-      const v = (a * (1 - u) + b * u) * (1 - w) + (a1 * (1 - u) + b1 * u) * w, o = (Y2 * OW + X2) * 4;
+      const v = (a * (1 - u) + b * u) * (1 - w) + (a1 * (1 - u) + b1 * u) * w, o = (Y3 * OW + X3) * 4;
       const dx = ((b - a) * (1 - w) + (b1 - a1) * w) / 2, dy = ((a1 - a) * (1 - u) + (b1 - b) * u) / 4, sl = Math.max(1e-5, Math.hypot(dx, dy)), on = q => Math.max(0, Math.min(1, .5 + (v - TT[q]) / sl));   // how much of the sample is past the threshold
-      const k = on(1), top = Math.max(1, lev(v)), less = top - G2[near] >= .5; let col = C[1];
-      for (let q = 2; q < 4; q++) { const z = on(q); if (z > 0) col = [0, 1, 2].map(n => col[n] + (C[q][n] - col[n]) * z); }
+      const k = on(1), top = Math.max(1, lev(v)), less = top - G2[near] >= .5, pale = past || less && fy >= estR, pal = pale ? lut.rgb : full; let col = shade(pal, v, 1);
+      for (let q = 2; q < 4; q++) { const z = on(q); if (z > 0) { const w = shade(pal, v, q); col = [0, 1, 2].map(n => col[n] + (w[n] - col[n]) * z); } }
       if (v >= T.severe && (v - T.severe) / sl < 2) col = ink;   // severe has an edge too, so it isn't told by colour alone
       if (less && !past && fy < estR) {        // less sure: light stripes, 10 points apart, fixed to the chart
         const p = 10, e = Math.abs(((sx + X2 / 2 + Y2 / 2) % p) - p / 2) * Math.SQRT1_2, s = Math.max(0, Math.min(1, (p * STRIPE.w / 2 * Math.SQRT1_2 - e) * 2 + .5)) * STRIPE.a; if (s) col = col.map(c => c + (255 - c) * s); }
-      const al = k * (less && top < 3 && (past || fy >= estR) ? .55 : 1); if (al < .22 && m) { col = C[m]; }
-      d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = 255 * Math.max(al, m ? .22 : 0);
+      const al = k * (pale ? faint : 1); if (al < hal && m) { col = C[m]; }
+      d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = 255 * Math.max(al, m ? hal : 0);
     }
   }
-  g.putImageData(im, 0, 0); return { P, key, c, none };
+  g.putImageData(im, 0, 0); return { P, key, c, none: none.map(([a, b]) => [Math.max(a, cx0) - cx0, Math.min(b, cx1) - cx0]).filter(([a, b]) => b > a) };
 }
 // The turbulence on the chart. Zoomed in, the part in view and some way round it is worked out again at that zoom, a moment
 // after the fingers have left it; until then the pictures there are stand in, stretched.
@@ -801,7 +880,8 @@ function xsPaint(g, W, A, hatch) {
     if (!XV.down.size && still < 140) XV.timer = setTimeout(xsSoon, 150 - still);
     else if (!XV.down.size) {
       const u0 = Math.max(0, Math.floor(vx - W * .4)), u1 = Math.min(Math.ceil(U), Math.ceil(vx + W * 1.4)), v0 = Math.max(0, Math.floor((vy - h * .3) / 2) * 2), v1 = v0 + Math.ceil((Math.min(V, vy + h * 1.3) - v0) / 2) * 2, fl = v => f1 - v / V * (f1 - f0);
-      XSZ = { z, base: XSF.key, u0, u1, v0, v1, F: xsField(u1 - u0, { X: m => X1(m) * z - u0, T: x => T1((x + u0) / z), t: 0, pb: v1 - v0, f0: fl(v1), f1: fl(v0), sx: u0, sy: v0 }) };
+      const m = Math.ceil(7 * z), a0 = Math.max(0, u0 - 2 * m), a1 = Math.min(Math.ceil(U), u1 + 2 * m), b0 = Math.max(0, v0 - 2 * m), b1 = v1 >= V ? v1 : v1 + 2 * m;   // as far as the rounding reaches
+      XSZ = { z, base: XSF.key, u0, u1, v0, v1, F: xsField(a1 - a0, { X: m => X1(m) * z - a0, T: x => T1((x + a0) / z), t: 0, pb: b1 - b0, f0: fl(b1), f1: fl(b0), sx: a0, sy: b0, z, crop: [u0 - a0, u1 - a0, (v0 - b0) / 2, (v1 - b0) / 2] }) };
     }
   }
   const Q = XSZ && XSZ.F.P === XSF.P && XSZ.base === XSF.key ? XSZ : null, k = Q && z / Q.z, r = Q && [e0 + Q.u0 * k, t + y0 + Q.v0 * k, (Q.u1 - Q.u0) * k, (Q.v1 - Q.v0) * k];
@@ -809,11 +889,13 @@ function xsPaint(g, W, A, hatch) {
   if (r) put(Q.F, ...r, k);
   return none;
 }
-function xsBlur(a, W, H, r, q) {            // the mean of 2r + 1 values along, then 2q + 1 up and down (columns of H)
-  const b = new Float32Array(a.length), c = new Float32Array(a.length), k = 2 * r + 1, cl = (v, n) => v < 0 ? 0 : v >= n ? n - 1 : v;
-  for (let y = 0; y < H; y++) { let s = 0; for (let x = -r; x <= r; x++) s += a[cl(x, W) * H + y]; for (let x = 0; x < W; x++) { b[x * H + y] = s / k; s += a[cl(x + r + 1, W) * H + y] - a[cl(x - r, W) * H + y]; } }
-  for (let x = 0; x < W; x++) { const o = x * H; let s = 0; for (let y = -q; y <= q; y++) s += b[o + cl(y, H)]; for (let y = 0; y < H; y++) { c[o + y] = s / (2 * q + 1); s += b[o + cl(y + q + 1, H)] - b[o + cl(y - q, H)]; } }
-  return c;
+function xsBlur(a, W, H, r, q) {            // the mean of 2r + 1 values along, then 2q + 1 up and down (columns of H); with r or q not whole, the ends count in part
+  const run = (a, n, m, s, e, r) => {       // n lines, e apart, of m values, s apart
+    const b = new Float32Array(a.length), R = Math.floor(r + 1e-6), f = Math.max(0, r - R), k = 1 / (2 * r + 1), cl = v => v < 0 ? 0 : v >= m ? m - 1 : v;
+    for (let j = 0; j < n; j++) { const o = j * e; let t = 0; for (let i = -R; i <= R; i++) t += a[o + cl(i) * s];
+      for (let i = 0; i < m; i++) { const u = a[o + cl(i + R + 1) * s]; b[o + i * s] = (t + (f && f * (u + a[o + cl(i - R - 1) * s]))) * k; t += u - a[o + cl(i - R) * s]; } }
+    return b; };
+  return run(run(a, H, W, H, 1, r), W, H, 1, H, q);
 }
 const LG = {};                              // what the chart shows that needs a key
 function legendSync(st) {                  // the second key: only what the screen you are on shows
@@ -968,7 +1050,7 @@ function drawSection(st) {
   }
   // planned profile
   g.lineJoin = "round"; g.beginPath();
-  P.forEach((p, i) => { const y = Y(Math.max(f0, altFl(p.t))); i ? g.lineTo(X(p.t), y) : g.moveTo(X(p.t), y); });
+  flyPts().forEach((p, i) => { const y = Y(Math.max(f0, altFl(p.t))); i ? g.lineTo(X(p.t), y) : g.moveTo(X(p.t), y); });
   g.strokeStyle = css("--bg"); g.globalAlpha = .55; g.lineWidth = 4.5; g.stroke(); g.globalAlpha = 1;   // clear of the colours under it
   g.setLineDash([6, 4]); g.strokeStyle = ink; g.lineWidth = 2; g.stroke(); g.setLineDash([]);
   // altitudes, on top of the shading at the left edge
@@ -2056,7 +2138,7 @@ function drawMap(st, quick) {
   for (const a of ov("paths") ? D.alts || [] : []) {          // the other flown routes, coloured where they would be rough
     g.lineWidth = 2; g.lineCap = "round";
     for (let i = 0; i < a.points.length - 1; i++) {
-      const p = a.points[i], q = a.points[i + 1], c = cat(edrAt2(a.points, i, S.alt === "fixed" ? altFl((p.t + q.t) / 2) : (p.fl + q.fl) / 2));
+      const p = a.points[i], q = a.points[i + 1], c = cat(edrAt2(a.points, i, altHand() ? altFl((p.t + q.t) / 2) : (p.fl + q.fl) / 2));
       if (c < 1) continue;
       const x0 = X(p.lon), x1 = X(q.lon); if (Math.abs(x1 - x0) > W / 2) continue;
       g.strokeStyle = catColor(c); g.beginPath(); g.moveTo(x0, Y(p.lat)); g.lineTo(x1, Y(q.lat)); g.stroke();
@@ -2162,7 +2244,7 @@ function listPatches(st) {
   const P = D.points, out = [];
   let cur = null;
   for (const p of P) {
-    const c = cat(edrAt(p.t, S.alt === "fixed" ? altFl(p.t) : p.fl));
+    const c = cat(edrAt(p.t, altHand() ? altFl(p.t) : p.fl));
     if (c >= 1 && p.fl > 0) {
       if (cur && cur.c === c && p.t - cur.t1 <= 10) cur.t1 = p.t;
       else { if (cur) out.push(cur); cur = { c, t0: p.t, t1: p.t }; }
@@ -2172,7 +2254,7 @@ function listPatches(st) {
   const el = $("patches"); el.textContent = "";
   const spread = () => {                   // the same question asked of every route this flight flew recently
     const A = (D.alts || []).filter(a => a.points.some(p => p.edr.some(v => v != null))); if (A.length < 2) return;
-    const worst = A.map(a => { let m = 0, mins = 0; for (let i = 0; i < a.points.length - 1; i++) { const p = a.points[i]; if (p.fl <= 0) continue; const c = cat(edrAt2(a.points, i, S.alt === "fixed" ? altFl(p.t) : p.fl)); if (c > m) m = c; if (c >= 2) mins += a.points[i + 1].t - p.t; } return { m, mins }; });
+    const worst = A.map(a => { let m = 0, mins = 0; for (let i = 0; i < a.points.length - 1; i++) { const p = a.points[i]; if (p.fl <= 0) continue; const c = cat(edrAt2(a.points, i, altHand() ? altFl(p.t) : p.fl)); if (c > m) m = c; if (c >= 2) mins += a.points[i + 1].t - p.t; } return { m, mins }; });
     const count = k => worst.filter(w => w.m === k).length, parts = [];
     [[3, "severe at worst"], [2, "moderate at worst"], [1, "light at worst"], [0, "smooth throughout"]].forEach(([k, label]) => { if (count(k)) parts.push(`${label} on ${count(k)}`); });
     const rough = worst.filter(w => w.m >= 2).map(w => w.mins), d = document.createElement("div"); d.style.marginTop = "8px"; d.className = "sub";
@@ -2559,7 +2641,7 @@ function sigOnRoute(st) {
 let WAH = { key: "" };                      // kept for the minute: the sliders ask on every step
 function warnsAhead(st) {
   if (!R || !R.world || !SG || st.t > st.dur) return [];
-  const key = [SG.fetched, SG.sigmets.length, Math.round(st.tk / 60000), Math.round(st.tc), Math.round(st.fl), st.dur, S.alt, S.fl].join();
+  const key = [SG.fetched, SG.sigmets.length, Math.round(st.tk / 60000), Math.round(st.tc), Math.round(st.fl), st.dur, altKey()].join();
   if (WAH.key === key && WAH.P === D.points) return WAH.v;
   WAH = { key, P: D.points }; return WAH.v = sigOnRoute(st).filter(h => h.t1 >= st.tc - 2 && st.tk + h.t0 * 60000 <= h.s.to * 1000).map(h => ({ ...h,
     level: D.points.some(p => p.t >= Math.max(h.t0, st.tc - 2) && p.t <= h.t1 && (h.s.top == null || futureFl(st, p.t) <= h.s.top / 100 + 10) && futureFl(st, p.t) >= (h.s.base || 0) / 100 - 10) }));
@@ -3500,13 +3582,13 @@ function draw3D(st, own) {
     if (every) for (let f = every; f <= top; f += every) { const [x, y] = on(n, zOf(f)); g.beginPath(); g.moveTo(x - 3, y); g.lineTo(x, y); g.stroke(); g.fillText(`${f / 10}k`, Math.max(30, x - 5), y); }   // zoomed in, the labels stay on the screen
   }
   // the route: its shadow on the floor, then the layers below it, the line, and the layers above it
-  const P = D.points, plan = altFl, cruise = Math.max(...P.map(p => plan(p.t)));
+  const P = flyPts(), L = P === D.points ? N : P.map(p => Fr.local(p.lat, p.lon)), plan = altFl, cruise = Math.max(...P.map(p => plan(p.t)));
   // faint level lines along the route at the scale's heights: with the Earth's curve the ground (and a level flight)
   // arcs, so the route is read against these, not against the straight scale (Ryan, 18 Dec: the route looked too high mid-flight)
   if (every) { g.save(); g.strokeStyle = css("--sub"); g.globalAlpha = 0.22; g.lineWidth = 1; g.setLineDash([2, 3]);
-    for (let f = every; f <= top; f += every) line(N.map(n => on(n, zOf(f))));
+    for (let f = every; f <= top; f += every) line(L.map(n => on(n, zOf(f))));
     g.restore(); }
-  g.strokeStyle = css("--sub"); g.globalAlpha = 0.5; g.lineWidth = 1.5; line(N.map(n => on(n, 0))); g.globalAlpha = 1;
+  g.strokeStyle = css("--sub"); g.globalAlpha = 0.5; g.lineWidth = 1.5; line(L.map(n => on(n, 0))); g.globalAlpha = 1;
   const cutFl = v3TopFl(), cut = cutFl < top;
   if (cut) {                               // the altitude cut: a dashed outline where the shapes end
     const m = v3Near() ? 2 : 4.6, [a0, a1, b0, b1] = [Fr.a0 - m, Fr.a1 + m, Fr.b0 - m, Fr.b1 + m], go = (p, q) => Array.from({ length: 33 }, (_, i) => ab(p[0] + (q[0] - p[0]) * i / 32, p[1] + (q[1] - p[1]) * i / 32, zOf(cutFl)));
@@ -3516,7 +3598,7 @@ function draw3D(st, own) {
   layers(-1, cruise + 5);
   g.strokeStyle = css("--sub"); g.globalAlpha = 0.35; g.lineWidth = 1;
   for (let h = 0; h * 60 <= st.dur; h++) { const t = Math.min(st.dur, h * 60), q = trackAt(t); line([at(q.lat, q.lon, 0), at(q.lat, q.lon, plan(t))]); }
-  g.globalAlpha = 1; g.lineCap = "round"; g.lineJoin = "round"; g.lineWidth = 5; g.strokeStyle = css("--card"); const up = N.map((n, i) => on(n, zOf(plan(P[i].t)))); line(up);
+  g.globalAlpha = 1; g.lineCap = "round"; g.lineJoin = "round"; g.lineWidth = 5; g.strokeStyle = css("--card"); const up = L.map((n, i) => on(n, zOf(plan(P[i].t)))); line(up);
   g.lineWidth = 3;
   for (let i = 0; i < P.length - 1; i++) {
     const tm = (P[i].t + P[i + 1].t) / 2, a = up[i], b = up[i + 1]; if (!a[2] || !b[2]) continue;
@@ -3525,7 +3607,7 @@ function draw3D(st, own) {
   layers(cruise + 5, 1e9);
   // airports and you, always on top
   g.fillStyle = css("--ink"); g.font = "600 12px B612,system-ui,sans-serif"; g.textAlign = "left"; g.textBaseline = "alphabetic";
-  for (const [i, name] of [[0, D.from.code], [P.length - 1, D.to.code]]) { const [x, y, see] = on(N[i], 0); if (see) apLabel(g, x, y, ...leaves(P, p => at(p.lat, p.lon, 0), i > 0), name, W, H); }
+  for (const [i, name] of [[0, D.from.code], [P.length - 1, D.to.code]]) { const [x, y, see] = on(L[i], 0); if (see) apLabel(g, x, y, ...leaves(P, p => at(p.lat, p.lon, 0), i > 0), name, W, H); }
   { const tv = MV.tv != null ? MV.tv : st.tc, q = youAt(st, tv),
       yf = Math.abs(tv - st.tc) < 0.5 && st.t >= 0 && st.t <= st.dur ? st.fl : plan(tv),   // now: your altitude, as the chart and map (GPS when it has one)
       [x, y, see] = at(q.lat, q.lon, yf);
@@ -3962,7 +4044,7 @@ function showPick(st, when, H) {
 // The place on the ground seen at X, Y, Z (shares of the radius along the screen's axes): [lat, lon].
 const gPlace = (A, X, Y, Z) => { const q = [0, 1, 2].map(i => A.R[i] * X + A.U[i] * Y + A.V[i] * Z); return [Math.asin(Math.max(-1, Math.min(1, q[2]))) / rad, Math.atan2(q[1], q[0]) / rad]; };
 function drawGlobe(g, W, H, st, o) {
-  const P = D.points, live = !allTab() && ((st.t >= 0 && st.t <= st.dur) || o.ring);
+  const P = flyPts(), live = !allTab() && ((st.t >= 0 && st.t <= st.dur) || o.ring);
   const tilt = g3(); MV.gR1 = Math.min(W - 16, H - 2 * MTOP - 12) / 2; MV.gW = W; MV.gH = H;
   if (tilt && (MV.glon == null || MV.gp == null)) { const c = gFit3(); if (live && MV.follow) { c.lat = o.then.lat; c.lon = o.then.lon; } gShow(c); }
   if (MV.glon == null) { const c = live ? o.then : trackAt(st.dur / 2); MV.glon = c.lon; MV.glat = c.lat; }
@@ -4200,7 +4282,7 @@ function drawGlobe(g, W, H, st, o) {
     for (const a of ov("paths") ? D.alts || [] : []) {          // the other flown routes, coloured where they would be rough
       g.lineWidth = 2; g.lineCap = "round";
       for (let i = 0; i < a.points.length - 1; i++) {
-        const p = a.points[i], q = a.points[i + 1], c = cat(edrAt2(a.points, i, S.alt === "fixed" ? altFl((p.t + q.t) / 2) : (p.fl + q.fl) / 2)); if (c < 1) continue;
+        const p = a.points[i], q = a.points[i + 1], c = cat(edrAt2(a.points, i, altHand() ? altFl((p.t + q.t) / 2) : (p.fl + q.fl) / 2)); if (c < 1) continue;
         const u = pj(p.lat, p.lon), w = pj(q.lat, q.lon); if (u[2] <= 0 || w[2] <= 0) continue;
         g.strokeStyle = catColor(c); g.beginPath(); g.moveTo(u[0], u[1]); g.lineTo(w[0], w[1]); g.stroke();
       }
@@ -4819,9 +4901,11 @@ async function buildWorld(lead = "") {
     const mv = {}; let was = null;         // was: the map before, if wanted
     const L = WX.levels_fl, edr = [], cb = [], hi = [], pc = [], wxs = [], WL = WX.wx_planes ? WX.wx_levels_fl : null;
     if (bend && (bend.key !== WF.from.code + WF.to.code || Date.now() - bend.ts > 30 * 60000)) bend = null;
+    const went = hereBend(route, herePlaces()), here = hereSig(); let hand = null;
+    if (went.at.length) { route = went.route; hand = { d: went.at[went.at.length - 1].d }; how += " Through the positions you entered."; }
     if (bend) {                            // through where you really are
-      const n = route.length; base = route; bent = { d: bend.d, f: bend.f };
-      route = route.map((p, i) => { const x = i / (n - 1), w = x <= bend.f ? x / bend.f : (1 - x) / (1 - bend.f); return { lat: Math.max(-89, Math.min(89, p.lat + bend.dlat * w)), lon: p.lon + bend.dlon * w }; });
+      base = route; bent = { d: bend.d, f: bend.f };
+      route = bendBy(route, bend, Math.max(0, ...went.at.filter(a => a.f < bend.f - 0.002).map(a => a.f)));
       how += ` Your position is ${Math.round(bend.d)} km from that, so the forecast is read along a path through where you are.`;
     }
     // every route this flight is known to have flown, for the spread between them
@@ -4847,7 +4931,7 @@ async function buildWorld(lead = "") {
       version: 2, world: true, from: WF.from, to: WF.to,
       default_flight: { flight: WF.name, from: WF.from.code, dep_utc: new Date(WF.depMs).toISOString(), duration_min: WF.dur, cruise_fl: WF.cruise, guess: !!WF.guess },
       corridor_km: 60, thresholds: WX.thresholds, levels_fl: L, times_utc: WX.times.map(x => x.utc),
-      route: r3(route), edr, mv, cb, hi, pc, wx: WL ? wxs : null, wx_levels_fl: WL, est_below_fl: WX.est_below_fl || null, wind: null, sky: [], wind_levels_fl: null, wind_run: null, tracks, flown, planes, route_kind: kind, base: base && r3(base), bend: bent,
+      route: r3(route), edr, mv, cb, hi, pc, wx: WL ? wxs : null, wx_levels_fl: WL, est_below_fl: WX.est_below_fl || null, wind: null, sky: [], wind_levels_fl: null, wind_run: null, tracks, flown, planes, route_kind: kind, base: base && r3(base), bend: bent || hand, here,
       alts: alts.map(a => ({ day: a.day, hand: a.hand, route: r3(a.route), edr: a.edr })), profile: WF.own ? null : prof,
       source: { kind: "wafs-maps", note: WX.note + " " + how, official_from_utc: WX.times[0].utc, official_to_utc: WX.times[WX.times.length - 1].utc,
                 wafs_runs: [...new Set(WX.times.map(x => x.run))], run_utc: WX.times[WX.times.length - 1].run },
@@ -4879,8 +4963,8 @@ function worldEdited(id) {
 }
 // What a built flight depends on: the forecast files and the flight. The same again means
 // the saved flight is still right and only the map layer needs reading.
-const BUILD = 10;                          // bump when buildWorld changes what it makes, so saved flights are built again
-const worldSig = () => JSON.stringify([BUILD, WX && WX.generated_utc, WX && WX.times.map(x => x.file).join(), WF]);
+const BUILD = 11;                          // bump when buildWorld changes what it makes, so saved flights are built again
+const worldSig = () => JSON.stringify([BUILD, WX && WX.generated_utc, WX && WX.times.map(x => x.file).join(), WF, hereSig()]);
 let layerFor = null, loaded = false;
 function layerNow() {                      // the map layer for the saved flight, without building it again
   const run = ++worldRun; layerFor = WX.generated_utc;
@@ -5187,6 +5271,9 @@ function setHere(lat, lon, how) {
 const HERE_HOW = { "map tap": "map", coordinates: "coords", "seat-back map distances": "distances", "seat-back time to destination": "time left" };
 function hereAll() { return load("wtd:here") || {}; }
 function hereList() { const k = D ? offKey() : ""; return k ? (hereAll()[k] || []).slice().sort((a, b) => a.ts - b.ts) : []; }
+// the places among them, for the flight searched for (WF): the route goes through these (hereBend), and is built again when they change
+function herePlaces() { return WF && WF.from && WF.to && isFinite(WF.depMs) ? (hereAll()[`${WF.from.code}-${WF.to.code}-${new Date(WF.depMs).toISOString()}`] || []).filter(e => e.how !== "seat-back time to destination").sort((a, b) => a.ts - b.ts) : []; }
+const hereSig = () => herePlaces().map(e => e.ts).join();
 function hereSave(list) {
   const all = hereAll(), k = offKey(); if (list.length) all[k] = list; else delete all[k];
   const keys = Object.keys(all).sort((a, b) => Math.max(...all[b].map(e => e.ts)) - Math.max(...all[a].map(e => e.ts)));
@@ -5220,7 +5307,9 @@ function hereUse(deleted) {
     if (e.how !== "seat-back time to destination" && Date.now() - e.ts < FRESH) pos = { lat: e.lat, lon: e.lon, alt: null, ts: e.ts, ife: true };
     else if (pos && pos.ife) pos = null;
   }
-  save("wtd:state", S); follow(); render();
+  save("wtd:state", S);
+  if (R && R.world && WX && F && !F.rev && (R.here || "") !== hereSig()) { bend = null; buildWorld(); }
+  render();
 }
 // After a reload: a position entered in the last 10 min is still the position, from the time it was entered.
 let HERE_K = null;
@@ -5229,13 +5318,13 @@ function hereSync() {
   const E = hereList(), e = E[E.length - 1];
   if (e && !pos && S.takeoff && S.hereTk === S.takeoff && e.how !== "seat-back time to destination" && Date.now() - e.ts < FRESH) pos = { lat: e.lat, lon: e.lon, alt: null, ts: e.ts, ife: true };
 }
-// The entries on a map: a dotted line in the order entered, a ring each, the clock time where there is room.
+// The entries on a map: a ring each (joined by a dotted line only when the route can't go through them), the clock time where there is room.
 // pt(lat, lon) gives [x, y] or null when not in view. Their places are kept for taps (MV.hxy).
 function hereDraw(g, pt) {
   MV.hxy = []; const E = hereList(); if (!E.length) return;
   const Q = E.map(e => [pt(e.lat, e.lon), e]), you = css("--you");
   g.save(); g.strokeStyle = you; g.globalAlpha = 0.7; g.lineWidth = 1.5; g.setLineDash([2, 4]); g.beginPath();
-  let on = false; for (const [q] of Q) { if (!q) { on = false; continue; } on ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); on = true; } g.stroke();
+  let on = false; if (!(R && R.here && !F.rev)) for (const [q] of Q) { if (!q) { on = false; continue; } on ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); on = true; } g.stroke();
   g.globalAlpha = 1; g.setLineDash([]); g.font = "600 10px B612,system-ui,sans-serif"; g.textBaseline = "middle"; g.lineJoin = "round";
   const lab = [];
   for (let i = Q.length - 1; i >= 0; i--) {   // newest first, so its label wins the room
@@ -5303,7 +5392,7 @@ $("ifeClear").addEventListener("click", () => {
   [1, 2, 3].forEach(k => { $("ifeD" + k).value = ""; }); $("ifeLeft").value = ""; $("ifeXY").value = "";
   if (pos && pos.ife) pos = null;
   if (S.takeoffHow) clockReset();
-  if (S.alt === "fixed") { S.alt = "auto"; $("alt").value = "auto"; }
+  if (S.alt === "fixed") altPut({ fl: null });
   save("wtd:state", S);
   $("ifeMsg").textContent = "Cleared."; $("gpsMsg").textContent = ""; render();
 });
@@ -5502,15 +5591,22 @@ $("tokSave").addEventListener("click", async () => {
   catch (e) { $("tokMsg").textContent = e.message; }
 });
 $("tokForget").addEventListener("click", () => { try { localStorage.removeItem("wtd:ghtoken"); } catch (e) {} $("tokMsg").textContent = "Forgotten."; });
-bind("mode", "mode"); bind("alt", "alt"); bind("manualT", "manualT", true);
+bind("mode", "mode"); bind("manualT", "manualT", true);
 $("tookOff").addEventListener("click", () => { clockReset(); S.takeoff = Date.now(); save("wtd:state", S); render(); });
-// Altitude: a stepper (±1,000 ft) and the usual cruise levels; each tap applies at once.
-// Auto goes back to GPS, else the plan.
-function altSet(fl) {
-  if (fl == null) { S.alt = "auto"; $("alt").value = "auto"; }
-  else { S.alt = "fixed"; S.fl = Math.max(100, Math.min(450, Math.round(fl / 10) * 10)); $("alt").value = "fixed"; }
-  save("wtd:state", S); render();
+// Altitude: a stepper (±1,000 ft) and the usual levels; each tap applies at once, from now on: the ones set before stay in the
+// flight (altSteps). Auto goes back to GPS, else the plan. Descending: down from here to the runway, without touching the cruise.
+function altSync(alt) {                    // S.alt and S.fl follow the last one set
+  const e = S.alts && S.alts[S.alts.length - 1]; S.alt = e && e.fl != null ? "fixed" : alt || "auto"; if (e && e.fl != null) S.fl = e.fl;
+  $("alt").value = S.alt; save("wtd:state", S); render();
 }
+function altPut(e, alt) {
+  const A = S.alts && S.alts.length ? S.alts : S.alt === "fixed" ? [{ ts: 0, fl: S.fl }] : [];
+  S.alts = altPush(A, S.mode === "manual" ? { ...e, m: S.manualT } : e, Date.now()); altSync(alt);
+}
+const altDown = () => { const e = S.alt === "fixed" && S.alts && S.alts[S.alts.length - 1]; return !!(e && e.dn); };
+function altSet(fl) { altPut(fl == null ? { fl: null } : { fl: Math.max(10, Math.min(450, Math.round(fl / 10) * 10)), ...(altDown() ? { dn: 1 } : {}) }); }
+$("alt").value = S.alt; $("alt").addEventListener("input", () => { const v = $("alt").value; if (v === "fixed") altSet(altNow()); else altPut({ fl: null }, v); });
+$("altDesc").addEventListener("click", () => { const dn = altDown(), fl = Math.max(10, Math.round(current().fl / 10) * 10); altPut({ fl, ...(dn ? {} : { dn: 1 }) }); });
 // Altitude from a cabin pressure typed in from a barometer app (22 Dec). A phone feels the cabin, not the air outside, so the
 // outside pressure is the reading less the difference the aircraft holds in cruise, and the altitude follows from the standard
 // atmosphere. [difference, give or take] in psi. Only some have a figure behind them: 737 NG (its controller: 7.80 to FL370, 8.35
@@ -5559,18 +5655,29 @@ function altPopDraw() {
   $("altVal").textContent = (est ? "≈ " : "") + feet(altNow()); $("altVal").style.opacity = fixed ? "1" : "0.55";
   $("altVal").title = est ? "From cabin pressure" : fixed ? "Set by you" : "GPS or plan";
   if (!est && /^±/.test($("baroMsg").textContent)) $("baroMsg").textContent = "";
-  const q = $("altQuick"), sig = fixed + "|" + S.fl;
+  const st = D && current(), dn = altDown(), low = dn || !!st && st.t < st.dur && st.t > altSteps().tod;   // past the cruise: lower levels to choose from
+  setProp($("altDesc"), "hidden", !st || !(st.t >= 0 && st.t < st.dur)); $("altDesc").setAttribute("aria-pressed", String(dn)); altListDraw();
+  const q = $("altQuick"), sig = [fixed, S.fl, low].join("|");
   if (q.dataset.s === sig) return; q.dataset.s = sig; q.textContent = "";
   const chip = (txt, on, f, lbl) => { const b = document.createElement("button"); b.type = "button"; b.textContent = txt; b.setAttribute("aria-label", lbl); b.title = lbl;
     b.style.cssText = "flex:1 1 0;min-width:0;min-height:36px;padding:0 2px;font-size:13px"; if (on) b.className = "primary"; b.addEventListener("click", f); q.appendChild(b); };
   chip("Auto", !fixed, () => altSet(null), "Back to GPS, else the plan");
-  for (const k of [30, 32, 34, 36, 38, 40, 41]) chip(String(k), fixed && S.fl === k * 10, () => altSet(k * 10), feet(k * 10));
+  for (const k of low ? [35, 30, 25, 20, 15, 10, 5] : [30, 32, 34, 36, 38, 40, 41]) chip(String(k), fixed && S.fl === k * 10, () => altSet(k * 10), feet(k * 10));
+}
+// The altitudes set so far, each with its time; a tap on one deletes it
+function altListDraw() {
+  const box = $("altList"), A = S.alts || [], sig = JSON.stringify(A); if (box.dataset.s === sig) return; box.dataset.s = sig; box.textContent = ""; setProp(box, "hidden", !A.length);
+  for (const e of A) {
+    const b = document.createElement("button"), at = e.ts ? clock(e.ts) : "", what = e.fl == null ? "Plan" : (e.dn ? "↓ " : "") + e.fl / 10 + "k"; b.type = "button"; b.className = "ib"; b.style.cssText = "min-height:36px;padding:0 8px;font-size:13px";
+    ico(b, "x", (at ? at + " " : "") + what, `Delete ${e.fl == null ? "the plan" : feet(e.fl)}${at ? " set at " + at : ""}`);
+    b.addEventListener("click", () => { S.alts = S.alts.filter(o => o !== e); altSync(); }); box.appendChild(b);
+  }
 }
 { // an altitude read off the seat-back screen, in feet or metres
   const el = $("ifeAlt"), go = () => {
     const t = el.value.trim(); if (!t) return; const ft = Number(t) * ($("ifeAltUnit").value === "m" ? 3.28084 : 1);
     if (!(ft >= 1000 && ft <= 50000)) { $("baroMsg").textContent = "Check the number and ft or m."; return; }
-    $("baroMsg").textContent = ""; el.value = ""; altSet(Math.max(100, Math.min(450, Math.round(ft / 1000) * 10)));
+    $("baroMsg").textContent = ""; el.value = ""; altSet(ft / 100);
   };
   el.addEventListener("change", go); el.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); el.blur(); } });
   $("ifeAltUnit").addEventListener("change", () => { S.ife = { ...(S.ife || {}), altUnit: $("ifeAltUnit").value }; save("wtd:state", S); go(); });

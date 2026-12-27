@@ -973,6 +973,18 @@ def test_status_names_the_longest_spell():
     assert r.returncode == 0 and "FAIL" not in r.stdout, r.stdout + r.stderr
 
 
+def test_altitudes_and_positions_kept():
+    """Each altitude set by hand holds from when it was set; the route goes through every entered position (tests/altitudes.mjs)."""
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        print("  skipped: no node")
+        return
+    here = os.path.dirname(os.path.abspath(__file__))
+    r = subprocess.run(["node", os.path.join(here, "altitudes.mjs")], capture_output=True, text=True)
+    assert r.returncode == 0 and "FAIL" not in r.stdout, r.stdout + r.stderr
+
+
 def test_volcanic_ash_advisory():
     """A Tokyo VAAC advisory's text (real format, 14 Dec 2026) becomes four ash clouds with times and heights."""
     import sys
