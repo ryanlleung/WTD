@@ -59,6 +59,8 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
     return { line: x.left + x.width / 2 - (t.left + 0.4 * t.width), left: h.left, right: h.right - innerWidth, same: [a.left - t.left, a.width - t.width], ends: r("mapNow").width - r("layerMine").width }; });
   check(Math.abs(al.line) < 1.5 && Math.abs(al.left) < 1 && Math.abs(al.right) < 1 && !al.same[0] && !al.same[1] && !al.ends, "the chart's time line stands over the slider's thumb, and the tracks match", al);
   const col = await page.evaluate(() => ["mapTG", "layerFlG"].map(i => (document.getElementById(i).style.background.match(/rgb/g) || []).length)); check(col.every(n => n > 2), "the tracks are coloured by turbulence", col);
+  { const on = []; for (const k of ["prof", "air", "wx", "set"]) { await page.dblclick(`nav [data-go="${k}"]`); on.push(await page.evaluate(() => document.querySelector("main").dataset.sheet)); }
+    check(on.join() === "prof,air,wx,set", "a second tap on a tab leaves it open", on); await page.click('nav [data-go="prof"]'); await sleep(300); }
   await page.click("#mapNow"); await page.click("#layerMine"); await sleep(300);
   check(await page.evaluate(() => document.getElementById("xsT").hidden && document.getElementById("xsA").hidden), "back to now and my altitude: the lines go");
   await page.keyboard.press("Escape"); await sleep(300); check(await page.locator("#map").isVisible() && !await page.locator("#xs").isVisible(), "Escape (Android's back) goes from the profile to the map");

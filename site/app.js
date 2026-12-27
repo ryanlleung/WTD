@@ -505,7 +505,7 @@ function openSheet(k) {
     try { watcher = new CloseWatcher(); watcher.onclose = () => { watcher = null; openSheet(""); }; } catch (e) { watcher = null; }
   } else if (!SHEET && watcher) { const w = watcher; watcher = null; w.onclose = null; w.destroy(); }
 }
-document.querySelectorAll("nav button").forEach(b => b.addEventListener("click", () => openSheet(b.dataset.go === SHEET ? "" : b.dataset.go)));
+document.querySelectorAll("nav button").forEach(b => b.addEventListener("click", () => openSheet(b.dataset.go)));   // the one open stays open: closing it threw a second tap, made because the first was slow to show, back to the map
 document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => openSheet("")));
 for (const [id, k] of [["flyBtn", "fly"], ["posBtn", "pos"], ["warnTop", "wx"]]) $(id).addEventListener("click", () => { openSheet(SHEET === k ? "" : k); });
 if (!("CloseWatcher" in window)) addEventListener("keydown", e => { if (e.key === "Escape" && SHEET && $("sug").style.display !== "block") openSheet(""); });
@@ -4415,7 +4415,7 @@ function globeWorld(g, o) {                // false: this chip can't (the shapes
     gl.attachShader(pr, comp(gl.VERTEX_SHADER, "attribute vec2 p; uniform vec4 V; varying vec2 q; void main() { q = V.xy + p * V.zw; gl_Position = vec4(p, 0.0, 1.0); }"));
     gl.attachShader(pr, comp(gl.FRAGMENT_SHADER, `#extension GL_OES_standard_derivatives : enable
       precision highp float;
-      varying vec2 q; uniform mat3 A; uniform vec4 H; uniform vec4 G; uniform vec3 S; uniform vec3 M; uniform vec2 O;
+      varying vec2 q; uniform mat3 A; uniform vec4 H; uniform vec4 G; uniform vec3 S; uniform vec4 M; uniform vec2 O;
       uniform sampler2D ta; uniform sampler2D tb; uniform sampler2D tl; uniform sampler2D tm; uniform vec3 T; uniform vec3 c1; uniform vec3 c2; uniform vec3 c3; vec2 mv;
       // EDR x 400 at a place. H: FL a radius, lowest and highest FL, the share of the later map. G: west edge, south edge (radians), cells a radian, rows. S: the
       // picture's size, highest FL there is. tl: the tile a height is in and how far up it. mv: how far the rough air here moves to the next map (tm, M its size, O from the grid's corner to its), in cells; less and less from FL140 down to FL100 (flowShare)
@@ -4434,15 +4434,15 @@ function globeWorld(g, o) {                // false: this chip can't (the shapes
       }
       void main() {
         float d = dot(q, q), Ro = 1.0 + H.z / H.x; if (d >= Ro * Ro) discard;
-        float z0 = sqrt(Ro * Ro - d), z1 = d < 1.0 ? sqrt(1.0 - d) : -z0, z = z0, pz, n = floor(clamp((z0 - z1) * 90.0 * M.z, 20.0 * M.z, 56.0)), dz = (z0 - z1) / n;
+        float z0 = sqrt(max(Ro * Ro - d, 0.0)), z1 = d < 1.0 ? sqrt(1.0 - d) : -z0, z = z0, pz, n = floor(clamp((z0 - z1) * 90.0 * M.z, 20.0 * M.z, 56.0)), dz = (z0 - z1) / n;
         vec3 P = at((z0 + z1) * 0.5); vec2 c = cell(P, length(P)) + O; c = vec2(mod(c.x, 720.0), c.y) / 12.0; mv = (texture2D(tm, vec2(c.x + 1.0, c.y) / M.xy).xy * 255.0 - 128.0) / 8.0;
         float v = F(at(z0)), pv, vm = v, zm = z0; vec3 hit = vec3(z0), done = step(T, vec3(v)); vec2 deep = vec2(0.0);
-        for (int i = 1; i <= 56; i++) {    // more looks along a line that grazes the edge of the globe
-          if (done.z > 0.5 || float(i) > n) break;
-          pz = z; pv = v; z = mix(z0, z1, float(i) / n); v = F(at(z)); if (v > vm) { vm = v; zm = z; }
-          vec3 now = step(T, vec3(v)) * (1.0 - done); hit = mix(hit, mix(vec3(pz), vec3(z), clamp((T - pv) / max(v - pv, 1e-3), 0.0, 1.0)), now); done += now; deep += clamp((v - T.xy) / 6.0 + 0.5, 0.0, 1.0) * dz;
+        for (int i = 1; i <= 224; i++) {   // more looks along a line that grazes the edge of the globe, and up to four times as close (M.w, by the zoom) in air nearly moderate or severe: a small patch between two looks was missed on every other line and came out as a stack of slices
+          if (done.z > 0.5 || !(z > z1)) break;
+          pz = z; pv = v; z = max(z1, z - (v > mix(T.y - 14.0, T.z - 20.0, done.y) ? dz / M.w : dz)); v = F(at(z)); if (v > vm) { vm = v; zm = z; }
+          vec3 now = step(T, vec3(v)) * (1.0 - done); hit = mix(hit, mix(vec3(pz), vec3(z), clamp((T - pv) / max(v - pv, 1e-3), 0.0, 1.0)), now); done += now; deep += clamp(((v + pv) * 0.5 - T.xy) / 6.0 + 0.5, 0.0, 1.0) * (pz - z);
         }
-        vec3 on = clamp((vm - T) / max(fwidth(vm), 0.5) + 0.5, 0.0, 1.0);   // soft edges a point wide, not steps
+        vec3 on = max(done, clamp((vm - T) / clamp(fwidth(vm), 0.5, 4.0) + 0.5, 0.0, 1.0));   // soft edges a point wide, not steps; whole where it was met, or lines that looked at other depths than their neighbours show as pale hairlines
         if (on.x <= 0.0) discard; hit = mix(vec3(zm), hit, done);
         vec2 o = mix(vec2(0.1, 0.4), vec2(0.42, 0.88), 1.0 - exp(-deep * H.x * vec2(0.006, 0.012))) * on.xy;   // thin rough air is fainter than deep, so the land shows and what is deep stands out
         float h = done.z > 0.5 ? hit.z : done.y > 0.5 ? hit.y : hit.x, s = h >= z0 ? 1.0 : lit(h), a = o.x; vec3 col = c1 * o.x;   // lit once, for the worst there: the rest is behind or see-through
@@ -4465,7 +4465,7 @@ function globeWorld(g, o) {                // false: this chip can't (the shapes
   const sc = Math.min(2, devicePixelRatio || 1, Math.sqrt(WD.px / (W * H))), w = Math.min(GG.cv.width, Math.round(W * sc)), h = Math.min(GG.cv.height, Math.round(H * sc));   // as many lines of sight whether it moves or not
   gl.useProgram(WD.pr); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
   gl.bindBuffer(gl.ARRAY_BUFFER, GG.b); gl.enableVertexAttribArray(WD.ap); gl.vertexAttribPointer(WD.ap, 2, gl.FLOAT, false, 0, 0);
-  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, a.t); gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, b.t); gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, WD.tl); gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, mv || WD.still); gl.uniform1i(U.ta, 2); gl.uniform1i(U.tb, 3); gl.uniform1i(U.tl, 4); gl.uniform1i(U.tm, 5); gl.uniform3f(U.M, FLOWW + 2, mv ? F.h : 1, WD.look); gl.uniform2f(U.O, (lay.lo0 + 180) / lay.step, (lay.la0 + FLOWLA) / lay.step);
+  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, a.t); gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, b.t); gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, WD.tl); gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, mv || WD.still); gl.uniform1i(U.ta, 2); gl.uniform1i(U.tb, 3); gl.uniform1i(U.tl, 4); gl.uniform1i(U.tm, 5); gl.uniform4f(U.M, FLOWW + 2, mv ? F.h : 1, WD.look, Math.max(1, Math.min(4, o.r / W * 1.4))); gl.uniform2f(U.O, (lay.lo0 + 180) / lay.step, (lay.la0 + FLOWLA) / lay.step);
   gl.uniform4f(U.V, (W / 2 - o.cx) / o.r, (o.cy - H / 2) / o.r, W / 2 / o.r, H / 2 / o.r); gl.uniformMatrix3fv(U.A, false, new Float32Array([...o.A.R, ...o.A.U, ...o.A.V]));
   gl.uniform4f(U.H, 100 / o.hOf(100), LL[0], v3TopFl(), a === b ? 0 : wt); gl.uniform4f(U.G, lay.lo0 * rad, lay.la0 * rad, 1 / (lay.step * rad), lay.ny); gl.uniform3f(U.S, a.w, a.h, LL[LL.length - 1]);
   for (let i = 0; i < 3; i++) { gl.uniform3fv(U["c" + (i + 1)], rgbOf(catColor(i + 1)).map(x => x / 255)); }
@@ -4790,7 +4790,7 @@ async function buildWorld(lead = "") {
     };
     try { localStorage.removeItem("wtd:flight:" + [d.from.code, d.to.code].sort().join("-")); } catch (e) {}
     setData(d); say(how);
-    if (jumpTop) { jumpTop = false; qClear(); openSheet(""); }
+    if (jumpTop) { jumpTop = false; qClear(); openSheet(SHEET === "fly" ? "" : SHEET); }   // only the search closes, not a page opened meanwhile
     makeLayer(run).then(() => { if (run === worldRun) mapSoon(); afterLoad(); snapSoon(); });
     addWinds(d, run);                      // the winds follow when they arrive, without reading the turbulence again
     const sw = "serviceWorker" in navigator && navigator.serviceWorker.controller, need = flightFiles(WX), wx = WX;
