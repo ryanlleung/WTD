@@ -2018,6 +2018,8 @@ function drawMap(st, quick) {
   const k0 = Math.cos(((la0 + la1) / 2) * Math.PI / 180), sx = (W - 88) / ((lo1 - lo0) * k0), sy = Math.max(60, H - 2 * MTOP - 24) / (la1 - la0), s1 = Math.min(sx, sy);
   const key = D.from.code + D.to.code; if (MV.key !== key) { MV.key = key; PICK = null; MV.z = 1; MV.lon = null; MV.lat = null; MV.glon = null; MV.gp = null; MV.gz = 1; MV.follow = true; MV.auto = false; }
   if (!MV.auto && !allTab() && st.t >= 0 && st.t <= st.dur) { MV.auto = true; MV.z = Math.max(1, Math.min(6, st.dur / 150)); MV.follow = true; }   // in flight the map opens on you, about two and a half hours wide
+  // the zoom counts from the size that fits the route: a zoomed map keeps its size when the route changes (past routes arriving, another runway)
+  if (MV.s1 && MV.s1 !== s1 && MV.sKey === key && MV.z !== 1) MV.z *= MV.s1 / s1; MV.s1 = s1; MV.sKey = key;
   const me = st.at || trackAt(st.tc);
   if (MAPT != null && MAPT > st.dur) MAPT = null;
   const mm = mapMoment(st), tv = mm.tv, then = mm.ring ? youAt(st, tv) : me, when = mm.when;   // the moment the map shows
@@ -3705,12 +3707,21 @@ function landCap(poly) {
     r.ch = ch;
   }
 }
+// A coast over the 180th meridian (Siberia, Fiji) runs on past it instead of jumping back across the whole map, which cut a band out of
+// the land at 65 to 69 north; one that goes round the world (Antarctica) is closed over its pole. over: past 180 (1) or -180 (-1).
+function unwrapRing(ring) {
+  const r = [], last = ring[ring.length - 1]; let by = 0, was = ring[0][0], lo0 = 999, lo1 = -999;
+  for (const [lo, la] of ring) { by -= 360 * Math.round((lo - was) / 360); was = lo; r.push([lo + by, la]); lo0 = Math.min(lo0, lo + by); lo1 = Math.max(lo1, lo + by); }
+  if (Math.abs(r[r.length - 1][0] - r[0][0]) > 180) { const pole = last[1] < 0 ? -90 : 90; r.push([r[r.length - 1][0], pole], [r[0][0], pole]); }
+  r.over = lo1 > 180.01 ? 1 : lo0 < -180.01 ? -1 : 0; return r;
+}
 // The coastlines as one shape in degrees (x = longitude, y = latitude), built once.
 let LANDP = null;
 function landPath() {
   if (LANDP && LANDP.src === land) return LANDP.p;
   const p = new Path2D();
-  for (const poly of land) for (const ring of poly) { ring.forEach(([lo, la], i) => i ? p.lineTo(lo, la) : p.moveTo(lo, la)); p.closePath(); }
+  const add = (r, by) => { r.forEach(([lo, la], i) => i ? p.lineTo(lo + by, la) : p.moveTo(lo + by, la)); p.closePath(); };
+  for (const poly of land) for (const ring of poly) { const r = unwrapRing(ring); add(r, 0); if (r.over > 0) add(r, -360); if (r.over < 0) add(r, 360); }
   LANDP = { src: land, p }; return p;
 }
 // ---------- finer coastlines when zoomed in: Natural Earth 1:50m and 1:10m cut into tiles (tools/geo.py, geo/land/)

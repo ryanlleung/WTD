@@ -50,6 +50,15 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
     if (OUT) await p.screenshot({ path: `${OUT}/guess.png` });
     await g.click(); check(await p.locator(".f.guess #fDep").isVisible(), "a tap on it opens Flight, the time marked"); await p.context().close();
   })());
+  jobs.push((async () => {   // a zoomed map keeps its size when what fits the whole route changes under it (past routes arriving, another runway; here the screen's width)
+    const p = await open(412, 820, "dark", { ...WF, depMs: NOW + 5 * 3600e3 }), at = () => p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(window.SCALE)))));
+    await p.addInitScript(() => { const P = CanvasRenderingContext2D.prototype, T = P.transform; P.transform = function (...a) { if (this.canvas.id === "map") window.SCALE = -a[3]; return T.apply(this, a); };
+      localStorage.setItem("wtd:land", "[[[[100,30],[100,60],[140,60],[140,30],[100,30]]]]"); });   // pixels per degree, read from how it draws a made-up land
+    await p.reload(); await p.waitForSelector("#stage", { state: "visible" }); await sleep(1500);
+    const fit = await at(), m = await p.locator("#map").boundingBox(); await p.mouse.move(m.x + 200, m.y + 250); for (let i = 0; i < 3; i++) await p.mouse.wheel(0, -60); await sleep(300);
+    const a = await at(); await p.setViewportSize({ width: 340, height: 820 }); await sleep(500); const b = await at(); await p.click("#zFit"); await sleep(300); const c = await at();
+    check(a > 1.5 * fit && Math.abs(b / a - 1) < .001 && c < fit, "a zoomed map keeps its size when the route's own fit changes; the route button fits it again", [fit, a, b, c]); await p.context().close();
+  })());
   await Promise.all(jobs);
 
   const page = await fits(412, 820, "dark");
