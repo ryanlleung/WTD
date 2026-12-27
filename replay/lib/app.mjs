@@ -7,13 +7,13 @@ import vm from "node:vm";
 import { extractFunction, extractConst, readApp } from "./extract.mjs";
 import { fakeDate } from "./clock.mjs";
 
-const FUNCS = ["bracket", "planFl", "altFl", "gcPoint", "densify", "timing", "locate", "nearestOn", "follow", "trackAt", "fixKind", "takeFix", "clockReset", "herePace", "hereFit", "leftAt", "tooFar", "current", "ifeSolve"];
-const CONSTS = ["xyz", "angle", "gcKm", "ptKm", "TAXI_OUT", "median", "FRESH", "fixNow", "IFE_RMS"];
+const FUNCS = ["bracket", "planFl", "capFl", "altSteps", "altFrom", "altAt", "altFl", "altPush", "hereBend", "bendBy", "gcPoint", "densify", "timing", "locate", "nearestOn", "follow", "trackAt", "fixKind", "takeFix", "clockReset", "herePace", "hereFit", "leftAt", "tooFar", "current", "ifeSolve"];
+const CONSTS = ["PROF_UP", "rampFl", "xyz", "angle", "gcKm", "ptKm", "TAXI_OUT", "median", "FRESH", "fixNow", "IFE_RMS"];
 
 export function loadApp(appPath, clock) {
   const src = readApp(appPath);
   const code = [
-    "var D = null, R = null, F = null, S = null, pos = null, WF = null, WX = null, bend = null, fixWas = null;",
+    "var D = null, R = null, F = null, S = null, pos = null, WF = null, WX = null, bend = null, fixWas = null, ALTK = null;",
     "const rad = Math.PI / 180, pad = n => String(n).padStart(2, '0');",
     "const fmtDur = m => { m = Math.round(m); return `${Math.floor(m / 60)}h${pad(m % 60)}`; };",
     ...CONSTS.map(n => extractConst(src, n)),
@@ -44,10 +44,11 @@ class App {
     const c = this.c, now = this.clock.now();
     if (c.bend && (c.bend.key !== c.WF.from.code + c.WF.to.code || now - c.bend.ts > 30 * 60000)) c.bend = null;
     let route = c.densify(c.R.path), base = null, bent = null;
+    const went = c.hereBend(route, this.here || []); route = went.route;
     if (c.bend) {
-      const n = route.length, b = c.bend; base = route; bent = { d: b.d, f: b.f };
-      route = route.map((p, i) => { const x = i / (n - 1), w = x <= b.f ? x / b.f : (1 - x) / (1 - b.f); return { lat: Math.max(-89, Math.min(89, p.lat + b.dlat * w)), lon: p.lon + b.dlon * w }; });
-    }
+      const b = c.bend; base = route; bent = { d: b.d, f: b.f };
+      route = c.bendBy(route, b, Math.max(0, ...went.at.filter(a => a.f < b.f - 0.002).map(a => a.f)));
+    } else if (went.at.length) bent = { d: went.at[went.at.length - 1].d };
     c.R.route = route; c.R.base = base; c.R.bend = bent;
     const tm = c.timing(), dur = tm.up, steps = Math.max(2, Math.ceil(dur / 5)), lvl = c.F.cruise, pts = [];
     for (let q = 0; q <= steps; q++) {
@@ -71,7 +72,7 @@ class App {
     if (fix.rms > c.IFE_RMS || c.tooFar(fix.lat, fix.lon)) return { rejected: true, rms: Math.round(fix.rms) };
     c.pos = { lat: fix.lat, lon: fix.lon, alt: null, ts: now, ife: true };
     c.S.takeoff = now - L.t * 60000; c.S.takeoffHow = "seat-back map distances"; c.S.pace = null;
-    c.follow();
+    (this.here = this.here || []).push({ lat: fix.lat, lon: fix.lon, ts: now }); c.bend = null; this.rebuild();   // mirrors hereUse
     return { rejected: false, rms: Math.round(fix.rms), t: Math.round(L.t), off_km: Math.round(L.d) };
   }
   seatbackLeft(left) {                 // mirrors ifeFix with time to destination
@@ -80,7 +81,7 @@ class App {
     c.S.takeoff = now - t * 60000; c.S.takeoffHow = "seat-back time to destination"; c.S.pace = null;
     return { t };
   }
-  setAlt(ft) { const S = this.c.S; S.alt = "fixed"; S.fl = Math.max(100, Math.min(450, Math.round(ft / 1000) * 10)); }   // mirrors ifeFix with an altitude
+  setAlt(ft) { const S = this.c.S; S.alt = "fixed"; S.fl = Math.max(10, Math.min(450, Math.round(ft / 1000) * 10)); S.alts = this.c.altPush(S.alts || [], { fl: S.fl }, this.clock.now()); }   // mirrors ifeFix with an altitude
 
   // the page's own answer to "where am I", plus the place on the plan that answer stands for
   state() {

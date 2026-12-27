@@ -39,9 +39,13 @@ const WF = { name: "", from: { code: "LAX", icao: "KLAX", name: "Los Angeles", l
   check(Math.abs(k - 1) < 0.03 ? !s.S.pace : s.S.pace && Math.abs(s.S.pace.k - k) < 0.01 && s.S.pace.at === e2.ts, "the two entries' times give the pace", { pace: s.S.pace, k });
   console.log("  pace", JSON.stringify(s.S.pace), "k", k.toFixed(3));
   check(s.rows === 3, "two rows and a delete-all button", s.rows);
+  await sleep(1500);
+  const offRoute = E => page.evaluate(E => { const r = JSON.parse(localStorage.getItem("wtd:data")).route; return E.map(e => { let d = 1e9; for (let i = 0; i + 1 < r.length; i++) for (let w = 0; w < 1; w += 0.1) { const lon = r[i].lon + (((r[i + 1].lon - r[i].lon + 540) % 360) - 180) * w; d = Math.min(d, Math.hypot((((lon - e.lon) + 540) % 360 - 180) * Math.cos(e.lat * Math.PI / 180), r[i].lat + (r[i + 1].lat - r[i].lat) * w - e.lat) * 111.2); } return Math.round(d); }); }, E);
+  let near = await offRoute(E); check(near.every(d => d < 15), "the route goes through both, the older one too (km off)", near);
   await page.click("#posBtn"); await page.locator("#ifeCard").screenshot({ path: OUT + "/here_list.png" });
   await page.reload(); await sleep(3000); s = await st();
   check(entries(s).length === 2 && s.rows === 3, "kept after a reload", s.rows);
+  near = await offRoute(E); check(near.every(d => d < 15), "and so does the route", near);
   await sleep(300);
   await page.screenshot({ path: OUT + "/here_map.png", clip: await page.locator("#map").boundingBox() });
   await tap(0.5, 0.5, 26); s = await st();   // following the position: the newest entry is at the map's middle (MTOP lower, clear of the buttons)
