@@ -2909,18 +2909,21 @@ function sureMask(was, d, w, h, W = w, H = h, x = 0, y = 0) {
 // screen, so zooming in only puts new ones between those there are. STRIPE: how white they are, and their share of the distance.
 const STRIPE = { a: 0.7, w: 0.3 };
 const stripeOn = v => { let o = v & 0xff000000; for (const b of [0, 8, 16]) { const c = v >>> b & 255; o |= Math.round(c + (255 - c) * STRIPE.a) << b; } return o >>> 0; };   // one packed pixel under a stripe
-let STRIPES = null;
+let STRIPES = null, STRIPET = null;
 function drawStripes(g, W, H, x0, y0, s, rects, put) {   // x0, y0: a place on the ground, on screen; s: points a degree; rects: where there are any; put(c) draws the mask
   let a = W, b = H, e = 0, f = 0; for (const r of rects) { a = Math.min(a, r[0]); b = Math.min(b, r[1]); e = Math.max(e, r[2]); f = Math.max(f, r[3]); }
   a = Math.max(0, Math.floor(a) - 1); b = Math.max(0, Math.floor(b) - 1); e = Math.min(W, Math.ceil(e) + 1); f = Math.min(H, Math.ceil(f) + 1); if (e <= a || f <= b) return;   // only that part of the screen is worked on
-  const dpr = Math.min(2, devicePixelRatio || 1), c = STRIPES || (STRIPES = document.createElement("canvas")), w = Math.ceil(W * dpr), h = Math.ceil(H * dpr), x = c.getContext("2d"), cw = Math.min(w, Math.ceil((e - a) * dpr)), ch = Math.min(h, Math.ceil((f - b) * dpr));
+  const dpr = Math.min(1.5, devicePixelRatio || 1), c = STRIPES || (STRIPES = document.createElement("canvas")), w = Math.ceil(W * dpr), h = Math.ceil(H * dpr), x = c.getContext("2d"), cw = Math.min(w, Math.ceil((e - a) * dpr)), ch = Math.min(h, Math.ceil((f - b) * dpr));
   if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
   x.save(); x.beginPath(); x.rect(0, 0, cw, ch); x.clip(); x.clearRect(0, 0, cw, ch);
   x.setTransform(dpr, 0, 0, dpr, -a * dpr, -b * dpr); x.imageSmoothingEnabled = true; put(x);
-  const p = s * Math.pow(2, Math.ceil(Math.log2(8 / s))), at = x0 + y0;
-  x.globalCompositeOperation = "source-in"; x.strokeStyle = "#fff"; x.lineWidth = p * STRIPE.w * Math.SQRT1_2; x.beginPath();
-  for (let q = at + Math.floor((a + b - at) / p) * p; q < e + f + p; q += p) { x.moveTo(q - b + 4, b - 4); x.lineTo(q - f - 4, f + 4); }
-  x.stroke(); x.restore(); g.save(); g.globalAlpha = STRIPE.a; g.drawImage(c, 0, 0, cw, ch, a, b, cw / dpr, ch / dpr); g.restore();
+  const p = s * Math.pow(2, Math.ceil(Math.log2(8 / s))), at = (x0 + y0) % p, n = Math.max(8, Math.round(p * dpr)), T = STRIPET || (STRIPET = {});
+  if (T.n !== n) {                         // one square of the stripes, repeated: far less work than drawing each line
+    const t = T.c || (T.c = document.createElement("canvas")); t.width = t.height = n; const y = t.getContext("2d"); y.strokeStyle = "#fff"; y.lineWidth = n * STRIPE.w * Math.SQRT1_2; y.beginPath();
+    for (const q of [0, n, 2 * n]) { y.moveTo(q + n, -n); y.lineTo(q - 2 * n, 2 * n); } y.stroke(); T.n = n; T.p = x.createPattern(t, "repeat"); }
+  T.p.setTransform(new DOMMatrix([p / n, 0, 0, p / n, at, 0]));
+  x.globalCompositeOperation = "source-in"; x.fillStyle = T.p; x.fillRect(a, b, e - a, f - b);
+  x.restore(); g.save(); g.globalAlpha = STRIPE.a; g.drawImage(c, 0, 0, cw, ch, a, b, cw / dpr, ch / dpr); g.restore();
 }
 function layerFine(lay, k, when, win, sub) {
   const key = layerKey(lay, k, when) + "|" + sub, F = LFINE;
