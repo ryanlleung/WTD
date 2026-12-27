@@ -16,14 +16,14 @@ seal(tdir, "TST123", { flight: "TST123", from: "LAX", to: "NRT", callsign: "TST1
 seal(tdir, "LAX-NRT", { flight: "TST123" });
 // a pair whose paths receivers saw only near the ends and once in the middle (as over China): still followed
 const gappy = [[37.7, -122.6], [38.3, -124], [39, -126], [55.5, -172], [56, -175], [56.2, -178], [36, 141.5], [35.9, 140.9], [35.8, 140.5]];
-seal(tdir, "TST456", { flight: "TST456", from: "SFO", to: "NRT", levels: [], flown: [], pair: true, fetched: 1, tracks: [{ day, src: "adsb.lol", pts: gappy }] });
+seal(tdir, "TST456", { flight: "TST456", from: "SFO", to: "NRT", levels: [], flown: [[Date.parse("2030-01-14T10:00:00Z") / 1000, null]], pair: true, fetched: 1, tracks: [{ day, src: "adsb.lol", pts: gappy }] });
 seal(tdir, "SFO-NRT", { flight: "TST456" });
 const pub = { response: { flightroute: { callsign: "TST123", callsign_iata: "TST123", callsign_icao: "TST123",
   origin: { iata_code: "LAX", icao_code: "KLAX", latitude: 33.94, longitude: -118.41, name: "Los Angeles" },
   destination: { iata_code: "HNL", icao_code: "PHNL", latitude: 21.32, longitude: -157.92, name: "Honolulu" } } } };
 let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "FAIL ") + what + (ok ? "" : "  " + JSON.stringify(extra))); if (!ok) bad++; };
 const built = page => page.evaluate(() => { const d = JSON.parse(localStorage.getItem("wtd:data") || "null"), wf = JSON.parse(localStorage.getItem("wtd:wf") || "null");
-  return d && { sub: [...document.querySelectorAll("#route [title]")].map(e => e.title).join(" · "), from: d.from.code, to: d.to.code, kind: d.route_kind, maxLat: Math.max(...d.route.map(p => p.lat)), how: d.how, alts: d.alts.length, wf: wf && wf.to.code, msg: document.getElementById("qMsg").textContent }; });
+  return d && { sub: [...document.querySelectorAll("#route [title]")].map(e => e.title).join(" · "), from: d.from.code, to: d.to.code, kind: d.route_kind, maxLat: Math.max(...d.route.map(p => p.lat)), how: d.how, alts: d.alts.length, flown: d.flown.length, wf: wf && wf.to.code, msg: document.getElementById("qMsg").textContent }; });
 
 (async () => {
   const browser = await chromium.launch();
@@ -60,6 +60,8 @@ const built = page => page.evaluate(() => { const d = JSON.parse(localStorage.ge
   check(b && b.kind === "track", "a flight saved without the follow setting follows", b);
   b = await run(saved({ name: "TST999" }));
   check(b && b.kind === "track" && b.maxLat > 50, "a number with no paths on this pair falls back to the listed flight for the pair", b);
+  b = await run(saved({ name: "TST999", from: { code: "SFO", icao: "KSFO", name: "San Francisco", lat: 37.619, lon: -122.375, tz: 2 } }));
+  check(b && b.kind === "track" && b.flown === 0, "a number borrowing another flight's paths doesn't take its departure times", b);
   b = await run(saved({ follow: false }));
   check(b && b.kind === "direct" && /Straight line/.test(b.sub), "with past routes turned off, the heading says straight line", b);
   b = await run(null, async p => { await p.fill("#qFrom", "LAX"); await p.press("#qFrom", "Enter"); await p.fill("#qTo", "NRT"); await p.press("#qTo", "Enter"); await p.click("#qAny"); });

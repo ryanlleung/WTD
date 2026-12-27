@@ -4728,7 +4728,7 @@ async function buildWorld(lead = "") {
     } catch (e) {}
     if (nm) try { file = await (named || trackFile(nm)); if (file && (file.from !== WF.from.code || file.to !== WF.to.code)) file = null; } catch (e) { file = undefined; }
     if (file === null && byPair && byPair !== nm) try { pairFile = await recentTracks(byPair, WF.from.code, WF.to.code); if (pairFile) { file = pairFile; nm = byPair; } } catch (e) {}
-    if (file && Array.isArray(file.flown)) flown = file.flown;
+    if (file && file !== pairFile && Array.isArray(file.flown)) flown = file.flown;   // another number's paths, never its times
     const planes = file && file !== pairFile ? planesOf(file) : [];
     if (WF.guess && !WF.usual && flown.length) {   // no time given: the time it usually leaves, today's flight if it is still to land, else the next
       WF.depMs = usualDep(flown, WF.dur, Date.now()); WF.usual = true; saveWF(); return buildWorld(lead);
@@ -4814,7 +4814,7 @@ function worldEdited(id) {
 }
 // What a built flight depends on: the forecast files and the flight. The same again means
 // the saved flight is still right and only the map layer needs reading.
-const BUILD = 9;                           // bump when buildWorld changes what it makes, so saved flights are built again
+const BUILD = 10;                          // bump when buildWorld changes what it makes, so saved flights are built again
 const worldSig = () => JSON.stringify([BUILD, WX && WX.generated_utc, WX && WX.times.map(x => x.file).join(), WF]);
 let layerFor = null, loaded = false;
 function layerNow() {                      // the map layer for the saved flight, without building it again
