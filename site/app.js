@@ -718,7 +718,9 @@ function xsWxIcon(g, c, x, y) {
 // The turbulence on the chart as one smooth picture (before 23 Dec a bar per 5-minute route point, which looked like blocks,
 // most of all in the stretched climb and descent). The forecast's values at the route points and levels are joined by curves
 // that pass through every value and never go past it (xsCurve), so a patch is no larger or stronger than the forecast says.
-// Worked out once per flight, size and colours, at one sample per screen point across and one per two up.
+// Worked out once per flight, size and colours, at one sample per screen point across and one per two up. Zoomed in (A.z times) the
+// rounding is as wide on the chart as on the whole one, not on the screen, so a patch has the same shape at every zoom.
+// A.crop: the samples to draw (first and last across, then up and down); those round them are only there for the rounding.
 function xsCurve(x, v) {                    // slopes at the points of a curve through them that doesn't overshoot
   const n = x.length, d = new Float64Array(n), s = i => (v[i + 1] - v[i]) / (x[i + 1] - x[i] || 1);
   for (let i = 1; i < n - 1; i++) { const a = s(i - 1), b = s(i); d[i] = a * b > 0 ? 2 * a * b / (a + b) : 0; }
@@ -728,7 +730,7 @@ const xsOn = (a, b, da, db, h, w) => { const u = w * w, c = u * w; return a * (2
 let XSF = null, XSZ = null;                // the whole chart, and the part in view at the zoom it was made for
 function xsField(W, A, was) {
   W = Math.round(W);
-  const P = D.points, L = D.levels_fl, H = Math.round((A.pb - A.t) / 2), T = D.thresholds, maybe = ov("maybe"), lut = edrLut(), key = [W, H, D.duration_min, maybe, lut.key, A.f0, A.f1, A.T(0), A.T(W)].join();
+  const P = D.points, L = D.levels_fl, H = Math.round((A.pb - A.t) / 2), T = D.thresholds, maybe = ov("maybe"), lut = edrLut(), zm = A.z || 1, [cx0, cx1, cy0, cy1] = A.crop || [0, W, 0, H], key = [W, H, D.duration_min, maybe, lut.key, A.f0, A.f1, A.T(0), A.T(W)].join();
   if (was && was.P === P && was.key === key) return was;
   const n = P.length, fl = r => A.f1 - (r + .5) / H * (A.f1 - A.f0), B = Array.from({ length: H }, (_, r) => bracket(L, fl(r)));
   const V = new Float32Array(n * H).fill(NaN), Q = new Float32Array(n * H), M = maybe ? new Float32Array(n * H) : null, X = P.map(p => A.X(p.t));
@@ -749,7 +751,7 @@ function xsField(W, A, was) {
     const m = Math.max(0, Math.min(P[n - 1].t, A.T(x + .5))); while (k < n - 2 && t[k + 1] <= m) k++;
     const a = k * H, k1 = Math.min(n - 1, k + 1), b = k1 * H, h = t[k1] - t[k], w = h ? Math.min(1, (m - t[k]) / h) : 0, na = V[a] !== V[a], nb = V[b] !== V[b], o = x * H;
     if (w < .5 ? na : nb) { bad[x] = 1; const u = none[none.length - 1]; if (u && u[1] === x) u[1]++; else none.push([x, x + 1]); if (x) { F.copyWithin(o, o - H, o); G.copyWithin(o, o - H, o); } continue; }
-    const near = []; for (const i of [k - 1, k, k + 1, k + 2]) if (i >= 0 && i < n && V[i * H] === V[i * H] && Math.abs(X[i] - x - .5) <= 1.5) near.push([i * H, Math.abs(X[i] - x - .5) <= 1]);   // a short patch still gets two or three points of width
+    const near = []; for (const i of [k - 1, k, k + 1, k + 2]) if (i >= 0 && i < n && V[i * H] === V[i * H] && Math.abs(X[i] - x - .5) <= 1.5 * zm) near.push([i * H, Math.abs(X[i] - x - .5) <= zm]);   // a short patch still gets two or three points of width
     for (let r = 0; r < H; r++) {
       let v = na ? V[b + r] : nb ? V[a + r] : xsOn(V[a + r], V[b + r], dT[a + r], dT[b + r], h, w); for (const [i, one] of near) { const u = V[i + r]; if (u > v && (one || u >= T.moderate)) v = u; }
       F[o + r] = v; G[o + r] = Q[a + r] * (1 - w) + Q[b + r] * w; if (U) U[o + r] = M[a + r] * (1 - w) + M[b + r] * w;
@@ -758,34 +760,37 @@ function xsField(W, A, was) {
   }
   // rounded off over a few screen points, since the maps' own cells (40 km, 0.02 steps) are as wide as that; a patch too small to
   // survive it keeps its own shape
-  const S2 = xsBlur(xsBlur(F, W, H, 3, 1), W, H, 3, 2), G2 = xsBlur(G, W, H, 3, 2), U2 = U && xsBlur(xsBlur(U, W, H, 4, 2), W, H, 4, 2), K = new Uint8Array(W * H), K2 = new Uint8Array(W * H);
+  const soft = (a, r, q) => xsBlur(a, W, H, ((2 * r + 1) * zm - 1) / 2, ((2 * q + 1) * zm - 1) / 2), S2 = soft(soft(F, 3, 1), 3, 2), G2 = soft(G, 3, 2), U2 = U && soft(soft(U, 4, 2), 4, 2), K = new Uint8Array(W * H), K2 = new Uint8Array(W * H);
   const lev = v => v < T.light ? 0 : v < T.moderate ? 1 : v < T.severe ? 2 : 3, N = K.length, near6 = (a, b, step, len, z) => {   // the roughest within z samples either way
-    for (let i = 0; i < N; i++) if (a[i]) { const u = step === 1 ? i % H : i / H | 0, v = a[i]; for (let q = -Math.min(z, u); q <= Math.min(z, len - 1 - u); q++) if (b[i + q * step] < v) b[i + q * step] = v; } };
+    for (let o = 0; o < N; o += step === 1 ? H : 1) { if (step > 1 && o >= H) break;
+      for (let c = 1; c < 4; c++) for (const [i0, by] of [[0, 1], [len - 1, -1]]) for (let q = 0, i = i0, last = -1e9; q < len; q++, i += by) { const n = o + i * step; if (a[n] >= c) last = q; if (q - last <= z && b[n] < c) b[n] = c; } } };
   let some = false; for (let i = 0; i < N; i++) if ((K[i] = lev(S2[i])) || F[i] >= T.light) some = true;
-  if (some) { const K1 = new Uint8Array(N); near6(K, K1, H, W, 6); near6(K1, K2, 1, H, 3); for (let i = 0; i < N; i++) if (F[i] >= T.light && lev(F[i]) > K2[i]) S2[i] = F[i]; }
-  // drawn flat, two samples per screen point: one colour per category up to a clean edge, light stripes where the forecast
-  // before this one had it smoother, one paler tone past the last map and for WTD's estimate (shading by strength, before 24 Dec, made the patches look raised)
-  const OW = 2 * W, OH = 4 * H, c = document.createElement("canvas"); c.width = OW; c.height = OH;
-  const g = c.getContext("2d"), im = g.createImageData(OW, OH), d = im.data, C = [0, 1, 2, 3].map(q => rgbOf(catColor(q))), ink = rgbOf(css("--ink")), TT = [0, T.light, T.moderate, T.severe];
+  if (some) { const K1 = new Uint8Array(N); near6(K, K1, H, W, Math.round(6 * zm)); near6(K1, K2, 1, H, Math.round(3 * zm)); for (let i = 0; i < N; i++) if (F[i] >= T.light && lev(F[i]) > K2[i]) S2[i] = F[i]; }
+  // drawn two samples per screen point, in the flat map's and globe's own colours (edrLut) as they look on the land there, up to a
+  // clean edge; light stripes where the forecast before this one had it smoother, paler past the last map and for WTD's estimate
+  const OW = 2 * (cx1 - cx0), OH = 4 * (cy1 - cy0), c = document.createElement("canvas"); c.width = OW; c.height = OH;
+  const g = c.getContext("2d"), im = g.createImageData(OW, OH), d = im.data, C = [0, 1, 2, 3].map(q => rgbOf(catColor(q))), ink = rgbOf(css("--ink")), TT = [0, T.light, T.moderate, T.severe], TI = [0, T.light, T.moderate, T.severe, 2.55].map(v => Math.round(v * 100));
+  const alpha = a => (a[1] >>> 24) / 255, sure = alpha(lut.sure), faint = alpha(lut.est), hal = alpha(lut.halo), land = rgbOf(css("--land")), full = lut.rgb.map(a => a.map((v, n) => land[n] + (v - land[n]) * sure));
+  const shade = (pal, v, q) => { const f = Math.max(TI[q], Math.min(TI[q + 1] - 1, v * 100)), i = Math.floor(f), a = pal[i], b = pal[Math.min(255, i + 1)], w = f - i; return w ? [a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w, a[2] + (b[2] - a[2]) * w] : a; };   // a value's colour, kept inside category q; between the maps' steps blended, or they show as rings
   const xp = P.find(p => p.xt), xt = xp ? xp.t : null, sx = (A.sx || 0) + (A.sy || 0), estR = D.est_below_fl ? (A.f1 - D.est_below_fl) / (A.f1 - A.f0) * H : Infinity;   // from that row down it is WTD's estimate
-  for (let X2 = 0; X2 < OW; X2++) {
-    const x = X2 >> 1; if (bad[x]) continue; const past = xt != null && A.T(x + .5) >= xt;
+  for (let X3 = 0; X3 < OW; X3++) {
+    const X2 = X3 + 2 * cx0, x = X2 >> 1; if (bad[x]) continue; const past = xt != null && A.T(x + .5) >= xt;
     const fx = Math.max(0, Math.min(W - 1, X2 / 2 - .25)), x0 = Math.min(W - 2, Math.floor(fx)), u = fx - x0, i0 = x0 * H, i1 = i0 + H;
-    for (let Y2 = 0; Y2 < OH; Y2++) {
-      const fy = Math.max(0, Math.min(H - 1, Y2 / 4 - .375)), y0 = Math.min(H - 2, Math.floor(fy)), w = fy - y0, a = S2[i0 + y0], b = S2[i1 + y0], a1 = S2[i0 + y0 + 1], b1 = S2[i1 + y0 + 1];
+    for (let Y3 = 0; Y3 < OH; Y3++) {
+      const Y2 = Y3 + 4 * cy0, fy = Math.max(0, Math.min(H - 1, Y2 / 4 - .375)), y0 = Math.min(H - 2, Math.floor(fy)), w = fy - y0, a = S2[i0 + y0], b = S2[i1 + y0], a1 = S2[i0 + y0 + 1], b1 = S2[i1 + y0 + 1];
       const near = i0 + y0 + (u > .5 ? H : 0) + (w > .5 ? 1 : 0), m = U2 ? lev(U2[near]) : 0; if (!m && a < T.light && b < T.light && a1 < T.light && b1 < T.light) continue;
-      const v = (a * (1 - u) + b * u) * (1 - w) + (a1 * (1 - u) + b1 * u) * w, o = (Y2 * OW + X2) * 4;
+      const v = (a * (1 - u) + b * u) * (1 - w) + (a1 * (1 - u) + b1 * u) * w, o = (Y3 * OW + X3) * 4;
       const dx = ((b - a) * (1 - w) + (b1 - a1) * w) / 2, dy = ((a1 - a) * (1 - u) + (b1 - b) * u) / 4, sl = Math.max(1e-5, Math.hypot(dx, dy)), on = q => Math.max(0, Math.min(1, .5 + (v - TT[q]) / sl));   // how much of the sample is past the threshold
-      const k = on(1), top = Math.max(1, lev(v)), less = top - G2[near] >= .5; let col = C[1];
-      for (let q = 2; q < 4; q++) { const z = on(q); if (z > 0) col = [0, 1, 2].map(n => col[n] + (C[q][n] - col[n]) * z); }
+      const k = on(1), top = Math.max(1, lev(v)), less = top - G2[near] >= .5, pale = past || less && fy >= estR, pal = pale ? lut.rgb : full; let col = shade(pal, v, 1);
+      for (let q = 2; q < 4; q++) { const z = on(q); if (z > 0) { const w = shade(pal, v, q); col = [0, 1, 2].map(n => col[n] + (w[n] - col[n]) * z); } }
       if (v >= T.severe && (v - T.severe) / sl < 2) col = ink;   // severe has an edge too, so it isn't told by colour alone
       if (less && !past && fy < estR) {        // less sure: light stripes, 10 points apart, fixed to the chart
         const p = 10, e = Math.abs(((sx + X2 / 2 + Y2 / 2) % p) - p / 2) * Math.SQRT1_2, s = Math.max(0, Math.min(1, (p * STRIPE.w / 2 * Math.SQRT1_2 - e) * 2 + .5)) * STRIPE.a; if (s) col = col.map(c => c + (255 - c) * s); }
-      const al = k * (less && top < 3 && (past || fy >= estR) ? .55 : 1); if (al < .22 && m) { col = C[m]; }
-      d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = 255 * Math.max(al, m ? .22 : 0);
+      const al = k * (pale ? faint : 1); if (al < hal && m) { col = C[m]; }
+      d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = 255 * Math.max(al, m ? hal : 0);
     }
   }
-  g.putImageData(im, 0, 0); return { P, key, c, none };
+  g.putImageData(im, 0, 0); return { P, key, c, none: none.map(([a, b]) => [Math.max(a, cx0) - cx0, Math.min(b, cx1) - cx0]).filter(([a, b]) => b > a) };
 }
 // The turbulence on the chart. Zoomed in, the part in view and some way round it is worked out again at that zoom, a moment
 // after the fingers have left it; until then the pictures there are stand in, stretched.
@@ -801,7 +806,8 @@ function xsPaint(g, W, A, hatch) {
     if (!XV.down.size && still < 140) XV.timer = setTimeout(xsSoon, 150 - still);
     else if (!XV.down.size) {
       const u0 = Math.max(0, Math.floor(vx - W * .4)), u1 = Math.min(Math.ceil(U), Math.ceil(vx + W * 1.4)), v0 = Math.max(0, Math.floor((vy - h * .3) / 2) * 2), v1 = v0 + Math.ceil((Math.min(V, vy + h * 1.3) - v0) / 2) * 2, fl = v => f1 - v / V * (f1 - f0);
-      XSZ = { z, base: XSF.key, u0, u1, v0, v1, F: xsField(u1 - u0, { X: m => X1(m) * z - u0, T: x => T1((x + u0) / z), t: 0, pb: v1 - v0, f0: fl(v1), f1: fl(v0), sx: u0, sy: v0 }) };
+      const m = Math.ceil(7 * z), a0 = Math.max(0, u0 - 2 * m), a1 = Math.min(Math.ceil(U), u1 + 2 * m), b0 = Math.max(0, v0 - 2 * m), b1 = v1 >= V ? v1 : v1 + 2 * m;   // as far as the rounding reaches
+      XSZ = { z, base: XSF.key, u0, u1, v0, v1, F: xsField(a1 - a0, { X: m => X1(m) * z - a0, T: x => T1((x + a0) / z), t: 0, pb: b1 - b0, f0: fl(b1), f1: fl(b0), sx: a0, sy: b0, z, crop: [u0 - a0, u1 - a0, (v0 - b0) / 2, (v1 - b0) / 2] }) };
     }
   }
   const Q = XSZ && XSZ.F.P === XSF.P && XSZ.base === XSF.key ? XSZ : null, k = Q && z / Q.z, r = Q && [e0 + Q.u0 * k, t + y0 + Q.v0 * k, (Q.u1 - Q.u0) * k, (Q.v1 - Q.v0) * k];
@@ -809,11 +815,13 @@ function xsPaint(g, W, A, hatch) {
   if (r) put(Q.F, ...r, k);
   return none;
 }
-function xsBlur(a, W, H, r, q) {            // the mean of 2r + 1 values along, then 2q + 1 up and down (columns of H)
-  const b = new Float32Array(a.length), c = new Float32Array(a.length), k = 2 * r + 1, cl = (v, n) => v < 0 ? 0 : v >= n ? n - 1 : v;
-  for (let y = 0; y < H; y++) { let s = 0; for (let x = -r; x <= r; x++) s += a[cl(x, W) * H + y]; for (let x = 0; x < W; x++) { b[x * H + y] = s / k; s += a[cl(x + r + 1, W) * H + y] - a[cl(x - r, W) * H + y]; } }
-  for (let x = 0; x < W; x++) { const o = x * H; let s = 0; for (let y = -q; y <= q; y++) s += b[o + cl(y, H)]; for (let y = 0; y < H; y++) { c[o + y] = s / (2 * q + 1); s += b[o + cl(y + q + 1, H)] - b[o + cl(y - q, H)]; } }
-  return c;
+function xsBlur(a, W, H, r, q) {            // the mean of 2r + 1 values along, then 2q + 1 up and down (columns of H); with r or q not whole, the ends count in part
+  const run = (a, n, m, s, e, r) => {       // n lines, e apart, of m values, s apart
+    const b = new Float32Array(a.length), R = Math.floor(r + 1e-6), f = Math.max(0, r - R), k = 1 / (2 * r + 1), cl = v => v < 0 ? 0 : v >= m ? m - 1 : v;
+    for (let j = 0; j < n; j++) { const o = j * e; let t = 0; for (let i = -R; i <= R; i++) t += a[o + cl(i) * s];
+      for (let i = 0; i < m; i++) { const u = a[o + cl(i + R + 1) * s]; b[o + i * s] = (t + (f && f * (u + a[o + cl(i - R - 1) * s]))) * k; t += u - a[o + cl(i - R) * s]; } }
+    return b; };
+  return run(run(a, H, W, H, 1, r), W, H, 1, H, q);
 }
 const LG = {};                              // what the chart shows that needs a key
 function legendSync(st) {                  // the second key: only what the screen you are on shows
