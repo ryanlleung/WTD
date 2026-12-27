@@ -26,6 +26,7 @@ node tests/offline/globe_warnings.js http://127.0.0.1:8765 /tmp/wtd-out     # 60
 node tests/offline/globe_zoom.js http://127.0.0.1:8765                    # the globe zooms in as far as the flat map, on the fingers; route and world buttons; its view is kept
 node tests/offline/hour_labels.js http://127.0.0.1:8765                   # the +3h labels: turning the globe swaps none, zooming in only adds
 node tests/offline/globe_tilt.js http://127.0.0.1:8765 /tmp/wtd-out         # the globe at an angle: turbulence and flight at their heights, sliders, gestures, over the pole, no graphics chip
+node tests/offline/flight3d.js http://127.0.0.1:8765 /tmp/wtd-out           # the 3D view: long routes straight from above, the turbulence along them, also without a graphics chip
 node tests/offline/weak_wifi.js http://127.0.0.1:8765                     # connected but nothing answers: the saved flight opens and is read again
 ```
 
