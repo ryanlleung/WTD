@@ -11,7 +11,7 @@ const ctx = { Math, Float32Array, Float64Array, Uint8Array, Array, JSON, console
   edrLut: () => ({ key: 1, rgb: Array.from({ length: 256 }, () => COL[3]) }),
   document: { createElement: () => { const c = {}; c.getContext = () => ({ createImageData: (w, h) => (c.im = { data: new Uint8ClampedArray(w * h * 4) }), putImageData() {} }); return c; } } };
 vm.createContext(ctx);
-vm.runInContext(["let D = null; const CALM = 0.12; let XSF = null;", line("const xsOn ="), ...["bracket", "edrFl", "cat", "xsCurve", "xsField", "xsBlur"].map(f => extractFunction(src, f)),
+vm.runInContext(["let D = null; const CALM = 0.12; let XSF = null;", line("const STRIPE ="), line("const xsOn ="), ...["bracket", "edrFl", "cat", "xsCurve", "xsField", "xsBlur"].map(f => extractFunction(src, f)),
   "this.go = (d, W, A) => { D = d; return xsField(W, A); };"].join("\n"), ctx);
 let bad = 0;
 const check = (ok, what) => { console.log((ok ? "PASS " : "FAIL ") + what); if (!ok) bad++; };
@@ -41,6 +41,13 @@ check(!lost, `single rough points of 5 minutes all show (${all - lost} of ${all}
 const calm = run(() => L.map(() => 0)); let any = 0; for (let x = 0; x < W; x++) for (let r = 0; r < calm.h; r++) if (calm.at(x, r)) any++;
 let far = 0; for (let x = 0; x < W; x++) for (let r = 0; r < spike.h; r++) if (spike.at(x, r) && !spots.some(s => Math.abs(A.X(s[0]) - x) < 12)) far++;
 check(!any && !far, "calm air stays clear");
+
+// air the forecast before this one had smooth keeps its full colour, with light stripes; past the last map it is paler, without
+const thick = (extra, d2 = {}) => { const points = []; for (let t = 0; t <= dur; t += 5) points.push({ t, edr: L.map(l => l >= 180 && l <= 300 ? .5 : 0), pc: L.map(() => 0), ...extra });
+  const f = ctx.go({ points, levels_fl: L, duration_min: dur, thresholds: T, ...d2 }, W, A), d = f.c.im.data, w = f.c.width, y = Math.round((f1 - 240) / (f1 - f0) * f.c.height), o = []; for (let x = 300; x < 400; x++) { const k = (y * w + x) * 4; o.push([d[k], d[k + 1], d[k + 2], d[k + 3]]); } return o; };
+{ const u = thick({}), lit = u.filter(c => c[1] > 100).length, full = u.filter(c => c[0] === 255 && !c[1] && !c[2]).length;
+  check(u.every(c => c[3] === 255) && lit > 15 && lit < 45 && full > 45, `less sure air keeps its colour, with stripes (${lit} light and ${full} full of 100)`);
+  check(thick({ xt: 1 }).every(c => !c[1]) && thick({}, { est_below_fl: 400 }).every(c => !c[1]), "no stripes past the last map or in WTD's own estimate"); }
 
 const gap = run(t => t > 200 && t < 300 ? null : L.map(() => .16)), g = gap.f.none;
 check(g.length === 1 && Math.abs(g[0][0] - A.X(202.5)) < 3 && Math.abs(g[0][1] - A.X(297.5)) < 3 && !gap.at(Math.round(A.X(250)), 50), "a stretch without a forecast is left for the hatching");

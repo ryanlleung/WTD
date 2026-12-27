@@ -763,12 +763,13 @@ function xsField(W, A, was) {
     for (let i = 0; i < N; i++) if (a[i]) { const u = step === 1 ? i % H : i / H | 0, v = a[i]; for (let q = -Math.min(z, u); q <= Math.min(z, len - 1 - u); q++) if (b[i + q * step] < v) b[i + q * step] = v; } };
   let some = false; for (let i = 0; i < N; i++) if ((K[i] = lev(S2[i])) || F[i] >= T.light) some = true;
   if (some) { const K1 = new Uint8Array(N); near6(K, K1, H, W, 6); near6(K1, K2, 1, H, 3); for (let i = 0; i < N; i++) if (F[i] >= T.light && lev(F[i]) > K2[i]) S2[i] = F[i]; }
-  // drawn flat, two samples per screen point: one colour per category up to a clean edge, one paler tone where the forecast
-  // before this one had it smoother (shading by strength, before 24 Dec, made the patches look raised)
+  // drawn flat, two samples per screen point: one colour per category up to a clean edge, light stripes where the forecast
+  // before this one had it smoother, one paler tone past the last map and for WTD's estimate (shading by strength, before 24 Dec, made the patches look raised)
   const OW = 2 * W, OH = 4 * H, c = document.createElement("canvas"); c.width = OW; c.height = OH;
   const g = c.getContext("2d"), im = g.createImageData(OW, OH), d = im.data, C = [0, 1, 2, 3].map(q => rgbOf(catColor(q))), ink = rgbOf(css("--ink")), TT = [0, T.light, T.moderate, T.severe];
+  const xp = P.find(p => p.xt), xt = xp ? xp.t : null, sx = (A.sx || 0) + (A.sy || 0), estR = D.est_below_fl ? (A.f1 - D.est_below_fl) / (A.f1 - A.f0) * H : Infinity;   // from that row down it is WTD's estimate
   for (let X2 = 0; X2 < OW; X2++) {
-    const x = X2 >> 1; if (bad[x]) continue;
+    const x = X2 >> 1; if (bad[x]) continue; const past = xt != null && A.T(x + .5) >= xt;
     const fx = Math.max(0, Math.min(W - 1, X2 / 2 - .25)), x0 = Math.min(W - 2, Math.floor(fx)), u = fx - x0, i0 = x0 * H, i1 = i0 + H;
     for (let Y2 = 0; Y2 < OH; Y2++) {
       const fy = Math.max(0, Math.min(H - 1, Y2 / 4 - .375)), y0 = Math.min(H - 2, Math.floor(fy)), w = fy - y0, a = S2[i0 + y0], b = S2[i1 + y0], a1 = S2[i0 + y0 + 1], b1 = S2[i1 + y0 + 1];
@@ -778,7 +779,9 @@ function xsField(W, A, was) {
       const k = on(1), top = Math.max(1, lev(v)), less = top - G2[near] >= .5; let col = C[1];
       for (let q = 2; q < 4; q++) { const z = on(q); if (z > 0) col = [0, 1, 2].map(n => col[n] + (C[q][n] - col[n]) * z); }
       if (v >= T.severe && (v - T.severe) / sl < 2) col = ink;   // severe has an edge too, so it isn't told by colour alone
-      const al = k * (less && top < 3 ? .55 : 1); if (al < .22 && m) { col = C[m]; }
+      if (less && !past && fy < estR) {        // less sure: light stripes, 10 points apart, fixed to the chart
+        const p = 10, e = Math.abs(((sx + X2 / 2 + Y2 / 2) % p) - p / 2) * Math.SQRT1_2, s = Math.max(0, Math.min(1, (p * STRIPE.w / 2 * Math.SQRT1_2 - e) * 2 + .5)) * STRIPE.a; if (s) col = col.map(c => c + (255 - c) * s); }
+      const al = k * (less && top < 3 && (past || fy >= estR) ? .55 : 1); if (al < .22 && m) { col = C[m]; }
       d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = 255 * Math.max(al, m ? .22 : 0);
     }
   }
@@ -798,7 +801,7 @@ function xsPaint(g, W, A, hatch) {
     if (!XV.down.size && still < 140) XV.timer = setTimeout(xsSoon, 150 - still);
     else if (!XV.down.size) {
       const u0 = Math.max(0, Math.floor(vx - W * .4)), u1 = Math.min(Math.ceil(U), Math.ceil(vx + W * 1.4)), v0 = Math.max(0, Math.floor((vy - h * .3) / 2) * 2), v1 = v0 + Math.ceil((Math.min(V, vy + h * 1.3) - v0) / 2) * 2, fl = v => f1 - v / V * (f1 - f0);
-      XSZ = { z, base: XSF.key, u0, u1, v0, v1, F: xsField(u1 - u0, { X: m => X1(m) * z - u0, T: x => T1((x + u0) / z), t: 0, pb: v1 - v0, f0: fl(v1), f1: fl(v0) }) };
+      XSZ = { z, base: XSF.key, u0, u1, v0, v1, F: xsField(u1 - u0, { X: m => X1(m) * z - u0, T: x => T1((x + u0) / z), t: 0, pb: v1 - v0, f0: fl(v1), f1: fl(v0), sx: u0, sy: v0 }) };
     }
   }
   const Q = XSZ && XSZ.F.P === XSF.P && XSZ.base === XSF.key ? XSZ : null, k = Q && z / Q.z, r = Q && [e0 + Q.u0 * k, t + y0 + Q.v0 * k, (Q.u1 - Q.u0) * k, (Q.v1 - Q.v0) * k];
@@ -1986,11 +1989,13 @@ function drawMap(st, quick) {
     }
     const sub = parts.length ? Math.max(1, Math.min(Math.ceil(cw / 2), Math.floor(Math.sqrt(2.5e5 / ((parts[0][2] - parts[0][1] + 6) * (r1 - r0 + 6)))))) : 1;   // about a pixel per two on screen, within a budget
     const fine = lay && parts.length === 1 && cw >= 3 ? layerFine(lay, layerLevel(st), when, [parts[0][1], parts[0][2], r0, r1], sub) : null;
-    if (fine) { const xL = parts[0][0]; g.imageSmoothingEnabled = true; g.drawImage(fine.cv, xL + fine.c0 * cw, yT + fine.r0 * ch, fine.w * cw, fine.h * ch); }
+    const stripes = (un, rs, put) => { const [a, b, c, d] = un.box; drawStripes(g, W, H, Xraw(0), Y(0), s, rs.map(([x, y, kx, ky]) => [x + a * kx, y + b * ky, x + c * kx, y + d * ky]), put); };
+    if (fine) { const a = [parts[0][0] + fine.c0 * cw, yT + fine.r0 * ch, fine.w * cw, fine.h * ch]; g.imageSmoothingEnabled = true; g.drawImage(fine.cv, ...a); if (fine.un.cv) stripes(fine.un, [[a[0], a[1], a[2] / fine.cv.width, a[3] / fine.cv.height]], x => x.drawImage(fine.un.cv, ...a)); }
     const img = fine || !parts.length ? null : lay ? layerImage(lay, layerLevel(st), when, [Math.min(...parts.map(q => q[1])), Math.max(...parts.map(q => q[2])), r0, r1]) : snap.cv;
     if (img) {                             // smoothed, so the 0.5 degree cells read as soft areas rather than blocks
       g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
-      for (const [xL, c0, c1] of parts) g.drawImage(img, c0, r0, c1 - c0, r1 - r0, xL + c0 * cw, yT + r0 * ch, (c1 - c0) * cw, (r1 - r0) * ch);
+      const all = (x, im) => { for (const [xL, c0, c1] of parts) x.drawImage(im, c0, r0, c1 - c0, r1 - r0, xL + c0 * cw, yT + r0 * ch, (c1 - c0) * cw, (r1 - r0) * ch); };
+      all(g, img); if (lay && LIMG.un.cv) stripes(LIMG.un, parts.map(q => [q[0], yT, cw, ch]), x => all(x, LIMG.un.cv));
       g.imageSmoothingQuality = "low";
     }
   }
@@ -2146,7 +2151,7 @@ function drawMap(st, quick) {
     g.beginPath(); g.arc(x, y, 8, 0, 7); g.stroke(); g.fill();
   }
   }
-  if (!quick && $("mapNote")) $("mapNote").textContent = (fresh ? "Blue dot: you (GPS)." : "Blue dot: you (schedule).") + " Ring: you at the slider's time. Shading: blue light, orange moderate, red severe; paler is less sure. Line: your altitude." +
+  if (!quick && $("mapNote")) $("mapNote").textContent = (fresh ? "Blue dot: you (GPS)." : "Blue dot: you (schedule).") + " Ring: you at the slider's time. Shading: blue light, orange moderate, red severe; stripes: less sure. Line: your altitude." +
     (flown.length ? " Thin: recent paths. Dashed: shortest path." : "") + " Dashed outlines: warnings." + (land ? "" : " Coastlines load online.") + (ov("terrain") ? " Terrain ×" + texag() + ": AWS open terrain tiles." : "");
   if (viewNow() === "globe") drawGlobe(gMap, W, H, st, { then, when, me, fresh, ring: mm.ring, tv, flown });
   showPick(st, when, H);
@@ -2790,9 +2795,10 @@ const rgbOf = c => { const n = (String(c).match(/-?\d*\.?\d+/g) || [0, 0, 0]).sl
 // drags don't rebuild it, are worked out; the rest of the picture is left empty.
 const layerKey = (lay, k, when) => [lay.id, k, Math.round(when / 60000) * 60000, [1, 2, 3].map(c => catColor(c)).join(), lay.tl.map(t => t ? 1 : 0).join(""), ov("maybe"), ov("cloud"), ov("jet") && k >= JET_FL ? "j" + JGEN : "", satOn(when) ? "s" + SGEN : ""].join("|");
 // Colours by EDR x 100 (0-255), shaded within each category as Turbli shades its map, with the steps
-// between categories kept. Three strengths: "sure", "less sure" (NOAA's forecast before this one had it
-// smoother) and the faint "could be bumpy" zone round them (within about 100 km, an hour or a forecast
-// level, or rough in the forecast before). Packed as 32-bit pixels for layerImage.
+// between categories kept. Air the forecast before this one had smoother ("less sure") keeps its colour and gets
+// light stripes (paler, before 27 Dec, it looked like a hole in the patch). Paler: past the last map ("less"), WTD's own
+// estimate ("est") and the "could be bumpy" zone round rough air (within about 100 km, an hour or a forecast level, or
+// rough in the forecast before). Packed as 32-bit pixels for layerImage.
 let LUT = { key: "" };
 function edrLut() {
   const T = D.thresholds, c = [1, 2, 3].map(k => rgbOf(catColor(k))), key = c.join() + [T.light, T.moderate, T.severe].join() + darkNow();
@@ -2853,12 +2859,12 @@ function layerImage(lay, k, when, win) {
   const P = lay.plane, o0 = j0 * P, o1 = j1 * P, ro = lay.rowOff, co = lay.cols, w = c1 - c0, h = r1 - r0;
   // the forecast before this one, at the nearer time and level: 0 = same category (or none), else 1 + its category
   const Tn = wt < 0.5 ? A : B, pv = lay.pp && Tn.length >= (lay.pp + LL.length) * P ? (lay.pp + (wj < 0.5 ? j0 : j1)) * P : -1;
-  const co2 = cloudOff(lay, k, Tn), cl = U.cloud, lessC = D.est_below_fl && k < D.est_below_fl ? U.est : U.less;   // the estimate: between sure and less sure, so it can be seen
+  const co2 = cloudOff(lay, k, Tn), cl = U.cloud;
   const J = jetPlane(lay, minute, k), jl = U.jet, SP = satPlane(lay, minute), sl = U.storm;
   const cv = LIMG.cv || document.createElement("canvas"), cx = cv.getContext("2d");
   if (cv.width !== nx || cv.height !== ny) { cv.width = nx; cv.height = ny; } else cx.clearRect(0, 0, nx, ny);
-  const im = cx.createImageData(w, h), d = new Uint32Array(im.data.buffer), M = new Uint8Array(w * h), sure = U.sure, less = lessC;
-  const xt = minute > lay.T[lay.T.length - 1];   // after the last map: it is held, so less sure
+  const im = cx.createImageData(w, h), d = new Uint32Array(im.data.buffer), M = new Uint8Array(w * h), sure = U.sure, est = D.est_below_fl && k < D.est_below_fl; let N = null;
+  const xt = minute > lay.T[lay.T.length - 1];   // after the last map: it is held, so paler
   for (let rr = 0; rr < h; rr++) {
     const yy = ny - 1 - r0 - rr, rb = ro[yy], out = rr * w, near = v => { const y = (v + .5) | 0; return y < 0 ? 0 : y >= ny ? ny - 1 : y; };
     if (F) flowRow(lay, Q, yy, c0, c1, U1, V1);
@@ -2878,19 +2884,44 @@ function layerImage(lay, k, when, win) {
       const qc = q ? q - 1 : 0, mc = mx >= l2 ? 3 : mx >= l1 ? 2 : 1;
       M[out + cc] = mc > qc ? mc : qc;        // the worst at either time or level, or in the forecast before
       const a1 = a || calm, b1 = b || calm, c1 = c || calm, e1 = e || calm, v = (a1 + (c1 - a1) * wt + more * Math.abs(a1 - c1)) * uj + (b1 + (e1 - b1) * wt + more * Math.abs(b1 - e1)) * wj;   // betweenMaps at either level
-      if (v >= l0) d[out + cc] = (xt || q && qc < (v >= l2 ? 3 : v >= l1 ? 2 : 1) ? less : sure)[v | 0];
+      if (v >= l0) { const ls = q && qc < (v >= l2 ? 3 : v >= l1 ? 2 : 1); d[out + cc] = (xt ? est ? U.est : U.less : ls && est ? U.est : sure)[v | 0]; if (ls && !xt && !est) (N || (N = new Uint32Array(w * h)))[out + cc] = 0xffffffff; }
     }
   }
   if (ov("maybe")) {                       // "could be bumpy": within 2 cells (about 100 km) of any of that; off unless chosen
     const Z = spread2(M, w, h, 2), halo = U.halo;
     for (let n = 0; n < w * h; n++) if (Z[n] && !d[n]) d[n] = halo[Z[n]];
   }
-  cx.putImageData(im, c0, r0); LIMG = { key, cv, px: full ? d : null, win: [c0, c1, r0, r1], full }; return cv;
+  cx.putImageData(im, c0, r0); LIMG = { key, cv, un: sureMask(LIMG.un, N, w, h, nx, ny, c0, r0), ux: full ? N : null, px: full ? d : null, win: [c0, c1, r0, r1], full }; return cv;
 }
 // Zoomed in, the cells on screen at finer than the forecast's 0.5 degrees: each fine pixel blends the four nearest
 // cell centres' values, so outlines run smooth (as Turbli's) instead of in steps. Cheap, because the more it
 // zooms in the fewer cells are on screen: about one fine pixel per two screen pixels whatever the zoom.
 let LFINE = { key: "" };
+// Where the shading is less sure (d: its pixels, w by h at x, y of the W by H picture), as a white picture the size of the shading's own; null when nowhere.
+function sureMask(was, d, w, h, W = w, H = h, x = 0, y = 0) {
+  if (!d) return { cv: null, own: was && was.own };
+  const cv = (was && was.own) || document.createElement("canvas"), g = cv.getContext("2d"); if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; } else g.clearRect(0, 0, W, H);
+  const im = g.createImageData(w, h); new Uint32Array(im.data.buffer).set(d); g.putImageData(im, x, y);
+  let a = w, b = 0, t = h, u = 0; for (let j = 0; j < h; j++) { const o = j * w; let i = 0; while (i < w && !d[o + i]) i++; if (i === w) continue; let e = w - 1; while (!d[o + e]) e--; if (i < a) a = i; if (e >= b) b = e + 1; if (j < t) t = j; u = j + 1; }
+  return { cv, own: cv, box: [x + a, y + t, x + b, y + u] };   // box: the part of it with anything in
+}
+// The stripes stay on the ground when the map moves. Their distance is a power of two of the ground, 8 to 16 points on
+// screen, so zooming in only puts new ones between those there are. STRIPE: how white they are, and their share of the distance.
+const STRIPE = { a: 0.7, w: 0.3 };
+const stripeOn = v => { let o = v & 0xff000000; for (const b of [0, 8, 16]) { const c = v >>> b & 255; o |= Math.round(c + (255 - c) * STRIPE.a) << b; } return o >>> 0; };   // one packed pixel under a stripe
+let STRIPES = null;
+function drawStripes(g, W, H, x0, y0, s, rects, put) {   // x0, y0: a place on the ground, on screen; s: points a degree; rects: where there are any; put(c) draws the mask
+  let a = W, b = H, e = 0, f = 0; for (const r of rects) { a = Math.min(a, r[0]); b = Math.min(b, r[1]); e = Math.max(e, r[2]); f = Math.max(f, r[3]); }
+  a = Math.max(0, Math.floor(a) - 1); b = Math.max(0, Math.floor(b) - 1); e = Math.min(W, Math.ceil(e) + 1); f = Math.min(H, Math.ceil(f) + 1); if (e <= a || f <= b) return;   // only that part of the screen is worked on
+  const dpr = Math.min(2, devicePixelRatio || 1), c = STRIPES || (STRIPES = document.createElement("canvas")), w = Math.ceil(W * dpr), h = Math.ceil(H * dpr), x = c.getContext("2d"), cw = Math.min(w, Math.ceil((e - a) * dpr)), ch = Math.min(h, Math.ceil((f - b) * dpr));
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  x.save(); x.beginPath(); x.rect(0, 0, cw, ch); x.clip(); x.clearRect(0, 0, cw, ch);
+  x.setTransform(dpr, 0, 0, dpr, -a * dpr, -b * dpr); x.imageSmoothingEnabled = true; put(x);
+  const p = s * Math.pow(2, Math.ceil(Math.log2(8 / s))), at = x0 + y0;
+  x.globalCompositeOperation = "source-in"; x.strokeStyle = "#fff"; x.lineWidth = p * STRIPE.w * Math.SQRT1_2; x.beginPath();
+  for (let q = at + Math.floor((a + b - at) / p) * p; q < e + f + p; q += p) { x.moveTo(q - b + 4, b - 4); x.lineTo(q - f - 4, f + 4); }
+  x.stroke(); x.restore(); g.save(); g.globalAlpha = STRIPE.a; g.drawImage(c, 0, 0, cw, ch, a, b, cw / dpr, ch / dpr); g.restore();
+}
 function layerFine(lay, k, when, win, sub) {
   const key = layerKey(lay, k, when) + "|" + sub, F = LFINE;
   if (F.key === key && win[0] >= F.c0 && win[1] <= F.c1 && win[2] >= F.r0 && win[3] <= F.r1) return F;
@@ -2928,7 +2959,7 @@ function layerFine(lay, k, when, win, sub) {
   }
   const Z = M ? spread2(M, w, h, 2) : null, W2 = w * sub, H2 = h * sub;
   const cv = F.cv || document.createElement("canvas"); if (cv.width !== W2 || cv.height !== H2) { cv.width = W2; cv.height = H2; }
-  const cx = cv.getContext("2d"), im = cx.createImageData(W2, H2), d = new Uint32Array(im.data.buffer), sure = U.sure, less = D.est_below_fl && k < D.est_below_fl ? U.est : U.less, halo = U.halo;
+  const cx = cv.getContext("2d"), im = cx.createImageData(W2, H2), d = new Uint32Array(im.data.buffer), est = D.est_below_fl && k < D.est_below_fl, sure = U.sure, less = est ? U.est : U.less, pale = xt || est, halo = U.halo; let N = null;
   const xa = new Int32Array(W2), xb = new Int32Array(W2), tx = new Float32Array(W2);
   for (let px = 0; px < W2; px++) { const f = (px + 0.5) / sub - 0.5, x0 = Math.floor(f); tx[px] = f - x0; xa[px] = Math.max(0, x0); xb[px] = Math.min(w - 1, x0 + 1); }
   for (let py = 0; py < H2; py++) {
@@ -2937,7 +2968,11 @@ function layerFine(lay, k, when, win, sub) {
       const t = tx[px], a = V[ya + xa[px]], b = V[ya + xb[px]], c = V[yb + xa[px]], e = V[yb + xb[px]], n = yn + (t < 0.5 ? xa[px] : xb[px]);
       if (a > calm || b > calm || c > calm || e > calm) {
         const v = (a + (b - a) * t) * (1 - ty) + (c + (e - c) * t) * ty;
-        if (v >= l0) { d[out + px] = (LS[n] ? less : sure)[v | 0]; continue; }
+        if (v >= l0) {
+          if (pale) { d[out + px] = (LS[n] ? less : sure)[v | 0]; continue; }
+          d[out + px] = sure[v | 0]; const la = LS[ya + xa[px]], lb = LS[ya + xb[px]], lc = LS[yb + xa[px]], le = LS[yb + xb[px]];   // the edge of the stripes blended, so it is round
+          if ((la | lb | lc | le) && (la + (lb - la) * t) * (1 - ty) + (lc + (le - lc) * t) * ty >= 0.5) (N || (N = new Uint32Array(W2 * H2)))[out + px] = 0xffffffff;
+          continue; }
       }
       if (C) {                             // cloud, its edge blended so it is round
         const ca = CF[ya + xa[px]], cb = CF[ya + xb[px]], cc2 = CF[yb + xa[px]], ce = CF[yb + xb[px]];   // edges blended in place and time
@@ -2961,7 +2996,7 @@ function layerFine(lay, k, when, win, sub) {
     }
   }
   cx.putImageData(im, 0, 0);
-  return (LFINE = { key, cv, c0, c1, r0, r1, w, h });
+  return (LFINE = { key, cv, un: sureMask(F.un, N, W2, H2), c0, c1, r0, r1, w, h });
 }
 // ---------- borders, regions (states, provinces, prefectures) and cities, from Natural Earth via
 // tools/geo.py: lines as [lon0, lat0, dlon, dlat, ...] in hundredths of a degree, cities as
@@ -3950,7 +3985,7 @@ function drawGlobe(g, W, H, st, o) {
   // on the graphics chip when it can: every screen pixel blends the four nearest cells, as the flat map does (the
   // first version took the nearest cell, so the globe looked blocky next to the flat map, 14 Dec), and turning only redraws
   const tall = tilt ? gTall(MV.gz || 1) : 0, LL = D.levels_fl, top = LL[LL.length - 1], hOf = fl => Math.max(0, fl) / top * tall;
-  const glImg = globeGL(W, H, { cx, cy, r, A, tilt, geo, src, fine, gz: MV.gz || 1, key: fine ? "fine" + [fine.key, fine.c0, fine.c1, fine.r0, fine.r1] : lay ? LIMG.key + LIMG.win : snap ? "snap" + snapKey : "" });
+  const glImg = globeGL(W, H, { cx, cy, r, A, tilt, geo, src, fine, un: fine ? fine.un.cv : lay ? LIMG.un.cv : null, gz: MV.gz || 1, key: fine ? "fine" + [fine.key, fine.c0, fine.c1, fine.r0, fine.r1] : lay ? LIMG.key + LIMG.win : snap ? "snap" + snapKey : "" });
   if (tilt && GG.failed) { g.restore(); renderSoon(); return drawGlobe(g, W, H, st, o); }   // no graphics chip: straight down
   const gW = !glImg && 1 / (r * rad) < LDPP[1] ? landWorld() : null;   // finer coastlines once zoomed in (whole polygons: see tools/geo.py)
   if (!glImg && (land || gW)) {            // without the graphics chip: land, cut where it goes round the back and closed along the rim
@@ -4023,6 +4058,7 @@ function drawGlobe(g, W, H, st, o) {
       const d = doL ? GBUF.d : null, td = doT ? TBUF.d : null;
       const nx = doL ? geo.nx : 0, ny = doL ? geo.ny : 0, stp = doL ? geo.step : 1, la0 = doL ? geo.la0 : 0, lo0 = doL ? geo.lo0 : 0;
       const tg = doT ? TG.g : null, tnx = doT ? TG.nx : 0, tdd = doT ? TG.L.d : 1;
+      const ux = lay && src === LIMG.px ? LIMG.ux : null;
       if (doL) for (let j = 0; j < bh; j++) {
         const Y = -(y0 + j + 0.5 - cy) / r, Y2 = Y * Y; if (Y2 >= 1) continue;
         const a1 = cp0 * Y, a2 = sp0 * Y;
@@ -4032,7 +4068,11 @@ function drawGlobe(g, W, H, st, o) {
           const lon = (l0 + Math.atan2(X, cp0 * Z - a2)) / rad;
           {
             const yy = Math.floor((lat - la0) / stp);
-            if (yy >= 0 && yy < ny) { let lo = lon - lo0; lo -= 360 * Math.floor(lo / 360); const v = src[(ny - 1 - yy) * nx + Math.min(nx - 1, (lo / stp) | 0)]; if (v) d[j * bw + i] = v; }
+            if (yy >= 0 && yy < ny) { let lo = lon - lo0; lo -= 360 * Math.floor(lo / 360); const n = (ny - 1 - yy) * nx + Math.min(nx - 1, (lo / stp) | 0); let v = src[n];
+              if (v && ux && ux[n]) {        // less sure: the stripes, as the chip draws them
+                const w = 2 * Math.PI * r * Math.cos(lat * rad) / Math.SQRT2, m = Math.pow(2, Math.floor(Math.log2(Math.max(1, w / 5.7)))), z = (lon * rad - Math.atanh(Math.sin(lat * rad))) / (2 * Math.PI) * m;
+                if (Math.abs(z - Math.floor(z) - .5) > .5 - STRIPE.w / 2) v = stripeOn(v); }
+              if (v) d[j * bw + i] = v; }
           }
         }
       }
@@ -4245,37 +4285,45 @@ precision highp float;
 precision mediump float;
 #endif
       uniform vec3 C; uniform mat3 A; uniform float Hh; uniform vec4 L; uniform vec3 LS; uniform vec4 T; uniform vec2 on;
-      uniform sampler2D lay; uniform sampler2D ter;
+      uniform sampler2D lay; uniform sampler2D ter; uniform sampler2D uns; uniform float un;
       const float D = 57.29577951;
+      // the stripes: lines at 45 degrees on the ground, fixed to it (see drawStripes); every other one ends where they would get too close
+      float stripe(vec3 P, float lon) {
+        float px = C.z * sqrt(max(1e-6, 1.0 - P.z * P.z)) * 6.2831853 / 1.41421356, n = exp2(floor(log2(max(1.0, px / (5.7 * un))))), w = px / n;   // n of them round the world, w pixels apart
+        float d = abs(fract((lon / D - 0.5 * log((1.0 + P.z) / max(1e-6, 1.0 - P.z))) / 6.2831853 * n) - 0.5) * w;
+        return clamp(d - (0.5 - 0.5 * STRIPE_W) * w + 0.5, 0.0, 1.0);
+      }
       void main() {
         vec2 f = vec2(gl_FragCoord.x, Hh - gl_FragCoord.y);
         float X = (f.x - C.x) / C.z, Y = -(f.y - C.y) / C.z, q = X * X + Y * Y;
         if (q >= 1.0) discard;
         float Z = sqrt(1.0 - q), lat, lon; vec3 P = A * vec3(X, Y, Z); lat = asin(clamp(P.z, -1.0, 1.0)) * D; lon = atan(P.y, P.x) * D;
-        vec4 c = vec4(0.0);
+        vec4 c = vec4(0.0); float m = 0.0;
         if (on.x > 0.5) {               // L: lo0, la1, step, rows; LS: columns, rows, 1 when it goes all the way round. Across the picture's edge the two edge columns are blended by hand
           float x = mod(lon - L.x, 360.0) / L.z, v = (L.y - lat) / (L.z * L.w), n = LS.x;
           if (v >= 0.0 && v <= 1.0 && (LS.z > 0.5 || x <= n)) {
+            if (un > 0.0) m = texture2D(uns, vec2(x / n, v)).a;
             if (LS.z < 0.5) c = texture2D(lay, vec2(x / n, v));
             else if (x < 0.5 || x > n - 0.5) { float t = x < 0.5 ? x + 0.5 : x - n + 0.5; c = mix(texture2D(lay, vec2((n - 0.5) / n, v)), texture2D(lay, vec2(0.5 / n, v)), t); }
             else c = texture2D(lay, vec2(x / n, v));
           }
         }
+        if (m > 0.0) c = mix(c, vec4(1.0), clamp(2.0 * m - 0.5, 0.0, 1.0) * stripe(P, lon) * STRIPE_A * min(1.0, c.a * 2.0));
         if (on.y > 0.5) {               // T: west edge, north edge, degrees across, degrees down of the land and terrain picture
           float u = mod(lon - T.x, 360.0) / T.z, v = (T.y - lat) / T.w;
           if (u >= 0.0 && u <= 1.0 && v >= 0.0 && v <= 1.0) c = c + texture2D(ter, vec2(u, v)) * (1.0 - c.a);
         }
         if (c.a < 0.004) discard;
         gl_FragColor = c;
-      }`));
+      }`.replace("STRIPE_W", STRIPE.w.toFixed(2)).replace("STRIPE_A", STRIPE.a.toFixed(2))));
     gl.linkProgram(pr); if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw 0;
     gl.useProgram(pr);
     const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
     const ap = gl.getAttribLocation(pr, "p"); gl.enableVertexAttribArray(ap); gl.vertexAttribPointer(ap, 2, gl.FLOAT, false, 0, 0);
     const tex = () => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v); return t; };
     const U = n => gl.getUniformLocation(pr, n);
-    GG.gl = gl; GG.cv = cv; GG.pr = pr; GG.b = b; GG.ap = ap; GG.tl = tex(); GG.tt = tex(); GG.U = { C: U("C"), A: U("A"), Hh: U("Hh"), L: U("L"), LS: U("LS"), T: U("T"), on: U("on"), lay: U("lay"), ter: U("ter") };
-    gl.uniform1i(GG.U.lay, 0); gl.uniform1i(GG.U.ter, 1);
+    GG.gl = gl; GG.cv = cv; GG.pr = pr; GG.b = b; GG.ap = ap; GG.tl = tex(); GG.tt = tex(); GG.tu = tex(); GG.U = { uns: U("uns"), un: U("un"), C: U("C"), A: U("A"), Hh: U("Hh"), L: U("L"), LS: U("LS"), T: U("T"), on: U("on"), lay: U("lay"), ter: U("ter") };
+    gl.uniform1i(GG.U.lay, 0); gl.uniform1i(GG.U.ter, 1); gl.uniform1i(GG.U.uns, 6);
     cv.addEventListener("webglcontextlost", e => {   // as the 3D view: a fresh canvas a moment later
       e.preventDefault(); const lost = (GG.lost || 0) + 1;
       for (const k of Object.keys(GG)) delete GG[k];
@@ -4292,6 +4340,7 @@ precision mediump float;
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, GG.tl); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     if (o.src.getContext) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, o.src);   // the picture itself (only part of it worked out)
     else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, nx, ny, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(o.src.buffer, o.src.byteOffset, nx * ny * 4));
+    if (o.un) { gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, GG.tu); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, o.un); }
     GG.lk = o.key + "|" + o.geo.nx; GG.ls = [nx, ny, F ? 0 : 1]; GG.lq = F ? [o.geo.lo0 + F.c0 * o.geo.step, o.geo.la1 - F.r0 * o.geo.step, o.geo.step / sub, ny] : [o.geo.lo0, o.geo.la1, o.geo.step, ny];
   }
   // the land and terrain: a picture of the area in view and a fifth round it, at the screen's own detail. Drawn again
@@ -4336,7 +4385,7 @@ precision mediump float;
   if (again && GG.kk === gk) return GG.kc; GG.gk = gk;
   gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
   gl.useProgram(GG.pr); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.bindBuffer(gl.ARRAY_BUFFER, GG.b); gl.enableVertexAttribArray(GG.ap); gl.vertexAttribPointer(GG.ap, 2, gl.FLOAT, false, 0, 0);
-  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, GG.tl); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, GG.tt);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, GG.tl); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, GG.tt); gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, GG.tu); gl.uniform1f(Uf.un, doL && o.un ? dpr : 0);
   gl.uniform3f(Uf.C, o.cx * dpr, o.cy * dpr, o.r * dpr); gl.uniformMatrix3fv(Uf.A, false, new Float32Array([...o.A.R, ...o.A.U, ...o.A.V])); gl.uniform1f(Uf.Hh, h);
   if (doL) { gl.uniform4f(Uf.L, ...GG.lq); gl.uniform3f(Uf.LS, ...GG.ls); }
   if (T) gl.uniform4f(Uf.T, T[0], T[1], T[2], T[3]);
