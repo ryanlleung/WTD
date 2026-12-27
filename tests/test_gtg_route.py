@@ -786,6 +786,21 @@ def test_coastline_tiles():
     assert len(w["p"]) == 1 and len(w["p"][0][0]) == 12, "uncut: one ring of six corners"
 
 
+def test_regions_evened_out():
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+    import geo
+    units = {("few", i): ("AAA", None, 5000) for i in range(6)}                                  # an ordinary country: as it is
+    units |= {("many", i): ("BBB", None if i == 7 else "north" if i < 15 else "south", 1000) for i in range(30)}    # many small ones: their regions
+    units |= {("tiny", i): ("CCC", None, 100) for i in range(12)}                                 # tiny ones without regions: none
+    group = geo.units_to_draw(units, lambda i: [(("many", 20), 1), (("many", 3), 2)])
+    assert {group["few", i] for i in range(6)} == {("few", i) for i in range(6)}
+    assert {group["many", i] for i in range(30)} == {"north", "south"} and group["many", 7] == "north", "the one without a region joins the neighbour it touches most"
+    assert not any(k[0] == "tiny" for k in group)
+    # loose edges become whole lines, broken only where three meet, and a closed ring stays closed
+    lines = list(geo.chains([((0, 0), (1, 0)), ((2, 0), (1, 0)), ((2, 0), (3, 0)), ((2, 0), (2, 1)), ((9, 9), (9, 8)), ((9, 8), (8, 8)), ((8, 8), (9, 9))]))
+    assert sorted(len(q) for q in lines) == [2, 2, 3, 4] and sum(q[0] == q[-1] for q in lines) == 1, lines
+
+
 def test_parsers():
     assert g.parse_place("hkg")["tz"] == "Asia/Hong_Kong"
     assert g.parse_duration("9h") == 540

@@ -1,4 +1,4 @@
-"""Borders, regions (states, provinces, prefectures), cities and finer coastlines for the page's map,
+"""Borders, regions (states, provinces, prefectures), water, cities and finer coastlines for the page's map,
 from Natural Earth (public domain), packed small. Run by the workflow; the result is kept
 between runs (actions/cache keyed on this file), as the sources only change with Natural
 Earth releases. Claude's sessions can't reach the sources, so this only runs on GitHub.
@@ -9,6 +9,13 @@ Lines are simplified (Douglas-Peucker), put on a 0.01 degree grid and written as
 [lon0, lat0, dlon1, dlat1, ...] in hundredths of a degree. Cities are
 [name, lon, lat, rank] with rank 1 (5 million people or more) to 5 (50,000 or more), so the page
 can show the big ones when zoomed out and more as it zooms in.
+
+Regions are evened out between countries: the source has each country's own divisions, from 51 US states to
+119 Latvian municipalities. A country of many small ones gets the larger regions they belong to, where the source
+says which (REGION_KM2), and one whose divisions are still tiny gets none (SMALL_KM2).
+
+Water is {"q": grid, "l": [[rank, ring, hole, ...], ...], "r": [[rank, x, y, dx, dy, ...], ...]}: lakes and rivers,
+rank 0 the biggest (Natural Earth's scalerank), biggest first.
 
 Coastlines (land/): the page draws Natural Earth's 1:110 million land when the whole world is in view,
 and these finer levels as it zooms in, cut into square tiles so only the tiles on screen are loaded
@@ -22,6 +29,7 @@ rim, which needs whole polygons (a cut tile's edges can double back on themselve
 
 NE_DIR=folder reads the .geojson files from a folder instead (for testing without the network).
 """
+import collections
 import hashlib
 import json
 import math
@@ -32,8 +40,10 @@ import urllib.request
 
 SRC = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/{ref}/geojson/{name}.geojson"
 REFS = ["v5.1.2", "master"]
-LINES = {"borders": ("ne_50m_admin_0_boundary_lines_land", 0.02),
-         "regions": ("ne_10m_admin_1_states_provinces_lines", 0.03)}
+LINES = {"borders": ("ne_50m_admin_0_boundary_lines_land", 0.02)}
+REGIONS, REGION_TOL = "ne_10m_admin_1_states_provinces", 0.03
+REGION_KM2, REGION_MANY, SMALL_KM2 = 7000, 25, 1500      # a country's average division: below the first, with this many or more, grouped; below the last, left out
+LAKES, RIVERS, WATER_TOL, WATER_Q = "ne_10m_lakes", "ne_10m_rivers_lake_centerlines", 0.008, 500
 CITIES = "ne_10m_populated_places_simple"
 LAND = [  # level, source, simplify tolerance (degrees), grid (points per degree), tile size (degrees)
     (1, "ne_50m_land", 0.012, 100, 30),
@@ -87,10 +97,10 @@ def simplify(pts, tol):
     return [p for p, k in zip(pts, keep) if k]
 
 
-def pack_line(pts):
+def pack_line(pts, q=100):
     out, px, py = [], None, None
     for lon, lat in pts:
-        x, y = round(lon * 100), round(lat * 100)
+        x, y = round(lon * q), round(lat * q)
         if px is None:
             out += [x, y]
         elif (x, y) != (px, py):
@@ -120,6 +130,88 @@ def build_lines(name, tol):
             out.append(p)
             n_out += len(p) // 2
     return {"v": 1, "q": 100, "lines": out}, f"{len(out)} lines, {n_in} -> {n_out} points"
+
+
+def units_to_draw(units, touch):
+    """{unit: group}: which divisions to draw a line round, those of one group as one. units: {id: (country, region,
+    km2)}; touch(id): [(neighbour, length of the shared border)]."""
+    by, out = collections.defaultdict(list), {}
+    for i, u in units.items():
+        by[u[0]].append(i)
+    for ids in by.values():
+        km2, group = sum(units[i][2] for i in ids), {i: i for i in ids}
+        named = [i for i in ids if units[i][1]]
+        if km2 / len(ids) < REGION_KM2 and len(ids) >= REGION_MANY and len(named) >= 0.8 * len(ids) and len({units[i][1] for i in named}) > 1:
+            group = {i: units[i][1] for i in named}
+            for i in ids:                    # the few without a region join the neighbour they share most border with
+                near = [(length, units[j][1]) for j, length in touch(i) if j in group and units[j][1]] if i not in group else None
+                if near is not None:
+                    group[i] = max(near)[1] if near else i
+        if km2 / len(set(group.values())) >= SMALL_KM2:
+            out.update(group)
+    return out
+
+
+def chains(edges):
+    """Lines from loose edges, broken only where three or more meet, so each is simplified as a whole."""
+    at = collections.defaultdict(list)
+    for a, b in edges:
+        at[a].append(b)
+        at[b].append(a)
+    left = {frozenset(e) for e in edges}
+    for start in [p for p in at if len(at[p]) != 2] + list(at):      # the ends first, then closed rings
+        for nxt in at[start]:
+            if frozenset((start, nxt)) not in left:
+                continue
+            left.discard(frozenset((start, nxt)))
+            line = [start, nxt]
+            while len(at[line[-1]]) == 2:
+                go = next((p for p in at[line[-1]] if frozenset((line[-1], p)) in left), None)
+                if go is None:
+                    break
+                left.discard(frozenset((line[-1], go)))
+                line.append(go)
+            yield line
+
+
+def build_regions():
+    units, owners, shared = {}, collections.defaultdict(set), collections.defaultdict(lambda: collections.defaultdict(float))
+    for i, f in enumerate(fetch(REGIONS)["features"]):
+        pr, km2 = f.get("properties") or {}, 0
+        for poly in polygons_of({"features": [f]}):
+            km2 += abs(ring_area(poly[0])) * math.cos(math.radians(poly[0][0][1])) * 12364
+            for ring in poly:
+                q = [(round(p[0], 5), round(p[1], 5)) for p in ring]
+                for a, b in zip(q, q[1:]):
+                    if a != b:
+                        owners[min(a, b), max(a, b)].add(i)
+        units[i] = pr.get("adm0_a3"), pr.get("region"), km2
+    inner = [(e, *v) for e, v in owners.items() if len(v) == 2 and len({units[i][0] for i in v}) == 1]
+    for (a, b), i, j in inner:
+        d = math.dist(a, b)
+        shared[i][j] += d
+        shared[j][i] += d
+    group = units_to_draw(units, lambda i: shared[i].items())
+    edges = [e for e, i, j in inner if i in group and group[i] != group[j]]
+    lines = [p for p in (pack_line(simplify(c, REGION_TOL)) for c in chains(edges)) if p]
+    return {"v": 2, "q": 100, "lines": lines}, f"{len(units)} divisions, {len(lines)} lines, {len(edges)} -> {sum(map(len, lines)) // 2} points"
+
+
+def build_water():
+    lakes, rivers = [], []
+    for f in fetch(LAKES)["features"]:
+        for poly in polygons_of({"features": [f]}):
+            rings = [pack_ring(simplify([(float(p[0]), float(p[1])) for p in r], WATER_TOL)[:-1], WATER_Q) for r in poly]
+            if rings[0]:
+                lakes.append([round(f["properties"].get("scalerank") or 0), *[r for r in rings if r]])
+    for f in fetch(RIVERS)["features"]:
+        for ln in lines_of({"features": [f]}):
+            p = pack_line(simplify([(float(x[0]), float(x[1])) for x in ln], WATER_TOL), WATER_Q)
+            if p:
+                rivers.append([round(f["properties"].get("scalerank") or 0), *p])
+    lakes.sort(key=lambda a: a[0])
+    rivers.sort(key=lambda a: a[0])
+    return {"v": 1, "q": WATER_Q, "l": lakes, "r": rivers}, f"{len(lakes)} lakes, {len(rivers)} rivers"
 
 
 def build_cities():
@@ -304,7 +396,7 @@ def build_land(out_dir):
 def main():
     out, cache = sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None
     os.makedirs(out, exist_ok=True)
-    names = list(LINES) + ["cities"]
+    names = list(LINES) + ["regions", "water", "cities"]
     if cache and all(os.path.exists(os.path.join(cache, n + ".json")) for n in names) and os.path.exists(os.path.join(cache, "land", "index.json")):
         for n in names:
             shutil.copy(os.path.join(cache, n + ".json"), os.path.join(out, n + ".json"))
@@ -314,7 +406,7 @@ def main():
         notes = []
         for n in names:
             try:
-                d, what = build_cities() if n == "cities" else build_lines(*LINES[n])
+                d, what = build_lines(*LINES[n]) if n in LINES else {"regions": build_regions, "water": build_water, "cities": build_cities}[n]()
             except Exception as e:
                 log(f"{n}: failed: {e}")
                 notes.append(f"{n} failed")
