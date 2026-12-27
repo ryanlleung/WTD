@@ -8,7 +8,7 @@ const line = s => { const i = src.indexOf(s); return src.slice(i, src.indexOf("\
 const COL = { 1: [0, 0, 255], 2: [255, 160, 0], 3: [255, 0, 0] };
 const L = [10, 30, 60, 100, 140, 180, 240, 270, 300, 340, 390, 450], T = { light: .14, moderate: .2, severe: .45 }, dur = 500;
 const ctx = { Math, Float32Array, Float64Array, Uint8Array, Array, JSON, console, catColor: q => q, rgbOf: q => COL[q] || [9, 9, 9], css: () => "", darkNow: () => true, ov: () => false,
-  edrLut: () => ({ key: 1, rgb: Array.from({ length: 256 }, () => COL[3]) }),
+  edrLut: () => ({ key: 1, rgb: Array.from({ length: 256 }, (_, v) => COL[v >= 45 ? 3 : v >= 20 ? 2 : 1].map(c => c * (1 - (v % 5) / 50))), sure: [0, 0xffffffff], est: [0, 0x80ffffff], halo: [0, 0x30ffffff] }),   // each step its own shade
   document: { createElement: () => { const c = {}; c.getContext = () => ({ createImageData: (w, h) => (c.im = { data: new Uint8ClampedArray(w * h * 4) }), putImageData() {} }); return c; } } };
 vm.createContext(ctx);
 vm.runInContext(["let D = null; const CALM = 0.12; let XSF = null;", line("const STRIPE ="), line("const xsOn ="), ...["bracket", "edrFl", "cat", "xsCurve", "xsField", "xsBlur"].map(f => extractFunction(src, f)),
@@ -48,6 +48,19 @@ const thick = (extra, d2 = {}) => { const points = []; for (let t = 0; t <= dur;
 { const u = thick({}), lit = u.filter(c => c[1] > 100).length, full = u.filter(c => c[0] === 255 && !c[1] && !c[2]).length;
   check(u.every(c => c[3] === 255) && lit > 15 && lit < 45 && full > 45, `less sure air keeps its colour, with stripes (${lit} light and ${full} full of 100)`);
   check(thick({ xt: 1 }).every(c => !c[1]) && thick({}, { est_below_fl: 400 }).every(c => !c[1]), "no stripes past the last map or in WTD's own estimate"); }
+
+// the same value has the same colour as on the maps, and zoomed in a patch keeps its shape
+{ const lut = ctx.edrLut(), wrong = [.16, .18, .24, .3, .44, .5].filter(e => { const points = []; for (let t = 0; t <= dur; t += 5) points.push({ t, edr: L.map(() => e), pc: L.map(() => 9) });
+    const f = ctx.go({ points, levels_fl: L, duration_min: dur, thresholds: T }, W, A), d = f.c.im.data, k = (600 * f.c.width + 400) * 4, c = lut.rgb[Math.round(e * 100)]; return [0, 1, 2].some(n => Math.abs(d[k + n] - c[n]) > 1.01) && [0, 1, 2].some(n => Math.abs(d[k + n] - lut.rgb[Math.round(e * 100) - 1][n]) > 1.01); });
+  check(!wrong.length, "each value has the maps' own colour" + (wrong.length ? " " + wrong : "")); }
+{ const patchy = t => L.map((l, j) => { const v = .1 + .14 * Math.sin(t / 23 + j) * Math.cos(t / 9 - j * 1.7) + .1 * Math.sin(t / 41) + (t === 250 && l === 340 ? .5 : 0); return v < .14 ? 0 : Math.round(v * 50) / 50; });
+  const whole = run(patchy), points = whole.points, one = (d, k) => d[k + 3] > 127 ? (d[k + 2] > 127 ? 1 : d[k + 1] > 70 ? 2 : 3) : 0, all = whole.f.c.im.data, aw = whole.f.c.width;
+  for (const z of [2, 5, 8]) for (const [u, v] of [[.3, .1], [.33, .4]]) {
+    const w = W + 100, h = hgt, x0 = Math.round(u * W * z), y0 = Math.round(v * hgt * z / 2) * 2, m = Math.ceil(7 * z), fl = y => f1 - y / (hgt * z) * (f1 - f0), a = x0 - 2 * m, b = y0 - 2 * m;
+    const f = ctx.go({ points, levels_fl: L, duration_min: dur, thresholds: T }, w + 4 * m, { t: 0, pb: h + 4 * m, f0: fl(b + h + 4 * m), f1: fl(b), X: t => t / dur * W * z - a, T: x => (x + a) / z / W * dur, z, crop: [2 * m, 2 * m + w, m, m + h / 2] });
+    let off = 0, n = 0; for (let X = 1; X < w; X += 3) for (let Y = 1; Y < h; Y += 3) { const p = Math.floor((x0 + X) / z * 2), q = Math.floor((y0 + Y) / z * 2), c = one(f.c.im.data, (Y * 2 * f.c.width + X * 2) * 4); n++;
+      let near = false; for (let i = -2; i <= 2 && !near; i++) for (let j = -2; j <= 2 && !near; j++) near = one(all, ((q + j) * aw + p + i) * 4) === c; if (!near) off++; }   // within a screen point of the whole chart
+    check(f.c.width === 2 * w && off / n < .003, `${z} times closer, the patches keep their shape (${(off / n * 100).toFixed(2)}% off)`); } }
 
 const gap = run(t => t > 200 && t < 300 ? null : L.map(() => .16)), g = gap.f.none;
 check(g.length === 1 && Math.abs(g[0][0] - A.X(202.5)) < 3 && Math.abs(g[0][1] - A.X(297.5)) < 3 && !gap.at(Math.round(A.X(250)), 50), "a stretch without a forecast is left for the hatching");
