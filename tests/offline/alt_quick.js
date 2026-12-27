@@ -44,6 +44,16 @@ const WF = { name: "", from: { code: "LAX", icao: "KLAX", name: "Los Angeles", l
     await page.click("#altUp"); await sleep(300); s = { ...await st(), msg: await page.textContent("#baroMsg") };
     check(!/≈/.test(s.val) && s.msg === "", `${width}: a level set by hand is no longer an estimate`, s);
     await page.click("#altQuick button:has-text('Auto')");
+    // later settings add to the earlier ones; Descending; each can be deleted
+    const set = async (min, sel) => { await ctx.clock.setFixedTime(NOW + min * 60000); await page.click(sel); await sleep(250); return { ...await st(), list: await page.locator("#altList button").allTextContents(), quick: await page.locator("#altQuick button").allTextContents() }; };
+    s = await set(5, "#altQuick button:has-text('36')"); s = await set(60, "#altQuick button:has-text('38')");
+    check(s.S.alts.length === 2 && s.S.alts[0].fl === 360 && s.S.fl === 380 && s.list.length === 2, `${width}: a later altitude keeps the earlier one`, s);
+    s = await set(90, "#altDesc"); check(s.S.alts.length === 3 && s.S.alts[2].dn && s.S.fl === 380 && s.quick.includes("20"), `${width}: Descending keeps the cruise and offers lower levels`, s);
+    s = await set(100, "#altQuick button:has-text('25')"); check(s.S.alts.map(a => a.fl).join() === "360,380,380,250" && s.val === "25,000 ft" && !s.wide, `${width}: a level on the way down leaves the cruise alone`, s);
+    if (width === 360) { await page.locator("#altPop").evaluate(e => e.scrollIntoView()); await page.screenshot({ path: OUT + "/alt_descent.png" }); await page.click("nav [data-go=prof]"); await sleep(900); await page.screenshot({ path: OUT + "/alt_descent_profile.png" }); await page.click("#posBtn"); }
+    for (let n = 4; n; n--) await page.click("#altList button >> nth=0"); s = await st();
+    check(s.S.alt === "auto" && !s.S.alts.length, `${width}: each can be deleted`, s);
+    await ctx.clock.setFixedTime(NOW);
     // GPS with an altitude: the reading calibrates, and GPS stays in charge; without GPS the next reading uses it
     await ctx.grantPermissions(["geolocation"]);
     await page.evaluate(now => { navigator.geolocation.watchPosition = ok => { ok({ timestamp: now, coords: { latitude: 41.5, longitude: -139.5, accuracy: 20, altitude: 11278, speed: 240, heading: 290 } }); return 1; }; }, NOW);
