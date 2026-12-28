@@ -1113,9 +1113,12 @@ function tafAt(taf, sec) {
   return { base, temp };
 }
 // ---------- the airports card: both ends, from the site's own lists (no keys, all cached for offline)
-let API = null, APIQ = false;              // site/apinfo.json: elevation, town, country (OurAirports)
+let API = null, APIQ = null;              // site/apinfo.json: elevation, town, country (OurAirports)
+function apInfoLoad() {                    // asked for once; again if it failed
+  return APIQ = APIQ || fetch("apinfo.json").then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }).then(j => { API = j.airports; renderSoon(); return API; }).catch(() => { APIQ = null; return null; });
+}
 function apInfo(code) {
-  if (!API && !APIQ) { APIQ = true; fetch("apinfo.json").then(r => r.ok ? r.json() : null).then(j => { if (j && j.airports) { API = j.airports; renderSoon(); } }).catch(() => { APIQ = false; }); }
+  if (!API) apInfoLoad();
   return API && API[code];
 }
 const AP_ICO = {   // for the aircraft card
@@ -5180,6 +5183,16 @@ function numParse(j, from, to) {
     return { usual: n.filter(x => x < 1000).length, name, list: n.map(x => ({ no: al + x, cs: p.slice(0, 3) + x })) };
   }).sort((a, b) => b.usual - a.usual);
 }
+// Cities with more than one airport, to search all of them at once (28 Dec): {code, name, all: [airports]}. The code is the one
+// airlines use for the city; where that is also one of its airports', or hardly known, it is the main airport's with a +.
+const AREA_LIST = "LON London LHR LGW STN LTN LCY SEN|PAR Paris CDG ORY BVA|TYO Tokyo HND NRT|OSA Osaka KIX ITM UKB|SPK Sapporo CTS OKD|NYC New York JFK EWR LGA|CHI Chicago ORD MDW|WAS Washington IAD DCA BWI|MIL Milan MXP LIN BGY|ROM Rome FCO CIA|SEL Seoul ICN GMP|BJS Beijing PEK PKX|MOW Moscow SVO DME VKO ZIA|STO Stockholm ARN BMA NYO VST|BUE Buenos Aires EZE AEP|RIO Rio de Janeiro GIG SDU|SAO Sao Paulo GRU CGH VCP|JKT Jakarta CGK HLP|YTO Toronto YYZ YTZ YHM|YMQ Montreal YUL YHU|REK Reykjavik KEF RKV|TCI Tenerife TFS TFN|BUH Bucharest OTP BBU|BHZ Belo Horizonte CNF PLU|SHA+ Shanghai PVG SHA|BKK+ Bangkok BKK DMK|KUL+ Kuala Lumpur KUL SZB|IST+ Istanbul IST SAW|TPE+ Taipei TPE TSA|MEX+ Mexico City MEX NLU TLC|DXB+ Dubai DXB DWC|IAH+ Houston IAH HOU|DFW+ Dallas DFW DAL|MIA+ Miami MIA FLL|LAX+ Los Angeles LAX BUR SNA ONT LGB|SFO+ San Francisco SFO OAK SJC|CTU+ Chengdu CTU TFU|MEL+ Melbourne MEL AVV|OSL+ Oslo OSL TRF|BFS+ Belfast BFS BHD|BRU+ Brussels BRU CRL|WAW+ Warsaw WAW WMI|THR+ Tehran IKA THR|NBO+ Nairobi NBO WIL|JNB+ Johannesburg JNB HLA|DEL+ Delhi DEL DXN|BOM+ Mumbai BOM NMI|GOI+ Goa GOI GOX|MNL+ Manila MNL CRK|MCO+ Orlando MCO SFB|SEA+ Seattle SEA PAE|PHX+ Phoenix PHX AZA|GLA+ Glasgow GLA PIK|VCE+ Venice VCE TSF|NGO+ Nagoya NGO NKM";
+let AREAS = null;
+function areas(ap) {
+  return AREAS = AREAS || new Map(AREA_LIST.split("|").map(t => { const [, code, name, m] = /^(\S+) (.+?)((?: [A-Z]{3})+)$/.exec(t); return [code, { code, name, all: m.trim().split(" ").map(c => ap.get(c)).filter(Boolean) }]; }));
+}
+const members = e => e.all || [e];
+const fold = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const LANDS = { uk: "united kingdom", england: "united kingdom", britain: "united kingdom", usa: "united states", us: "united states", america: "united states", uae: "united arab emirates", korea: "south korea" };
 const pairTxt = (a, b) => a.code + " → " + b.code;
 async function keptNo(no) {                 // the past routes the site keeps under a number: its airports, and when it usually leaves
   try { const f = await trackFile(no), ap = await airports(), a = f && ap.get(f.from), b = f && ap.get(f.to); if (!a || !b) return null;
@@ -5192,7 +5205,7 @@ function qSync(force) {
   QPICK = false; QE.qFrom = WF ? WF.from : null; QE.qTo = WF ? WF.to : null; QALL.clear(); endsDraw(); flyDraw();
 }
 function endsDraw() {
-  for (const id of ["qFrom", "qTo"]) { const a = QE[id], el = $(id); if (document.activeElement !== el || !QMODE) el.value = a ? a.code : ""; $(id + "N").textContent = a ? a.name : ""; }
+  for (const id of ["qFrom", "qTo"]) { const a = QE[id], el = $(id); if (document.activeElement !== el || !QMODE) el.value = a ? a.code : ""; $(id + "N").textContent = a ? (a.all ? "All " : "") + a.name : ""; }
 }
 function qMode(m) {                         // "ends" while an airport is typed, "no" while a number is: only what it finds shows
   QMODE = m; $("sh-fly").dataset.mode = m; if (!m) { QN++; QHIT = []; QGO = null; $("qOut").textContent = ""; }
@@ -5208,6 +5221,8 @@ async function flyDraw() {                  // the flights between the two airpo
   const btn = (text, cls, icon, title, go) => { const x = document.createElement("button"); x.type = "button"; x.className = "fb " + cls; x.title = title; x.setAttribute("aria-label", title);
     if (icon) x.innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-${icon}"/></svg>`; const s = document.createElement("span"); s.textContent = text; x.append(s); x.addEventListener("click", go); return x; };
   const grid = (label, items) => { const g = document.createElement("div"); g.className = "fg"; g.append(...items); if (!label) return [g]; const h = document.createElement("div"); h.className = "sub"; h.textContent = label; return [h, g]; };
+  const more = (key, n, name) => btn("+" + n, "more", "", `All ${n + Q_CAP - 1} of ${name}`, () => { QALL.add(key); flyDraw(); });
+  if (a.all || b.all) return areaDraw(my, box, a, b, btn, grid, more);
   const any = btn("Any flight", "", "", "Any flight, " + pairTxt(a, b), () => showPair(a, b)); any.id = "qAny";
   if (settled()) {
     box.replaceChildren(...grid("", [btn(flightNo(WF.name) || "Any flight", "on", "check", "This flight", () => openSheet("")), btn("Other flights", "two", "", "Other flights between these airports", () => { QPICK = true; flyDraw(); })])); return;
@@ -5223,27 +5238,55 @@ async function flyDraw() {                  // the flights between the two airpo
   const now = WF && WF.from.code === a.code && WF.to.code === b.code ? flightNo(WF.name) : "", out = [];
   for (const g of als) {
     const all = QALL.has(g.name) || g.list.length <= Q_CAP, L = all ? g.list : g.list.slice(0, Q_CAP - 1), it = L.map(f => btn(f.no, f.no === now ? "on" : "", f.no === k ? "track" : "", (g.name + " " + f.no).trim() + (f.no === k ? ", with past routes" : ""), () => showPair(a, b, f.no, f.cs || f.no)));
-    if (!all) it.push(btn("+" + (g.list.length - L.length), "more", "", `All ${g.list.length} of ${g.name}`, () => { QALL.add(g.name); flyDraw(); }));
+    if (!all) it.push(more(g.name, g.list.length - L.length, g.name));
     out.push(...grid(g.name, it));
   }
   box.replaceChildren(...out, any);
 }
+// The same with a whole city at one end or both: a part for each pair of airports with flights, most flights first.
+async function areaDraw(my, box, a, b, btn, grid, more) {
+  const key = pairTxt(a, b), P = [], any = (x, y) => btn("Any flight", "any", "", "Any flight, " + pairTxt(x, y), () => showPair(x, y));
+  if (box.dataset.k !== key) box.textContent = "";
+  box.dataset.k = key;
+  for (const x of members(a)) for (const y of members(b)) if (x !== y) P.push({ x, y });
+  await Promise.all(P.map(async p => { const als = await numFile(p.x.code[0]).then(j => numParse(j, p.x.code, p.y.code)).catch(() => []); p.list = als.flatMap(g => g.list.map(f => ({ ...f, name: g.name }))); }));
+  if (my !== QFN) return;
+  const L = P.filter(p => p.list.length).sort((p, q) => q.list.length - p.list.length), out = [];
+  for (const { x, y, list } of L.length ? L : P.slice(0, 1)) {
+    const t = pairTxt(x, y), all = QALL.has(t) || list.length <= Q_CAP, now = WF && WF.from.code === x.code && WF.to.code === y.code ? flightNo(WF.name) : "";
+    const it = (all ? list : list.slice(0, Q_CAP - 1)).map(f => btn(f.no, f.no === now ? "on" : "", "", f.name + " " + f.no + ", " + t, () => showPair(x, y, f.no, f.cs)));
+    if (!all) it.push(more(t, list.length - Q_CAP + 1, t));
+    out.push(...grid(t, [...it, any(x, y)]));
+  }
+  box.replaceChildren(...out);
+}
 const flyRow = (a, b, f) => ({ icon: f.kept ? "track" : "takeoff", on: f.kept, main: f.no, sub: [pairTxt(a, b), f.name].filter(Boolean).join(" · "), side: f.side, go: () => showPair(a, b, f.no, f.cs) });
-// Airports for what is typed in a place box, those with the most flights to or from the other airport first (the lists run both
-// ways, so the other airport's own file will do); with nothing typed yet, where one can fly from there.
-function endRows(id, ap, text, f) {
-  const n = new Map();
-  for (const c in f || {}) if (ap.has(c)) n.set(c, f[c].split(/[|,]/).length);
-  const by = (x, y) => (n.get(y.code) || 0) - (n.get(x.code) || 0), code = text.toUpperCase(), L = text ? suggest(ap, text, 24).sort((x, y) => (y.code === code) - (x.code === code) || by(x, y)).slice(0, 12) : [...n.keys()].map(c => ap.get(c)).sort(by).slice(0, Q_MAX);
-  const rows = L.map(a => ({ icon: "pin", main: a.name, sub: a.code, side: n.has(a.code) ? n.get(a.code) + (n.get(a.code) > 1 ? " flights" : " flight") : "", go: () => endPick(id, a) }));
-  return { rows, enter: text ? rows[0] : null };
+// What a place box finds: whole cities, airports by code or name, then by town or country, those with the most flights to or
+// from the other end first; with nothing typed yet, where one can fly from there. n: flights by airport; info: site/apinfo.json.
+function endRows(id, ap, text, n, info) {
+  const num = a => members(a).reduce((s, x) => s + (n.get(x.code) || 0), 0), by = (x, y) => num(y) - num(x), code = text.toUpperCase(), q = fold(text), at = t => (" " + fold(t).replace(/[^a-z0-9]+/g, " ")).includes(" " + q);
+  const row = (a, sub) => { const k = num(a); return { icon: "pin", main: a.name, sub: a.all ? a.code + " · " + a.all.map(x => x.code).join(" ") : a.code + (sub ? " · " + sub : ""), side: k ? k + (k > 1 ? " flights" : " flight") : "", go: () => endPick(id, a) }; };
+  if (!text) return { rows: [...n.keys()].map(c => ap.get(c)).sort(by).slice(0, Q_MAX).map(a => row(a)), enter: null };
+  const L = suggest(ap, text, 24).sort((x, y) => (y.code === code) - (x.code === code) || by(x, y)).slice(0, 12), exact = L[0] && (L[0].code === code || L[0].icao === code) ? [L.shift()] : [];
+  const city = q.length < 2 ? [] : [...areas(ap).values()].filter(c => c.all.length > 1 && (c.code === code || at(c.name)));
+  const town = [], land = [], want = LANDS[q] || q; let whole = false;
+  if (info && (q.length > 2 || LANDS[q])) for (const c in info) {
+    const a = ap.get(c), [, t, l, z] = info[c]; if (!a) continue;
+    if (q.length > 2 && at(t)) town.push(a);
+    else if (z !== "S" && fold(l).startsWith(want)) { land.push(a); if (fold(l) === want) whole = true; }
+  }
+  const hubs = [...HUBS].reverse(), big = a => 2 * hubs.indexOf(a.code) + (info[a.code][3] === "L" ? 1 : 0), order = (x, y) => by(x, y) || big(y) - big(x) || (x.name < y.name ? -1 : 1);
+  town.sort(order); land.sort(order);
+  const near = [...[...new Set([...city.flatMap(c => c.all), ...L])].sort(by).map(a => [a]), ...town.slice(0, 12).map(a => [a, info[a.code][1]])], far = land.slice(0, Q_MAX).map(a => [a]), seen = new Set();
+  const rows = [...exact.map(a => [a]), ...city.map(a => [a]), ...(whole ? [...far, ...near] : [...near, ...far])].filter(([a]) => !seen.has(a.code) && seen.add(a.code)).map(([a, sub]) => row(a, sub));
+  return { rows, enter: whole && !exact.length && !city.length ? null : rows[0] };   // a country is too wide for Enter to choose from
 }
 async function endFind(id, text, put) {
-  const ap = await airports(), o = QE[id === "qFrom" ? "qTo" : "qFrom"];
-  if (!o) return endRows(id, ap, text, null);
-  const p = numFile(o.code[0]).catch(() => ({}));
-  if (text && put) put(endRows(id, ap, text, null));   // local airport matches at once while the route list loads
-  return endRows(id, ap, text, ((await p).from || {})[o.code]);
+  const ap = await airports(), o = QE[id === "qFrom" ? "qTo" : "qFrom"], n = new Map();
+  if (text && put) put(endRows(id, ap, text, n, API));   // local airport matches at once while the lists load
+  const add = async x => { const f = ((await numFile(x.code[0]).catch(() => ({}))).from || {})[x.code]; for (const c in f || {}) if (ap.has(c)) n.set(c, (n.get(c) || 0) + f[c].split(/[|,]/).length); };
+  const [info] = await Promise.all([text ? apInfoLoad() : API, ...(o ? members(o).map(add) : [])]);
+  return endRows(id, ap, text, n, info);
 }
 async function numFind(text) {              // flights whose number starts as typed; the full number first, else a row to look it up
   const no = flightNo(text), m = /^([A-Z0-9]{2})(\d{0,4})$/.exec(no), full = /^(?=.*\d)[A-Z0-9]{3,8}$/.test(no), ap = await airports(), hit = [];
@@ -5286,7 +5329,7 @@ for (const id of ["qFrom", "qTo", "qNo"]) {
   el.addEventListener("focus", () => { if (id !== "qNo") { el.select(); $("qOut").textContent = ""; qRun(el, true); } else if (el.value) qRun(el); else qMode("no"); });
   el.addEventListener("blur", async () => {   // left without a choice: a full code counts, anything else goes back
     const v = el.value.trim().toUpperCase(); if (id === "qNo") { if (!v) setTimeout(() => { if (document.activeElement !== el && QMODE === "no") qMode(""); }, 0); return; }
-    const a = v && (await airports().catch(() => new Map())).get(v); if (document.activeElement === el) return;
+    const ap = await airports().catch(() => null), a = v && ap && (areas(ap).get(v) || ap.get(v)); if (document.activeElement === el) return;
     if (a) { if (QMODE && document.activeElement.id !== "qFrom" && document.activeElement.id !== "qTo") return endSet(id, a); if (!QE[id] || QE[id].code !== a.code) { QE[id] = a; QPICK = true; flyDraw(); } }
     else if (document.activeElement.tagName !== "INPUT") qMode("");
     endsDraw();
