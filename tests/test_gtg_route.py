@@ -918,6 +918,7 @@ def test_flight_number_with_several_routes():
 def test_routes_of_every_flight():
     """tools/all_routes.py on a made-up day and a half, and the page reading what it writes (tests/ways.mjs)."""
     import gzip
+    import multiprocessing
     import shutil
     import subprocess
     sys.path.insert(0, TOOLS)
@@ -953,8 +954,10 @@ def test_routes_of_every_flight():
     lists = {"L": {"airlines": {"TST": ["ZZ", "Test Air"]}, "from": {"LAX": {"NRT": "TST55"}, "LHR": {"JFK": "TST123"}}}}
     with tempfile.TemporaryDirectory() as d:
         w, o = os.path.join(d, "w"), os.path.join(d, "o")
-        assert ar.due(w, now) and ar.read(w, now, source, numbers=lists) == 2
-        assert not ar.due(w, now) and ar.read(w, now, source, numbers=lists) == 0
+        multiprocessing.set_start_method("forkserver", force=True)   # as on GitHub's machines, where workers start with nothing
+        assert ar.due(w, now) and ar.read(w, now, source, numbers=lists, least=1) == 2
+        assert not ar.due(w, now) and ar.read(w, now, source, numbers=lists, least=1) == 0
+        multiprocessing.set_start_method(None, force=True)
         ways = ar.saved(w)["ways"]
         assert sorted(ways) == ["JFKLHR", "LAXNRT", "LHRJFK"] and sorted(ways["LHRJFK"]) == ["", "ZZ123"] and list(ways["LAXNRT"]) == ["ZZ55"], ways.keys()
         assert [r[0] for r in ways["LHRJFK"]["ZZ123"]] == [day2 + 3600, day1 + 3600]

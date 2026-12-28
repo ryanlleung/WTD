@@ -39,7 +39,7 @@ try:
 except ImportError:
     loads = json.loads
 
-CODE = 1                # raise it when what is kept changes: everything is read again
+CODE = 2                # raise it when what is kept changes: everything is read again
 BUCKETS = 2048
 DAYS = 7                # how long a flight is kept
 KEEP = 3                # paths kept per number on a pair
@@ -70,6 +70,12 @@ def load(numbers=None):
                 for part in text.split("|"):
                     for n in part[3:].split(","):
                         LISTED.setdefault(part[:3] + n, []).append((a, b))
+
+
+def share(*tables):
+    """Give a worker process the tables load() filled: newer Pythons start workers without them."""
+    for mine, given in zip((AIRPORTS, GRID, NAMES, LISTED), tables):
+        mine.update(given)
 
 
 def bucket(pair):
@@ -233,7 +239,7 @@ def files_of(day):
 def read_day(day, before, source=files_of):
     """(flights, tails) of one UTC day. before: {aircraft: piece} from the day before."""
     midnight, flights, tails, it = tr.calendar.timegm(time.strptime(day, "%Y.%m.%d")) + 86400, [], {}, iter(source(day))
-    with Pool() as pool:                   # in batches: the download is quicker than the reading
+    with Pool(initializer=share, initargs=(AIRPORTS, GRID, NAMES, LISTED)) as pool:                   # in batches: the download is quicker than the reading
         while batch := list(itertools.islice(it, 4000)):
             for got, tail in pool.imap_unordered(aircraft, [(raw, before.get(h), midnight) for h, raw in batch], chunksize=40):
                 flights += got
@@ -281,7 +287,7 @@ def saved(work):
         return None
 
 
-def read(work, now=None, source=files_of, minutes=60, numbers=None):
+def read(work, now=None, source=files_of, minutes=60, numbers=None, least=10000):
     """Read the days of the last DAYS that aren't in yet, and save after each. How many were read."""
     now, t0, n = now or time.time(), time.time(), 0
     d = saved(work) or {"code": CODE, "days": [], "ways": {}, "tails": {}, "tails_of": ""}
@@ -297,8 +303,12 @@ def read(work, now=None, source=files_of, minutes=60, numbers=None):
         t1, yesterday = time.time(), tr.utc_day(tr.calendar.timegm(time.strptime(day, "%Y.%m.%d")) - 86400)
         try:
             flights, tails = read_day(day, d["tails"] if d["tails_of"] == yesterday else {}, source)
+            if len(flights) < least:
+                raise ValueError(f"only {len(flights)} flights: something is wrong")
         except Exception as e:             # not out yet, or the download broke off: a later run reads it
             print(f"  {day}: {type(e).__name__} {e}")
+            if isinstance(e, ValueError):
+                raise
             if day != todo[-1] and isinstance(e, LookupError):
                 continue                   # a day the archive doesn't have
             break
