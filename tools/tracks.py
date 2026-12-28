@@ -107,7 +107,7 @@ def km(a, b):
 
 def bearing(a, b):
     """Rough compass direction from a to b, good enough for points some 25 km apart."""
-    return math.degrees(math.atan2((b[1] - a[1]) * math.cos(math.radians((a[0] + b[0]) / 2)), b[0] - a[0]))
+    return math.degrees(math.atan2(((b[1] - a[1] + 540) % 360 - 180) * math.cos(math.radians((a[0] + b[0]) / 2)), b[0] - a[0]))
 
 
 def bend(a, b, c):

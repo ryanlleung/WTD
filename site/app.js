@@ -2451,7 +2451,7 @@ async function readTile(file) {
   } catch (e) {}
   await tileSlot(); let r, b;
   try {
-    r = await fetch("data/wafs/" + file); if (!r.ok) throw new Error("A forecast file didn't load (HTTP " + r.status + ").");
+    r = await fetch("data/wafs/" + file, { signal: live(120000) }); if (!r.ok) throw new Error("A forecast file didn't load (HTTP " + r.status + ").");
     b = /\.png$/.test(file) ? await r.blob() : new Uint8Array(await r.arrayBuffer());
   } finally { tileFree(); }
   if (/\.png$/.test(file)) {                // older mirrors: a grey image, read back through a canvas (slow)
@@ -4773,6 +4773,18 @@ async function trackKey(id) {              // its file name (the first 24 digits
   }
   return TKEY[id];
 }
+// Android stops the page while another app is in front and cuts its connections, often without a word: what was being waited
+// for then never answers. On coming back, requests and pauses made with live() and nap() end at once, so their loops look again.
+const AWAY = { ac: new AbortController(), at: 0 };
+const live = ms => { const c = new AbortController(), end = () => c.abort(new Error("no answer")); setTimeout(end, ms); AWAY.ac.signal.addEventListener("abort", end, { once: true }); return c.signal; };
+const nap = ms => new Promise(r => { setTimeout(r, ms); AWAY.ac.signal.addEventListener("abort", r, { once: true }); });
+addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") { AWAY.at = Date.now(); return; }
+  if (!AWAY.at || Date.now() - AWAY.at < 3000) return;
+  const old = AWAY.ac; AWAY.ac = new AbortController(); AWAY.at = 0; old.abort();
+  if (starting) return void setTimeout(startWorld, 300);
+  if (worldBusy || worldBad) setTimeout(() => { if ((worldBusy || worldBad) && WX && WF) buildWorld(); }, 300);   // a flight that was loading, or failed to
+});
 const trackUrl = k => `data/tracks/${k.slice(0, 24)}.bin`;
 async function unseal(k, r) {              // a sealed file as fetched -> what is in it
   const d = new Uint8Array(await r.arrayBuffer()), key = await crypto.subtle.importKey("raw", Uint8Array.from(k.slice(32).match(/../g), x => parseInt(x, 16)), "AES-GCM", false, ["decrypt"]);
@@ -4780,7 +4792,7 @@ async function unseal(k, r) {              // a sealed file as fetched -> what i
   return JSON.parse(await new Response(new Blob([zip]).stream().pipeThrough(new DecompressionStream("gzip"))).text());
 }
 async function sealed(id) {                // what the site keeps under a flight number or a pair of airports; null when nothing
-  const k = await trackKey(id), r = await fetch(trackUrl(k), { cache: "no-store", signal: AbortSignal.timeout(8000) });
+  const k = await trackKey(id), r = await fetch(trackUrl(k), { cache: "no-store", signal: live(8000) });
   if (r.status === 404) return null;
   if (!r.ok) throw new Error("HTTP " + r.status);
   return unseal(k, r);
@@ -4790,7 +4802,7 @@ async function sealed(id) {                // what the site keeps under a flight
 async function stateFile(id) {
   const k = await trackKey(id), url = `https://api.github.com/repos/${REPO}/contents/tracks/${k.slice(0, 24)}.bin?ref=state`, t = ghTok();
   for (const auth of t ? [{ Authorization: "Bearer " + t }, {}] : [{}]) {
-    const r = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(5000), headers: { Accept: "application/vnd.github.raw+json", ...auth } }).catch(() => null);
+    const r = await fetch(url, { cache: "no-store", signal: live(5000), headers: { Accept: "application/vnd.github.raw+json", ...auth } }).catch(() => null);
     if (!r) continue;
     if (r.status === 404) return null;
     if (!r.ok) continue;
@@ -4802,8 +4814,9 @@ async function stateFile(id) {
 }
 const trackSet = j => j && j.from && j.to && Array.isArray(j.tracks) ? j : null;
 const hasTracks = f => !!(f && (f.fetched || f.tracks.length));
-async function trackFile(name) {           // null if this flight isn't collected
+async function trackFile(name, ready) {    // null if this flight isn't collected; ready: a promise of readyTracks, enough when it has this number's own paths
   const id = flightNo(name), j = trackSet(await sealed(id)); if (hasTracks(j)) return j;
+  const w = ready && await ready; if (w && !w.pair) return w;
   try { const n = trackSet(await stateFile(id)); if (n) return n; }   // collected since the site was last built?
   catch (e) { try { const c = await caches.match(new URL(trackUrl(await trackKey(id)), location.href).href); if (c) return trackSet(await unseal(await trackKey(id), c)) || j; } catch (e) {} }
   return j;
@@ -4812,6 +4825,30 @@ async function recentTracks(name, from, to) {
   const j = await trackFile(name);
   return j && j.from === from && j.to === to ? j : null;
 }
+// Every airline's flights of the last week, collected ahead (tools/all_routes.py), so most flights have their past routes at
+// once: a small file per group of airport pairs. The answer has the shape of a followed flight's file; null when the pair isn't in it.
+const WAYS = new Map();
+function waysUrl(from, to) { let h = 0; for (const c of from + to) h = (h * 31 + c.charCodeAt(0)) % 1000003; return `data/ways/${h % 2048}.json`; }
+function waysGet(from, to) {
+  const u = waysUrl(from, to);
+  if (!WAYS.has(u)) { const p = fetch(u, { signal: live(8000) }).then(r => { if (r.status === 404) return {}; if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }); WAYS.set(u, p); p.catch(() => WAYS.delete(u)); setTimeout(() => WAYS.delete(u), 3600e3); }
+  return WAYS.get(u);
+}
+function unline(s) {                       // pairs of whole numbers from their text (Google's encoded polyline)
+  const out = []; let i = 0, x = 0, y = 0;
+  const next = () => { let b, k = 0, v = 0; do { b = s.charCodeAt(i++) - 63; v += (b & 31) * 2 ** k; k += 5; } while (b >= 32); return v & 1 ? -(v + 1) / 2 : v / 2; };
+  while (i < s.length) { x += next(); y += next(); out.push([x, y]); }
+  return out;
+}
+function waysOf(j, nm, from, to) {
+  const P = (j || {})[from + to]; if (!P) return null;
+  const rows = nm && P[nm] || [], tk = (r, other) => ({ day: Math.abs(r[0]) * 1000, src: "adsb.lol", ac: r[2], pts: unline(r[3]).map(([a, b]) => [a / 100, b / 100]), prof: unline(r[4]).map(([f, l]) => [f / 1000, l * 10]), ...(other ? { other: true } : {}) });
+  const own = rows.filter(r => r[3]).map(r => tk(r));
+  const rest = Object.keys(P).filter(n => n !== nm).flatMap(n => P[n].slice(0, n ? 1 : 4)).filter(r => r[3]).sort((a, b) => Math.abs(b[0]) - Math.abs(a[0])).slice(0, own.length ? 4 : 8).map(r => tk(r, true));
+  if (!own.length && !rest.length) return null;
+  return { flight: nm, from, to, fetched: 1, tracks: [...own, ...rest], levels: [], flown: rows.filter(r => r[0] > 0).map(r => [r[0], r[1] || null]), planes: rows.filter(r => r[2]).map(r => [Math.abs(r[0]) * 1000, r[2]]), pair: !own.length };
+}
+async function readyTracks(nm, from, to) { try { return waysOf(await waysGet(from, to), nm, from, to); } catch (e) { return null; } }
 // A flight with no paths on the site: GitHub adds it to the sealed list and collects them (.github/workflows/track.yml, about
 // 20 s), and the page reads the file from the branch the run saves to (stateFile), without waiting for the site to be built.
 // Needs the token from Settings. Asked at most once in 6 h per flight. "asked" | "none" | "empty": the run ended and found nothing.
@@ -4839,7 +4876,7 @@ function trkShow(p, bad) {
 async function trkPoll(k, nm, from, to) {
   const t0 = TRK[k], mine = () => WF && flightNo(WF.name) === nm && WF.from.code === from && WF.to.code === to;
   let bad = false, done = false;
-  for (let i = 0; Date.now() - t0 < 25 * 60000 && mine(); i++) {
+  for (let i = 0; mine(); i++) {
     const age = Date.now() - t0;
     if (i % 3 === 2 && !done) try {        // how the run is doing, now and then
       const j = await gh(`/runs?per_page=10&created=${encodeURIComponent(">=" + new Date(t0 - 60000).toISOString())}`);
@@ -4852,7 +4889,8 @@ async function trkPoll(k, nm, from, to) {
       if (!hasTracks(f)) TRKE.add(k);
       trkShow(1); await new Promise(r => setTimeout(r, 300)); if (mine()) buildWorld(); break;
     }
-    await new Promise(r => setTimeout(r, age < 120000 ? 2000 : 15000));
+    if (age > 25 * 60000) { TRKE.add(k); if (mine()) buildWorld(); break; }   // looked once more, however long the page was away
+    await nap(age < 120000 ? 2000 : 15000);
   }
   if (!bad) trkShow(null);
 }
@@ -4961,9 +4999,11 @@ function usualDep(flown, dur, ms) {
   const dep = Math.round((t0 + mid - TAXI_OUT * 60000) / 3e5) * 3e5;
   return dep + Math.ceil((ms - dur * 60000 - dep) / d) * d;
 }
+let worldBusy = false, worldBad = false;    // a flight is being loaded; the last one didn't load
 async function buildWorld(lead = "") {
   if (!WX || !WF) return;
   flightClock();
+  worldBusy = true; worldBad = false;
   const run = ++worldRun, say = (t, bad) => { if (run === worldRun) qSay(lead + t, bad); };
   try {
     const T = WX.times.map(x => Date.parse(x.utc)), t1 = T[T.length - 1];
@@ -4976,7 +5016,8 @@ async function buildWorld(lead = "") {
     // (also when the number typed has no paths on this pair: a typo, or a number the public list knows another way)
     const follow = WF.follow !== false;
     let byPair = null, pairFile = null, waitTr = false;
-    const named = follow && WF.name ? trackFile(WF.name) : null; if (named) named.catch(() => {});   // both files at once
+    const ready = follow ? readyTracks(flightNo(WF.name), WF.from.code, WF.to.code) : null;
+    const named = follow && WF.name ? trackFile(WF.name, ready) : null; if (named) named.catch(() => {});   // all files at once
     if (follow) try { byPair = ((await sealed(WF.from.code + "-" + WF.to.code)) || {}).flight || null; } catch (e) {}
     let nm = flightNo(WF.name) || byPair;
     // a flight looked up before the site's own list won (WF.src unset): if the site flies this number on
@@ -4986,15 +5027,17 @@ async function buildWorld(lead = "") {
       if (f && f.from === WF.from.code && f.to !== WF.to.code) { const g = WF.dur === guessDur(WF.from, WF.to); WF.to = await place(f.to); WF.src = "listed"; if (g) WF.dur = guessDur(WF.from, WF.to); fillFind(); saveWF(); }
     } catch (e) {}
     if (nm) try { file = await (named || trackFile(nm)); if (file && (file.from !== WF.from.code || file.to !== WF.to.code)) file = null; } catch (e) { file = undefined; }
+    const near = await ready; if (near && !near.pair && !(file && file.tracks.length)) file = near;
     if (file === null && byPair && byPair !== nm) try { pairFile = await recentTracks(byPair, WF.from.code, WF.to.code); if (pairFile) { file = pairFile; nm = byPair; } } catch (e) {}
+    if (near && !(file && file.tracks.length) && near.tracks.some(t => fitsEnds(t, WF.from, WF.to) && trackOk(whole(t)))) file = near;   // others on the route, better than waiting
     if (run !== worldRun) return;
     if (file && file !== pairFile && Array.isArray(file.flown)) flown = file.flown;   // another number's paths, never its times
     const planes = file && file !== pairFile ? planesOf(file) : [];
     if (WF.guess && !WF.usual && flown.length) {   // no time given: the time it usually leaves, today's flight if it is still to land, else the next
       WF.depMs = usualDep(flown, WF.dur, Date.now()); WF.usual = true; saveWF(); return buildWorld(lead);
     }
-    if (follow && !nm) how = "No flight number: shortest path.";
-    if (follow && nm) {
+    if (follow && !nm && !file) how = "No flight number: shortest path.";
+    if (follow && (nm || file)) {
       say("Looking for this flight's recent paths…");
       try {
         if (file === undefined) throw new Error("no answer");
@@ -5054,7 +5097,7 @@ async function buildWorld(lead = "") {
       generated_utc: WX.generated_utc, how, win: [dep, arr], sig: inside && !bent && file !== undefined && !waitTr ? worldSig() : null   // paths that failed to load or are being fetched: build again next time
     };
     try { localStorage.removeItem("wtd:flight:" + [d.from.code, d.to.code].sort().join("-")); } catch (e) {}
-    setData(d); say(how);
+    setData(d); say(how); worldBusy = false;
     if (jumpTop) { jumpTop = false; qClear(); openSheet(SHEET === "fly" ? "" : SHEET); }   // only the search closes, not a page opened meanwhile
     makeLayer(run).then(() => { if (run === worldRun) mapSoon(); afterLoad(); snapSoon(); });
     addWinds(d, run);                      // the winds follow when they arrive, without reading the turbulence again
@@ -5065,7 +5108,7 @@ async function buildWorld(lead = "") {
       $("dataMsg").textContent = `Forecast to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}. ` + (ok ? "Saved offline." : "Not saved offline yet.");
       if (ok) prunePost();
     }, 800);
-  } catch (e) { jumpTop = false; say(e.message || "Something went wrong.", true); afterLoad(); }
+  } catch (e) { if (run !== worldRun) return; worldBusy = false; worldBad = true; jumpTop = false; say(e.message || "Something went wrong.", true); afterLoad(); }
 }
 // A change in the "Your flight" card, when the flight came from the maps.
 function worldEdited(id) {
@@ -5079,11 +5122,11 @@ function worldEdited(id) {
 }
 // What a built flight depends on: the forecast files and the flight. The same again means
 // the saved flight is still right and only the map layer needs reading.
-const BUILD = 11;                          // bump when buildWorld changes what it makes, so saved flights are built again
+const BUILD = 12;                          // bump when buildWorld changes what it makes, so saved flights are built again
 const worldSig = () => JSON.stringify([BUILD, WX && WX.generated_utc, WX && WX.times.map(x => x.file).join(), WF, hereSig()]);
 let layerFor = null, loaded = false;
 function layerNow() {                      // the map layer for the saved flight, without building it again
-  const run = ++worldRun; layerFor = WX.generated_utc;
+  const run = ++worldRun; worldBusy = worldBad = false; layerFor = WX.generated_utc;
   makeLayer(run).then(() => { if (run === worldRun) mapSoon(); afterLoad(); snapSoon(); });   // only the map (and 3D) show the layer
   if (WN && !R.wind) addWinds(R, run);
 }
@@ -5114,7 +5157,7 @@ const allInStore = async (dir, fs) => (await Promise.all(fs.map(f => inStore(dir
 async function stageRun(j) {
   const need = flightFiles(j, LATE), size = j.size[0] * j.size[1] * (j.planes || j.levels_fl.length + 1);
   for (let i = 0; i < need.length; i += 2) await Promise.all(need.slice(i, i + 2).map(async f => {
-    const r = await fetch("data/wafs/" + f); if (!r.ok) throw new Error("HTTP " + r.status);
+    const r = await fetch("data/wafs/" + f, { signal: live(120000) }); if (!r.ok) throw new Error("HTTP " + r.status);
     const b = new Uint8Array(await r.arrayBuffer()); if (/\.png$/.test(f)) return;
     let out; try { if (pool === false) throw 0; out = await unpackOff(b.slice(0).buffer, size); } catch (e) { out = await unpackRuns(b, size); }   // damaged or cut short: throws
     if (tiles.size >= 8) tiles.delete(tiles.keys().next().value);
@@ -5133,9 +5176,11 @@ function prunePost() {
   if (WN) c.postMessage({ prune: "data/wind/", keep: WN.times.map(x => x.file), need: flightFiles(WN) });
 }
 let stageFailed = false; const LATE = 6;   // hours of delay a saved forecast covers
+let starting = false;                       // the list of forecasts, or a newer forecast, is on its way
 async function startWorld() {
+  starting = true;
   try {
-    const r = await fetch("data/wafs/index.json", { cache: "no-store" }); if (!r.ok) return false;
+    const r = await fetch("data/wafs/index.json", { cache: "no-store", signal: live(30000) }); if (!r.ok) return false;
     const j = await r.json(); if (!j || !Array.isArray(j.times) || !j.times.length) return false;
     const old = WX || load("wtd:wx"), was = old && WF ? flightFiles(old) : [];
     stageFailed = false;
@@ -5143,7 +5188,7 @@ async function startWorld() {
       try { await stageRun(j); } catch (e) { stageFailed = true; }   // offline (the cached list) or cut off: keep the saved one
     }
     if (stageFailed) { WX = old; tiles.clear(); } else { WX = j; save("wtd:wx", j); }
-  } catch (e) { return !!WX; }
+  } catch (e) { return !!WX; } finally { starting = false; }
   $("findCard").hidden = false; fillFind(); showSaved(); loadWinds(); if (loaded) { loadAirportWx(); loadSigmets(); loadReports(); loadSat(); }   // a check for a new forecast: the small lists again too
   $("dataMsg").textContent = `Forecast to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}.` +
     (stageFailed ? ` A newer forecast didn't finish downloading; using the saved one, copied ${fromNow(Date.parse(WX.generated_utc))}.` : "");
@@ -5160,6 +5205,7 @@ async function startWorld() {
 // Once two airports are chosen, start fetching the forecast files that flight would
 // need, so a tap has less to wait for. They are the same files it asks for, fetched once.
 function prefetchPair(a, b) {
+  waysGet(a.code, b.code).catch(() => {});
   if (!WX) return;
   const T = WX.times.map(x => Date.parse(x.utc)), same = WF && WF.from.code === a.code && WF.to.code === b.code;
   const dur = same ? WF.dur : guessDur(a, b), dep = fcDep(T, same ? WF.depMs : 0, dur), arr = dep + dur * 60000;
@@ -5174,7 +5220,7 @@ const FNO = new Map(), Q_MAX = 60, Q_CAP = 9, QE = { qFrom: null, qTo: null }, Q
 let QN = 0, QHIT = [], QGO = null, QP = Promise.resolve(), QPICK = false, QMODE = "", QFN = 0;
 function numFile(name) {
   if (!FNO.has(name)) {
-    const p = fetch(`data/flights/${name}.json`).then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); });
+    const p = fetch(`data/flights/${name}.json`, { signal: live(15000) }).then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); });
     p.catch(() => FNO.delete(name)); FNO.set(name, p);
   }
   return FNO.get(name);
@@ -5635,7 +5681,7 @@ function updUndo(text, fn) {
   updHide = setTimeout(() => { m.hidden = true; }, 8000);
 }
 async function gh(path, opt = {}) {
-  const r = await fetch(GH_API + path, { ...opt, cache: "no-store", headers: { Accept: "application/vnd.github+json", Authorization: "Bearer " + ghTok(), "X-GitHub-Api-Version": "2022-11-28", ...(opt.body ? { "Content-Type": "application/json" } : {}) } });
+  const r = await fetch(GH_API + path, { ...opt, cache: "no-store", signal: opt.body ? AbortSignal.timeout(20000) : live(10000), headers: { Accept: "application/vnd.github+json", Authorization: "Bearer " + ghTok(), "X-GitHub-Api-Version": "2022-11-28", ...(opt.body ? { "Content-Type": "application/json" } : {}) } });
   if (r.status === 401 || r.status === 403 || r.status === 404) throw new Error("GitHub didn't accept the token for this repository.");
   if (!r.ok) throw new Error(`GitHub answered HTTP ${r.status}.`);
   return r.status === 204 ? null : r.json();
@@ -5683,17 +5729,17 @@ async function updateNow() {
   try {
     updSay("Asking GitHub for a new forecast…");
     await gh(`/workflows/${WF_FILE}/dispatches`, { method: "POST", body: JSON.stringify({ ref: "main" }) });
-    let run = null;
-    for (let i = 0; i < 100 && !(run && run.status === "completed"); i++) {   // checks for about half an hour
-      await new Promise(r => setTimeout(r, i < 4 ? 5000 : 20000));
-      const j = await gh(`/workflows/${WF_FILE}/runs?event=workflow_dispatch&per_page=5`);
+    let run = null, lost = 0;
+    for (let i = 0; (i < 2 || Date.now() - asked < 30 * 60000) && !(run && run.status === "completed"); i++) {
+      await nap(i < 4 ? 5000 : 20000);
+      let j; try { j = await gh(`/workflows/${WF_FILE}/runs?event=workflow_dispatch&per_page=5`); lost = 0; } catch (e) { if (++lost > 5) throw e; continue; }   // cut off while the page was away: look again
       run = (j.workflow_runs || []).find(x => Date.parse(x.created_at) >= asked - 60000) || null;
       updSay(!run ? "Waiting for GitHub to start…" : run.status === "completed" ? "" : `Updating · ${span((Date.now() - Date.parse(run.created_at)) / 60000)} so far (usually about 3 min)`);
     }
     if (!run || run.status !== "completed") throw new Error("Still running. Try Update again later.");
     if (run.conclusion !== "success") { updSay("The update didn't finish.", true); return; }
     updSay("Done. Loading the new forecast…");
-    await new Promise(r => setTimeout(r, 20000));   // the site takes a moment to go live
+    await nap(Math.max(0, Date.parse(run.updated_at) + 20000 - Date.now()));   // the site takes a moment to go live
     tiles.clear(); if (!await startWorld()) await fetchSite(true);
     updSay("Forecast updated.");
   } catch (e) { updSay(e.message, true); }
@@ -5884,7 +5930,7 @@ async function keepOffline() {
     if (D) for (const e of [D.from, D.to]) if (CITY[e.code[0]]) want.add("data/city/" + e.code[0] + ".json");
     if (D && AP) for (const e of [D.from, D.to]) { const ap = AP.get(e.code); if (ap && ap.icao && WXR.has(ap.icao[0])) want.add("data/wx/r/" + ap.icao[0] + ".json"); }   // airport weather beyond the main list
     for (const [dir, list] of [["data/wafs/", WX], ["data/wind/", WN]]) if (list) { want.add(dir + "index.json"); list.times.forEach(t => want.add(dir + t.file)); }
-    for (const r of performance.getEntriesByType("resource")) if (r.name.startsWith(location.origin) && /\/data\/tracks\//.test(r.name)) want.add(r.name.split("?")[0]);
+    for (const r of performance.getEntriesByType("resource")) if (r.name.startsWith(location.origin) && /\/data\/(tracks|ways)\//.test(r.name)) want.add(r.name.split("?")[0]);
     try {   // finer coastlines: all of the 1:50m level, and the 1:10m tiles along the route and next to it
       const ix = await (await fetch("geo/land/index.json")).json(); want.add("geo/land/index.json");
       for (const L of ix.levels) {
@@ -5922,7 +5968,7 @@ async function keepOffline() {
     let kept = false; try { kept = !!(navigator.storage && navigator.storage.persist && await navigator.storage.persist()); } catch (e) {}
     const flight = D ? `${D.flight || D.from.code + "–" + D.to.code}` : "";
     const bad = missing.filter(u => need.has(u)), opt = [...new Set(missing.filter(u => !need.has(u)).map(u =>   // optional layers: the flight opens without them
-      /\/wafs\//.test(u) ? "other forecast times" : /\/wind\//.test(u) ? "winds" : /\/wx\//.test(u) ? "airport weather" : /sigmet/.test(u) ? "warnings" : /\/tracks\//.test(u) ? "past routes" : /runways/.test(u) ? "runways" : /terrain/.test(u) ? "terrain" : "map outlines"))];
+      /\/wafs\//.test(u) ? "other forecast times" : /\/wind\//.test(u) ? "winds" : /\/wx\//.test(u) ? "airport weather" : /sigmet/.test(u) ? "warnings" : /\/(tracks|ways)\//.test(u) ? "past routes" : /runways/.test(u) ? "runways" : /terrain/.test(u) ? "terrain" : "map outlines"))];
     let used = ""; try { const e = navigator.storage && navigator.storage.estimate && await navigator.storage.estimate(); if (e && e.usage) used = ` WTD uses ${(e.usage / 1e6).toFixed(1)} MB on this phone.`; } catch (e) {}
     if (bad.length || !need.size) say(`Not ready: ${bad.length} needed file${bad.length === 1 ? "" : "s"} didn't save (${bad.slice(0, 3).join(", ")}${bad.length > 3 ? "…" : ""}). Press again on a better connection.`);
     else { say(`Saved offline at ${clock(Date.now())}: ${(bytes / 1e6).toFixed(1)} MB` + (WX ? `, forecast to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}` : "") + "." +
