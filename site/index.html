@@ -62,9 +62,9 @@ h1{font:700 21px/1.15 var(--mono);white-space:nowrap;overflow:hidden;text-overfl
 .note{flex:none;display:flex;align-items:center;gap:8px;width:100%;min-height:32px;padding:5px var(--pad);border:0;border-top:1px solid var(--line);border-radius:0;background:var(--card);font-size:13px;text-align:left}
 .note .i{width:17px;height:17px;color:var(--c2)}.note>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #updMsg button{min-height:36px;margin-left:auto}.note .nx,.prog .nx{flex:none;min-width:38px;min-height:36px;padding:0;margin-left:auto;border:0;background:none;color:var(--sub)}#updMsg .primary~.nx{margin-left:4px}.prog .nx .i,.note .nx .i{width:16px;height:16px;color:var(--sub)}
-/* they float at the foot, clear of the status: over the map, left of its buttons, 44px high like them, in the same place in every view, just above the sliders (--sl, their height); on a sheet, above the bar */
-#pops{position:absolute;left:var(--pad);right:calc(var(--pad) + 52px);bottom:calc(var(--sl,107px) + 8px);z-index:40;display:flex;flex-direction:column;gap:6px;pointer-events:none}#pops>*{pointer-events:auto;box-sizing:border-box;min-height:44px;padding:3px 10px;border:1px solid var(--line);border-radius:10px;background:var(--card);box-shadow:0 4px 14px rgb(0 0 0/.35)}#pops #warnTop>span{white-space:normal;line-height:1.3}
-main:not([data-sheet=""]) #pops{right:var(--pad)}main:not([data-sheet=""],[data-sheet=prof]) #pops{bottom:8px}main[data-sheet=fly] #pops{bottom:70px}main[data-sheet=air] #pops{bottom:68px}
+/* they float in one place on every tab, so none moves when the tab changes: over the foot of the map, just above the sliders, left of the map's buttons and 44px high like them */
+#pops{position:absolute;left:var(--pad);right:calc(var(--pad) + 52px);bottom:115px;z-index:40;display:flex;flex-direction:column;gap:6px;pointer-events:none}#pops>*{pointer-events:auto;box-sizing:border-box;min-height:44px;padding:3px 10px;border:1px solid var(--line);border-radius:10px;background:var(--card);box-shadow:0 4px 14px rgb(0 0 0/.35)}#pops #warnTop>span{white-space:normal;line-height:1.3}
+#pops .i{width:17px;height:17px;color:var(--sub)}#pops #warnTop .i{color:var(--c2)}#pops #warnTop{order:-1}#pops .nx .i{width:16px;height:16px}#pops .prog{color:var(--ink)}#pops .prog b{font-size:13px}
 .prog{flex:none;display:flex;gap:8px;align-items:center;color:var(--sub);padding:3px var(--pad)}.prog .i{width:15px;height:15px}.prog span{flex:1;height:4px;border-radius:2px;background:var(--line);overflow:hidden}.prog b{font-size:12px;font-weight:400}.prog i{display:block;height:100%;width:0;background:var(--acc);transition:width .8s}.prog.bad i{background:var(--c3)}
 main:not([data-sheet=""]) #warnTop,main:has(#pickBox:not([hidden]),#ovMenu:not([hidden])) #warnTop{display:none}
 #stage[data-v=globe],#stage[data-v="3d"]{background:var(--bg)}
@@ -167,8 +167,8 @@ input[type=file]{font:inherit;font-size:13px;color:var(--sub);max-width:100%}inp
 @media (orientation:landscape) and (max-height:600px),(min-width:900px){
 #home{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto}
 main #home #chart{display:block}#stage{grid-row:1/4;min-height:0}#status{grid-column:2;grid-row:1}#chart{grid-column:2;grid-row:2;height:auto}#sliders{grid-column:2;grid-row:3}
-main[data-sheet=""] #pops{bottom:8px;right:calc(45.4545% + var(--pad) + 52px)}}
-@media (orientation:landscape) and (max-height:480px){.top{padding-top:0;padding-bottom:0}nav button{height:44px;flex-direction:row;gap:7px}#status{padding-bottom:3px}main[data-sheet=prof] :is(#layerBox,#v3Box){display:none}main:not([data-sheet=prof]) #home #chart{display:none}main:not([data-sheet=prof]) #status{align-self:start}main[data-sheet=prof] .l2{display:none}.qbox{position:static}}
+#pops{right:calc(45.4545% + var(--pad) + 52px)}}
+@media (orientation:landscape) and (max-height:480px){#pops{bottom:63px}.top{padding-top:0;padding-bottom:0}nav button{height:44px;flex-direction:row;gap:7px}#status{padding-bottom:3px}main[data-sheet=prof] :is(#layerBox,#v3Box){display:none}main:not([data-sheet=prof]) #home #chart{display:none}main:not([data-sheet=prof]) #status{align-self:start}main[data-sheet=prof] .l2{display:none}.qbox{position:static}}
 @media (orientation:landscape) and (max-height:480px){.apt button{min-height:36px}.apf{height:46px}.rwc{padding:4px var(--pad)}.rwc button{min-height:36px}}
 @media (max-width:379px){.top{gap:5px}.seg button{padding:0 7px}.top>.ib{padding:0 7px;font-size:13px}h1{font-size:19px}.ts{font-size:11px}#route{gap:4px}#route.far [title=Flight]{display:none}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
