@@ -3338,7 +3338,7 @@ function v3Levels(lay, minute, G, M, none) {
   }
   return o;
 }
-const V3H = [0.4, 0.85, 1.2, 1.6];        // heights the Height button steps through, as a share of the flight's length on screen
+const V3H = [0.15, 0.3, 0.5, 0.85];      // heights the Height button steps through, as a share of the flight's length on screen
 function v3Field(lay, minute, G) {
   const LL = D.levels_fl, calm = CALM * 100, w = G.x1 - G.x0, h = G.y1 - G.y0, M = v3Mask(lay, G), lev = v3Levels(lay, minute, G, M, calm); if (!lev) return null;   // M: corridor mode, cells away from the route stay calm
   const DF = 20, fls = []; for (let f = LL[0]; f <= LL[LL.length - 1]; f += DF) fls.push(f);   // every 2,000 ft
