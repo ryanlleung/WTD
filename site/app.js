@@ -4764,7 +4764,8 @@ async function sealed(id) {                // what the site keeps under a flight
 async function stateFile(id) {
   const k = await trackKey(id), url = `https://api.github.com/repos/${REPO}/contents/tracks/${k.slice(0, 24)}.bin?ref=state`, t = ghTok();
   for (const auth of t ? [{ Authorization: "Bearer " + t }, {}] : [{}]) {
-    const r = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(5000), headers: { Accept: "application/vnd.github.raw+json", ...auth } });
+    const r = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(5000), headers: { Accept: "application/vnd.github.raw+json", ...auth } }).catch(() => null);
+    if (!r) continue;
     if (r.status === 404) return null;
     if (!r.ok) continue;
     const copy = r.clone(), j = await unseal(k, r);

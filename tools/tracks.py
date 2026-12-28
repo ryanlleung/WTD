@@ -203,9 +203,10 @@ def departures(icao, begin, end, auth):
     return DEPARTURES[k]
 
 
-def collect(flight, frm, to, callsign, token, now=None):
+def collect(flight, frm, to, callsign, token, now=None, known=None):
     """(the newest flown paths of one flight, [{"day": ms, "pts": [[lat, lon]]}];
-    when it was first and last seen on each recent day, [[takeoff, landing or None]] in seconds)."""
+    when it was first and last seen on each recent day, [[takeoff, landing or None]] in seconds).
+    known(seen) is called as soon as the flights are known, before OpenSky is asked for their paths."""
     now = int(now or time.time())
     auth = {"Authorization": "Bearer " + token}
     found, rows = [], []
@@ -229,6 +230,10 @@ def collect(flight, frm, to, callsign, token, now=None):
         if found:
             log(f"  {flight}: not seen under its callsign; using {len(found)} other flights on the pair")
     others = others[:OTHERS]               # other numbers between the same airports, same direction: more routes to compare
+    seen = [{"icao24": f["icao24"], "first": f["firstSeen"], "last": f.get("lastSeen")} for f in found] + \
+        [{"icao24": f["icao24"], "first": f["firstSeen"], "last": f.get("lastSeen"), "other": True} for f in others]
+    if known:
+        known(seen)
     tracks = []
     with ThreadPoolExecutor(WANT) as pool:
         got = list(pool.map(lambda f: ask(f"{API}/tracks/all?icao24={f['icao24']}&time={f['firstSeen'] + 900}", auth), found[:WANT]))
@@ -240,8 +245,6 @@ def collect(flight, frm, to, callsign, token, now=None):
         if len(pts) >= 8:
             tracks.append({"day": f["firstSeen"] * 1000, "pts": pts})
     log(f"  {flight}: {len(found)} recent flights seen, {len(tracks)} paths kept")
-    seen = [{"icao24": f["icao24"], "first": f["firstSeen"], "last": f.get("lastSeen")} for f in found] + \
-        [{"icao24": f["icao24"], "first": f["firstSeen"], "last": f.get("lastSeen"), "other": True} for f in others]
     return tracks, [] if pair else flown_times(found, to["icao"]), seen, pair   # other flights' times say nothing of this one's
 
 
@@ -508,27 +511,45 @@ def utc_day(t):
     return time.strftime("%Y.%m.%d", time.gmtime(t))
 
 
-def add_archive(files, now=None, reader=read_archive):
-    """Fill in archive paths for flights OpenSky saw. files is {flight: its dict}, changed
-    in place. Newest days first, ARCHIVE_DAYS days per run."""
-    now = now or time.time()
-    deadline, jobs = now + ARCHIVE_SECONDS, []
+def archive_jobs(files, now):
+    """What the archive should be read for: ([(first seen, flight, its row of "seen", its days)] newest first, the days
+    to read now). No more flights than are kept, and a few to spare: a busy pair has a dozen a day."""
+    jobs = []
     for name, d in files.items():
+        room = {False: ARCHIVE_KEEP + 2, True: OTHERS + 2}
         have = {t["day"] for t in d.get("tracks", []) if t.get("src") == "adsb.lol"}
-        for s in d.get("seen") or []:
-            if s["first"] * 1000 in have or s["first"] in (d.get("no_archive") or []) or now - s["first"] > 9 * 86400:
+        for s in sorted(d.get("seen") or [], key=lambda s: -s["first"]):
+            if s["first"] in (d.get("no_archive") or []) or now - s["first"] > 9 * 86400 or not room[bool(s.get("other"))]:
+                continue
+            if s["first"] * 1000 in have:
+                room[bool(s.get("other"))] -= 1
                 continue
             days = sorted({utc_day(s["first"]), utc_day(s.get("last") or s["first"])})
             if all(now - calendar.timegm(time.strptime(x, "%Y.%m.%d")) > 86400 for x in days):   # a day must be over
                 jobs.append((s["first"], name, s, days))
+                room[bool(s.get("other"))] -= 1
     jobs.sort(key=lambda j: -j[0])
-    chosen, traces = [], {}
+    chosen = []
     for j in jobs:
         if len(set(chosen) | set(j[3])) <= ARCHIVE_DAYS:
             chosen = sorted(set(chosen) | set(j[3]))
+    return jobs, chosen
+
+
+def read_days(files, now, reader=read_archive):
+    """(the jobs, {day: what the archive has of their aircraft})."""
+    deadline, traces = now + ARCHIVE_SECONDS, {}
+    jobs, chosen = archive_jobs(files, now)
     if chosen:
         with ThreadPoolExecutor(len(chosen)) as pool:
             traces = dict(zip(chosen, pool.map(lambda day: reader(day, {j[2]["icao24"] for j in jobs if day in j[3]}, deadline), chosen)))
+    return jobs, traces
+
+
+def add_archive(files, now=None, reader=read_archive, read=None):
+    """Fill in archive paths for flights OpenSky saw. files is {flight: its dict}, changed
+    in place. Newest days first, ARCHIVE_DAYS days per run. read: what read_days gave, if it was read already."""
+    jobs, traces = read or read_days(files, now or time.time(), reader)
     for first, name, s, days in jobs:
         if not all(x in traces and traces[x] is not None for x in days):
             continue
@@ -630,6 +651,11 @@ def fetch(flights, routes, airports, login=None):
     """Bring the routes of these flights up to date, in place. routes is {flight number: its file}; login a future of
     OpenSky's token, if it was asked for already."""
     cid, secret, token = os.environ.get("OPENSKY_CLIENT_ID"), os.environ.get("OPENSKY_CLIENT_SECRET"), None
+    early, pool = [], ThreadPoolExecutor(1)    # one flight, someone waiting: the archive is read while OpenSky looks for the paths
+
+    def known(seen):
+        if len(flights) == 1 and seen:
+            early.append(pool.submit(read_days, {flight: {**d, "seen": seen}}, time.time()))
     for f in flights:
         flight, d = f["flight"], routes[f["flight"]]
         if "flown" in d and "seen" in d and time.time() - d.get("fetched", 0) < FRESH_H * 3600:
@@ -653,7 +679,7 @@ def fetch(flights, routes, airports, login=None):
             d["callsign"] = callsign
             hide([{**f, "callsign": callsign}])
         try:
-            tracks, flown, seen, pair = collect(flight, airports[f["from"]], airports[f["to"]], callsign, token)
+            tracks, flown, seen, pair = collect(flight, airports[f["from"]], airports[f["to"]], callsign, token, known=known)
         except Exception as e:
             log(f"  {flight}: {type(e).__name__}")
             continue
@@ -664,7 +690,7 @@ def fetch(flights, routes, airports, login=None):
             got = {t["day"] for t in keep}
             d["tracks"] = keep + [t for t in tracks if t["day"] not in got]
     try:
-        add_archive(routes)
+        add_archive(routes, read=early[0].result() if early else None)
     except Exception as e:
         log(f"  archive: {type(e).__name__}")
     try:
