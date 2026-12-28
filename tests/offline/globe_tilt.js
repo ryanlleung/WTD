@@ -63,5 +63,10 @@ const spy = () => { const C = CanvasRenderingContext2D.prototype, S = window.SPY
       const d = await p.evaluate(() => { const c = document.getElementById("map"); return [...c.getContext("2d").getImageData(0, 0, c.width, c.height).data]; }), was = await p.evaluate(() => window.LOW); await p.context().close(); return [d, was]; }));
     let n = 0; for (let i = 0; i < q[0][0].length; i += 4) if (Math.abs(q[0][0][i] - q[1][0][i]) + Math.abs(q[0][0][i + 2] - q[1][0][i + 2]) > 40) n++;
     check(q[1][1] === 1 && n < 200, "a chip that rounds a little low draws the same picture", [q[1][1], n]); };
-  await Promise.all([short(), touch(), pole(), plain()]); await phone(); await browser.close(); process.exit(bad ? 1 : 0);
+  const air = async () => {                  // in the air it opens on the whole flight too, not round the aircraft
+    const p = await open("LHR", "JFK", 2, 480), s = await seen(p), on = q => q[0] > 30 && q[0] < p.box.width - 30 && q[1] > 52 && q[1] < p.box.height; if (OUT) await p.screenshot({ path: OUT + "/air.png" });
+    check(s.hours.length === 7 && s.hours.every(on) && !await p.locator("#zFit").isVisible(), "in the air: the whole flight is on the screen", s.hours);
+    await p.click("#zMe"); await sleep(300); const m = await seen(p); check(gap(s.hours[3], m.hours[3]) > 40 && !await p.locator("#zMe").isVisible(), "Me: round the aircraft", [s.hours, m.hours]); check(!p.errs.length, "in the air: no page errors", p.errs); await p.context().close();
+  };
+  await Promise.all([short(), touch(), pole(), air(), plain()]); await phone(); await browser.close(); process.exit(bad ? 1 : 0);
 })();
