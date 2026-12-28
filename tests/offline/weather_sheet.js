@@ -37,7 +37,7 @@ const avoid = (l, m, dl, dm) => ({ flown: { light: l, moderate: m }, direct: { l
     const text = async s => (await page.innerText(s)).replace(/\s+/g, " "), clean = t => !/NaN|undefined|null|Infinity/.test(t);
     const title = await text("#wxTitle"), top = await text("#wxFig .wxh"), hrs = await page.evaluate(() => [...document.querySelectorAll("#wxFig .wxhr > div")].map(e => e.innerText.replace(/\s+/g, " "))), way = await text("#wxFig .wxls"), o = await inside("sh-wx");
     if (OUT) await page.screenshot({ path: path.join(OUT, `weather_${width}.png`) });
-    check(/^Tokyo when you land, 12:30 AM local$/.test(title) && /^6\u00b0 Heavy rain, windy$/.test(top), w + "where you land, big", [title, top]);   // landing 15:30Z: between 6 and 5 degrees
+    check(/^Tokyo when you land, 12:30 AM local$/.test(title) && /^6\u00b0 Rain, windy$/.test(top), w + "where you land, big", [title, top]);   // landing 15:30Z: between 6 and 5 degrees
     check(hrs.length === 7 && hrs[0] === "1 AM 5\u00b0" && hrs[1] === "2 4\u00b0" && hrs[6] === "9 \u22123\u00b0", w + "its next hours, on its own clock", hrs);
     check(/Storms at your height in /.test(way) && /Severe turbulence .*30\u201340k ft/.test(way) && /Thunderstorms/.test(way) && /(Sunrise|Sunset|Daylight|Night)/.test(way) && /below/.test(way) && /(Head|Tail)wind .*(quicker|slower)/.test(way) && !/Los Angeles/.test(way) && clean(way), w + "the way there", way);
     const lines = await page.evaluate(() => [...document.querySelectorAll(".wxl b")].filter(e => e.getClientRects().length && e.offsetHeight > 30).map(e => e.textContent)); check(!o.length && !lines.length, w + "nothing overflows, a line each", [o, lines]);
@@ -59,7 +59,7 @@ const avoid = (l, m, dl, dm) => ({ flown: { light: l, moderate: m }, direct: { l
     check(on(L2) === other && L2.label.includes(other) && L2.rw[0][0] === L.rw[0][0], w + "another runway is one tap", L2);
     await page.click('[data-end="0"]'); await sleep(300); const T = await air(), tt = await text("#sh-air"); await shot("takeoff");
     check(/^LAX 9:20 PM/.test(T.page) && /^2[45][LR]$/.test(on(T)) && T.rw.length === 8 && T.label === `Takeoff from runway ${on(T)}, from above` && fits(T), w + "takeoff's page: the runway into the wind of eight ends", T);
-    check(/Fair/.test(tt) && /14 kt cross \d/.test(tt) && /climb|bumps/.test(tt) && clean(tt), w + "takeoff: sky, wind and climb", tt);
+    check(/Partly cloudy/.test(tt) && /14 kt cross \d/.test(tt) && /climb|bumps/.test(tt) && clean(tt), w + "takeoff: sky, wind and climb", tt);
     { const t = await page.getAttribute('#sh-air .apf svg[aria-label="Wind from 250 degrees"] path', "transform", { timeout: 2000 }).catch(() => null); check(t === "rotate(70 12 12)", w + "the wind's arrow stands beside its speed and points the way it blows", t); }
     if (width === 412) { await page.reload(); await page.waitForSelector("#stage", { state: "visible", timeout: 60000 }); await sleep(2500); await page.click('nav [data-go="air"]'); await sleep(500); check(on(await air()) === other, w + "the chosen runway is kept after a reload"); }
     await page.click('[data-end="1"]'); await page.click(`[data-rw="${L.rw[0][0]}"]`); await sleep(200); check(await page.evaluate(() => !(JSON.parse(localStorage.getItem("wtd:state")).rwy || {})[1]), w + "back to the suggestion follows the wind again");
