@@ -4899,7 +4899,7 @@ function showSaved() {
   for (const f of all) {
     const on = !!WF && wfKey(f) === wfKey(WF), pair = f.from.code + " → " + f.to.code, row = document.createElement("div"); row.className = "qr";
     const b = qRow({ icon: on ? "check" : "time", main: f.name ? flightNo(f.name) : pair, sub: f.name ? pair : "", side: wfDay(f), on }); b.classList.add("rf");
-    b.addEventListener("click", () => { if (on) return openSheet(""); jumpTop = true; WF = f; save("wtd:wf", WF); fillFind(true); showSaved(); buildWorld(); });
+    b.addEventListener("click", () => { if (on) return openSheet(""); PICKN++; jumpTop = true; WF = f; save("wtd:wf", WF); fillFind(true); showSaved(); buildWorld(); });
     const x = document.createElement("button"); x.type = "button"; x.className = "ib del"; ico(x, "x", "", "Forget " + (f.name ? flightNo(f.name) : pair));
     x.addEventListener("click", () => { save("wtd:flights", savedList().filter(o => wfKey(o) !== wfKey(f))); if (on) { WF = null; save("wtd:wf", null); fillFind(true); qSay(""); } showSaved(); });
     row.append(b, x); box.append(row);
@@ -4918,29 +4918,33 @@ function fcDep(T, depMs, dur) {
   if (depMs + dur * 60000 > Math.max(T[0], Date.now() - 864e5) && depMs < t1) return depMs;
   return depMs >= t1 ? t1 - TAXI_OUT * 60000 : soon();
 }
+let PICKN = 0;                             // the flight asked for last wins: an earlier look-up that answers late changes nothing
+const within = (p, ms) => Promise.race([p, new Promise(r => setTimeout(r, ms, null))]);
 async function lookUp(text) {
   const no = flightNo(text);
   if (!/^[A-Z0-9]{3,8}$/.test(no)) { qSay("Type a flight number such as BA117.", true); return; }
-  qSay("Looking up " + no + "…");
+  qSay("Looking up " + no + "…"); const my = ++PICKN;
   try {
-    const [fr, listed] = await Promise.all([
-      fetch("https://api.adsbdb.com/v0/callsign/" + no).then(r => r.json()).then(j => j && j.response && j.response.flightroute || null).catch(() => null),
-      trackFile(no).catch(() => null)]);
+    // the public list can be slow or never answer: with the site's own routes it is only waited for a moment
+    const pubP = fetch("https://api.adsbdb.com/v0/callsign/" + no).then(r => r.json()).then(j => j && j.response && j.response.flightroute || null).catch(() => null), pub10 = within(pubP, 10000);
+    const listed = await within(trackFile(no).catch(() => null), 10000), fr = await (listed ? within(pub10, 1500) : pub10);
     const ap = await airports(), end = o => ap.get(o.iata_code) || ap.get(o.icao_code) ||
       { code: o.iata_code || o.icao_code, icao: o.icao_code, name: o.municipality || o.name, lat: o.latitude, lon: o.longitude, tz: null };
     const pub = fr && { from: end(fr.origin), to: end(fr.destination) };
     const ch = chooseEnds(listed, pub && { from: pub.from.code, to: pub.to.code });
     if (!ch) throw new Error(navigator.onLine ? `I couldn't find ${no}. Pick its two airports instead.` : "You're offline, so I can't look that up.");
     const from = ch.src === "public" ? pub.from : await place(ch.from), to = ch.src === "public" ? pub.to : await place(ch.to);
+    if (my !== PICKN) return;
     const name = (fr && fr.callsign_iata) || no, same = WF && WF.name === name && WF.from.code === from.code && WF.to.code === to.code;
     WF = { name, callsign: (fr && fr.callsign_icao) || (listed && listed.callsign) || null, from, to, depMs: same ? WF.depMs : soon(), dur: same ? WF.dur : guessDur(from, to),
            cruise: same ? WF.cruise : 370, follow: $("qTrack").checked, guess: same ? !!WF.guess : true, src: ch.src };
     jumpTop = true; fillFind(true); saveWF();
     await buildWorld(`${name}: ${from.code} → ${to.code}` + (ch.other ? ` (as flown; also listed ${ch.other.from} → ${ch.other.to}). ` : ". "));
-  } catch (e) { jumpTop = false; qSay(e.message, true); }
+  } catch (e) { if (my !== PICKN) return; jumpTop = false; qSay(e.message, true); }
 }
 // A flight between two airports. no: its number, if known; cs: its radio callsign, when it came from the list of flights.
 async function showPair(from, to, no = "", cs = null) {
+  PICKN++;
   const pair = WF && WF.from.code === from.code && WF.to.code === to.code, same = pair && (flightNo(WF.name) === no || !WF.guess);   // a time typed for this pair stays
   WF = { name: no, callsign: cs || (pair && flightNo(WF.name) === no ? WF.callsign : null), from, to, depMs: same ? WF.depMs : soon(),
          dur: pair ? WF.dur : guessDur(from, to), cruise: WF ? WF.cruise : 370, follow: $("qTrack").checked, guess: same ? !!WF.guess : true };
@@ -4975,11 +4979,12 @@ async function buildWorld(lead = "") {
     // a flight looked up before the site's own list won (WF.src unset): if the site flies this number on
     // another route from the same airport, that is the flight meant
     if (named && !WF.src) try {
-      const f = await named;
+      const f = await named; if (run !== worldRun) return;   // another flight was picked meanwhile: this one must not touch it
       if (f && f.from === WF.from.code && f.to !== WF.to.code) { const g = WF.dur === guessDur(WF.from, WF.to); WF.to = await place(f.to); WF.src = "listed"; if (g) WF.dur = guessDur(WF.from, WF.to); fillFind(); saveWF(); }
     } catch (e) {}
     if (nm) try { file = await (named || trackFile(nm)); if (file && (file.from !== WF.from.code || file.to !== WF.to.code)) file = null; } catch (e) { file = undefined; }
     if (file === null && byPair && byPair !== nm) try { pairFile = await recentTracks(byPair, WF.from.code, WF.to.code); if (pairFile) { file = pairFile; nm = byPair; } } catch (e) {}
+    if (run !== worldRun) return;
     if (file && file !== pairFile && Array.isArray(file.flown)) flown = file.flown;   // another number's paths, never its times
     const planes = file && file !== pairFile ? planesOf(file) : [];
     if (WF.guess && !WF.usual && flown.length) {   // no time given: the time it usually leaves, today's flight if it is still to land, else the next
