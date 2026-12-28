@@ -593,7 +593,6 @@ function viewSync() {
   for (const id of ["gTilt", "gTall", "gNear"]) setProp($(id), "hidden", v !== "globe" || !(R && R.world) || GG.failed || (id !== "gTilt" && !g3())); $("gTilt").setAttribute("aria-pressed", String(g3())); $("gNear").setAttribute("aria-pressed", String(!!S.g3near));
   setProp($("mapCtl"), "hidden", v === "3d"); setProp($("v3Ctl"), "hidden", v !== "3d");
 }
-new ResizeObserver(() => $("body").style.setProperty("--sl", $("sliders").offsetHeight + "px")).observe($("sliders"));   // the notices stand on the sliders
 // a notice over the foot of the map: an icon and one line of text; a tap opens the sheet it is about
 const note = (id, icon, text) => { const el = $(id); setProp(el, "hidden", !text); if (text && el.dataset.v !== text) { el.dataset.v = text; el.title = text; el.innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-${icon}"/></svg>`; const t = document.createElement("span"); t.textContent = text; el.append(t); } };
 // The worst category of the flight and its longest spell, the first of equals: [category, from, to] in minutes.
@@ -5569,7 +5568,7 @@ function closeX(el, done) {
   x.addEventListener("click", e => { e.stopPropagation(); el.hidden = true; if (done) done(); }); el.appendChild(x);
 }
 function updSay(text, link) {
-  const m = $("updMsg"); m.textContent = text || ""; m.hidden = !text; clearTimeout(updHide);
+  const m = $("updMsg"); m.textContent = text || ""; if (text) m.insertAdjacentHTML("afterbegin", '<svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg>'); m.hidden = !text; clearTimeout(updHide);
   if (text && !updating) updHide = setTimeout(() => { m.hidden = true; }, link ? 30000 : 10000);   // an answer goes by itself, so it doesn't keep a line of the screen
   if (text && link) { const a = document.createElement("a"); a.href = GH_PAGE; a.target = "_blank"; a.rel = "noopener"; a.textContent = " Open on GitHub"; m.appendChild(a); }
   if (text) closeX(m, () => clearTimeout(updHide));
