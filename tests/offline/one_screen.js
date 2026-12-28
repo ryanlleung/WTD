@@ -34,6 +34,13 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
     check(ok(q) && q.wide > .99 && q.chart >= 90 && !q.map, `${w}×${h}: the profile's screen is as wide as the phone and fits`, q);
     if (OUT) await page.screenshot({ path: `${OUT}/${w}x${h}_profile.png` });
     await page.click('nav [data-go=""]'); await sleep(300);
+    const spot = {}; for (const [k, b] of [["map", 'nav [data-go=""]'], ["prof", 'nav [data-go="prof"]'], ["air", 'nav [data-go="air"]'], ["wx", 'nav [data-go="wx"]'], ["set", 'nav [data-go="set"]'], ["fly", "#flyBtn"], ["pos", "#posBtn"]]) {
+      await page.click(b); await sleep(150);
+      const o = await page.evaluate(() => { const e = ["updMsg", "trkProg"].map(i => document.getElementById(i)), h = e.map(x => x.hidden), box = x => { const r = x.getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom].map(Math.round); };
+        e.forEach(x => { x.hidden = false; }); const at = e.map(box).join(); e.forEach((x, i) => { x.hidden = h[i]; }); return at; });
+      (spot[o] = spot[o] || []).push(k); }
+    check(Object.keys(spot).length === 1, `${w}×${h}: the notices are in one place and one size on every tab`, spot);
+    await page.click('nav [data-go=""]'); await sleep(300);
     return page;
   };
   const jobs = [[360, 640, "light"], [800, 360, "dark"], [411, 731, "light"], [1280, 800, "dark"]].map(async a => { const p = await fits(...a); check(!p.errs.length, `${a[0]}×${a[1]}: no page errors`, p.errs); await p.context().close(); });
