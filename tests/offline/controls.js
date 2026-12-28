@@ -12,7 +12,8 @@ const spy = () => { const C = CanvasRenderingContext2D.prototype, o = C.fillText
   if (OUT) require("fs").mkdirSync(OUT, { recursive: true });
   const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
   const open = async (view, width = 1440, height = 800) => {
-    const ctx = await browser.newContext({ viewport: { width, height }, hasTouch: true, serviceWorkers: "block" }); await ctx.clock.setFixedTime(NOW); await ctx.route("https://**", r => r.abort());
+    const ctx = await browser.newContext({ viewport: { width, height }, hasTouch: true, serviceWorkers: "block" }); await ctx.addInitScript(now => { const D0 = Date; window.Date = class extends D0 { constructor(...a) { a.length ? super(...a) : super(now); } static now() { return now; } }; }, NOW);   // not Playwright's clock: it also gives touches the time they were heard, not the time they were made
+    await ctx.route("https://**", r => r.abort());
     const p = await ctx.newPage(); p.errs = []; p.on("pageerror", e => p.errs.push(String(e))); await p.addInitScript(spy); await p.addInitScript(w => localStorage.setItem("wtd:wf", w), JSON.stringify(WF));
     await p.goto(BASE + "/WTD/"); await p.waitForSelector("#stage", { state: "visible", timeout: 60000 }); await sleep(1500); if (view !== "flat") await p.click(`[data-view="${view}"]`); await sleep(900);
     p.box = await p.locator("#stage").boundingBox(); p.mid = [p.box.x + p.box.width / 2, p.box.y + p.box.height / 2 + 26]; p.cdp = await ctx.newCDPSession(p); return p;
@@ -41,11 +42,12 @@ const spy = () => { const C = CanvasRenderingContext2D.prototype, o = C.fillText
     } else { const f = await p.$eval("#layerFl", e => (e.focus(), e.value)); await p.keyboard.press("ArrowRight"); b = await still(p); check(await p.inputValue("#layerFl") !== f && Math.hypot(...mv(a, b)) < 1, n + "a slider keeps its arrow keys", mv(a, b)); }
     check(!p.errs.length, n + "no page errors", p.errs); await p.context().close();
   };
-  const phone = async () => {
+  const phone = async late => {
     const p = await open("flat", 412, 820); let a = await still(p), b; check(await p.locator("#zIn").isHidden(), "phone: no zoom buttons");
     await touch(p, "touchStart", [[0, 0]]); await touch(p, "touchEnd", []); await sleep(600); check(await p.locator("#pickBox").isVisible(), "phone: one tap opens the card"); await p.click("#pickX");
-    await touch(p, "touchStart", [[0, 0]]); await touch(p, "touchEnd", []); await touch(p, "touchStart", [[0, 0]]); for (let i = 1; i <= 10; i++) await touch(p, "touchMove", [[0, 10 * i]]); await touch(p, "touchEnd", []); b = await still(p); check(size(b) / size(a) > 1.7 && await p.locator("#pickBox").isHidden(), "phone: double tap held and pulled down zooms in", size(b) / size(a));
-    a = b; await touch(p, "touchStart", [[-40, 0], [40, 0]]); await touch(p, "touchEnd", []); b = await still(p); check(size(b) / size(a) < 0.6, "phone: two fingers tapped zoom out", size(b) / size(a)); check(!p.errs.length, "phone: no page errors", p.errs); await p.context().close();
+if (late) await p.evaluate(() => document.getElementById("map").addEventListener("pointerup", () => { for (const t = performance.now(); performance.now() - t < 450;); }, { once: true }));   // a busy phone: the second tap is heard only after the first one's card was due
+    { const q = [touch(p, "touchStart", [[0, -150]]), touch(p, "touchEnd", [])]; await sleep(80); q.push(touch(p, "touchStart", [[0, -150]])); for (let i = 1; i <= 10; i++) { await sleep(12); q.push(touch(p, "touchMove", [[0, 10 * i - 150]])); } q.push(touch(p, "touchEnd", [])); await Promise.all(q); } b = await still(p); check(size(b) / size(a) > 1.7 && await p.locator("#pickBox").isHidden(), "phone: double tap held and pulled down zooms in", size(b) / size(a));
+    a = b; await Promise.all([touch(p, "touchStart", [[-40, 0], [40, 0]]), touch(p, "touchEnd", [])]); b = await still(p); check(size(b) / size(a) < 0.6, "phone: two fingers tapped zoom out", size(b) / size(a)); check(!p.errs.length, "phone: no page errors", p.errs); await p.context().close();
   };
-  await Promise.all([one("flat"), one("globe"), one("3d"), phone()]); await browser.close(); process.exit(bad ? 1 : 0);
+  await Promise.all([one("flat"), one("globe"), one("3d"), phone(), phone(true)]); await browser.close(); process.exit(bad ? 1 : 0);
 })();

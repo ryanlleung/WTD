@@ -1478,13 +1478,14 @@ function moNorth(c) { let b = Math.atan2(Math.sin(c.north()), Math.cos(c.north()
 function wheelBy(e) { const d = Math.max(-300, Math.min(300, e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode ? 300 : 1))); return Math.exp(-d * (e.ctrlKey && Math.abs(d) < 50 ? 0.01 : 0.00223)); }
 function mapHands(cv, c) {
   const pts = new Map(), at = (x, y) => { const b = cv.getBoundingClientRect(); return [x - b.left, y - b.top]; }, turns = () => !!(c.turns && c.turns());
-  let two = null, many = false, tap = null, hold = null, trail = [];
+  let two = null, many = false, tap = null, last = null, hold = null, trail = [];
   const pose = () => { const [a, b] = [...pts.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, a: Math.atan2(b.y - a.y, b.x - a.x) }; };
   const tapped = () => { const t = tap; tap = null; if (t) { clearTimeout(t.id); if (c.tap) c.tap(t.x, t.y); } };
   cv.style.touchAction = "none"; cv.style.cursor = "grab";
   cv.addEventListener("pointerdown", e => {
     moStop(); CAMON = c; try { cv.setPointerCapture(e.pointerId); } catch (x) {}
-    if (tap && !pts.size && e.button === 0 && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 30) { clearTimeout(tap.id); tap = null; hold = [e.clientX, e.clientY]; } else tapped();
+    if (last && !pts.size && e.button === 0 && e.timeStamp - last.t < 300 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 30) {   // by the taps' own times: on a busy phone the timer can go off first
+      if (tap) clearTimeout(tap.id); else if (c.untap) c.untap(); tap = null; hold = [e.clientX, e.clientY]; } else tapped(); last = null;
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: e.timeStamp, b: e.button, on: pts.size > 0 }); trail = [[e.timeStamp, e.clientX, e.clientY]];
     if (pts.size === 1) many = false; else { many = true; hold = null; for (const q of pts.values()) q.on = true; }
     if (pts.size === 2) two = Object.assign(pose(), { t: e.timeStamp, how: "" });
@@ -1518,7 +1519,7 @@ function mapHands(cv, c) {
     if (pts.size === 1 && two && !two.how && ev === "pointerup" && e.timeStamp - two.t < 300) moZoom(c, 0.5, ...at(two.x, two.y));
     two = null; if (pts.size) return; cv.style.cursor = "grab"; const h = hold; hold = null; if (ev !== "pointerup") return;
     if (!p.on) { if (p.b !== 0 || e.timeStamp - p.t > 600) return;
-      if (h) moZoom(c, 2, ...at(...h)); else tap = { x: e.clientX, y: e.clientY, id: setTimeout(tapped, 280) };   // a second tap may follow
+      if (h) moZoom(c, 2, ...at(...h)); else { last = { x: e.clientX, y: e.clientY, t: e.timeStamp }; tap = { ...last, id: setTimeout(tapped, 280) }; }   // a second tap may follow
     } else if (trail.length > 1 && e.timeStamp - trail[trail.length - 1][0] < 80 && !STILL.matches) {   // let go while moving: it glides on
       const a = trail[0], b = trail[trail.length - 1], t = Math.max(16, b[0] - a[0]), vx = (b[1] - a[1]) / t, vy = (b[2] - a[2]) / t, v = Math.hypot(vx, vy), k = Math.min(1, 3 / v);
       if (v > 0.12) Object.assign(moGo(c), { vx: vx * k, vy: vy * k });
@@ -2051,7 +2052,7 @@ function panBy(dx, dy) {
 }
 {
   const canTilt = () => !!(S.globe && !S.view3 && !GG.failed && R && R.world);
-  CAMS.map = { move: panBy, zoom: zoomBy, turns: canTilt, north: () => -(MV.gb || 0), tap: pickAt, home: () => $("zFit").click(),
+  CAMS.map = { move: panBy, zoom: zoomBy, turns: canTilt, north: () => -(MV.gb || 0), tap: pickAt, untap: () => { PICK = null; mapSoon(); }, home: () => $("zFit").click(),
     turn: (db, dp) => { if (!g3()) { S.g3 = true; save("wtd:state", S); MV.gb = 0; MV.gp = GPLIM[0]; PICK = null; render(); } gTurn(db, dp); } };   // straight down, tilting it is the tilt button
   mapHands($("map"), CAMS.map); camButtons(() => CAMS.map, $("zIn"), $("zOut"), $("zNorth"));
   // The flat map to the zoom z, about lon and lat: the middle travels as the scale does, so it zooms on one place.
