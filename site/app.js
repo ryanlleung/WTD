@@ -600,7 +600,7 @@ function viewSync() {
   const v = viewNow(); $("stage").dataset.v = v;
   document.querySelectorAll("[data-view]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.view === v)));
   $("mapFig").classList.toggle("off", v === "3d"); $("v3Card").classList.toggle("off", v !== "3d");
-  for (const id of ["gTilt", "gTall", "gNear"]) setProp($(id), "hidden", v !== "globe" || !(R && R.world) || GG.failed || (id !== "gTilt" && !g3())); $("gTilt").setAttribute("aria-pressed", String(g3())); $("gNear").setAttribute("aria-pressed", String(!!S.g3near));
+  setProp($("zNorth"), "hidden", !g3()); for (const id of ["gTilt", "gTall", "gNear"]) setProp($(id), "hidden", v !== "globe" || !(R && R.world) || GG.failed || (id !== "gTilt" && !g3())); $("gTilt").setAttribute("aria-pressed", String(g3())); $("gNear").setAttribute("aria-pressed", String(!!S.g3near));
   setProp($("mapCtl"), "hidden", v === "3d"); setProp($("v3Ctl"), "hidden", v !== "3d");
 }
 // a notice over the foot of the map: an icon and one line of text; a tap opens the sheet it is about
@@ -1451,7 +1451,109 @@ function apMove(dx, dy, f, px, py) {       // by dx, dy pixels, then f times clo
   APM.x = Math.max(-AP_REACH, Math.min(AP_REACH, a.lim(APM.x, a.W / 2) - dx / s + (px - a.W / 2) * k)); APM.y = Math.max(-AP_REACH, Math.min(AP_REACH, a.lim(APM.y, a.H / 2) + dy / s - (py - a.H / 2) * k)); APM.z = z;
   if (!APM.raf) APM.raf = requestAnimationFrame(() => { APM.raf = 0; if (APM.draw) APM.draw(); });
 }
-function apGestures(cv, move = apMove) {                  // a finger or the mouse drags, two fingers pinch, the wheel and a double tap zoom
+// ---------- hands on a map, the same on the flat map, the globe, the 3D view and the airports' map, as in Google Maps and Earth.
+// One finger or the mouse moves it, and it glides on. Two fingers zoom, turn and move it, or both up or down tilt it; a mouse tilts and
+// turns with the right button, Shift or Ctrl. A double tap zooms in, held it zooms by the finger, two fingers tapped zoom out.
+// A camera c: move(dx, dy) in pixels; zoom(f, px, py), about the middle without a point; turn(db, dp), the compass direction that is up
+// and the tilt from straight down, in radians, while turns() says so; north(): where north points, clockwise from up; tap(x, y).
+const CAMS = {}, STILL = matchMedia("(prefers-reduced-motion:reduce)"), KEYS = new Set();
+let CAMON = null, MO = null;               // the camera last touched; what is moving by itself
+function moGo(c) { if (!MO || MO.c !== c || MO.fly) { moStop(); MO = { c, vx: 0, vy: 0, vb: 0, vp: 0, lz: 0, t: null }; } if (!MO.raf) MO.raf = requestAnimationFrame(moStep); return MO; }
+function moStop() { if (MO && MO.raf) cancelAnimationFrame(MO.raf); MO = null; }
+function moStep(now) {
+  const m = MO, c = m.c; m.raf = 0;
+  if (m.fly) { if (m.t == null) m.t = now; const k = Math.min(1, (now - m.t) / 450); m.fly(k < 0.5 ? 4 * k ** 3 : 1 - (2 - 2 * k) ** 3 / 2); if (k >= 1) { MO = null; if (m.done) m.done(); } else m.raf = requestAnimationFrame(moStep); return; }
+  const dt = m.t == null ? 16 : Math.max(1, Math.min(60, now - m.t)); m.t = now;
+  if (KEYS.size) { const on = k => KEYS.has(k) ? 1 : 0, x = on("ArrowRight") - on("ArrowLeft"), y = on("ArrowDown") - on("ArrowUp"), t = m.turn && c.turns && c.turns(); Object.assign(m, t ? { vb: x * 0.0014, vp: -y * 0.001, vx: 0, vy: 0 } : { vx: -x * 0.55, vy: -y * 0.55, vb: 0, vp: 0 }); }
+  const T = 230, k = Math.exp(-dt / T), s = KEYS.size ? dt : T * (1 - k), z = m.lz * (1 - Math.exp(-dt / 70));
+  if (m.vx || m.vy) c.move(m.vx * s, m.vy * s); if (m.vb || m.vp) c.turn(m.vb * s, m.vp * s);
+  if (m.lz) { c.zoom(Math.exp(z), m.px, m.py); m.lz -= z; if (Math.abs(m.lz) < 0.003) m.lz = 0; }
+  if (!KEYS.size) { for (const v of ["vx", "vy", "vb", "vp"]) m[v] *= k; if (Math.hypot(m.vx, m.vy) < 0.02) m.vx = m.vy = 0; if (Math.hypot(m.vb, m.vp) < 6e-5) m.vb = m.vp = 0; }
+  if (KEYS.size || m.vx || m.vy || m.vb || m.vp || m.lz) m.raf = requestAnimationFrame(moStep); else MO = null;
+}
+function moZoom(c, f, px, py) { if (STILL.matches) { c.zoom(f, px, py); return; } const m = moGo(c); m.lz += Math.log(f); m.px = px; m.py = py; }
+function moFly(c, fly, done) { moStop(); if (STILL.matches) { fly(1); if (done) done(); return; } MO = { c, fly, done, t: null, raf: requestAnimationFrame(moStep) }; }   // fly(0 to 1), eased
+function moNorth(c) { let b = Math.atan2(Math.sin(c.north()), Math.cos(c.north())), was = 0; moFly(c, e => { c.turn((e - was) * b, 0); was = e; }); }
+// How much closer one step of the wheel goes: a mouse's step a quarter, a trackpad's many small ones as far together, a pinch on it as the fingers do.
+function wheelBy(e) { const d = Math.max(-300, Math.min(300, e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode ? 300 : 1))); return Math.exp(-d * (e.ctrlKey && Math.abs(d) < 50 ? 0.01 : 0.00223)); }
+function mapHands(cv, c) {
+  const pts = new Map(), at = (x, y) => { const b = cv.getBoundingClientRect(); return [x - b.left, y - b.top]; }, turns = () => !!(c.turns && c.turns());
+  let two = null, many = false, tap = null, hold = null, trail = [];
+  const pose = () => { const [a, b] = [...pts.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, a: Math.atan2(b.y - a.y, b.x - a.x) }; };
+  const tapped = () => { const t = tap; tap = null; if (t) { clearTimeout(t.id); if (c.tap) c.tap(t.x, t.y); } };
+  cv.style.touchAction = "none"; cv.style.cursor = "grab";
+  cv.addEventListener("pointerdown", e => {
+    moStop(); CAMON = c; try { cv.setPointerCapture(e.pointerId); } catch (x) {}
+    if (tap && !pts.size && e.button === 0 && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 30) { clearTimeout(tap.id); tap = null; hold = [e.clientX, e.clientY]; } else tapped();
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: e.timeStamp, b: e.button, on: pts.size > 0 }); trail = [[e.timeStamp, e.clientX, e.clientY]];
+    if (pts.size === 1) many = false; else { many = true; hold = null; for (const q of pts.values()) q.on = true; }
+    if (pts.size === 2) two = Object.assign(pose(), { t: e.timeStamp, how: "" });
+  });
+  cv.addEventListener("pointermove", e => {
+    const p = pts.get(e.pointerId); if (!p || (!p.on && Math.hypot(e.clientX - p.x0, e.clientY - p.y0) < 6)) return;   // still a tap
+    p.on = true; const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+    if (pts.size === 1) {
+      cv.style.cursor = "grabbing";
+      if (hold) c.zoom(Math.exp(dy * 0.008), ...at(...hold));
+      else if (turns() && (p.b === 2 || e.shiftKey || e.ctrlKey)) { c.turn(dx * 0.008, -dy * 0.006); trail = []; }
+      else { c.move(dx, dy); for (const q of (e.getCoalescedEvents && e.getCoalescedEvents().length ? e.getCoalescedEvents() : [e])) trail.push([q.timeStamp, q.clientX, q.clientY]); while (trail.length > 2 && e.timeStamp - trail[0][0] > 120) trail.shift(); }
+      return;
+    }
+    if (pts.size !== 2 || !two) return;
+    const q = pose(), da = ((q.a - two.a + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
+    if (!two.how) {                        // tilt, or zoom, turn and move: one or the other, until they lift
+      two.how = Math.abs(q.d - two.d) > 12 || Math.abs(da) > 0.14 ? "zoom" : Math.abs(q.y - two.y) > 14 ? turns() ? "tilt" : "zoom" : Math.abs(q.x - two.x) > 14 ? "zoom" : "";
+      if (two.how) Object.assign(two, q, { x0: q.x, y0: q.y }); return;
+    }
+    if (two.how === "tilt") c.turn(0, (two.y - q.y) * 0.006);
+    else {
+      if (!two.go && Math.hypot(q.x - two.x0, q.y - two.y0) > 16) two.go = true;   // only fingers that travel move it: a plain pinch in flight keeps following you
+      if (two.go) c.move(q.x - two.x, q.y - two.y);
+      if (two.d > 10 && q.d > 10) c.zoom(q.d / two.d, ...at(q.x, q.y)); if (da && turns()) c.turn(-da, 0);
+    }
+    Object.assign(two, q);
+  });
+  for (const ev of ["pointerup", "pointercancel"]) cv.addEventListener(ev, e => {
+    const p = pts.get(e.pointerId); if (!p) return; pts.delete(e.pointerId);
+    if (pts.size === 1 && two && !two.how && ev === "pointerup" && e.timeStamp - two.t < 300) moZoom(c, 0.5, ...at(two.x, two.y));
+    two = null; if (pts.size) return; cv.style.cursor = "grab"; const h = hold; hold = null; if (ev !== "pointerup") return;
+    if (!p.on) { if (p.b !== 0 || e.timeStamp - p.t > 600) return;
+      if (h) moZoom(c, 2, ...at(...h)); else tap = { x: e.clientX, y: e.clientY, id: setTimeout(tapped, 280) };   // a second tap may follow
+    } else if (trail.length > 1 && e.timeStamp - trail[trail.length - 1][0] < 80 && !STILL.matches) {   // let go while moving: it glides on
+      const a = trail[0], b = trail[trail.length - 1], t = Math.max(16, b[0] - a[0]), vx = (b[1] - a[1]) / t, vy = (b[2] - a[2]) / t, v = Math.hypot(vx, vy), k = Math.min(1, 3 / v);
+      if (v > 0.12) Object.assign(moGo(c), { vx: vx * k, vy: vy * k });
+    }
+  });
+  cv.addEventListener("wheel", e => { e.preventDefault(); CAMON = c; moZoom(c, wheelBy(e), ...at(e.clientX, e.clientY)); }, { passive: false });
+  cv.addEventListener("contextmenu", e => { if (turns()) e.preventDefault(); });
+}
+// The buttons: closer, further, and the compass, which shows north, turns the view when dragged round and brings north up when pressed.
+function camButtons(get, plus, minus, n) {
+  if (plus) plus.addEventListener("click", () => moZoom(get(), 2)); if (minus) minus.addEventListener("click", () => moZoom(get(), 0.5)); if (!n) return;
+  let a = null, far = 0; const ang = e => { const b = n.getBoundingClientRect(); return Math.atan2(e.clientY - b.top - b.height / 2, e.clientX - b.left - b.width / 2); }; n.style.touchAction = "none";
+  n.addEventListener("pointerdown", e => { if (e.button) return; moStop(); n.setPointerCapture(e.pointerId); a = [ang(e), e.clientX, e.clientY]; far = 0; });
+  n.addEventListener("pointermove", e => { if (!a) return; far = Math.max(far, Math.hypot(e.clientX - a[1], e.clientY - a[2])); const q = ang(e); if (far > 8) { get().turn(-Math.atan2(Math.sin(q - a[0]), Math.cos(q - a[0])), 0); a[0] = q; } });
+  for (const ev of ["pointerup", "pointercancel"]) n.addEventListener(ev, () => { a = null; });
+  n.addEventListener("click", () => { if (far > 8) { far = 0; return; } moNorth(get()); });
+}
+const needle = (id, a) => { const el = $(id).firstElementChild, v = `rotate(${(a / rad).toFixed(1)}deg)`; if (el.style.transform !== v) el.style.transform = v; };
+// Arrows move, with Shift they turn and tilt, + and - zoom, N north up, R the first view again.
+addEventListener("keydown", e => {
+  const t = e.target instanceof Element ? e.target : document.body, arrow = e.key.startsWith("Arrow"), k = e.key.toLowerCase();
+  if (!D || e.altKey || e.metaKey || e.ctrlKey || t.matches("input:not([type=range]),textarea,select") || (arrow && t.matches("input"))) return;
+  const air = CAMON && CAMON === CAMS.air && CAMON.cv.isConnected && CAMON.cv.offsetParent ? CAMON : SHEET === "air" && !WIDE.matches ? CAMS.air : null;
+  if (!air && ((SHEET && !WIDE.matches) || (arrow && t.closest(".sheet,#ovMenu,#sug")))) return;
+  const c = air || (S.view3 ? CAMS.v3 : CAMS.map); if (!c) return;
+  if (arrow) {
+    if (STILL.matches) { const x = (k === "arrowright") - (k === "arrowleft"), y = (k === "arrowdown") - (k === "arrowup"); if (e.shiftKey && c.turns && c.turns()) c.turn(x * 0.15, -y * 0.1); else c.move(-x * 80, -y * 80); }
+    else { const m = moGo(c); KEYS.add(e.key); m.turn = e.shiftKey; if (!e.repeat) { const s = moKey(e.key, m.turn && c.turns && c.turns()); Object.assign(m, s); } }
+  } else if (k === "+" || k === "=") moZoom(c, 1.6); else if (k === "-" || k === "_") moZoom(c, 1 / 1.6);
+  else if (k === "n" && c.turns && c.turns()) moNorth(c); else if (k === "r") c.home(); else return;
+  e.preventDefault();
+});
+const moKey = (key, t) => { const x = (key === "ArrowRight") - (key === "ArrowLeft"), y = (key === "ArrowDown") - (key === "ArrowUp"); return t ? { vb: x * 0.0014, vp: -y * 0.001 } : { vx: -x * 0.55, vy: -y * 0.55 }; };   // a press too short for a frame still moves it
+addEventListener("keyup", e => KEYS.delete(e.key)); addEventListener("blur", () => KEYS.clear());
+function apGestures(cv, move) {                  // the profile: a finger or the mouse drags, two fingers pinch, the wheel and a double tap zoom
   const pts = new Map(), at = (x, y) => { const b = cv.getBoundingClientRect(); return [x - b.left, y - b.top]; }; let tap = null;
   const mid = () => { const [a, b] = [...pts.values()]; return [(a.x + b.x) / 2, (a.y + b.y) / 2, Math.hypot(a.x - b.x, a.y - b.y)]; };
   cv.addEventListener("pointerdown", e => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, on: pts.size > 0 }); for (const q of pts.values()) if (pts.size > 1) q.on = true; });
@@ -1464,7 +1566,7 @@ function apGestures(cv, move = apMove) {                  // a finger or the mou
     const q = pts.get(e.pointerId); pts.delete(e.pointerId); if (!q || q.on || ev !== "pointerup") { tap = null; return; }
     if (tap && e.timeStamp - tap.t < 350 && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 30) { move(0, 0, 2, ...at(e.clientX, e.clientY)); tap = null; } else tap = { t: e.timeStamp, x: e.clientX, y: e.clientY };
   });
-  cv.addEventListener("wheel", e => { e.preventDefault(); move(0, 0, e.deltaY < 0 ? 1.25 : 0.8, ...at(e.clientX, e.clientY)); }, { passive: false });
+  cv.addEventListener("wheel", e => { e.preventDefault(); move(0, 0, wheelBy(e), ...at(e.clientX, e.clientY)); }, { passive: false });
 }
 // A view from above in metres from the airport, which is in the middle until moved by hand: the canvas ready with land drawn, close enough
 // to show the points given (not those far off, or the airport would be a speck).
@@ -1590,11 +1692,13 @@ function drawAirports(st) {
   wxMore(); cityGet(); card.hidden = false; if (!AP) airports().then(renderSoon).catch(() => {});
   rwGeo(D.from.code); rwGeo(D.to.code); if (!box.clientWidth) return;   // drawn only while open
   if (!box.firstChild) {
-    box.innerHTML = '<div class="apt" role="group" aria-label="Takeoff or landing"></div><div class="apm"><canvas role="img"></canvas><div class="aph"></div><div class="apl"></div><div class="apsrc"></div><a class="apo" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" hidden>© OpenStreetMap</a><div class="ctl"><button type="button" data-fit="1" aria-label="Back to the airport" title="Back to the airport" hidden><svg class="i" aria-hidden="true"><use href="#i-gps"/></svg></button></div></div><div class="rwc" role="group" aria-label="Runway"></div><div class="apf"></div>';
-    apGestures(box.querySelector(".apm canvas"));
+    box.innerHTML = '<div class="apt" role="group" aria-label="Takeoff or landing"></div><div class="apm"><canvas role="img"></canvas><div class="aph"></div><div class="apl"></div><div class="apsrc"></div><a class="apo" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" hidden>© OpenStreetMap</a><div class="ctl"><button type="button" class="zb" data-zout aria-label="Zoom out" title="Zoom out"><svg class="i" aria-hidden="true"><use href="#i-minus"/></svg></button><button type="button" class="zb" data-zin aria-label="Zoom in" title="Zoom in"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button><button type="button" data-fit="1" aria-label="Back to the airport" title="Back to the airport" hidden><svg class="i" aria-hidden="true"><use href="#i-gps"/></svg></button></div></div><div class="rwc" role="group" aria-label="Runway"></div><div class="apf"></div>';
+    { const cv = box.querySelector(".apm canvas"), mid = (x, d) => x == null ? d / 2 : x;
+      CAMS.air = { cv, move: (dx, dy) => apMove(dx, dy, 1, 0, 0), zoom: (f, x, y) => { const a = APM.at; if (a) apMove(0, 0, f, mid(x, a.W), mid(y, a.H)); }, home: () => box.querySelector("[data-fit]").click() };
+      mapHands(cv, CAMS.air); camButtons(() => CAMS.air, box.querySelector("[data-zin]"), box.querySelector("[data-zout]")); }
     box.addEventListener("click", e => {
       const b = e.target.closest("button"), n = apPage(current());
-      if (b && b.dataset.fit) { APM.z = 1; APM.x = APM.y = 0; APM.draw(); } else if (b && b.dataset.live) liveRunway(b.dataset.live); else if (b && b.dataset.end) { APV = { k: rwyKey(), n: +b.dataset.end }; drawAirports(current()); } else if (b && b.dataset.rw) rwySet(n, b.dataset.rw);
+      if (b && b.dataset.fit) { moStop(); APM.z = 1; APM.x = APM.y = 0; APM.draw(); } else if (b && b.dataset.live) liveRunway(b.dataset.live); else if (b && b.dataset.end) { APV = { k: rwyKey(), n: +b.dataset.end }; drawAirports(current()); } else if (b && b.dataset.rw) rwySet(n, b.dataset.rw);
     });
   }
   const set = (k, html) => { const el = box.querySelector(k); if (el.dataset.h === html) return; const f = el.contains(document.activeElement) && document.activeElement, sel = f && ["live", "end", "rw"].filter(x => f.dataset[x]).map(x => `[data-${x}="${f.dataset[x]}"]`)[0], x = el.scrollLeft; el.dataset.h = html; el.innerHTML = html; el.scrollLeft = x; if (sel && el.querySelector(sel)) el.querySelector(sel).focus({ preventScroll: true }); };
@@ -1946,50 +2050,35 @@ function panBy(dx, dy) {
   MV.lat = Math.max(-85, Math.min(85, MV.cLat + dy / MV.s)); MV.cLon = MV.lon; MV.cLat = MV.lat; mapSoon();
 }
 {
-  const cv = $("map"), pts = new Map(); let gap = 0, multi = false, two = null;
-  const span = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
-  const pose = () => { const [a, b] = [...pts.values()]; return { how: "", d: Math.hypot(a.x - b.x, a.y - b.y), y: (a.y + b.y) / 2, a: Math.atan2(b.y - a.y, b.x - a.x) }; };
-  // the tilted globe under two fingers: both up or down tilts it; apart, together or round zooms and turns it. One or the other, until they lift.
-  const pair = () => {
-    const q = pose(), da = ((q.a - two.a + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
-    if (!two.how) { if (Math.abs(q.d - two.d) > 12 || Math.abs(da) > 0.14) two = Object.assign(q, { how: "zoom" }); else if (Math.abs(q.y - two.y) > 14) two = Object.assign(q, { how: "tilt" }); gap = q.d; return true; }
-    if (two.how === "tilt") { gTurn(0, (two.y - q.y) * 0.006); two.y = q.y; gap = q.d; return true; }
-    if (da) { gTurn(-da, 0); two.a = q.a; } return false;
-  };
-  cv.addEventListener("contextmenu", e => { if (g3()) e.preventDefault(); });
-  cv.addEventListener("pointerdown", e => {
-    pts.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: Date.now(), moved: false });
-    if (pts.size === 1) multi = false; if (pts.size === 2) { gap = span(); multi = true; two = pose(); }
-  });
-  cv.addEventListener("pointermove", e => {
-    const p = pts.get(e.pointerId); if (!p) return;
-    if (!p.moved && pts.size === 1 && Math.hypot(e.clientX - p.x0, e.clientY - p.y0) < 6) return;   // still a tap
-    p.moved = true; const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
-    if (pts.size === 2 && two && g3() && pair()) return;
-    if (pts.size === 2) { const g2 = span(); if (gap > 0 && Math.abs(g2 - gap) > 2) { const [a, b] = [...pts.values()], bx = cv.getBoundingClientRect(); zoomBy(g2 / gap, (a.x + b.x) / 2 - bx.left, (a.y + b.y) / 2 - bx.top); gap = g2; } }
-    else if (pts.size === 1) { if (g3() && (e.shiftKey || e.buttons === 2)) gTurn(-dx * 0.008, -dy * 0.006); else panBy(dx, dy); }   // a mouse: Shift or the right button tilts and turns
-  });
-  cv.addEventListener("pointerup", e => { const p = pts.get(e.pointerId); if (p && !p.moved && !multi && pts.size === 1 && Date.now() - p.t0 < 600) pickAt(e.clientX, e.clientY); });
-  for (const ev of ["pointerup", "pointercancel", "pointerleave"]) cv.addEventListener(ev, e => { pts.delete(e.pointerId); gap = 0; });
+  const canTilt = () => !!(S.globe && !S.view3 && !GG.failed && R && R.world);
+  CAMS.map = { move: panBy, zoom: zoomBy, turns: canTilt, north: () => -(MV.gb || 0), tap: pickAt, home: () => $("zFit").click(),
+    turn: (db, dp) => { if (!g3()) { S.g3 = true; save("wtd:state", S); MV.gb = 0; MV.gp = GPLIM[0]; PICK = null; render(); } gTurn(db, dp); } };   // straight down, tilting it is the tilt button
+  mapHands($("map"), CAMS.map); camButtons(() => CAMS.map, $("zIn"), $("zOut"), $("zNorth"));
+  // The flat map to the zoom z, about lon and lat: the middle travels as the scale does, so it zooms on one place.
+  const share = (a, b, e) => { const z = a * (b / a) ** e; return [z, Math.abs(b / a - 1) < 0.01 ? e : (1 / z - 1 / a) / (1 / b - 1 / a)]; };
+  const flatFly = (z1, lon, lat, done) => { const z0 = MV.z, x = MV.cLon, y = MV.cLat, dx = ((lon - x + 540) % 360 + 360) % 360 - 180; MV.follow = false;
+    moFly(CAMS.map, e => { const [z, k] = share(z0, z1, e); MV.z = z; MV.lon = x + dx * k; MV.lat = y + (lat - y) * k; mapSoon(); }, () => { done(); mapSoon(); }); };
+  const gFly = (o, done) => {              // the globe to the view o (as gShow's), over the sphere
+    const a = { lat: MV.glat, lon: MV.glon, b: MV.gb || 0, p: MV.gp || 0, z: MV.gz || 1 }, V = q => [Math.cos(q.lat * rad) * Math.cos(q.lon * rad), Math.cos(q.lat * rad) * Math.sin(q.lon * rad), Math.sin(q.lat * rad)], A = V(a), B = V(o), w = Math.acos(Math.max(-1, Math.min(1, A[0] * B[0] + A[1] * B[1] + A[2] * B[2]))), db = Math.atan2(Math.sin(o.b - a.b), Math.cos(o.b - a.b));
+    MV.follow = false;
+    moFly(CAMS.map, e => { const [z, k] = share(a.z, o.z, e), s = Math.sin(w), [f, h] = s < 1e-4 ? [1 - k, k] : [Math.sin((1 - k) * w) / s, Math.sin(k * w) / s], q = A.map((v, i) => v * f + B[i] * h);
+      if (e >= 1) gShow(o); else gShow({ lat: Math.atan2(q[2], Math.hypot(q[0], q[1])) / rad, lon: Math.atan2(q[1], q[0]) / rad, b: a.b + db * e, p: a.p + (o.p - a.p) * e, z }); mapSoon(); }, () => { if (done) done(); mapSoon(); }); };
   $("pickX").addEventListener("click", () => { PICK = null; mapSoon(); });
   $("pickDel").addEventListener("click", () => { if (PICK && PICK.here != null) hereDel(PICK.here); });
   $("pickHere").addEventListener("click", () => { if (!PICK || !D) return; const p = PICK, back = hereBack(); PICK = null; setHere(p.lat, p.lon, "map tap"); updUndo("Position set.", back); });
-  const at = e => { const bx = cv.getBoundingClientRect(); return [e.clientX - bx.left, e.clientY - bx.top]; };
-  cv.addEventListener("wheel", e => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.25 : 0.8, ...at(e)); }, { passive: false });
-  cv.addEventListener("dblclick", e => zoomBy(2, ...at(e)));
   $("zFit").addEventListener("click", () => {
-    if (g3()) { gShow(gFit3()); MV.follow = false; mapSoon(); return; }
-    if (S.globe) { const c = gFit(); MV.gz = c.z; MV.glon = c.lon; MV.glat = c.lat; MV.follow = false; mapSoon(); return; }
-    MV.z = 1; MV.lon = null; MV.lat = null; MV.follow = true; mapSoon();
+    if (g3()) { gFly(gFit3()); return; }
+    if (S.globe) { gFly(Object.assign(gFit(), { b: 0, p: 0 })); return; }
+    flatFly(1, MV.mLon, MV.mLat, () => { MV.z = 1; MV.lon = null; MV.lat = null; MV.follow = true; });
   });
   document.querySelectorAll("[data-view]").forEach(b => b.addEventListener("click", () => {
-    const v = b.dataset.view; if (v === viewNow()) return;
+    const v = b.dataset.view; if (v === viewNow()) return; moStop();
     S.view3 = v === "3d"; S.globe = v === "globe"; save("wtd:state", S); PICK = null;
     ovShow(false); render();
   }));
   $("status").addEventListener("click", e => { if ($("status").classList.contains("guess") && e.target.closest(".r")) $("flyBtn").click(); });
-  $("zWorld").addEventListener("click", () => { if (S.globe) { if (g3()) { const c = gWhole(); MV.gz = c.z; MV.gp = c.p; if (!allTab()) MV.follow = false; } else MV.gz = 1; mapSoon(); return; } MV.z = MV.zMin || 1; MV.lon = null; MV.lat = null; MV.follow = true; mapSoon(); });
-  $("gTilt").addEventListener("click", () => {   // seen at an angle, or straight down; the same place either way
+  $("zWorld").addEventListener("click", () => { if (S.globe) { const w = g3() ? gWhole() : { z: 1, p: 0 }, f = MV.follow && !g3(); gFly({ lat: MV.glat, lon: MV.glon, b: MV.gb || 0, z: w.z, p: w.p }, () => { MV.follow = f; }); return; } flatFly(MV.zMin || 1, MV.mLon, 0, () => { MV.z = MV.zMin || 1; MV.lon = null; MV.lat = null; MV.follow = true; }); });
+  $("gTilt").addEventListener("click", () => { moStop();   // seen at an angle, or straight down; the same place either way
     S.g3 = S.g3 === false; save("wtd:state", S); PICK = null; ovShow(false);
     if (g3() && MV.glat != null) { if ((MV.gz || 1) > 1.01) { const c = gFit3(); MV.gb = c.b; MV.gp = c.p; } else { const c = gFit3(); if (MV.follow) Object.assign(c, { lat: MV.glat, lon: MV.glon }); gShow(c); } }
     else MV.gz = Math.max(1, MV.gz || 1);
@@ -1998,8 +2087,8 @@ function panBy(dx, dy) {
   $("gNear").addEventListener("click", () => { S.g3near = !S.g3near; save("wtd:state", S); viewSync(); mapSoon(); });
   $("gTall").addEventListener("click", () => { S.v3h = ((S.v3h != null ? S.v3h : 1) + 1) % G3H.length; save("wtd:state", S); mapSoon(); });
   $("zMe").addEventListener("click", () => {
-    if (allTab()) { const st = current(), me = st.at || trackAt(st.tc); if (S.globe) { MV.glon = me.lon; MV.glat = me.lat; } else { MV.lon = MV.mLon + ((me.lon - MV.mLon + 540) % 360) - 180; MV.lat = me.lat; } mapSoon(); return; }   // there once, without following
-    MV.follow = true; if (S.globe && MV.lastMe) { MV.glon = MV.lastMe.lon; MV.glat = MV.lastMe.lat; } mapSoon(); });
+    if (allTab()) { const st = current(), me = st.at || trackAt(st.tc); if (S.globe) gFly({ lat: me.lat, lon: me.lon, b: MV.gb || 0, p: MV.gp || 0, z: MV.gz || 1 }); else flatFly(MV.z, me.lon, me.lat, () => {}); return; }   // there once, without following
+    const m = S.globe ? MV.lastMe : MV.then, on = () => { MV.follow = true; }; if (!m) { on(); mapSoon(); } else if (S.globe) gFly({ lat: m.lat, lon: m.lon, b: MV.gb || 0, p: MV.gp || 0, z: MV.gz || 1 }, on); else flatFly(MV.z, m.lon, m.lat, on); });
   $("layerMine").addEventListener("click", () => { xvShow(null, current().fl); S.layerFl = null; save("wtd:state", S); mapSoon(); });
   // the layers menu: icons that turn map overlays on and off (saved)
   // which views each layer reaches (data-v in index.html: f flat map, g globe, t the globe seen at an angle, d 3D view, c the altitude chart, which
@@ -2081,10 +2170,9 @@ function drawMap(st, quick) {
   if (MV.z > 1 && MV.follow && !mm.all) { MV.lon = then.lon + 360 * Math.round(((lo0 + lo1) / 2 - then.lon) / 360); MV.lat = then.lat; }
   const wf = MV.z < 1 && MV.zMin < 1 ? (MV.z - MV.zMin) / (1 - MV.zMin) : 1;   // 1 at the route's view, 0 at the world's
   const s = s1 * MV.z, cLon = MV.lon == null ? (lo0 + lo1) / 2 : MV.lon, cLat = MV.lat == null ? ((la0 + la1) / 2) * wf : MV.lat;
-  MV.s = s; MV.k0 = k0; MV.cLon = cLon; MV.cLat = cLat; MV.mLon = (lo0 + lo1) / 2;
+  MV.s = s; MV.k0 = k0; MV.cLon = cLon; MV.cLat = cLat; MV.mLon = (lo0 + lo1) / 2; MV.mLat = (la0 + la1) / 2; MV.then = then;
   const ox = W / 2 - (cLon - lo0) * k0 * s, oy = H / 2 + MTOP - (la1 - cLat) * s, mid = cLon;
   setProp($("zFit"), "hidden", MV.z === 1 && MV.lon == null); setProp($("zWorld"), "hidden", MV.z <= MV.zMin + 1e-6); setProp($("zMe"), "hidden", MV.z <= 1 || MV.follow);
-  if ($("map").style.touchAction !== "none") $("map").style.touchAction = "none";   // one finger always moves the map
   const X = lo => ox + (lo + 360 * Math.round((mid - lo) / 360) - lo0) * k0 * s, Y = la => oy + (la1 - la) * s;
   const Xraw = lo => ox + (lo - lo0) * k0 * s;
   MV.inv = { ox, oy, lo0, la1, k0, s }; MV.W = W; MV.H = H; MV.pxy = PICK && [X(PICK.lon), Y(PICK.lat)];   // for taps: screen back to a place
@@ -3587,7 +3675,7 @@ function draw3D(st, own) {
   V3.stale = false;
   const minute = Math.round(MV.when / 60000) * 60000;   // always every 2,000 ft: fewer layers while the time moved, then more, made the shapes jump
   const G = v3Region(lay), Fr = v3Frame(), N = Fr.n, stp = lay.step, LL = D.levels_fl, top = LL[LL.length - 1], gl3 = !!v3glInit();
-  const L0 = 44, R0 = 64, [g, W, H] = sizeCanvas($("v3")), dpr = devicePixelRatio || 1;   // room for the height labels on the left and an airport code and the buttons on the right
+  const L0 = 44, R0 = WIDE.matches ? 108 : 64, [g, W, H] = sizeCanvas($("v3")), dpr = devicePixelRatio || 1;   // room for the height labels on the left and an airport code and the buttons on the right
   // a place on the sphere (n: ahead, left and up, from the Earth's middle) at a height, from the ground at the flight's middle. Heights stand
   // upright: straight out from the Earth, stretched this much, they opened a long flight into a fan. Without the graphics chip, flat
   const pos = gl3 ? (n, z) => [n[0] * V3R, n[1] * V3R, n[2] * V3R - V3R + z] : (n, z) => [Math.atan2(n[0], n[2]) * V3R, Math.asin(Math.max(-1, Math.min(1, n[1]))) * V3R, z];
@@ -3609,6 +3697,8 @@ function draw3D(st, own) {
     const k = Math.max(0.6, Math.min(8, best.k / room)), c = Math.cos(best.az), s = Math.sin(best.az);
     Object.assign(V3, { az: best.az, z: k, px: k * room * (Z.cu * c - Z.cv * s - best.x), py: k * room * (-((Z.cu * s + Z.cv * c) * se + Z.cz * ce) - best.y) });
   }
+  { const [la, lo] = Fr.geo(0, 0), a = pos(Fr.local(la, lo), 0), b = pos(Fr.local(la + (la > 0 ? -0.5 : 0.5), lo), 0), k = la > 0 ? -1 : 1;   // what a hand needs: the flight's length on screen at zoom 1, the middle, and which way north is
+    V3.at = { k: room * Z.d, W, H, cx: L0 + (W - L0 - R0) / 2, cy: H / 2 + 6, n: [k * (b[0] - a[0]), k * (b[1] - a[1])] }; needle("v3North", CAMS.v3.north()); }
   const ca = Math.cos(V3.az), sa = Math.sin(V3.az), ce = Math.cos(V3.el), se = Math.sin(V3.el);
   const prj = ([u, v, z]) => [u * ca - v * sa, -((u * sa + v * ca) * se + z * ce)];
   // one scale and centre for every angle, from the flight's size, so turning it only turns it (fitting its outline at
@@ -3680,20 +3770,15 @@ function draw3D(st, own) {
   const fl = V3GL.floor, note = (fl && fl.hmax > 0 && fl.gx > 1.05 ? `Ground ×${Math.round(fl.gx * 10) / 10}` : ""); if ($("v3Note").textContent !== note) $("v3Note").textContent = note;
 }
 {
-  const cv = $("v3"), pts = new Map(); let gap = 0, mid = null;
-  cv.style.touchAction = "none";
-  const two = () => { const [a, b] = [...pts.values()]; return [Math.hypot(a.x - b.x, a.y - b.y), (a.x + b.x) / 2, (a.y + b.y) / 2]; };
-  cv.addEventListener("pointerdown", e => { pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (pts.size === 2) { const [d, x, y] = two(); gap = d; mid = [x, y]; } });
-  cv.addEventListener("pointermove", e => {
-    const p = pts.get(e.pointerId); if (!p) return;
-    const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
-    if (pts.size === 1) { V3.az += dx * 0.008; V3.el = Math.max(0.12, Math.min(1.52, V3.el + dy * 0.008)); }
-    else if (pts.size === 2) { const [d, x, y] = two(); if (gap > 0) V3.z = Math.max(0.6, Math.min(8, V3.z * d / gap)); gap = d; if (mid) { V3.px += x - mid[0]; V3.py += y - mid[1]; } mid = [x, y]; }
-    v3Soon();
-  });
-  for (const ev of ["pointerup", "pointercancel", "pointerleave"]) cv.addEventListener(ev, e => { pts.delete(e.pointerId); gap = 0; mid = null; });
-  cv.addEventListener("wheel", e => { e.preventDefault(); V3.z = Math.max(0.6, Math.min(8, V3.z * (e.deltaY < 0 ? 1.2 : 1 / 1.2))); v3Soon(); }, { passive: false });
-  $("v3Reset").addEventListener("click", () => { Object.assign(V3, { az: null, el: 0.62, z: 1, px: 0, py: 0 }); v3Soon(); });
+  const hold = () => { const a = V3.at; if (!a) return; const x = a.W / 2 + a.k * V3.z / 2, y = a.H / 2 + a.k * V3.z / 2; V3.px = Math.max(-x, Math.min(x, V3.px)); V3.py = Math.max(-y, Math.min(y, V3.py)); };   // the flight can't be lost
+  CAMS.v3 = { turns: () => true, north: () => { const n = V3.at ? V3.at.n : [0, 1], c = Math.cos(V3.az), s = Math.sin(V3.az); return Math.atan2(n[0] * c - n[1] * s, n[0] * s + n[1] * c); }, home: () => $("v3Reset").click(),
+    move: (dx, dy) => { V3.px += dx; V3.py += dy; hold(); v3Soon(); },
+    zoom: (f, x, y) => { const a = V3.at, z = Math.max(0.6, Math.min(12, V3.z * f)), r = z / V3.z; V3.z = z; if (a) { const u = x == null ? 0 : x - a.cx, v = y == null ? 0 : y - a.cy; V3.px = u - (u - V3.px) * r; V3.py = v - (v - V3.py) * r; } hold(); v3Soon(); },
+    turn: (db, dp) => {                    // about what is in the middle of the screen, at the middle of the flight's height
+      const k = V3.at ? V3.at.k * V3.z : 1, se = Math.sin(V3.el), a = -V3.px / k, b = Math.max(-1, Math.min(1, V3.py / k / se)), c = Math.cos(V3.az), s = Math.sin(V3.az), u = a * c + b * s, v = b * c - a * s;
+      V3.az += db; V3.el = Math.max(0.12, Math.min(1.52, V3.el - dp)); const c2 = Math.cos(V3.az), s2 = Math.sin(V3.az); V3.px = -k * (u * c2 - v * s2); V3.py = k * Math.sin(V3.el) * (u * s2 + v * c2); hold(); v3Soon(); } };
+  mapHands($("v3"), CAMS.v3); camButtons(() => CAMS.v3, $("v3In"), $("v3Out"), $("v3North"));
+  $("v3Reset").addEventListener("click", () => { moStop(); Object.assign(V3, { az: null, el: 0.62, z: 1, px: 0, py: 0 }); v3Soon(); });
   $("v3Top").addEventListener("input", () => { const LL = D && D.levels_fl, v = Number($("v3Top").value); S.v3top = LL && v >= LL[LL.length - 1] ? null : v; xvShow(null, S.v3top); save("wtd:state", S); mapSoon(); });
   $("v3All").addEventListener("click", () => { S.v3top = null; save("wtd:state", S); mapSoon(); });
   $("v3Near").addEventListener("click", () => { S.v3near = !v3Near(); save("wtd:state", S); v3Soon(); });
@@ -4466,7 +4551,7 @@ function drawGlobe(g, W, H, st, o) {
   g.restore();
   if (!tilt && gReach >= 1) { g.beginPath(); g.arc(cx, cy, r, 0, 2 * Math.PI); g.strokeStyle = css("--line"); g.lineWidth = 1; g.stroke(); }
   const fit = tilt ? gFit3() : gFit(), z = MV.gz || 1; setProp($("zFit"), "hidden", (!tilt || Math.abs(MV.gb - fit.b) + Math.abs(MV.gp - fit.p) < 0.01) && Math.abs(z / fit.z - 1) < 0.01 && Math.abs(MV.glon - fit.lon) < 0.01 && Math.abs(MV.glat - fit.lat) < 0.01);
-  const gw = tilt && gWhole(); setProp($("zWorld"), "hidden", tilt ? Math.abs(z / gw.z - 1) < 0.02 && MV.gp < gw.p + 0.02 : z <= 1); if (tilt) v3TopSync(); setProp($("zMe"), "hidden", MV.follow);
+  const gw = tilt && gWhole(); setProp($("zWorld"), "hidden", tilt ? Math.abs(z / gw.z - 1) < 0.02 && MV.gp < gw.p + 0.02 : z <= 1); if (tilt) { v3TopSync(); needle("zNorth", -(MV.gb || 0)); } setProp($("zMe"), "hidden", MV.follow);
 }
 // ---------- the globe's terrain and shading on the graphics chip (WebGL1): one quad, each pixel projected back to a
 // place and looked up, with linear blending, in the world's shading picture and a terrain picture of the area in view.

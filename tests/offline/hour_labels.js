@@ -12,7 +12,7 @@ const spy = () => {                          // per picture of each canvas: the 
 };
 (async () => {
   const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
-  const open = async () => { const ctx = await browser.newContext({ viewport: { width: 412, height: 820 }, serviceWorkers: "block" }); await ctx.clock.setFixedTime(NOW); await ctx.route("https://**", r => r.abort());
+  const open = async () => { const ctx = await browser.newContext({ reducedMotion: "reduce", viewport: { width: 412, height: 820 }, serviceWorkers: "block" }); await ctx.clock.setFixedTime(NOW); await ctx.route("https://**", r => r.abort());
     const p = await ctx.newPage(); p.errs = []; p.on("pageerror", e => p.errs.push(String(e))); await p.addInitScript(spy); await p.addInitScript(`localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify(WF))})`);
     await p.goto(BASE + "/WTD/"); await p.waitForSelector("#stage", { state: "visible", timeout: 60000 }); await sleep(2000); return p; };
   const film = async (p, id, act) => { await p.evaluate(id => { F[id].length = 0; }, id); await act(); await sleep(400); return (await p.evaluate(id => F[id], id)).filter(f => Object.keys(f.l).length); };
@@ -27,7 +27,7 @@ const spy = () => {                          // per picture of each canvas: the 
   const sets = f => [...new Set(f.map(x => Object.keys(x.l).join()))];
   const globe = async tilt => { const p = await open(), name = tilt ? "tilted globe" : "globe from above"; await p.click('[data-view="globe"]'); await sleep(500); if (!tilt) await p.click("#gTilt"); if (await p.locator("#zWorld").isVisible()) await p.click("#zWorld"); await sleep(400);
     if (OUT) await p.screenshot({ path: `${OUT}/hours-${tilt ? "tilted" : "above"}.png` });
-    for (const [dx, dy] of [[260, 0], [-340, 0], [80, 200]]) { const f = await film(p, "map", drag(p, dx, dy)); check(f.length > 15 && !jumps(f) && !over(f), `${name}: a turn of ${dx}, ${dy} swaps no hour label and prints none over another`, [f.length, jumps(f), over(f), sets(f)]); }
+    for (const [dx, dy] of [[260, 0], [-290, 0], [80, 200]]) { const f = await film(p, "map", drag(p, dx, dy)); check(f.length > 15 && !jumps(f) && !over(f), `${name}: a turn of ${dx}, ${dy} swaps no hour label and prints none over another`, [f.length, jumps(f), over(f), sets(f)]); }
     if (OUT) await p.screenshot({ path: `${OUT}/hours-${tilt ? "tilted" : "above"}-turned.png` });
     check(!p.errs.length, `${name}: no page errors`, p.errs); await p.context().close(); };
   const flat = async () => { const p = await open(), q = await p.locator("#map").boundingBox(); let f = await film(p, "map", slide(p)); check(f.length > 10 && sets(f).length === 1, "flat map: the time slider changes no hour label", sets(f));
