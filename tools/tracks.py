@@ -7,7 +7,8 @@ Run by .github/workflows/track.yml, twice a day for every flight followed, and f
 asks (its event says which). The list and the routes are kept sealed on the branch "state" (tools/vault.py).
 The OpenSky Network (a free account's API client) says which aircraft flew the flight each day and when, and
 gives a partial path. The fuller path and the flown altitudes then come from adsb.lol's public daily archive
-(github.com/adsblol/globe_history_YYYY, a few GB a day, read as a stream), a couple of new days per run.
+(github.com/adsblol/globe_history_YYYY, a few GB a day, of which only the parts needed are read: jump_archive).
+The page reads a looked-up flight's file straight from the branch, about 20 s after asking (stateFile in site/app.js).
 
 The log is public, so flights are "flight 1", "flight 2" in it, never their number or airports.
 """
@@ -21,10 +22,12 @@ import os
 import re
 import sys
 import tarfile
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vault  # noqa: E402
@@ -33,6 +36,7 @@ TOKEN_URL = "https://auth.opensky-network.org/auth/realms/opensky-network/protoc
 API = "https://opensky-network.org/api"
 ADSBDB = "https://api.adsbdb.com/v0/callsign/"
 UA = "wtd-tracks/1.0"
+RETRY_S = 1             # before asking OpenSky again
 DAYS_BACK = 6           # how far back to look for a flight
 WANT = 3                # paths to keep per flight
 END_KM = 60             # the path near each airport is kept in detail this far out (cut_ends)
@@ -45,7 +49,10 @@ ARCHIVE = "https://github.com/adsblol/globe_history_{y}/releases/download/{tag}/
 ARCHIVE_API = "https://api.github.com/repos/adsblol/globe_history_{y}/releases/tags/{tag}"
 ARCHIVE_KEEP = 7        # archive paths to keep per flight
 OTHERS = 4              # paths of other flight numbers on the same pair (same direction) to keep as well
-ARCHIVE_DAYS = 2        # archive days to read per run; the rest wait for the next run
+ARCHIVE_DAYS = 6        # archive days to read per run, side by side; the rest wait for the next run
+LOOK, LOOK_STEP, LOOKERS = 96 << 10, 8 << 20, 32   # jump_archive: bytes per look, how far apart at first, looks at once
+CHUNK = 4 << 20         # and how much of a folder is read in one request
+STREAMING = threading.Lock()   # one archive at a time when they have to be read whole
 ARCHIVE_SECONDS = 900   # stop reading archives after this long
 AIRCRAFT_DB = "https://raw.githubusercontent.com/wiedehopf/tar1090-db/csv/aircraft.csv.gz"   # Mictronics' list, 9 MB: hex;registration;type;...
 PLANES_KEEP = 10        # aircraft to keep per flight, one per day flown
@@ -180,10 +187,19 @@ def flown_times(found, to_icao):
 DEPARTURES = {}         # OpenSky's answers of this run, so flights from one airport ask once
 
 
+def ask(url, auth):
+    """http, once more after a moment when OpenSky is busy or stumbles, as it often does."""
+    got = http(url, headers=auth)
+    if got[0] in (0, 429) or got[0] >= 500:
+        time.sleep(RETRY_S)
+        got = http(url, headers=auth)
+    return got
+
+
 def departures(icao, begin, end, auth):
     k = (icao, begin, end)
     if k not in DEPARTURES:
-        DEPARTURES[k] = http(f"{API}/flights/departure?airport={icao}&begin={begin}&end={end}", headers=auth)
+        DEPARTURES[k] = ask(f"{API}/flights/departure?airport={icao}&begin={begin}&end={end}", auth)
     return DEPARTURES[k]
 
 
@@ -193,14 +209,14 @@ def collect(flight, frm, to, callsign, token, now=None):
     now = int(now or time.time())
     auth = {"Authorization": "Bearer " + token}
     found, rows = [], []
-    for k in range(DAYS_BACK):
-        end = now - k * 86400
-        status, text = departures(frm["icao"], end - 86400, end, auth)
+    with ThreadPoolExecutor(DAYS_BACK) as pool:    # every day at once: OpenSky takes seconds over each
+        days = list(pool.map(lambda k: departures(frm["icao"], now - (k + 1) * 86400, now - k * 86400, auth), range(DAYS_BACK)))
+    for status, text in days:
         if status == 404:
             continue                       # OpenSky's way of saying "none that day"
         if status != 200:
             log(f"  {flight}: departures answered HTTP {status}")
-            break
+            continue
         day = json.loads(text)
         rows += day
         if callsign:
@@ -214,8 +230,9 @@ def collect(flight, frm, to, callsign, token, now=None):
             log(f"  {flight}: not seen under its callsign; using {len(found)} other flights on the pair")
     others = others[:OTHERS]               # other numbers between the same airports, same direction: more routes to compare
     tracks = []
-    for f in found[:WANT]:
-        status, text = http(f"{API}/tracks/all?icao24={f['icao24']}&time={f['firstSeen'] + 900}", headers=auth)
+    with ThreadPoolExecutor(WANT) as pool:
+        got = list(pool.map(lambda f: ask(f"{API}/tracks/all?icao24={f['icao24']}&time={f['firstSeen'] + 900}", auth), found[:WANT]))
+    for f, (status, text) in zip(found, got):
         if status != 200:
             log(f"  {flight}: a track answered HTTP {status}")
             continue
@@ -287,6 +304,121 @@ def archive_parts(day):
 AIRCRAFT = {}           # {icao24: "B77W B-KPI"}, filled as archives are read
 
 
+class Parts:
+    """An archive's parts as one long file, read a piece at a time (range requests, over connections kept open)."""
+
+    def __init__(self, urls, deadline):
+        self.deadline, self.own, self.parts, self.size, self.got = deadline, threading.local(), [], 0, 0
+        for url in urls:                   # the address each one leads to (good for an hour), and its size
+            req = urllib.request.Request(url, headers={"User-Agent": UA, "Range": "bytes=0-0"})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                n = int(r.headers["Content-Range"].rsplit("/", 1)[1])
+                self.parts.append((self.size, n, r.url))
+                self.size += n
+
+    def piece(self, url, a, n):
+        import http.client
+        u = urllib.parse.urlsplit(url)
+        for last in (False, True):
+            if time.time() > self.deadline:
+                raise TimeoutError("out of time")
+            c = getattr(self.own, "c", None)
+            try:
+                if not c:
+                    c = self.own.c = http.client.HTTPSConnection(u.netloc, timeout=15)
+                    proxy = urllib.request.getproxies().get("https")
+                    if proxy:
+                        p = urllib.parse.urlsplit(proxy)
+                        c = self.own.c = http.client.HTTPSConnection(p.hostname, p.port, timeout=15)
+                        c.set_tunnel(u.netloc)
+                c.request("GET", f"{u.path}?{u.query}", headers={"User-Agent": UA, "Range": f"bytes={a}-{a + n - 1}"})
+                r = c.getresponse()
+                body = r.read()
+                if r.status != 206 or len(body) != n:
+                    raise OSError(f"HTTP {r.status}")
+                self.got += n
+                return body
+            except Exception:
+                self.own.c = None
+                if last:
+                    raise
+
+    def read(self, at, n):
+        out = b""
+        for start, size, url in self.parts:
+            a, b = max(at, start), min(at + n, start + size)
+            if a < b:
+                out += self.piece(url, a - start, b - a)
+        return out
+
+
+def tar_heads(body, at):
+    """The files that start in this piece of a tar: [(where, folder, name, size)]. at: where the piece itself starts."""
+    out, i = [], body.find(b"ustar")
+    while i >= 0:
+        h = body[i - 257:i + 255] if i >= 257 and (at + i - 257) % 512 == 0 else b""
+        if len(h) == 512:
+            try:                           # a real header's checksum fits
+                if int(h[148:156].strip(b" \0"), 8) == sum(h[:148]) + 256 + sum(h[156:]):
+                    path = h[:100].rstrip(b"\0").decode().rstrip("/").split("/")
+                    out.append((at + i - 257, path[-2] if len(path) > 1 else "", path[-1], int(h[124:136].strip(b" \0") or b"0", 8)))
+            except ValueError:
+                pass
+        i = body.find(b"ustar", i + 5)
+    return out
+
+
+def jump_archive(src, wanted, pool):
+    """{icao24: the trace file's bytes}, from about a hundredth of the archive. It has no index, but its files stand in
+    256 folders by the last two digits of the aircraft's code, each in one piece and in no fixed order: short looks all
+    over it, closer and closer, show where each folder is, and only the folders needed are read."""
+    need, marks, step, out = {h[-2:] for h in wanted}, {}, LOOK_STEP, {}
+    looked = set()
+
+    def look(at):
+        return tar_heads(src.read(at, min(LOOK, src.size - at)), at)
+    while True:
+        spots = [a for a in range(0, src.size, step) if a not in looked]
+        looked.update(spots)
+        for heads in pool.map(look, spots):
+            marks.update({h[0]: h[1] for h in heads})
+        if need <= set(marks.values()):
+            break
+        step //= 2
+        if step < LOOK:
+            raise LookupError("a folder wasn't found")
+    order = sorted(marks)
+
+    def folder(xx):
+        mine = [i for i, at in enumerate(order) if marks[at] == xx]
+        a, b = order[max(0, mine[0] - 1)], order[mine[-1] + 1] if mine[-1] + 1 < len(order) else src.size
+        return a, b
+    spans = {xx: folder(xx) for xx in need}
+    bits = [(xx, at, min(CHUNK, b - at)) for xx, (a, b) in spans.items() for at in range(a, b, CHUNK)]
+    got = dict(zip(((xx, at) for xx, at, _ in bits), pool.map(lambda t: src.read(t[1], t[2]), bits)))
+    for xx, (a, b) in spans.items():
+        body = b"".join(got[xx, at] for at in range(a, b, CHUNK))
+        for at, _, name, size in tar_heads(body, a):
+            h = name[11:-5]
+            if h in wanted and name == f"trace_full_{h}.json":
+                raw = body[at - a + 512:at - a + 512 + size]
+                out[h] = raw if len(raw) == size else src.read(at + 512, size)
+    return out
+
+
+def stream_archive(src, wanted):
+    """The same by reading the archive from its start until every aircraft was met."""
+    names, out = {f"trace_full_{h}.json": h for h in wanted}, {}
+    with tarfile.open(fileobj=io.BufferedReader(src, 1 << 20), mode="r|*") as tar:
+        for m in tar:
+            h = names.get(os.path.basename(m.name))
+            if h and m.isfile():
+                out[h] = tar.extractfile(m).read()
+                if len(out) == len(names):
+                    break
+    return out
+
+
 def read_archive(day, wanted, deadline):
     """{icao24: trace rows as [unix time, lat, lon, altitude ft or "ground" or None]} for
     the wanted aircraft on one UTC day. None if the day isn't published or reading failed."""
@@ -294,27 +426,29 @@ def read_archive(day, wanted, deadline):
     if not urls:
         log(f"  archive {day}: not published yet")
         return None
-    names = {f"trace_full_{h.lower()}.json": h.lower() for h in wanted}
-    out, src = {}, Chain(urls, deadline)
+    wanted, out, t0, src = {h.lower() for h in wanted}, {}, time.time(), None
     try:
-        with tarfile.open(fileobj=io.BufferedReader(src, 1 << 20), mode="r|*") as tar:
-            for m in tar:
-                h = names.get(os.path.basename(m.name))
-                if not h or not m.isfile():
-                    continue
-                raw = tar.extractfile(m).read()
-                if raw[:2] == b"\x1f\x8b":
-                    raw = gzip.decompress(raw)
-                j = json.loads(raw)
-                t0 = float(j.get("timestamp") or 0)
-                out[h] = [[t0 + r[0], r[1], r[2], r[3]] for r in j.get("trace", []) if len(r) >= 4]
-                AIRCRAFT[h] = " ".join(str(x) for x in (j.get("t"), j.get("r")) if x)   # type and registration
-                if len(out) == len(names):
-                    break
+        with ThreadPoolExecutor(LOOKERS) as pool:
+            src = Parts(urls, deadline)
+            files = jump_archive(src, wanted, pool)
     except Exception as e:
-        log(f"  archive {day}: stopped after {src.got / 1e9:.1f} GB: {type(e).__name__}")
-        return None
-    log(f"  archive {day}: read {src.got / 1e9:.1f} GB, found {len(out)} of {len(names)} aircraft")
+        log(f"  archive {day}: can't jump about in it ({type(e).__name__}), reading it from the start")
+        try:
+            with STREAMING:
+                src = Chain(urls, deadline)
+                files = stream_archive(src, wanted)
+        except Exception as e:
+            log(f"  archive {day}: stopped after {src.got / 1e9:.1f} GB: {type(e).__name__}")
+            return None
+    for h, raw in files.items():
+        try:
+            j = json.loads(gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw)
+        except ValueError:
+            continue
+        at = float(j.get("timestamp") or 0)
+        out[h] = [[at + r[0], r[1], r[2], r[3]] for r in j.get("trace", []) if len(r) >= 4]
+        AIRCRAFT[h] = " ".join(str(x) for x in (j.get("t"), j.get("r")) if x)   # type and registration
+    log(f"  archive {day}: read {src.got / 1e6:.0f} MB in {time.time() - t0:.1f} s, found {len(out)} of {len(wanted)} aircraft")
     return out
 
 
@@ -392,9 +526,9 @@ def add_archive(files, now=None, reader=read_archive):
     for j in jobs:
         if len(set(chosen) | set(j[3])) <= ARCHIVE_DAYS:
             chosen = sorted(set(chosen) | set(j[3]))
-    for day in chosen:
-        wanted = {j[2]["icao24"] for j in jobs if day in j[3]}
-        traces[day] = reader(day, wanted, deadline)
+    if chosen:
+        with ThreadPoolExecutor(len(chosen)) as pool:
+            traces = dict(zip(chosen, pool.map(lambda day: reader(day, {j[2]["icao24"] for j in jobs if day in j[3]}, deadline), chosen)))
     for first, name, s, days in jobs:
         if not all(x in traces and traces[x] is not None for x in days):
             continue
@@ -492,8 +626,9 @@ def by_hand(d, q):
         d["tracks"] = [t] + [x for x in d["tracks"] if not x.get("hand")]
 
 
-def fetch(flights, routes, airports):
-    """Bring the routes of these flights up to date, in place. routes is {flight number: its file}."""
+def fetch(flights, routes, airports, login=None):
+    """Bring the routes of these flights up to date, in place. routes is {flight number: its file}; login a future of
+    OpenSky's token, if it was asked for already."""
     cid, secret, token = os.environ.get("OPENSKY_CLIENT_ID"), os.environ.get("OPENSKY_CLIENT_SECRET"), None
     for f in flights:
         flight, d = f["flight"], routes[f["flight"]]
@@ -503,7 +638,7 @@ def fetch(flights, routes, airports):
         if not (cid and secret):
             log("  no OpenSky client id and secret in the environment")
             continue
-        token = token or get_token(cid, secret)
+        token = token or (login.result() if login else None) or get_token(cid, secret)
         if not token:
             continue
         callsign = f.get("callsign") or d.get("callsign")
@@ -553,6 +688,9 @@ def main():
     q = asked(json.load(open(path, encoding="utf-8"))) if path and os.path.exists(path) else None
     if q:
         hide([{k: str(q.get(k) or "").replace(" ", "").upper() for k in ("flight", "callsign")}])
+    cid, csec, login = os.environ.get("OPENSKY_CLIENT_ID"), os.environ.get("OPENSKY_CLIENT_SECRET"), None
+    if q and cid and csec:                 # someone is waiting: log in while the list comes
+        login = ThreadPoolExecutor(1).submit(get_token, cid, csec)
     sha, files = vault.pull()
     v = vault.Vault(secret, files)
     if v.lost:
@@ -569,14 +707,15 @@ def main():
     before = copy.deepcopy(routes)
     if q:
         by_hand(routes[todo[0]["flight"]], q)
-    fetch(todo, routes, airports)
+    fetch(todo, routes, airports, login)
     for d in routes.values():              # saved paths too
         for t in d["tracks"]:
             if not t.get("hand"):
                 t["pts"] = drop_jumps(t["pts"])
-    try:                                   # did each path go round the rough air? (needs numpy and pillow)
-        import avoid
-        avoid.add_avoid(routes, coords, time.time(), log)
+    try:                                   # did each path go round the rough air? (needs numpy and pillow; a look-up leaves it to the next scheduled run)
+        if not q:
+            import avoid
+            avoid.add_avoid(routes, coords, time.time(), log)
     except Exception as e:
         log(f"  avoid: {type(e).__name__}")
     for _ in range(5):                     # save: again on top of the newest state if another run saved meanwhile
