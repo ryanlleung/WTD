@@ -15,6 +15,7 @@ python tests/offline/serve.py /tmp/wtd-offline 8765 &    # http://127.0.0.1:8765
 node tests/offline/refresh_interrupt.js http://127.0.0.1:8765 /tmp/wtd-out      # KEEP=1 or 3, PAIR=LHR-FRA or LAX-NRT
 node tests/offline/cache_owner.js http://127.0.0.1:8765 /tmp/wtd-offline /tmp/wtd-out
 node tests/offline/route_pick.js http://127.0.0.1:8765 /tmp/wtd-offline   # a flight number listed for two routes (adds a synthetic sealed route file (seal.js))
+node tests/offline/one_clock.js http://127.0.0.1:8765 /tmp/wtd-out        # every screen has the same landing and takeoff time; undo; slow lists
 node tests/offline/here_history.js http://127.0.0.1:8765 /tmp/wtd-out     # entered positions: kept with their time, drawn, pace, delete
 node tests/offline/alt_quick.js http://127.0.0.1:8765 /tmp/wtd-out        # the Position sheet's altitude: stepper, quick levels, Auto
 node tests/offline/track_ask.js http://127.0.0.1:8765 /tmp/wtd-offline    # a flight with no paths asks GitHub (mocked) to collect them, then follows the file
