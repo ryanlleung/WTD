@@ -24,8 +24,8 @@ let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "F
   const end = async (id, t) => { await page.fill(id, t); await page.press(id, "Enter"); await sleep(600); };
   await shot("empty"); check(!(await fly()).length, "no flights before two airports", await fly());
   await end("#qTo", "FRA"); await page.fill("#qFrom", "london"); let r = []; for (let i = 0; i < 20 && (await sleep(250), r = await rows(), i < 1 || !r.length); i++);
-  check(r[0] === "London LHR 3 flights" && r[1] === "London LGW 1 flight", "airports with flights to the other one come first", r);
-  await shot("places"); await page.locator("#qOut .q1").first().click(); let c = []; for (let i = 0; i < 20 && (await sleep(250), c = await fly(), i < 2 || c.length < 2); i++);
+  check(r[0] === "London LON · LHR LGW STN LTN LCY SEN 4 flights" && r[1] === "London LHR 3 flights" && r[2] === "London LGW 1 flight", "airports with flights to the other one come first", r);
+  await shot("places"); await page.locator("#qOut .q1").nth(1).click(); let c = []; for (let i = 0; i < 20 && (await sleep(250), c = await fly(), i < 2 || c.length < 2); i++);
   check(c[0] === "Test Air" && c[1] === "ZZ100" && c[9] === "+8" && c[10] === "Sample Jet" && c[11] === "XX5" && c[12] === "Example Airways" && c.at(-1) === "Any flight", "flights by airline, the one with most ordinary numbers first", c);
   check(await wide(), "the page doesn't scroll sideways"); await shot("flights");
   await page.locator("#qFly .more").first().click(); await sleep(300); c = await fly();
@@ -56,5 +56,16 @@ let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "F
   check(await title() === "LHR → FRA" && (await wf()).name === "ZZ300", "another number changes the airports though the public list never answers", [await title(), await page.textContent("#qMsg")]);
   slow = 1500; if (!await page.isVisible("#qNo")) await page.click("#flyBtn"); await pick("ZZ400"); await sleep(200); await pick("ZZ61"); await sleep(4000);
   check(await title() === "LAX → NRT" && (await wf()).name === "ZZ61", "the last flight picked wins over a look-up that answers late", [await title(), (await wf()).name]);
+  // whole cities, towns and countries
+  const type = async (id, t, ok) => { await page.fill(id, t); for (let i = 0; i < 20 && (await sleep(250), r = await rows(), i < 1 || !ok(r)); i++); return r; };
+  if (!await page.isVisible("#qTo")) await page.click("#flyBtn"); await sleep(300); await end("#qTo", "LON"); await end("#qFrom", "FRA"); for (let i = 0; i < 20 && (await sleep(250), c = await fly(), i < 1 || c.length < 2); i++);
+  check(c.join() === "FRA → LHR,YY1,YY2,YY3,Any flight,FRA → LGW,YY9,Any flight" && await page.textContent("#qToN") === "All London", "a city's code finds the flights to all its airports", c); await shot("city");
+  await page.click("#qSwap"); for (let i = 0; i < 20 && (await sleep(250), c = await fly(), i < 1 || c.length < 9); i++);
+  check(c[0] === "LHR → FRA" && c[9] === "+29" && c[10] === "Any flight" && await wide(), "the same from a city", c);
+  await page.locator("#qFly .fb", { hasText: "ZZ100" }).click(); await sleep(3000); w = await wf(); check(w.name === "ZZ100" && w.from.code === "LHR" && w.to.code === "FRA", "a tap shows that flight between its own airports", w);
+  await page.click("#flyBtn"); await sleep(300); check(await page.inputValue("#qFrom") === "LHR", "the airport stands in the box afterwards");
+  await type("#qTo", "narita", r => r.length); check(/^Tokyo NRT/.test(r[0]), "a town finds its airport", r);
+  await type("#qTo", "japan", r => r.length > 9); check(r.length > 9 && r.slice(0, 5).some(x => / HND/.test(x)) && r.slice(0, 5).some(x => / NRT/.test(x)), "a country lists its airports, large ones first", r.slice(0, 6)); await shot("country");
+  await type("#qTo", "sha", r => r.length); check(/ SHA/.test(r[0]), "an airport's own code still comes first", r); await type("#qTo", "shanghai", r => r.length); check(/SHA\+ · PVG SHA/.test(r[0]) && !errors.length, "a city whose code is an airport's is found by name", [r, errors]);
   await browser.close(); process.exit(bad ? 1 : 0);
 })();
