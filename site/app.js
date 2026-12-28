@@ -593,7 +593,8 @@ function viewSync() {
   for (const id of ["gTilt", "gTall", "gNear"]) setProp($(id), "hidden", v !== "globe" || !(R && R.world) || GG.failed || (id !== "gTilt" && !g3())); $("gTilt").setAttribute("aria-pressed", String(g3())); $("gNear").setAttribute("aria-pressed", String(!!S.g3near));
   setProp($("mapCtl"), "hidden", v === "3d"); setProp($("v3Ctl"), "hidden", v !== "3d");
 }
-// a line under the header: an icon and one line of text; a tap opens the sheet it is about
+new ResizeObserver(() => $("body").style.setProperty("--sl", $("sliders").offsetHeight + "px")).observe($("sliders"));   // the notices stand on the sliders
+// a notice over the foot of the map: an icon and one line of text; a tap opens the sheet it is about
 const note = (id, icon, text) => { const el = $(id); setProp(el, "hidden", !text); if (text && el.dataset.v !== text) { el.dataset.v = text; el.title = text; el.innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-${icon}"/></svg>`; const t = document.createElement("span"); t.textContent = text; el.append(t); } };
 // The worst category of the flight and its longest spell, the first of equals: [category, from, to] in minutes.
 function worstSpell(at, dur) {

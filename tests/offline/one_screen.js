@@ -76,6 +76,9 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
   check(/turbulence/i.test(await page.locator("#warnTop").textContent()) && await page.locator("#warnTop").isVisible(), "a warning ahead shows on the screen", await page.locator("#warnTop").textContent());
   { const p = await open(412, 820, "light", { ...WF, depMs: NOW - 3.5 * 3600e3 }), w = await p.evaluate(() => [document.getElementById("nowCat").textContent, document.getElementById("nextHour").textContent, document.querySelectorAll("#mapTW i").length]);
     check(w[0] === "Severe possible" && /^forecast/.test(w[1]) && w[2] === 1, "inside a warning the big status and the time slider say so too", w); await p.context().close(); }
+  { const o = await page.evaluate(() => { const r = i => document.getElementById(i).getBoundingClientRect(), w = r("warnTop"); return [w.top - r("status").bottom, r("sliders").top - w.bottom, r("mapCtl").left - w.right]; });
+    check(o[0] > 100 && o[1] >= 0 && o[1] < 20 && o[2] >= 0, "it stands at the foot of the map, clear of the status, the sliders and the map's buttons", o);
+    await page.click('[data-view="3d"]'); await sleep(300); const g = await page.evaluate(() => document.getElementById("v3Ctl").getBoundingClientRect().top - document.getElementById("warnTop").getBoundingClientRect().bottom); check(g >= 0, "and above the 3D view's buttons", g); await page.click('[data-view="flat"]'); await sleep(300); }
   await page.click("#warnTop"); check(await page.locator("#wxFig .wxl.hot").first().waitFor({ timeout: 2000 }).then(() => true, () => false), "a tap on it opens Weather");
   await page.keyboard.press("Escape"); await sleep(200); check(await page.locator("#stage").isVisible() && !await page.locator(".sheet:visible").count(), "Escape (Android's back) closes the sheet");
   // 2 days: the whole route, and moving the time leaves the view and the altitude alone

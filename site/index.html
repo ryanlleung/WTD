@@ -62,9 +62,11 @@ h1{font:700 21px/1.15 var(--mono);white-space:nowrap;overflow:hidden;text-overfl
 .note{flex:none;display:flex;align-items:center;gap:8px;width:100%;min-height:32px;padding:5px var(--pad);border:0;border-top:1px solid var(--line);border-radius:0;background:var(--card);font-size:13px;text-align:left}
 .note .i{width:17px;height:17px;color:var(--c2)}.note>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #updMsg button{min-height:34px;margin-left:auto}.note .nx,.prog .nx{flex:none;min-width:34px;min-height:30px;padding:0;margin-left:auto;border:0;background:none;color:var(--sub)}#updMsg .primary~.nx{margin-left:4px}.prog .nx .i,.note .nx .i{width:16px;height:16px;color:var(--sub)}
-#pops{position:relative;height:0;z-index:40}#pops>*{position:absolute;left:var(--pad);right:var(--pad);top:4px;width:auto;border:1px solid var(--line);border-radius:10px;background:var(--card);box-shadow:0 4px 14px rgb(0 0 0/.35)}#pops>#updMsg:not([hidden])~#warnTop:not([hidden]),#pops>#updMsg:not([hidden])~#trkProg{top:44px}
+/* they float at the foot, clear of the status: over the map, left of its buttons (above the 3D view's) and just above the sliders (--sl, their height); on a sheet, above the bar */
+#pops{position:absolute;left:var(--pad);right:calc(var(--pad) + 52px);bottom:calc(var(--sl,107px) + var(--up,8px));z-index:40;display:flex;flex-direction:column;gap:6px;pointer-events:none}#pops>*{pointer-events:auto;border:1px solid var(--line);border-radius:10px;background:var(--card);box-shadow:0 4px 14px rgb(0 0 0/.35)}#pops #warnTop>span{white-space:normal;line-height:1.3}
+main:not([data-sheet=""]) #pops{right:var(--pad)}main:not([data-sheet=""],[data-sheet=prof]) #pops{bottom:8px}main[data-sheet=fly] #pops{bottom:70px}
 .prog{flex:none;display:flex;gap:8px;align-items:center;color:var(--sub);padding:3px var(--pad)}.prog .i{width:15px;height:15px}.prog span{flex:1;height:4px;border-radius:2px;background:var(--line);overflow:hidden}.prog b{font-size:12px;font-weight:400}.prog i{display:block;height:100%;width:0;background:var(--acc);transition:width .8s}.prog.bad i{background:var(--c3)}
-main:not([data-sheet=""],[data-sheet=prof]) #warnTop{display:none}
+main:not([data-sheet=""]) #warnTop,main:has(#pickBox:not([hidden]),#ovMenu:not([hidden])) #warnTop{display:none}main[data-sheet=""]:has(#v3Ctl:not([hidden])) #pops{--up:60px}
 #stage[data-v=globe],#stage[data-v="3d"]{background:var(--bg)}
 #body{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
 #home{flex:1;min-height:0;display:flex;flex-direction:column}
@@ -164,7 +166,8 @@ input[type=file]{font:inherit;font-size:13px;color:var(--sub);max-width:100%}inp
 /* on its side: the map on the left, the rest on the right */
 @media (orientation:landscape) and (max-height:600px),(min-width:900px){
 #home{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto}
-main #home #chart{display:block}#stage{grid-row:1/4;min-height:0}#status{grid-column:2;grid-row:1}#chart{grid-column:2;grid-row:2;height:auto}#sliders{grid-column:2;grid-row:3}}
+main #home #chart{display:block}#stage{grid-row:1/4;min-height:0}#status{grid-column:2;grid-row:1}#chart{grid-column:2;grid-row:2;height:auto}#sliders{grid-column:2;grid-row:3}
+main[data-sheet=""] #pops{bottom:var(--up,8px);right:calc(45.4545% + var(--pad) + 52px)}}
 @media (orientation:landscape) and (max-height:480px){.top{padding-top:0;padding-bottom:0}nav button{height:44px;flex-direction:row;gap:7px}#status{padding-bottom:3px}main[data-sheet=prof] :is(#layerBox,#v3Box){display:none}main:not([data-sheet=prof]) #home #chart{display:none}main:not([data-sheet=prof]) #status{align-self:start}main[data-sheet=prof] .l2{display:none}.qbox{position:static}}
 @media (orientation:landscape) and (max-height:480px){.apt button{min-height:36px}.apf{height:46px}.rwc{padding:4px var(--pad)}.rwc button{min-height:36px}}
 @media (max-width:379px){.seg button{padding:0 7px}.top>.ib{padding:0 8px}h1{font-size:19px}#route [title=Flight]{display:none}}
@@ -233,9 +236,6 @@ main #home #chart{display:block}#stage{grid-row:1/4;min-height:0}#status{grid-co
   <button type="button" id="posBtn" class="ib needs-flight" aria-label="Position and altitude"><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg><span>Clock</span></button>
   <button type="button" id="fresh" class="ib" hidden aria-label="Refresh"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg><span></span></button>
 </header>
-<div id="pops"><div class="note" id="updMsg" hidden role="status"></div>
-<button type="button" class="note needs-flight" id="warnTop" hidden></button>
-<div id="trkProg" class="prog" hidden role="progressbar" aria-label="Fetching past routes" title="Fetching past routes" aria-valuemin="0" aria-valuemax="100"><svg class="i" aria-hidden="true"><use href="#i-track"/></svg><b></b><span><i></i></span></div></div>
 <div id="body">
 <div id="home" class="needs-flight">
   <section id="status" aria-label="Turbulence now">
@@ -348,6 +348,9 @@ main #home #chart{display:block}#stage{grid-row:1/4;min-height:0}#status{grid-co
 <details class="sub"><summary><svg class="i" aria-hidden="true"><use href="#i-info"/></svg>About the forecast</summary><div class="set"><p id="source"></p><p id="thr"></p><p>Big jets like the 777 and A350 usually feel less than the category suggests.</p></div></details>
 <div class="sub">A forecast only. Follow the seatbelt sign.<br><span id="build" title="When this version of the page was published"></span></div>
 </div></section>
+<div id="pops"><div class="note" id="updMsg" hidden role="status"></div>
+<button type="button" class="note needs-flight" id="warnTop" hidden></button>
+<div id="trkProg" class="prog" hidden role="progressbar" aria-label="Fetching past routes" title="Fetching past routes" aria-valuemin="0" aria-valuemax="100"><svg class="i" aria-hidden="true"><use href="#i-track"/></svg><b></b><span><i></i></span></div></div>
 </div>
 <nav aria-label="Pages"><button type="button" data-go="" class="needs-flight"><svg class="i" aria-hidden="true"><use href="#i-flat"/></svg><span>Map</span></button><button type="button" data-go="prof" class="needs-flight"><svg class="i" aria-hidden="true"><use href="#i-prof"/></svg><span>Profile</span></button><button type="button" data-go="fly" class="only-empty"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><span>Flight</span></button><button type="button" data-go="air" class="needs-flight"><svg class="i" aria-hidden="true"><use href="#i-tower"/></svg><span>Airports</span></button><button type="button" data-go="wx" class="needs-flight"><svg class="i" aria-hidden="true"><use href="#i-cloud"/></svg><span>Weather</span></button><button type="button" data-go="set"><svg class="i" aria-hidden="true"><use href="#i-gear"/></svg><span>Setup</span></button></nav>
 <div hidden><h2 id="patchH"></h2><div id="patches"></div></div>   <!-- rough patches: hidden at the user's request (11 Dec); still filled, so it can come back -->
