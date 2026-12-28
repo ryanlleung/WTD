@@ -13,7 +13,7 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
   if (OUT) require("fs").mkdirSync(OUT, { recursive: true });
   const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
   const open = async (width, height, scheme, flight = WF) => {
-    const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, serviceWorkers: "block" }); await ctx.clock.setFixedTime(NOW);
+    const ctx = await browser.newContext({ reducedMotion: "reduce", viewport: { width, height }, colorScheme: scheme, serviceWorkers: "block" }); await ctx.clock.setFixedTime(NOW);
     await ctx.route("**/data/sigmet/latest.json", r => r.fulfill({ json: SIG })); await ctx.route("https://**", r => r.abort());
     const page = await ctx.newPage(); page.errs = []; page.on("pageerror", e => page.errs.push(String(e)));
     if (flight) await page.addInitScript(`localStorage.getItem("wtd:wf") || localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify(flight))})`);
@@ -81,7 +81,7 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
     await p.addInitScript(() => { const P = CanvasRenderingContext2D.prototype, T = P.transform; P.transform = function (...a) { if (this.canvas.id === "map") window.SCALE = -a[3]; return T.apply(this, a); };
       localStorage.setItem("wtd:land", "[[[[100,30],[100,60],[140,60],[140,30],[100,30]]]]"); });   // pixels per degree, read from how it draws a made-up land
     await p.reload(); await p.waitForSelector("#stage", { state: "visible" }); await sleep(1500);
-    const fit = await at(), m = await p.locator("#map").boundingBox(); await p.mouse.move(m.x + 200, m.y + 250); for (let i = 0; i < 3; i++) await p.mouse.wheel(0, -60); await sleep(300);
+    const fit = await at(), m = await p.locator("#map").boundingBox(); await p.mouse.move(m.x + 200, m.y + 250); for (let i = 0; i < 3; i++) await p.mouse.wheel(0, -100); await sleep(300);
     const a = await at(); await p.setViewportSize({ width: 340, height: 820 }); await sleep(500); const b = await at(); await p.click("#zFit"); await sleep(300); const c = await at();
     check(a > 1.5 * fit && Math.abs(b / a - 1) < .001 && c < fit, "a zoomed map keeps its size when the route's own fit changes; the route button fits it again", [fit, a, b, c]); await p.context().close();
   })());
@@ -112,7 +112,7 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
   await page.click("#warnTop"); check(await page.locator("#wxFig .wxl.hot").first().waitFor({ timeout: 2000 }).then(() => true, () => false), "a tap on it opens Weather");
   await page.keyboard.press("Escape"); await sleep(200); check(await page.locator("#stage").isVisible() && !await page.locator(".sheet:visible").count(), "Escape (Android's back) closes the sheet");
   // 2 days: the whole route, and moving the time leaves the view and the altitude alone
-  const spot = async () => { await page.mouse.click(150, 420); await sleep(150); const t = await page.locator("#pickBox").innerText(); await page.click("#pickX"); return { off: (t.match(/[\d,]+ km off|on your route/) || [t])[0], fl: await page.inputValue("#layerFl"), alt: await page.innerText("#layerOut") }; };
+  const spot = async () => { await page.mouse.click(150, 420); await sleep(450); const t = await page.locator("#pickBox").innerText(); await page.click("#pickX"); return { off: (t.match(/[\d,]+ km off|on your route/) || [t])[0], fl: await page.inputValue("#layerFl"), alt: await page.innerText("#layerOut") }; };
   if (OUT) await page.screenshot({ path: `${OUT}/flight_tab.png` }); await page.click("#tabAll"); await sleep(400); const two = []; for (const f of [0.1, 0.17, 0.3, 0.9]) { await set("mapT", f); await sleep(200); two.push(await spot()); }
   check(two.every(t => JSON.stringify(t) === JSON.stringify(two[0])) && /cruise/.test(two[0].alt), "2 days: moving the time moves neither the map nor the altitude", two);
   if (OUT) await page.screenshot({ path: `${OUT}/two_days.png` }); await page.click("#tabFlight"); await sleep(300); if (OUT) await page.screenshot({ path: `${OUT}/flight_tab2.png` });

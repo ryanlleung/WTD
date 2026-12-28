@@ -13,7 +13,7 @@ const spy = () => { const C = CanvasRenderingContext2D.prototype, S = window.SPY
   if (OUT) require("fs").mkdirSync(OUT, { recursive: true });
   const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
   const open = async (from, to, hours, dur, nogl, low) => {
-    const ctx = await browser.newContext({ viewport: { width: 412, height: 820 }, colorScheme: "dark", hasTouch: true, serviceWorkers: "block" }); await ctx.clock.setFixedTime(NOW); await ctx.route("https://**", r => r.abort());
+    const ctx = await browser.newContext({ reducedMotion: "reduce", viewport: { width: 412, height: 820 }, colorScheme: "dark", hasTouch: true, serviceWorkers: "block" }); await ctx.clock.setFixedTime(NOW); await ctx.route("https://**", r => r.abort());
     const p = await ctx.newPage(); p.errs = []; p.on("pageerror", e => p.errs.push(String(e))); if (nogl) await p.addInitScript("window.NOGL = 1"); if (low) await p.addInitScript(() => { const P = WebGLRenderingContext.prototype, f = P.shaderSource; P.shaderSource = function (s, t) { if (t.includes("vec2(255.0, 3.0)")) window.LOW = 1; return f.call(this, s, t.replace("vec2(255.0, 3.0)", "vec2(254.9999, 3.0)")); }; }); await p.addInitScript(spy);
     const WF = { name: "TST123", from: A[from], to: A[to], depMs: NOW - hours * 3600e3, dur, cruise: 370, follow: false, src: "public" };
     await p.addInitScript(`localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify(WF))})`);
@@ -43,7 +43,7 @@ const spy = () => { const C = CanvasRenderingContext2D.prototype, S = window.SPY
     check(!p.errs.length, "no page errors", p.errs); await p.context().close();
   };
   const touch = async () => {
-    const p = await open("LAX", "NRT", -2, 640), mid = [p.box.width / 2, p.box.height / 2 + 26]; await p.mouse.move(p.box.x + mid[0], p.box.y + mid[1]); for (let i = 0; i < 6; i++) { await p.mouse.wheel(0, -60); await sleep(20); }
+    const p = await open("LAX", "NRT", -2, 640), mid = [p.box.width / 2, p.box.height / 2 + 26]; await p.mouse.move(p.box.x + mid[0], p.box.y + mid[1]); for (let i = 0; i < 6; i++) { await p.mouse.wheel(0, -100); await sleep(20); }
     let s = await seen(p); const i = s.hours.map((q, j) => [gap(q, mid), j]).sort((a, b) => a[0] - b[0])[0][1]; let was = s;
     await fingers(p, [mid], [[mid[0] + 60, mid[1] + 40]]); s = await seen(p); check(gap([was.hours[i][0] + 60, was.hours[i][1] + 40], s.hours[i]) < 20, "one finger: the ground moves with it", [was.hours[i], s.hours[i]]);
     was = s; const down = r => r[1] - p.box.height / 2 - 26;   // how far the globe's middle is below the screen's: more, the more it is tilted
@@ -54,7 +54,7 @@ const spy = () => { const C = CanvasRenderingContext2D.prototype, S = window.SPY
     check(!p.errs.length, "gestures: no page errors", p.errs); await p.context().close();
   };
   const pole = async () => {                 // in the air, over the top of the world
-    const p = await open("JFK", "HKG", 5, 930), m = [p.box.x + 200, p.box.y + 260]; await p.mouse.move(...m); for (let j = 0; j < 40; j++) { if (j % 2) await p.mouse.wheel(0, j < 24 ? -60 : 60); else { await p.mouse.down(); await p.mouse.move(m[0] + 30, m[1] + 60, { steps: 2 }); await p.mouse.up(); await p.mouse.move(...m); } }
+    const p = await open("JFK", "HKG", 5, 930), m = [p.box.x + 200, p.box.y + 260]; await p.mouse.move(...m); for (let j = 0; j < 40; j++) { if (j % 2) await p.mouse.wheel(0, j < 24 ? -100 : 100); else { await p.mouse.down(); await p.mouse.move(m[0] + 30, m[1] + 60, { steps: 2 }); await p.mouse.up(); await p.mouse.move(...m); } }
     const s = await seen(p); check(s.rim && s.rim.every(Number.isFinite) && s.hours.flat().every(Number.isFinite) && !p.errs.length, "dragged and zoomed over the pole: nothing breaks", [s, p.errs]); await p.context().close();
   };
   const plain = async () => { const p = await open("LHR", "IST", -2, 220, true); check(await p.$eval("#layerBox", e => !e.hidden) && !await p.locator("#gTilt").isVisible() && !p.errs.length, "without a graphics chip: straight down, no tilt button", p.errs); await p.context().close(); };

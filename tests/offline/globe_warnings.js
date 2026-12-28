@@ -28,7 +28,7 @@ const spy = () => {                          // notes each icon and each faint a
 (async () => {
   const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
   const open = async globe => {
-    const ctx = await browser.newContext({ viewport: { width: 412, height: 820 }, colorScheme: "dark", serviceWorkers: "block" }); await ctx.clock.setFixedTime(NOW);
+    const ctx = await browser.newContext({ reducedMotion: "reduce", viewport: { width: 412, height: 820 }, colorScheme: "dark", serviceWorkers: "block" }); await ctx.clock.setFixedTime(NOW);
     await ctx.route("**/data/sigmet/latest.json", r => r.fulfill({ json: { fetched: sec - 600, sigmets } })); await ctx.route("**/data/sat/index.json", r => r.fulfill({ json: { made: new Date(NOW - 600e3).toISOString(), step: .5 } })); await ctx.route("**/data/sat/now.png*", r => r.fulfill({ contentType: "image/png", body: sat })); await ctx.route("https://**", r => r.abort());
     const p = await ctx.newPage(); p.errs = []; p.on("pageerror", e => p.errs.push(String(e))); await p.addInitScript(spy);
     await p.addInitScript(`localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify(WF))})`);
@@ -57,7 +57,7 @@ const spy = () => {                          // notes each icon and each faint a
     check(s1.bolts.length > 20 && !zaps, "globe, turned: no lightning bolt comes or goes away from the rim", [s1.bolts.length, zaps]);
     console.log("biggest change of area in one picture, share of the globe: " + jump.toFixed(4)); check(jump < .003, "globe, turned: the areas change smoothly at the rim", +jump.toFixed(4));
     let lost = 0, seen = 0; was = await snap(p);   // zooming in on the middle: icons spread out, and none goes while still on the globe's face
-    for (let i = 0; i < 12; i++) { await p.mouse.move(mx, my); await p.mouse.wheel(0, -60); await sleep(30); const s = await snap(p), k = c => s.icons.filter(i => i[2] === c).length;
+    for (let i = 0; i < 12; i++) { await p.mouse.move(mx, my); await p.mouse.wheel(0, -100); await sleep(30); const s = await snap(p), k = c => s.icons.filter(i => i[2] === c).length;
       const near = i => Math.hypot(i[0] - cx, i[1] - cy) < R * .5; lost += was.icons.filter(near).filter(i => !s.icons.some(j => j[2] === i[2] && Math.hypot((i[0] - cx) - (j[0] - cx) * Math.hypot(i[0] - cx, i[1] - cy) / (Math.hypot(j[0] - cx, j[1] - cy) || 1), (i[1] - cy) - (j[1] - cy) * Math.hypot(i[0] - cx, i[1] - cy) / (Math.hypot(j[0] - cx, j[1] - cy) || 1)) < 8)).length; seen++; was = s; }
     check(!lost, `globe, zoomed in ${seen} steps: no icon goes`, lost); check(!p.errs.length, "globe: no page errors", p.errs); await p.context().close();
   })();

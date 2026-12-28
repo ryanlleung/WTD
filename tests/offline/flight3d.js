@@ -15,13 +15,13 @@ const bow = q => { const a = q[0], b = q[q.length - 1], n = Math.hypot(b[0] - a[
   if (OUT) require("fs").mkdirSync(OUT, { recursive: true });
   const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
   const run = async (from, to, dur, nogl) => {
-    const what = `${from}-${to}${nogl ? " without a graphics chip" : ""}`, ctx = await browser.newContext({ viewport: { width: 412, height: 820 }, colorScheme: "dark", hasTouch: true, serviceWorkers: "block" }); await ctx.clock.setFixedTime(NOW); await ctx.route("https://**", r => r.abort());
+    const what = `${from}-${to}${nogl ? " without a graphics chip" : ""}`, ctx = await browser.newContext({ reducedMotion: "reduce", viewport: { width: 412, height: 820 }, colorScheme: "dark", hasTouch: true, serviceWorkers: "block" }); await ctx.clock.setFixedTime(NOW); await ctx.route("https://**", r => r.abort());
     const p = await ctx.newPage(), errs = []; p.on("pageerror", e => errs.push(String(e))); if (nogl) await p.addInitScript("window.NOGL = 1"); await p.addInitScript(spy);
     await p.addInitScript(`localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify({ name: "TST123", from: A[from], to: A[to], depMs: NOW + 2 * 3600e3, dur, cruise: 370, follow: false, src: "public" }))})`);
     await p.goto(BASE + "/WTD/"); await p.waitForSelector("#stage", { state: "visible", timeout: 60000 }); await sleep(1500); await p.click('[data-view="3d"]'); await sleep(1500);
     const box = await p.locator("#v3").boundingBox(), track = () => p.evaluate(() => SPY.track), first = await track();
     check(first.length > 20 && first.every(q => q[0] > 0 && q[0] < box.width && q[1] > 0 && q[1] < box.height), what + ": the whole flight is on the screen", first);
-    await p.mouse.move(box.x + 200, box.y + 200); await p.mouse.down(); await p.mouse.move(box.x + 200, box.y + 340, { steps: 4 }); await p.mouse.up(); await sleep(400);   // seen from above
+    await p.mouse.move(box.x + 200, box.y + 200); await p.mouse.down({ button: "right" }); await p.mouse.move(box.x + 200, box.y + 380, { steps: 4 }); await p.mouse.up({ button: "right" }); await sleep(400);   // seen from above
     const top = await track(); if (OUT) await p.screenshot({ path: `${OUT}/3d-${from}-${to}${nogl ? "-flat" : ""}.png` });
     check(bow(top) < 0.02, what + ": straight from above", bow(top));
     if (from === "LAX") {                  // the forecast's rough air is drawn along the route, not beside it

@@ -10,7 +10,7 @@ const spy = () => { const C = CanvasRenderingContext2D.prototype, S = window.SPY
 (async () => {
   const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
   const open = async (from, to, hours, dur) => {   // hours: how long ago it was due out
-    const ctx = await browser.newContext({ viewport: { width: 412, height: 820 }, serviceWorkers: "block" }); await ctx.clock.setFixedTime(NOW); await ctx.route("https://**", r => r.abort());
+    const ctx = await browser.newContext({ reducedMotion: "reduce", viewport: { width: 412, height: 820 }, serviceWorkers: "block" }); await ctx.clock.setFixedTime(NOW); await ctx.route("https://**", r => r.abort());
     const p = await ctx.newPage(); p.errs = []; p.on("pageerror", e => p.errs.push(String(e))); await p.addInitScript(spy);
     const WF = { name: "TST123", from: A[from], to: A[to], depMs: NOW - hours * 3600e3, dur, cruise: 370, follow: false, src: "public" };
     await p.addInitScript(`localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify(WF))})`);
@@ -23,8 +23,8 @@ const spy = () => { const C = CanvasRenderingContext2D.prototype, S = window.SPY
   const wheel = async (p, at, n, d) => { await p.mouse.move(p.box.x + at[0], p.box.y + at[1]); for (let i = 0; i < n; i++) { await p.mouse.wheel(0, d); await sleep(20); } await sleep(200); };
   const long = async () => {                 // before takeoff, so nothing is followed
     const p = await open("LAX", "NRT", -2, 640); let s = await dots(p); const i = 4, at = s[i], k = gap(s[4], s[5]);
-    await wheel(p, at, 6, -60); s = await dots(p); check(gap(s[i], at) < 3 /* the browser reports whole pixels, times the zoom */ && gap(s[4], s[5]) > 3 * k, "zooming in keeps the place under the pointer there", [at, s[i]]);
-    const s1 = s; await wheel(p, at, 30, -60); s = await dots(p); const km = p.box.width / gap(s[i], s[i + 1]) * 880, m = gap(s[i], s[i + 1]) / gap(s1[i], s1[i + 1]);
+    await wheel(p, at, 6, -100); s = await dots(p); check(gap(s[i], at) < 3 /* the browser reports whole pixels, times the zoom */ && gap(s[4], s[5]) > 3 * k, "zooming in keeps the place under the pointer there", [at, s[i]]);
+    const s1 = s; await wheel(p, at, 30, -100); s = await dots(p); const km = p.box.width / gap(s[i], s[i + 1]) * 880, m = gap(s[i], s[i + 1]) / gap(s1[i], s1[i + 1]);
     const still = [0, 1].map(j => (m * s1[i][j] - s[i][j]) / (m - 1));   // the point that stayed: the pointer, to the whole pixel the browser reports
     check(gap(still, at) < 1.5 && km > 25 && km < 60, `it goes in to about ${Math.round(km)} km across`, [km, at, still]);
     await p.click('[data-view="flat"]'); await sleep(300); await p.click('[data-view="globe"]'); await sleep(300); const s2 = await dots(p); check(gap(s[i], s2[i]) < 1, "another view and back: the same place and zoom", [s[i], s2[i]]);
@@ -36,7 +36,7 @@ const spy = () => { const C = CanvasRenderingContext2D.prototype, S = window.SPY
   };
   const north = async () => {
     const p = await open("JFK", "HKG", 5, 930); let s = await dots(p); const mid = [p.box.width / 2, p.box.height / 2 + 26];
-    await wheel(p, mid, 9, -60); s = await dots(p); const i = s.map((q, j) => [gap(q, mid), j]).sort((a, b) => a[0] - b[0])[0][1], q = s[i];
+    await wheel(p, mid, 9, -100); s = await dots(p); const i = s.map((q, j) => [gap(q, mid), j]).sort((a, b) => a[0] - b[0])[0][1], q = s[i];
     await p.mouse.move(p.box.x + mid[0], p.box.y + mid[1]); await p.mouse.down(); for (let j = 1; j <= 10; j++) await p.mouse.move(p.box.x + mid[0] + 6 * j, p.box.y + mid[1]); await p.mouse.up();
     s = await dots(p); check(Math.abs(s[i][0] - q[0] - 60) < 12, "far north, the globe moves as far as the finger", [q, s[i]]); check(!p.errs.length, "far north: no page errors", p.errs); await p.context().close();
   };

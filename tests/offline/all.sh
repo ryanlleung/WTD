@@ -16,5 +16,6 @@ one screen 8811 one_screen.js @ + & one ready 8820 ready_routes.js @ % &
 ( one clock 8808 flight_clock.js @; one alt 8809 alt_quick.js @ +; one nums 8810 flight_numbers.js @ % +; one plane 8812 aircraft.js @ % +; one wx 8813 weather_sheet.js @ % +; one pzoom 8817 profile_zoom.js @ % + ) &
 one globe 8814 globe_warnings.js @ + & ( one gzoom 8815 globe_zoom.js @; one gtilt 8816 globe_tilt.js @ +; one hours 8818 hour_labels.js @ +; one clock1 8820 one_clock.js @ +; one flight3d 8819 flight3d.js @ + ) &
 wait
+one hands 8821 controls.js @ +   # by itself as well: many drawings of the globe and the 3D view
 one weak 8807 weak_wifi.js @     # by itself: it times how fast a saved flight opens, and a crowded machine is slow for its own reasons
 if grep -qv '^0$' "$W"/out/*.rc; then for f in "$W"/out/*.rc; do [ "$(cat "$f")" = 0 ] || { echo "--- $(basename "$f" .rc)"; cut -c1-600 "${f%.rc}.txt"; }; done; exit 1; fi

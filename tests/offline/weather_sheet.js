@@ -24,7 +24,7 @@ const avoid = (l, m, dl, dm) => ({ flown: { light: l, moderate: m }, direct: { l
     tracks: [avoid(95, 10, 150, 40), avoid(60, 0, 80, 5), avoid(30, 0, 25, 0)].map((a, i) => ({ day: d0 - i * DAY, src: "adsb.lol", pts, avoid: a, ...(i ? {} : { in: IN }) })) });
   const browser = await chromium.launch();
   for (const [width, scheme] of [[360, "light"], [412, "dark"], [1280, "dark"]]) {
-    const ctx = await browser.newContext({ viewport: { width, height: 820 }, colorScheme: scheme, serviceWorkers: "block", deviceScaleFactor: 2 }); await ctx.clock.setFixedTime(NOW);
+    const ctx = await browser.newContext({ reducedMotion: "reduce", viewport: { width, height: 820 }, colorScheme: scheme, serviceWorkers: "block", deviceScaleFactor: 2 }); await ctx.clock.setFixedTime(NOW);
     const page = await ctx.newPage(), errs = []; page.on("pageerror", e => errs.push(String(e)));
     await ctx.route("https://**", r => r.abort());
     await ctx.route(/\/data\/(wafs|wind)\/[^?]*/, r => { const [, d, f] = new URL(r.request().url()).pathname.match(/\/data\/(wafs|wind)\/(.*)/); r.fulfill({ path: path.join(DIR, "extra", d, f), contentType: f.endsWith("json") ? "application/json" : f.endsWith("png") ? "image/png" : "application/octet-stream" }); });
