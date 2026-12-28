@@ -48,9 +48,17 @@ let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "F
   await page.click("#qAny"); await sleep(3000); w = await wf(); check(w.name === "SFO-NRT" || !/\d/.test(w.name), "any flight shows the route", w);
   await page.click("#flyBtn"); await sleep(300); const n = await page.locator("#qSaved .qr").count(); await page.locator("#qSaved .del").last().click(); await sleep(300);
   check(await page.locator("#qSaved .qr").count() === n - 1, "a recent flight can be deleted", n);
+  // another number: the airports follow, also when the public list never answers, and the last one picked wins
+  seal(path.join(DIR, "WTD", "data", "tracks"), "ZZ300", { flight: "ZZ300", from: "LHR", to: "FRA", fetched: 1, flown: [], tracks: [{ day: NOW - 864e5, pts: [[51.4, 0], [51, 2], [50.5, 5], [50.2, 8]] }] });
+  let slow = 0; await ctx.route("https://api.adsbdb.com/**", async x => { if (slow) { await sleep(slow); await x.fulfill({ json: { response: { flightroute: { callsign_iata: "ZZ400", origin: { iata_code: "LGW" }, destination: { iata_code: "FRA" } } } } }).catch(() => {}); } else await new Promise(() => {}); });
+  const pick = async n => { await page.fill("#qNo", n); await page.locator("#qOut .q1", { hasText: n }).first().click(); }, title = () => page.evaluate(() => document.getElementById("title").textContent.replace(/\s+/g, " "));
+  if (!await page.isVisible("#qNo")) await page.click("#flyBtn"); await pick("ZZ300"); for (let i = 0; i < 24 && (await sleep(250), !/LHR → FRA/.test(await title())); i++);
+  check(await title() === "LHR → FRA" && (await wf()).name === "ZZ300", "another number changes the airports though the public list never answers", [await title(), await page.textContent("#qMsg")]);
+  slow = 1500; if (!await page.isVisible("#qNo")) await page.click("#flyBtn"); await pick("ZZ400"); await sleep(200); await pick("ZZ61"); await sleep(4000);
+  check(await title() === "LAX → NRT" && (await wf()).name === "ZZ61", "the last flight picked wins over a look-up that answers late", [await title(), (await wf()).name]);
   // whole cities, towns and countries
   const type = async (id, t, ok) => { await page.fill(id, t); for (let i = 0; i < 20 && (await sleep(250), r = await rows(), i < 1 || !ok(r)); i++); return r; };
-  await end("#qTo", "LON"); await end("#qFrom", "FRA"); for (let i = 0; i < 20 && (await sleep(250), c = await fly(), i < 1 || c.length < 2); i++);
+  if (!await page.isVisible("#qTo")) await page.click("#flyBtn"); await sleep(300); await end("#qTo", "LON"); await end("#qFrom", "FRA"); for (let i = 0; i < 20 && (await sleep(250), c = await fly(), i < 1 || c.length < 2); i++);
   check(c.join() === "FRA → LHR,YY1,YY2,YY3,Any flight,FRA → LGW,YY9,Any flight" && await page.textContent("#qToN") === "All London", "a city's code finds the flights to all its airports", c); await shot("city");
   await page.click("#qSwap"); for (let i = 0; i < 20 && (await sleep(250), c = await fly(), i < 1 || c.length < 9); i++);
   check(c[0] === "LHR → FRA" && c[9] === "+29" && c[10] === "Any flight" && await wide(), "the same from a city", c);
