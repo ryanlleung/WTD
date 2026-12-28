@@ -4739,36 +4739,58 @@ const layerLevel = st => {                 // which flight level the layer shows
 // A pair of airports ("LHR-JFK") has a file too, with the number of the flight followed on it.
 const flightNo = n => String(n || "").replace(/\s+/g, "").toUpperCase();
 const TKEY = load("wtd:trkey") || {};      // worked out once per flight: about a tenth of a second
-async function sealed(id) {                // what the site keeps under a flight number or a pair of airports; null when nothing
+async function trackKey(id) {              // its file name (the first 24 digits) and key
   if (!TKEY[id]) {
     const enc = t => new TextEncoder().encode(t), base = await crypto.subtle.importKey("raw", enc(id), "PBKDF2", false, ["deriveBits"]);
     const b = new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-512", salt: enc("wtd-tracks-1"), iterations: 200000 }, base, 384));
     TKEY[id] = [...b].map(x => x.toString(16).padStart(2, "0")).join(""); save("wtd:trkey", TKEY);
   }
-  const k = TKEY[id], stop = new AbortController(), bell = setTimeout(() => stop.abort(), 8000);
-  try {
-    const r = await fetch(`data/tracks/${k.slice(0, 24)}.bin`, { cache: "no-store", signal: stop.signal });
-    if (r.status === 404) return null;
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    const d = new Uint8Array(await r.arrayBuffer()), key = await crypto.subtle.importKey("raw", Uint8Array.from(k.slice(32).match(/../g), x => parseInt(x, 16)), "AES-GCM", false, ["decrypt"]);
-    const zip = await crypto.subtle.decrypt({ name: "AES-GCM", iv: d.subarray(0, 12) }, key, d.subarray(12));
-    return JSON.parse(await new Response(new Blob([zip]).stream().pipeThrough(new DecompressionStream("gzip"))).text());
-  } finally { clearTimeout(bell); }
+  return TKEY[id];
 }
+const trackUrl = k => `data/tracks/${k.slice(0, 24)}.bin`;
+async function unseal(k, r) {              // a sealed file as fetched -> what is in it
+  const d = new Uint8Array(await r.arrayBuffer()), key = await crypto.subtle.importKey("raw", Uint8Array.from(k.slice(32).match(/../g), x => parseInt(x, 16)), "AES-GCM", false, ["decrypt"]);
+  const zip = await crypto.subtle.decrypt({ name: "AES-GCM", iv: d.subarray(0, 12) }, key, d.subarray(12));
+  return JSON.parse(await new Response(new Blob([zip]).stream().pipeThrough(new DecompressionStream("gzip"))).text());
+}
+async function sealed(id) {                // what the site keeps under a flight number or a pair of airports; null when nothing
+  const k = await trackKey(id), r = await fetch(trackUrl(k), { cache: "no-store", signal: AbortSignal.timeout(8000) });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return unseal(k, r);
+}
+// The same file straight from the branch the collecting run saves to, there minutes before the site is built again. It is put
+// with the phone's saved data as if it came from the site, so the flight still has it offline. null when nothing.
+async function stateFile(id) {
+  const k = await trackKey(id), url = `https://api.github.com/repos/${REPO}/contents/tracks/${k.slice(0, 24)}.bin?ref=state`, t = ghTok();
+  for (const auth of t ? [{ Authorization: "Bearer " + t }, {}] : [{}]) {
+    const r = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(5000), headers: { Accept: "application/vnd.github.raw+json", ...auth } });
+    if (r.status === 404) return null;
+    if (!r.ok) continue;
+    const copy = r.clone(), j = await unseal(k, r);
+    try { await (await caches.open("wtd-data")).put(new URL(trackUrl(k), location.href).href, new Response(await copy.arrayBuffer())); } catch (e) {}
+    return j;
+  }
+  throw new Error("no answer from GitHub");
+}
+const trackSet = j => j && j.from && j.to && Array.isArray(j.tracks) ? j : null;
+const hasTracks = f => !!(f && (f.fetched || f.tracks.length));
 async function trackFile(name) {           // null if this flight isn't collected
-  const j = await sealed(flightNo(name));
-  return j && j.from && j.to && Array.isArray(j.tracks) ? j : null;
+  const id = flightNo(name), j = trackSet(await sealed(id)); if (hasTracks(j)) return j;
+  try { const n = trackSet(await stateFile(id)); if (n) return n; }   // collected since the site was last built?
+  catch (e) { try { const c = await caches.match(new URL(trackUrl(await trackKey(id)), location.href).href); if (c) return trackSet(await unseal(await trackKey(id), c)) || j; } catch (e) {} }
+  return j;
 }
 async function recentTracks(name, from, to) {
   const j = await trackFile(name);
   return j && j.from === from && j.to === to ? j : null;
 }
-// A flight with no paths on the site: GitHub adds it to the sealed list and collects them (.github/workflows/track.yml,
-// then a forecast run puts them on the site; about 5 min), and the page waits for the file.
-// Needs the token from Settings. Asked at most once in 6 h per flight. "asked" | "none".
-const TRK = load("wtd:trkask") || {}, TRKW = new Set();
+// A flight with no paths on the site: GitHub adds it to the sealed list and collects them (.github/workflows/track.yml, about
+// 20 s), and the page reads the file from the branch the run saves to (stateFile), without waiting for the site to be built.
+// Needs the token from Settings. Asked at most once in 6 h per flight. "asked" | "none" | "empty": the run ended and found nothing.
+const TRK = load("wtd:trkask") || {}, TRKW = new Set(), TRKE = new Set();
 async function askTracks(nm, from, to) {
-  const k = nm + " " + from + " " + to;
+  const k = nm + " " + from + " " + to; if (TRKE.has(k)) return "empty";
   if (!(TRK[k] && Date.now() - TRK[k] < 6 * 3600e3)) {
     if (!ghTok() || !navigator.onLine) return "none";
     try { await gh("/workflows/track.yml/dispatches", { method: "POST", body: JSON.stringify({ ref: "main", inputs: { flight: nm, from, to, callsign: (WF && flightNo(WF.name) === nm && WF.callsign) || "" } }) }); }
@@ -4789,20 +4811,21 @@ function trkShow(p, bad) {
 }
 async function trkPoll(k, nm, from, to) {
   const t0 = TRK[k], mine = () => WF && flightNo(WF.name) === nm && WF.from.code === from && WF.to.code === to;
-  let p = 0.05, bad = false;
-  while (Date.now() - t0 < 25 * 60000 && mine()) {
-    try {                                  // track.yml collects the paths (half, about 2 min), then a forecast run puts them on the site (about 3 min)
-      const j = await gh(`/runs?per_page=10&created=${encodeURIComponent(">=" + new Date(t0 - 60000).toISOString())}`), R = j.workflow_runs || [];
-      const age = (r, full) => Math.min(1, (Date.now() - Date.parse(r.run_started_at || r.created_at)) / full);
-      const tr = R.find(r => /track\.yml$/.test(r.path || "") && r.event !== "schedule"), done = tr && tr.status === "completed", fc = done && R.find(r => /forecast\.yml$/.test(r.path || "") && Date.parse(r.created_at) >= Date.parse(tr.updated_at) - 60000);
-      if (tr) { p = Math.max(p, done ? 0.5 : 0.1 + 0.4 * age(tr, 150000)); if (tr.conclusion && tr.conclusion !== "success") bad = true; }
-      if (fc) p = Math.max(p, fc.status === "completed" ? 0.97 : 0.5 + 0.45 * age(fc, 200000));
-      if (fc && fc.conclusion && fc.conclusion !== "success") bad = true;
+  let bad = false, done = false;
+  for (let i = 0; Date.now() - t0 < 25 * 60000 && mine(); i++) {
+    const age = Date.now() - t0;
+    if (i % 3 === 2 && !done) try {        // how the run is doing, now and then
+      const j = await gh(`/runs?per_page=10&created=${encodeURIComponent(">=" + new Date(t0 - 60000).toISOString())}`);
+      const tr = (j.workflow_runs || []).find(r => /track\.yml$/.test(r.path || "") && r.event !== "schedule");
+      if (tr && tr.status === "completed") { done = tr.conclusion === "success"; bad = !done; }
     } catch (e) {}
-    trkShow(p, bad); if (bad) break;
-    let f = null; try { f = await recentTracks(nm, from, to); } catch (e) {}
-    if (f && (f.fetched || p >= 0.97)) { trkShow(1); await new Promise(r => setTimeout(r, 600)); if (mine()) buildWorld(); break; }
-    await new Promise(r => setTimeout(r, 15000));
+    trkShow(done ? 0.97 : 0.05 + 0.9 * (1 - Math.exp(-age / 15000)), bad); if (bad) break;
+    let f, was = done; try { f = trackSet(await stateFile(nm)); } catch (e) {}
+    if (f && f.from === from && f.to === to && hasTracks(f) || (was && f !== undefined)) {
+      if (!hasTracks(f)) TRKE.add(k);
+      trkShow(1); await new Promise(r => setTimeout(r, 300)); if (mine()) buildWorld(); break;
+    }
+    await new Promise(r => setTimeout(r, age < 120000 ? 2000 : 15000));
   }
   if (!bad) trkShow(null);
 }
@@ -4952,7 +4975,10 @@ async function buildWorld(lead = "") {
           if (!trackOk(flown)) throw { sparse: `Receivers on the ground saw only ${Math.round(cover * 100)}% of this flight's latest path, mostly near the airports, which is too little to follow. ` };
           path = flown; kind = "track";
           how = `Route: as ${file && file.pair || tracks[0].other ? "others on this route" : nm} flew on ${new Date(tracks[0].day).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}.`;
-        } else how = (got && got.fetched ? "No recent path seen yet. " : (waitTr = await askTracks(nm, WF.from.code, WF.to.code) === "asked") ? "Fetching past routes. " : "No past routes: add the GitHub token in Setup to fetch them. ") + how;
+        } else {
+          const ask = got && got.fetched ? "empty" : await askTracks(nm, WF.from.code, WF.to.code); waitTr = ask === "asked";
+          how = ({ empty: "No recent path seen yet. ", asked: "Fetching past routes. " }[ask] || "No past routes: add the GitHub token in Setup to fetch them. ") + how;
+        }
       } catch (e) { how = e.done ? e.sparse : (e.sparse || `Couldn't load flown paths (${e.message || "no answer"}). `) + how; }
     }
     let route = densify(path), base = null, bent = null;

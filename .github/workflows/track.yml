@@ -32,11 +32,16 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      # A look-up, with someone waiting, uses the machine's own Python and only what sealing needs (12 s less).
+      - if: endsWith(github.event_name, '_dispatch')
+        run: python3 -c "import cryptography" 2>/dev/null || python3 -m pip install -q --break-system-packages "$(grep ^cryptography requirements.txt)"
+      - if: ${{ !endsWith(github.event_name, '_dispatch') }}
+        uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -r requirements.txt
+      - if: ${{ !endsWith(github.event_name, '_dispatch') }}
+        run: pip install -r requirements.txt
       - name: Collect the routes and save them
         id: collect
         env:
@@ -44,7 +49,8 @@ jobs:
           OPENSKY_CLIENT_ID: ${{ secrets.OPENSKY_CLIENT_ID }}
           OPENSKY_CLIENT_SECRET: ${{ secrets.OPENSKY_CLIENT_SECRET }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: python tools/tracks.py
+        run: python3 tools/tracks.py
+      # The page doesn't wait for this: it reads a looked-up flight's file from the branch.
       - name: Put them on the site
         if: steps.collect.outputs.changed == 'true'
         env:

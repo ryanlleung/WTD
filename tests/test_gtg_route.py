@@ -583,6 +583,42 @@ def test_collect_keeps_other_numbers_on_the_pair():
     assert kinds == [(now - 5000, False), (now - 4000, True)], kinds
 
 
+def test_archive_read_by_jumping():
+    """Only the folders needed are read out of a day's archive, wherever they stand in it, and nothing is missed."""
+    import io, random, tarfile, time
+    from concurrent.futures import ThreadPoolExecutor
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+    import tracks as tr
+    rnd, files, buf = random.Random(1), {}, io.BytesIO()
+    order = [f"{i:02x}" for i in range(256)]
+    rnd.shuffle(order)
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as tar:
+        for xx in order:
+            d = tarfile.TarInfo(f"./traces/{xx}"); d.type = tarfile.DIRTYPE; tar.addfile(d)
+            for h in rnd.sample(range(1, 4096), 8):
+                h = f"{h:04x}{xx}"
+                files[h] = rnd.randbytes(rnd.randint(10, 6000)) + b"ustar" + rnd.randbytes(700)      # a false mark in each
+                i = tarfile.TarInfo(f"./traces/{xx}/trace_full_{h}.json"); i.size = len(files[h]); tar.addfile(i, io.BytesIO(files[h]))
+    whole = buf.getvalue()
+
+    class Src:
+        size, got = len(whole), 0
+
+        def read(self, at, n):
+            self.got += n
+            return whole[at:at + n]
+    real = tr.LOOK, tr.LOOK_STEP, tr.CHUNK
+    tr.LOOK, tr.LOOK_STEP, tr.CHUNK = 8 << 10, 128 << 10, 10000
+    try:
+        with ThreadPoolExecutor(4) as pool:
+            for want in ([order[0]], [order[255]], order[100:103], [order[7], order[200]]):
+                hs, src = {h for h in files if h[-2:] in want}, Src()
+                assert tr.jump_archive(src, hs | {"abcd" + want[0]}, pool) == {h: files[h] for h in hs}
+                assert src.got < len(whole) * 0.6, (src.got, len(whole))
+    finally:
+        tr.LOOK, tr.LOOK_STEP, tr.CHUNK = real
+
+
 def test_archive_tracks():
     """The adsb.lol archive reader, on a small made-up archive built here in memory."""
     import gzip, io, json as js, tarfile
