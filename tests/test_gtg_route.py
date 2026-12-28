@@ -915,6 +915,59 @@ def test_flight_number_with_several_routes():
     assert r.returncode == 0 and "FAIL" not in r.stdout, r.stdout + r.stderr
 
 
+def test_routes_of_every_flight():
+    """tools/all_routes.py on a made-up day and a half, and the page reading what it writes (tests/ways.mjs)."""
+    import gzip
+    import shutil
+    import subprocess
+    sys.path.insert(0, TOOLS)
+    import all_routes as ar
+    now = 1893456000 + 86400 * 2 + 40000                    # 3 January 2030
+    day1, day2 = 1893456000, 1893456000 + 86400
+    ap = {a[0]: (a[3], a[4]) for a in json.load(open(os.path.join(os.path.dirname(ar.HERE), "site", "airports.json"), encoding="utf-8"))["airports"]}
+
+    def leg(a, b, t0, hours, call, seen=(0, 1)):             # a straight line, a point a minute, up to 37,000 ft and down
+        n, out, (p, q) = int(hours * 60), [], (ap[a], ap[b])
+        dlon = (q[1] - p[1] + 540) % 360 - 180
+        for i in range(n + 1):
+            f = i / n
+            if seen[0] <= f <= seen[1]:
+                out.append([t0 + i * 60, p[0] + (q[0] - p[0]) * f, (p[1] + dlon * f + 540) % 360 - 180, max(200, round(min(i, n - i, 20) / 20 * 37000)), 0, 0, 0, 0, {"flight": call + "  "} if i % 5 == 0 else None])
+        return out
+
+    def trace(hexa, rows, day):
+        rows = [[r[0] - day, *r[1:]] for r in sorted(rows, key=lambda r: r[0]) if day <= r[0] < day + 86400]
+        return hexa, gzip.compress(json.dumps({"icao": hexa, "r": "X-" + hexa.upper(), "t": "B77W", "timestamp": day, "trace": rows}).encode())
+    planes = {"aa0001": leg("LHR", "JFK", day1 + 3600, 8, "TST0123") + [[day1 + 3600 + 8 * 3600 + 60, 40.64, -73.78, "ground"]] + leg("JFK", "LHR", day1 + 60000, 12, "TST124"),   # over midnight
+              "aa0002": leg("LHR", "JFK", day2 + 3600, 8, "TST123"),
+              "aa0003": leg("LHR", "JFK", day2 + 7200, 8, "TST9AB"),                       # not the number on the ticket
+              "aa0004": leg("LAX", "NRT", day2 + 100, 11, "TST55", (0, 0.985)),            # lost before Tokyo, over the date line; listed below
+              "aa0005": leg("LAX", "NRT", day2 + 100, 11, "TST56", (0, 0.985)),            # not listed: no telling where it went
+              "aa0006": leg("LHR", "JFK", day2 + 100, 8, "N123AB")}                        # not an airline
+    days = {"2030.01.01": day1, "2030.01.02": day2}
+
+    def source(day):
+        if day not in days:
+            raise LookupError("not published")
+        return [t for t in (trace(h, r, days[day]) for h, r in planes.items()) if len(t[1]) > 200]
+    lists = {"L": {"airlines": {"TST": ["ZZ", "Test Air"]}, "from": {"LAX": {"NRT": "TST55"}, "LHR": {"JFK": "TST123"}}}}
+    with tempfile.TemporaryDirectory() as d:
+        w, o = os.path.join(d, "w"), os.path.join(d, "o")
+        assert ar.due(w, now) and ar.read(w, now, source, numbers=lists) == 2
+        assert not ar.due(w, now) and ar.read(w, now, source, numbers=lists) == 0
+        ways = ar.saved(w)["ways"]
+        assert sorted(ways) == ["JFKLHR", "LAXNRT", "LHRJFK"] and sorted(ways["LHRJFK"]) == ["", "ZZ123"] and list(ways["LAXNRT"]) == ["ZZ55"], ways.keys()
+        assert [r[0] for r in ways["LHRJFK"]["ZZ123"]] == [day2 + 3600, day1 + 3600]
+        over, = ways["JFKLHR"]["ZZ124"]                      # one flight, though in two days' files
+        assert over[:3] == [day1 + 60000, day1 + 60000 + 12 * 3600, "B77W X-AA0001"], over
+        assert ways["LAXNRT"]["ZZ55"][0][1] == 0             # its landing wasn't seen
+        ar.publish(o, w)
+        assert len(os.listdir(o)) == ar.BUCKETS + 1
+        if shutil.which("node"):
+            r = subprocess.run(["node", os.path.join(os.path.dirname(os.path.abspath(__file__)), "ways.mjs"), o], capture_output=True, text=True)
+            assert r.returncode == 0 and "FAIL" not in r.stdout, r.stdout + r.stderr
+
+
 def test_extrapolate_past_forecast():
     """A flight after the last forecast map: the last map carried forward along the route (tests/extrapolate.mjs)."""
     import shutil

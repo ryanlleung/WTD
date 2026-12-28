@@ -1,0 +1,50 @@
+name: Read the routes flown
+
+# Reads what every airline flew the day before from adsb.lol's daily archive (tools/all_routes.py), so the page has most
+# flights' past routes without asking. Kept in GitHub's cache; the next refresh puts it on the site. Started by
+# forecast.yml when a day is missing.
+on:
+  schedule:
+    - cron: "47 5 * * *"
+  workflow_dispatch:
+  repository_dispatch:
+    types: [routes]
+  push:
+    branches: [main]
+    paths: ["tools/all_routes.py", ".github/workflows/routes.yml"]
+
+permissions:
+  contents: write      # asking for a refresh
+
+concurrency:
+  group: routes
+
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: .ways
+          key: ways-none
+          restore-keys: ways-
+      - name: Read the days not in yet
+        id: read
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 -m pip install -q --break-system-packages orjson
+          before=$(sha256sum .ways/ways.json.gz 2>/dev/null || true)
+          python3 tools/all_routes.py read .ways
+          [ "$before" = "$(sha256sum .ways/ways.json.gz)" ] || echo "new=true" >> "$GITHUB_OUTPUT"
+      - if: steps.read.outputs.new == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .ways
+          key: ways-${{ github.run_id }}-${{ github.run_attempt }}
+      - if: steps.read.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=refresh

@@ -62,6 +62,15 @@ jobs:
           path: .apterrain
           key: apterrain-${{ hashFiles('tools/airport_terrain.py', 'tools/terrain.py', 'site/flown/*.json', 'site/rwgeo.json') }}
 
+      # What every airline flew on the last days, read once a day by routes.yml.
+      - name: Take the routes flown
+        id: ways
+        uses: actions/cache/restore@v4
+        with:
+          path: .ways
+          key: ways-none
+          restore-keys: ways-
+
       - name: Gather everything the site shows
         run: |
           mkdir -p _site
@@ -92,10 +101,17 @@ jobs:
         if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v4
 
+      # GitHub drops most scheduled starts, so each refresh looks whether yesterday's flights are in yet.
+      - name: Ask for the routes flown yesterday
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/all_routes.py due .ways && gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/routes.yml/dispatches" -f ref=main || true
+
       # GitHub switches off the schedules of a public repository that has had no commits for 60 days.
       # Switching them on again, as here, starts the count anew.
       - name: Keep the schedules on
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        run: for w in forecast watch track; do gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$w.yml/enable"; done
+        run: for w in forecast watch track routes; do gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$w.yml/enable"; done

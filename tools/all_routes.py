@@ -1,0 +1,345 @@
+#!/usr/bin/env python3
+"""The paths every airline flight flew on the last days, ready before anyone looks one up: data/ways/<number>.json.
+
+    python tools/all_routes.py read WORK        (days not read yet, oldest first; about 2 min and 3 GB of download a day)
+    python tools/all_routes.py publish OUT WORK
+    python tools/all_routes.py due WORK         (exit 0 when a day is missing)
+
+Run once a day by .github/workflows/routes.yml, which keeps WORK in GitHub's cache; tools/refresh.py puts it on the site.
+Source: adsb.lol's daily archive of every aircraft its receivers saw (ODbL 1.0; so is the result), read whole. It holds
+all airlines' flights alike, so it says nothing about which ones anybody follows (those are sealed: tools/vault.py).
+
+A flight counts when it uses an airline's callsign and both its airports are clear: seen low near one, or
+that number's airport in Virtual Radar Server's list and the path lost within END_KM of it. The files are BUCKETS equal parts of
+all pairs of airports (bucket), so a look-up is one small download whatever the airport: {"LHRJFK": {"BA117": [[takeoff (s; first
+seen when it wasn't heard, then negative), landing (0: not heard), "B77W X-TEST", path, levels], ...]}}, newest first; path and levels are only kept for the newest KEEP. Under ""
+are the newest OTHERS flights whose callsign isn't the number on the ticket (BAW31B): only good as others on the route. path is
+encoded as Google's polylines are, in hundredths of a degree, and levels too, as pairs of (thousandths of the flight, flight level / 10).
+"""
+import glob
+import gzip
+import io
+import itertools
+import json
+import math
+import os
+import re
+import sys
+import tarfile
+import time
+from multiprocessing import Pool
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import flight_numbers as fn  # noqa: E402
+import tracks as tr  # noqa: E402
+
+try:
+    from orjson import loads
+except ImportError:
+    loads = json.loads
+
+CODE = 1                # raise it when what is kept changes: everything is read again
+BUCKETS = 2048
+DAYS = 7                # how long a flight is kept
+KEEP = 3                # paths kept per number on a pair
+OTHERS = 4              # and of flights whose number isn't known
+END_KM = 150            # a path lost further than this from an airport doesn't count as reaching it (fitsEnds in site/app.js)
+LOW_FT, NEAR_KM = 6000, 25     # seen this low (above the field) and near: that airport
+TOL_KM = 1.5            # how far the kept path may be off the one flown
+STEP_KM = 250           # and a point at least this often, or the page takes it for a stretch nobody saw (400 km)
+GAP_S = 9 * 3600        # out of sight for longer: another flight
+CALL = re.compile(r"^([A-Z]{3})(?:0*([1-9]\d{0,3})|\d[A-Z0-9]{0,4})$")
+AIRPORTS, GRID, NAMES, LISTED = {}, {}, {}, {}
+
+
+def load(numbers=None):
+    """The airports, and what each airline's numbers fly (from tools/flight_numbers.py's source)."""
+    with open(os.path.join(HERE, "..", "site", "airports.json"), encoding="utf-8") as f:
+        rows = json.load(f)["airports"]
+    with open(os.path.join(HERE, "..", "site", "apinfo.json"), encoding="utf-8") as f:
+        info = json.load(f)["airports"]
+    for code, _, _, lat, lon, *_ in rows:
+        AIRPORTS[code] = (lat, lon, (info.get(code) or [0])[0] or 0)
+        GRID.setdefault((math.floor(lat), math.floor(lon)), []).append(code)
+    files = numbers if numbers is not None else fn.by_pair(*fn.read_tar(fn.g.http_get(fn.SOURCE)), {a[1]: a[0] for a in rows if a[1]})
+    for f in files.values():
+        NAMES.update({al: v[0] for al, v in f["airlines"].items()})
+        for a, to in f["from"].items():
+            for b, text in to.items():
+                for part in text.split("|"):
+                    for n in part[3:].split(","):
+                        LISTED.setdefault(part[:3] + n, []).append((a, b))
+
+
+def bucket(pair):
+    """Which file a pair of airports is in; waysOf in site/app.js does the same."""
+    h = 0
+    for c in pair:
+        h = (h * 31 + ord(c)) % 1000003
+    return h % BUCKETS
+
+
+def polyline(rows):
+    """Pairs of whole numbers as text, each as the step from the one before (Google's encoded polyline)."""
+    out, last = [], (0, 0)
+    for r in rows:
+        for v, w in zip(r, last):
+            d = v - w
+            d = ~(d << 1) if d < 0 else d << 1
+            while d >= 32:
+                out.append(chr((32 | d & 31) + 63))
+                d >>= 5
+            out.append(chr(d + 63))
+        last = r
+    return "".join(out)
+
+
+def thin(rows):
+    """[[time, lat, lon, ft]] -> the few of them that keep the path within TOL_KM, and no further apart than STEP_KM."""
+    pts, off = [], 0
+    for i, r in enumerate(rows):           # longitudes carried on past 180 degrees; x, y in km, good enough between near points
+        if i:
+            d = r[2] - rows[i - 1][2]
+            off += -360 if d > 180 else 360 if d < -180 else 0
+        pts.append((r[1], r[2] + off))
+    keep, todo = {0, len(pts) - 1}, [(0, len(pts) - 1)]
+    while todo:
+        a, b = todo.pop()
+        if b - a < 2:
+            continue
+        (la, lo), (lb, lp) = pts[a], pts[b]
+        k = math.cos(math.radians((la + lb) / 2)) * 111.3
+        dx, dy = (lp - lo) * k, (lb - la) * 110.6
+        sq, far, at = dx * dx + dy * dy or 1, -1, 0
+        for i in range(a + 1, b):
+            x, y = (pts[i][1] - lo) * k, (pts[i][0] - la) * 110.6
+            t = max(0, min(1, (x * dx + y * dy) / sq))
+            e = (x - t * dx) ** 2 + (y - t * dy) ** 2
+            if e > far:
+                far, at = e, i
+        if far > TOL_KM ** 2 or sq > STEP_KM ** 2:
+            if far <= TOL_KM ** 2:         # straight, only long: near the middle
+                at = min(range(a + 1, b), key=lambda i: abs(pts[i][0] - (la + lb) / 2) + abs(pts[i][1] - (lo + lp) / 2))
+            keep.add(at)
+            todo += [(a, at), (at, b)]
+    return [rows[i] for i in sorted(keep)]
+
+
+def levels(rows):
+    """[(thousandths of the flight, flight level / 10)]: each change of 1,000 ft or more that lasts, as cut_trace in tracks.py."""
+    t0, span, out = rows[0][0], max(1.0, rows[-1][0] - rows[0][0]), []
+    for r in rows:
+        f, fl = round((r[0] - t0) / span * 1000), round(r[3] / 1000)
+        if not out or (f - out[-1][0] >= 10 and fl != out[-1][1]) or f - out[-1][0] >= 50:
+            out.append((f, fl))
+    return out
+
+
+def near(lat, lon, ft):
+    """The airport an aircraft this low is at, or None."""
+    best = None
+    for a, b in itertools.product((-1, 0, 1), (-1, 0, 1)):
+        for c in GRID.get((math.floor(lat) + a, math.floor(lon) + b), ()):
+            la, lo, elev = AIRPORTS[c]
+            d = tr.km((lat, lon), (la, lo))
+            if d < NEAR_KM and ft - elev < LOW_FT and (best is None or d < best[0]):
+                best = d, c
+    return best and best[1]
+
+
+def split(trace, at):
+    """An aircraft's day as flights: [[callsign, rows [time, lat, lon, ft]]]. A new one starts after the ground, with another callsign, or after
+    a long silence that began low."""
+    legs, cur, call, down = [], [], None, False
+    for r in trace:
+        if r[1] is None:
+            continue
+        t, ft = at + r[0], r[3]
+        said = (r[8].get("flight") or "").strip() if len(r) > 8 and r[8] else ""
+        if ft == "ground":
+            down = True
+            continue
+        if not isinstance(ft, (int, float)):
+            continue
+        silent = cur and t - cur[-1][0] > 1200
+        if cur and (down or (said and call and said != call) or t - cur[-1][0] > GAP_S or silent and min(cur[-1][3], ft) < 10000):
+            legs.append([call, cur])
+            cur, call = [], None
+        down = False
+        call = said or call
+        if not cur or t - cur[-1][0] >= 8 or len(cur) < 3:
+            cur.append([t, r[1], r[2], ft])
+    if cur:
+        legs.append([call, cur])
+    return legs
+
+
+def flight(call, rows, what):
+    """(pair, number, [takeoff, landing, aircraft, path, levels]) of one flight, or None."""
+    m = CALL.match(call or "")
+    if not m or m[1] not in NAMES or len(rows) < 20 or max(r[3] for r in rows) < 5000:
+        return None
+    a, b = near(*rows[0][1:]), near(*rows[-1][1:])
+    first, last = a, b
+    if not (a and b):                      # where the receivers lost it: the airports of this number, if one fits both ends
+        fits = []
+        for p, q in LISTED.get(m[1] + (m[2] or "?"), ()):
+            if p in AIRPORTS and q in AIRPORTS and (not a or a == p) and (not b or b == q):
+                d, e = tr.km(rows[0][1:3], AIRPORTS[p][:2]), tr.km(rows[-1][1:3], AIRPORTS[q][:2])
+                if d < END_KM and e < END_KM:
+                    fits.append((d + e, p, q))
+        if not fits:
+            return None
+        _, a, b = min(fits)
+    if a == b:
+        return None
+    pts = [(round(p * 100), round(q * 100)) for p, q in tr.drop_jumps([(r[1], r[2]) for r in thin(rows)])]
+    if len(pts) < 2:
+        return None
+    return a + b, NAMES[m[1]] + m[2] if m[2] else "", [round(rows[0][0]) if first else 0, round(rows[-1][0]) if last else 0, what, polyline(pts), polyline(levels(rows)), round(rows[0][0])]
+
+
+def aircraft(job):
+    """One aircraft's day: (its flights, the piece still in the air when the day ended). raw: the archive's file; before: the piece the day
+    before ended with."""
+    raw, before, midnight = job
+    try:
+        j = loads(gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw)
+    except Exception:
+        return [], None
+    legs, hexa = split(j.get("trace", []), float(j.get("timestamp") or 0)), j.get("icao")
+    if before and legs and legs[0][1][0][0] - before[1][-1][0] < GAP_S and (not before[0] or not legs[0][0] or before[0] == legs[0][0]) \
+            and (legs[0][1][0][0] - before[1][-1][0] < 1200 or min(legs[0][1][0][3], before[1][-1][3]) >= 10000):
+        legs[0] = [legs[0][0] or before[0], before[1] + legs[0][1]]
+    what, tail = " ".join(str(x) for x in (j.get("t"), j.get("r")) if x), None
+    if legs and CALL.match(legs[-1][0] or "") and not near(*legs[-1][1][-1][1:]) and midnight - legs[-1][1][-1][0] < GAP_S:
+        tail = hexa, [legs[-1][0], thin(legs[-1][1])]    # maybe still flying: the next day will tell
+    out = [f for f in (flight(c, rows, what) for c, rows in legs) if f]
+    return out, tail
+
+
+def files_of(day):
+    """The archive's trace files of one day, one after the other, as they come down."""
+    urls = tr.archive_parts(day)
+    if not urls:
+        raise LookupError("not published")
+    with tarfile.open(fileobj=io.BufferedReader(tr.Chain(urls, time.time() + 1500), 1 << 22), mode="r|*") as tar:
+        for m in tar:
+            if m.isfile() and "trace_full" in m.name:
+                yield os.path.basename(m.name)[11:-5], tar.extractfile(m).read()
+
+
+def read_day(day, before, source=files_of):
+    """(flights, tails) of one UTC day. before: {aircraft: piece} from the day before."""
+    midnight, flights, tails, it = tr.calendar.timegm(time.strptime(day, "%Y.%m.%d")) + 86400, [], {}, iter(source(day))
+    with Pool() as pool:                   # in batches: the download is quicker than the reading
+        while batch := list(itertools.islice(it, 4000)):
+            for got, tail in pool.imap_unordered(aircraft, [(raw, before.get(h), midnight) for h, raw in batch], chunksize=40):
+                flights += got
+                if tail:
+                    tails[tail[0]] = tail[1]
+    return flights, tails
+
+
+def merge(ways, flights, now):
+    """Add a day's flights: {pair: {number: rows}}, newest first, KEEP of them with their path, none older than DAYS."""
+    for pair, no, row in flights:
+        ways.setdefault(pair, {}).setdefault(no, []).append(row)
+    for pair in list(ways):
+        for no, rows in list(ways[pair].items()):
+            best = {}
+            for r in sorted(rows, key=lambda r: (r[5], -len(r[3]))):
+                if now - r[5] < (DAYS + 1) * 86400 and (not no or not any(abs(r[5] - k) < 3600 for k in best)):   # the same flight once
+                    best[r[5]] = r
+            rows = [best[k] for k in sorted(best, reverse=True)]
+            if not no:
+                rows = rows[:OTHERS]
+            for r in rows[KEEP:] if no else ():
+                r[3] = r[4] = ""
+            if rows:
+                ways[pair][no] = rows
+            else:
+                del ways[pair][no]
+        if not ways[pair]:
+            del ways[pair]
+    return ways
+
+
+def dump(path, doc):
+    with gzip.open(path + ".tmp", "wt", encoding="utf-8", compresslevel=6) as f:
+        json.dump(doc, f, separators=(",", ":"))
+    os.replace(path + ".tmp", path)
+
+
+def saved(work):
+    try:
+        with gzip.open(os.path.join(work, "ways.json.gz"), "rt", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if d.get("code") == CODE else None
+    except (OSError, ValueError):
+        return None
+
+
+def read(work, now=None, source=files_of, minutes=60, numbers=None):
+    """Read the days of the last DAYS that aren't in yet, and save after each. How many were read."""
+    now, t0, n = now or time.time(), time.time(), 0
+    d = saved(work) or {"code": CODE, "days": [], "ways": {}, "tails": {}, "tails_of": ""}
+    days = [tr.utc_day(now - k * 86400) for k in range(DAYS, 0, -1)]
+    todo = [x for x in days if x not in d["days"] and x > max(d["days"], default="")]
+    if todo:
+        load(numbers)
+    os.makedirs(work, exist_ok=True)
+    for day in todo:
+        if time.time() - t0 > minutes * 60:
+            print(f"  {day}: left for the next run")
+            break
+        t1, yesterday = time.time(), tr.utc_day(tr.calendar.timegm(time.strptime(day, "%Y.%m.%d")) - 86400)
+        try:
+            flights, tails = read_day(day, d["tails"] if d["tails_of"] == yesterday else {}, source)
+        except Exception as e:             # not out yet, or the download broke off: a later run reads it
+            print(f"  {day}: {type(e).__name__} {e}")
+            if day != todo[-1] and isinstance(e, LookupError):
+                continue                   # a day the archive doesn't have
+            break
+        d.update(days=[x for x in d["days"] if x >= days[0]] + [day], ways=merge(d["ways"], flights, now), tails=tails, tails_of=day)
+        dump(os.path.join(work, "ways.json.gz"), d)
+        n += 1
+        print(f"::notice title=Routes {day}::{len(flights)} flights in {time.time() - t1:.0f} s; {len(d['ways'])} pairs of airports kept", flush=True)
+    return n
+
+
+def due(work, now=None):
+    """Is a day missing that should be out by now? The archive of a day comes out in the first hours of the next."""
+    d, now = saved(work), now or time.time()
+    return not d or tr.utc_day(now - 86400) not in d["days"] and now % 86400 > 3 * 3600
+
+
+def publish(out, work):
+    d = saved(work)
+    if not d:
+        raise SystemExit("no routes read yet")
+    os.makedirs(out, exist_ok=True)
+    parts = [{} for _ in range(BUCKETS)]
+    for pair, nos in d["ways"].items():
+        parts[bucket(pair)][pair] = {no: [[r[0] or -r[5], *r[1:5]] for r in rows] for no, rows in nos.items()}
+    size = big = 0
+    for i, p in enumerate(parts):
+        text = json.dumps(p, separators=(",", ":"))
+        with open(os.path.join(out, f"{i}.json"), "w") as f:
+            f.write(text)
+        size, big = size + len(text), max(big, len(text))
+    with open(os.path.join(out, "index.json"), "w") as f:
+        json.dump({"code": CODE, "days": d["days"], "source": "adsb.lol daily archive (ODbL 1.0)"}, f)
+    print(f"::notice title=Routes::{len(d['ways'])} pairs of airports to {max(d['days'])}, {size / 1e6:.0f} MB, largest file {big / 1024:.0f} KB")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["read"]:
+        read(sys.argv[2])
+    elif sys.argv[1:2] == ["due"]:
+        sys.exit(0 if due(sys.argv[2]) else 1)
+    elif sys.argv[1:2] == ["publish"]:
+        publish(*sys.argv[2:4])
+    else:
+        raise SystemExit(__doc__)
