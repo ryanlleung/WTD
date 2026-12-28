@@ -3539,7 +3539,7 @@ function draw3D(st, own) {
   V3.stale = false;
   const minute = Math.round(MV.when / 60000) * 60000;   // always every 2,000 ft: fewer layers while the time moved, then more, made the shapes jump
   const G = v3Region(lay), Fr = v3Frame(), N = Fr.n, stp = lay.step, LL = D.levels_fl, top = LL[LL.length - 1], gl3 = !!v3glInit();
-  const L0 = 44, R0 = 48, [g, W, H] = sizeCanvas($("v3")), dpr = devicePixelRatio || 1;   // room for the height labels on the left and an airport code on the right
+  const L0 = 44, R0 = 64, [g, W, H] = sizeCanvas($("v3")), dpr = devicePixelRatio || 1;   // room for the height labels on the left and an airport code and the buttons on the right
   // a place on the sphere (n: ahead, left and up, from the Earth's middle) at a height, from the ground at the flight's middle. Heights stand
   // upright: straight out from the Earth, stretched this much, they opened a long flight into a fan. Without the graphics chip, flat
   const pos = gl3 ? (n, z) => [n[0] * V3R, n[1] * V3R, n[2] * V3R - V3R + z] : (n, z) => [Math.atan2(n[0], n[2]) * V3R, Math.asin(Math.max(-1, Math.min(1, n[1]))) * V3R, z];
@@ -3555,7 +3555,7 @@ function draw3D(st, own) {
   // one scale and centre for every angle, from the flight's size, so turning it only turns it (fitting its outline at
   // each angle made it grow and shrink as it turned, which the user found weird, 12 Dec)
   const [mx, my] = prj([Z.cu, Z.cv, Z.cz]);
-  const sc = Math.min((W - L0 - R0) / Z.d, (H - 2 * MTOP - 16) / Math.hypot(Z.d, Z.hb)) * V3.z, ox = L0 + (W - L0 - R0) / 2 - sc * mx + V3.px, oy = H / 2 + MTOP - sc * my + V3.py;
+  const sc = Math.min((W - L0 - R0) / Z.d, (H - 2 * MTOP - 16) / Math.hypot(Z.d, Z.hb)) * V3.z, ox = L0 + (W - L0 - R0) / 2 - sc * mx + V3.px, oy = H / 2 + 6 - sc * my + V3.py;   // not as low as MTOP: a notice stands at the foot
   // on the screen, and whether it is in sight: not behind the Earth
   const on = (n, z) => { const p = pos(n, z), [x, y] = prj(p), c = p[2] + V3R, b = -(p[0] * sa + p[1] * ca) * ce + c * se; return [ox + sc * x, oy + sc * y, !gl3 || b > 0 || p[0] * p[0] + p[1] * p[1] + c * c - b * b > V3R * V3R]; };
   const at = (lat, lon, fl) => on(Fr.local(lat, lon), zOf(fl)), ab = (a, b, z) => on([Math.cos(b * rad) * Math.sin(a * rad), Math.sin(b * rad), Math.cos(b * rad) * Math.cos(a * rad)], z);
