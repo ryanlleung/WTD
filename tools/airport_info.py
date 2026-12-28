@@ -27,6 +27,22 @@ def rows(name, folder):
         return list(csv.DictReader(io.StringIO(r.read().decode("utf-8"))))
 
 
+def quiet(folder=None):
+    """Marks the airports no airline flies to (air bases, airfields, closed ones) in site/airports.json as "quiet", a string
+    of codes: the page's flight search leaves them out unless the exact code is typed."""
+    path = os.path.join(HERE, "site", "airports.json")
+    with open(path, encoding="utf-8") as f:
+        doc = json.load(f)
+    flown = {(a.get("iata_code") or "").strip() for a in rows("airports.csv", folder) if a["scheduled_service"] == "yes"}
+    codes = sorted({a[0] for a in doc["airports"]} - flown)
+    if len(codes) > 0.7 * len(doc["airports"]):
+        raise SystemExit(f"{len(codes)} airports without airline flights can't be right")
+    doc = {k: v for k, v in doc.items() if k not in ("quiet", "airports")} | {"quiet": " ".join(codes), "airports": doc["airports"]}
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(doc, f, ensure_ascii=False, separators=(",", ":"))
+    return len(codes)
+
+
 def build(folder=None):
     have = {a[0] for a in json.load(open(os.path.join(HERE, "site", "airports.json")))["airports"]}
     countries = {c["code"]: c["name"] for c in rows("countries.csv", folder)}
@@ -81,4 +97,5 @@ def build(folder=None):
 
 
 if __name__ == "__main__":
+    print("airports without airline flights:", quiet(sys.argv[1] if len(sys.argv) > 1 else None))
     print("airports, with placed runways:", *build(sys.argv[1] if len(sys.argv) > 1 else None))
