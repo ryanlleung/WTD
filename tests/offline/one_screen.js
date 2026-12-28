@@ -70,6 +70,7 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
   jobs.push((async () => {   // no takeoff time given: a small mark on the time in the header, no bar; a tap on it opens Flight
     const p = await open(412, 820, "dark", { ...WF, guess: true }), g = p.locator("#route .guess"), m = await p.evaluate(() => { const x = s => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left, innerWidth - r.right]; };
       return [x("#flyBtn")[0], x("#fresh")[1], x("#dial")[0], x(".ctl")[0], x("#mapCtl")[1], x("#mapTG")[0], x("#mapTG")[1], x("#mapNow")[1]]; });
+    check(await p.innerText("#nowLeft") === "Takeoff?", "and not counted down to", await p.innerText("#status"));
     check(/\?$/.test(await g.innerText()) && !/example/i.test(await p.innerText("main")), "a guessed takeoff time is marked in the header only");
     check(m.every(v => Math.abs(v - m[0]) < .6), "one margin for the header, status, map buttons and sliders", m);
     if (OUT) await p.screenshot({ path: `${OUT}/guess.png` });
@@ -111,7 +112,7 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
   await page.click("#warnTop"); check(await page.locator("#wxFig .wxl.hot").first().waitFor({ timeout: 2000 }).then(() => true, () => false), "a tap on it opens Weather");
   await page.keyboard.press("Escape"); await sleep(200); check(await page.locator("#stage").isVisible() && !await page.locator(".sheet:visible").count(), "Escape (Android's back) closes the sheet");
   // 2 days: the whole route, and moving the time leaves the view and the altitude alone
-  const spot = async () => { await page.mouse.click(150, 420); await sleep(150); const t = await page.locator("#pickBox").innerText(); await page.click("#pickX"); return { off: (t.match(/[\d,]+ km off your route|on your route/) || [t])[0], fl: await page.inputValue("#layerFl"), alt: await page.innerText("#layerOut") }; };
+  const spot = async () => { await page.mouse.click(150, 420); await sleep(150); const t = await page.locator("#pickBox").innerText(); await page.click("#pickX"); return { off: (t.match(/[\d,]+ km off|on your route/) || [t])[0], fl: await page.inputValue("#layerFl"), alt: await page.innerText("#layerOut") }; };
   if (OUT) await page.screenshot({ path: `${OUT}/flight_tab.png` }); await page.click("#tabAll"); await sleep(400); const two = []; for (const f of [0.1, 0.17, 0.3, 0.9]) { await set("mapT", f); await sleep(200); two.push(await spot()); }
   check(two.every(t => JSON.stringify(t) === JSON.stringify(two[0])) && /cruise/.test(two[0].alt), "2 days: moving the time moves neither the map nor the altitude", two);
   if (OUT) await page.screenshot({ path: `${OUT}/two_days.png` }); await page.click("#tabFlight"); await sleep(300); if (OUT) await page.screenshot({ path: `${OUT}/flight_tab2.png` });
