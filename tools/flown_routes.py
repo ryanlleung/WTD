@@ -7,6 +7,9 @@ Read by hand, not by a workflow: routes change a few times a year. Read days fro
 runway directions are seen. Source: adsb.lol's daily archive of every aircraft its receivers saw (ODbL 1.0; so is
 the result). Nothing in it says who flew: no flight numbers, aircraft or dates are kept.
 
+Only airlines' passenger flights count (kind): private, freight and military aircraft fly other ways. An airport with
+fewer than FEW of them in all the days read uses its private and freight flights as well, never military ones.
+
 Each leg that got above 10,000 ft and ends (or starts) on a runway of site/rwgeo.json is cut 83 km (45 nm) out. Legs
 at one runway end are grouped by how far apart they lie, and each group is given by the real leg most like the rest.
 A file is {"HKG": {"in": {"07L": [[flights, [[x, y, ft, gap], ...], sectors], ...]}, "out": {...}}}: metres east and north
@@ -15,6 +18,7 @@ between this point and the one before, so the line there is only a guess. sector
 going to (or came from) each 15 degrees of the compass, from north. Needs numpy; orjson makes it quicker.
 """
 import collections
+import functools
 import glob
 import gzip
 import io
@@ -24,6 +28,7 @@ import math
 import os
 import pickle
 import random
+import re
 import sys
 import tarfile
 import time
@@ -31,6 +36,7 @@ from multiprocessing import Pool
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import flight_numbers as fn  # noqa: E402
 import tracks as tr  # noqa: E402
 
 try:
@@ -44,6 +50,13 @@ KEEP = 300              # legs kept per runway end, direction and day
 GAP_S, GAP_M = 90, 15000   # silent for longer, or further, than this: a gap
 WAYS = 12               # groups kept per runway end and direction
 LEAST = 3               # flights a group needs
+FEW = 40                # with fewer airline flights than this an airport uses its other flights too
+AIRLINE, OTHER = 1, 0
+# freight airlines whose name doesn't say so, besides fn.CARGO
+FREIGHT = set("ABD ABR AJT AMF AZG AZQ BBQ BDA CHG CPT CSQ HLF JDL KMI KRE LSI MAA MNB NPT RUN SWN TNO TPA TUP VDA VEC WGN WIG YZR".split())
+FREIGHT_NAME = re.compile(r"cargo|freight|courier|\bDHL\b|logistic", re.I)
+# types that fly freight, all or nearly all of them (B77L is also the 777 freighter)
+FREIGHT_TYPES = set("A124 A306 A30B A3ST AN12 AN26 B741 B742 B744 B77L BLCF DC10 IL76 MD11".split())
 
 
 def load_airports():
@@ -76,6 +89,24 @@ def ends(c):
         for e, ax, ay, bx, by in ((r[0], r[2], r[3], r[4], r[5]), (r[1], r[4], r[5], r[2], r[3])):
             n = math.hypot(bx - ax, by - ay) or 1
             yield e, ax, ay, (bx - ax) / n, (by - ay) / n, n
+
+
+def airlines():
+    """The ICAO codes of airlines that carry passengers: those with a ticket code and at least 10 numbers on the list."""
+    names, routes = fn.read_tar(fn.g.http_get(fn.SOURCE))
+    n = collections.Counter(q["AirlineCode"] for q in routes)
+    return {a["Code"] for a in names if a.get("IATA") and n[a["Code"]] >= 10 and a["Code"] not in fn.CARGO | FREIGHT and not FREIGHT_NAME.search(a["Name"])}
+
+
+def kind(plane, leg, carriers):
+    """AIRLINE for an airline's passenger flight, OTHER for private and freight, None for military. plane: the day of one
+    aircraft, whose points now and then carry the callsign in use."""
+    if (plane.get("dbFlags") or 0) & 1:
+        return None
+    said = collections.Counter(q[8]["flight"].strip() for q in plane["trace"]
+                               if leg[0][0] <= q[0] <= leg[-1][0] and len(q) > 8 and q[8] and q[8].get("flight"))
+    sign = said.most_common(1)[0][0] if said else ""
+    return AIRLINE if re.fullmatch(r"[A-Z]{3}\d[0-9A-Z]{0,4}", sign) and sign[:3] in carriers and plane.get("t") not in FREIGHT_TYPES else OTHER
 
 
 def match(c, pts, land):
@@ -202,13 +233,17 @@ def cut_leg(leg, land, far_end):
     return None
 
 
-def one_aircraft(raw):
+def one_aircraft(raw, carriers):
     try:
-        trace = loads(gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw).get("trace", [])
+        plane = loads(gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw)
+        trace = plane["trace"]
     except Exception:
         return []
     legs, out = [g for g in split_legs(trace) if max(p[3] or 0 for p in g) >= 10000], []
     for i, g in enumerate(legs):
+        who = kind(plane, g, carriers)
+        if who is None:
+            continue
         for land in (True, False):
             # the other end of the flight: over a silent sea or desert one flight is several legs, joined where both are high up
             j, k = i, -1 if land else 1
@@ -219,7 +254,7 @@ def one_aircraft(raw):
                 j += k
             x = cut_leg(g, land, legs[j][0 if land else -1])
             if x:
-                out.append(x)
+                out.append((*x[:3], who, *x[3:]))
     return out
 
 
@@ -230,20 +265,20 @@ def read_day(day, out):
             for m in tar:
                 if m.isfile() and "trace_full" in m.name:
                     yield tar.extractfile(m).read()
-    got, it = [], files()
+    got, it, one = [], files(), functools.partial(one_aircraft, carriers=airlines())
     with Pool() as pool:                   # in batches: the download is quicker than the reading
         while batch := list(itertools.islice(it, 4000)):
-            for r in pool.imap_unordered(one_aircraft, batch, chunksize=40):
+            for r in pool.imap_unordered(one, batch, chunksize=40):
                 got += r
     random.Random(1).shuffle(got)
     n, kept = collections.Counter(), []
     for leg in got:
-        n[leg[:3]] += 1
-        if n[leg[:3]] <= KEEP:
+        n[leg[:4]] += 1
+        if n[leg[:4]] <= KEEP:
             kept.append(leg)
     with open(out, "wb") as f:
         pickle.dump((dict(n), kept), f)
-    print(f"{day}: {len(got)} takeoffs and landings at {len({k[0] for k in n})} airports")
+    print(f"{day}: {len(got)} takeoffs and landings at {len({k[0] for k in n})} airports, {sum(k[3] for k in got)} by airlines")
 
 
 def odd(a, p, b):
@@ -489,14 +524,21 @@ def write(work, out):
     for old in glob.glob(os.path.join(out, "*.json")):
         os.remove(old)
     count = size = 0
+    flights = collections.Counter()
+    for f in glob.glob(os.path.join(work, "20*.pkl")):
+        with open(f, "rb") as h:
+            for (c, _, _, who), n in pickle.load(h)[0].items():
+                flights[c] += n * (who == AIRLINE)
     for part in ("ABCD", "EFGHIJ", "KLMNO", "PQRS", "TUVWXYZ"):    # by first letter, or it takes more memory than there is
         total, legs = collections.Counter(), collections.defaultdict(list)
         for f in sorted(glob.glob(os.path.join(work, "20*.pkl"))):
             with open(f, "rb") as h:
                 n, kept = pickle.load(h)
-            total.update({k: v for k, v in n.items() if k[0][0] in part})
-            for c, end, land, pts, brg in kept:
-                if c[0] in part:
+            for (c, end, land, who), v in n.items():
+                if c[0] in part and (who == AIRLINE or flights[c] < FEW):
+                    total[c, end, land] += v
+            for c, end, land, who, pts, brg in kept:
+                if c[0] in part and (who == AIRLINE or flights[c] < FEW):
                     legs[c, end, land].append((pts, brg))
             del n, kept
         jobs = ((k, legs.pop(k), total[k]) for k in sorted(legs) if len(legs[k]) >= LEAST)

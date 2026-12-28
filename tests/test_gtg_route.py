@@ -999,9 +999,16 @@ def test_flown_routes():
         return [t, o[0] + y / 110574, o[1] + x / (fr.math.cos(fr.math.radians(o[0])) * 111320), "ground" if ft is None else ft + elev]
     out = [point(i * 10, n + i * 1000, max(0, i - 20) * 500, 300 + i * 150) for i in range(120)]
     trace = out + [point(5000 + i * 10, -(120 - i) * 1000, min(0, (i - 90) * 200), (120 - i) * 170) for i in range(120)] + [point(6200 + i, 200 + 60 * i, 0, None) for i in range(6)]
-    got = fr.one_aircraft(json.dumps({"trace": trace}).encode())
-    assert [(g[0], g[1], g[2]) for g in got] == [("LAX", "25R", 0), ("LAX", "25R", 1)], got
-    dep, arr = got[0][3], got[1][3]
+    trace = [[*p, 0, 0, 0, 0, {"flight": "TST123  "} if i % 9 == 4 else None] for i, p in enumerate(trace)]
+
+    def seen(**plane):
+        return fr.one_aircraft(json.dumps({"trace": trace, "t": "B738", **plane}).encode(), {"TST"})
+    got = seen()
+    assert [g[:4] for g in got] == [("LAX", "25R", 0, fr.AIRLINE), ("LAX", "25R", 1, fr.AIRLINE)], got
+    dep, arr = got[0][4], got[1][4]
+    # freighters and airlines not on the list count as other flights, military ones not at all
+    assert [g[3] for g in seen(t="MD11")] == [g[3] for g in fr.one_aircraft(json.dumps({"trace": trace}).encode(), {"ZZZ"})] == [fr.OTHER] * 2
+    assert seen(dbFlags=1) == []
     assert all(abs(fr.math.hypot(*g[-1][:2]) - fr.RADIUS) < 400 for g in (dep, arr)), "cut on the circle"
     ways = fr.group([(fr.finish(c, "25R", 0, dep), 250)] * 5 + [(None, 10)])
     assert len(ways) == 1 and ways[0][0] == 5 and ways[0][2][17] == 5 and ways[0][1][0][:2] == [round(ax), round(ay)], ways
