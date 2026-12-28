@@ -506,9 +506,9 @@ def test_track_run_from_start_to_end():
         if "/tracks/all" in url:
             return 200, json.dumps({"path": [[0, 51 + k * 0.1, -k * 2.0, 10000, 0, False] for k in range(30)]})
         return 404, ""
-    real, cwd, env = (tr.http, tr.read_archive, tr.add_archive.__defaults__, avoid.add_avoid, tr.read_aircraft), os.getcwd(), dict(os.environ)
+    real, cwd, env = (tr.http, tr.read_archive, tr.read_days.__defaults__, avoid.add_avoid, tr.read_aircraft), os.getcwd(), dict(os.environ)
     tr.read_aircraft = lambda wanted: {h: "B77W X-TEST" for h in wanted}
-    tr.http, tr.add_archive.__defaults__, avoid.add_avoid = http, (None, lambda day, wanted, deadline: None), lambda *a, **k: None
+    tr.http, tr.read_days.__defaults__, avoid.add_avoid = http, (lambda day, wanted, deadline: None,), lambda *a, **k: None
     with tempfile.TemporaryDirectory() as d:
         repo, work, event = os.path.join(d, "r.git"), os.path.join(d, "w"), os.path.join(d, "event.json")
         subprocess.run(["git", "init", "-q", "--bare", repo], check=True)
@@ -551,7 +551,7 @@ def test_track_run_from_start_to_end():
                     assert "ZZ235" not in str(e) and "LHR" not in str(e)
         finally:
             os.chdir(cwd); os.environ.clear(); os.environ.update(env); tr.HIDE.clear()
-            tr.http, tr.read_archive, tr.add_archive.__defaults__, avoid.add_avoid, tr.read_aircraft = real
+            tr.http, tr.read_archive, tr.read_days.__defaults__, avoid.add_avoid, tr.read_aircraft = real
 
 
 def test_collect_keeps_other_numbers_on_the_pair():
@@ -581,6 +581,56 @@ def test_collect_keeps_other_numbers_on_the_pair():
     tr.add_archive(files, now=now + 3 * 86400, reader=lambda d, w, dl: trace)
     kinds = sorted((t["day"] // 1000, bool(t.get("other"))) for t in files["T1"]["tracks"])
     assert kinds == [(now - 5000, False), (now - 4000, True)], kinds
+
+
+def test_archive_read_by_jumping():
+    """Only the folders needed are read out of a day's archive, wherever they stand in it, and nothing is missed."""
+    import io, random, tarfile, time
+    from concurrent.futures import ThreadPoolExecutor
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+    import tracks as tr
+    rnd, files, buf = random.Random(1), {}, io.BytesIO()
+    order = [f"{i:02x}" for i in range(256)]
+    rnd.shuffle(order)
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as tar:
+        for xx in order:
+            d = tarfile.TarInfo(f"./traces/{xx}"); d.type = tarfile.DIRTYPE; tar.addfile(d)
+            for h in rnd.sample(range(1, 4096), 8):
+                h = f"{h:04x}{xx}"
+                files[h] = rnd.randbytes(rnd.randint(10, 6000)) + b"ustar" + rnd.randbytes(700)      # a false mark in each
+                i = tarfile.TarInfo(f"./traces/{xx}/trace_full_{h}.json"); i.size = len(files[h]); tar.addfile(i, io.BytesIO(files[h]))
+    whole = buf.getvalue()
+
+    class Src:
+        size, got = len(whole), 0
+
+        def read(self, at, n):
+            self.got += n
+            return whole[at:at + n]
+    real = tr.LOOK, tr.LOOK_STEP, tr.CHUNK
+    tr.LOOK, tr.LOOK_STEP, tr.CHUNK = 8 << 10, 128 << 10, 10000
+    try:
+        with ThreadPoolExecutor(4) as pool:
+            for want in ([order[0]], [order[255]], order[100:103], [order[7], order[200]]):
+                hs, src = {h for h in files if h[-2:] in want}, Src()
+                assert tr.jump_archive(src, hs | {"abcd" + want[0]}, pool) == {h: files[h] for h in hs}
+                assert src.got < len(whole) * 0.6, (src.got, len(whole))
+    finally:
+        tr.LOOK, tr.LOOK_STEP, tr.CHUNK = real
+
+
+def test_archive_reads_no_more_than_is_kept():
+    """A busy pair has a dozen flights a day: only the newest that can be kept are read, and none again the next time."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+    import tracks as tr
+    now = 1796729400
+    seen = [{"icao24": f"{i:06x}", "first": now - 90000 - i * 7200, "last": now - 88000 - i * 7200, **({"other": True} if i % 2 else {})} for i in range(80)]
+    files = {"T1": {"seen": seen, "tracks": []}}
+    jobs, days = tr.archive_jobs(files, now + 86400)
+    assert [sum(bool(j[2].get("other")) == o for j in jobs) for o in (False, True)] == [tr.ARCHIVE_KEEP + 2, tr.OTHERS + 2]
+    assert jobs[0][0] == seen[0]["first"] and len(days) <= 3
+    files["T1"]["tracks"] = [{"day": j[0] * 1000, "src": "adsb.lol"} for j in jobs]
+    assert tr.archive_jobs(files, now + 86400) == ([], [])
 
 
 def test_archive_tracks():
