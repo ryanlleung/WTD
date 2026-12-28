@@ -1161,7 +1161,7 @@ function rwyPick(code, when, toward, land, want, other) {
     const dx = ex - (ax + bx) / 2, dy = ey - (ay + by) / 2, line = (land ? -1 : 1) * (dx * ux + dy * uy) / (Math.hypot(dx, dy) || 1);
     const head = wind ? wind.wspd * Math.cos((wind.wdir - hd) * rad) : 0, c = live && live.get(end), seen = c ? (land ? c.arr : c.dep) + c.roll : 0;
     const score = seen * 1e4 + head * 20 + line * 3 + L / 1000 + 200 * (used[end] || 0) / top;
-    all.push({ code, end, why: seen ? "live" : wind ? "wind" : "route", score, hd, head, ax, ay, bx, by, ux, uy, L, o, kx, ky, ex, ey, wind: !!wind, way: way[end] || null });
+    all.push({ code, end, why: seen ? "live" : wind ? "wind" : "route", score, hd, head, ax, ay, bx, by, ux, uy, L, o, kx, ky, ex, ey, wind: !!wind, brg, way: way[end] || null });
   }
   all.sort((a, b) => b.score - a.score);
   const mine = want && all.find(p => p.end === want);
@@ -1192,6 +1192,14 @@ function rwyPath(p, land) {
 }
 // The path near an airport for the end picked, as rwyPath gives it: the way really flown there when there is one, each
 // point then [x, y, kt, ft above the field, 1 where nothing was heard on the leg that ends at it], else the standard one.
+// How usual the way drawn is among flights to or from about the same direction, in tenths (null when too few were seen), and up to two
+// others at least a tenth of them flew, most flown first. Not holds or rounds of the field (300 degrees of turning): anyone may be sent on one.
+function wayOdds(p, land) {
+  const W = p.way ? ((flownGet(p.code) || {})[land ? "in" : "out"] || {})[p.end] || [] : [], use = W.map(w => flownUse(w, p.brg)), all = use.reduce((a, b) => a + b, 0);
+  const turns = P => { let t = 0; for (let i = 2; i < P.length; i++) { const a = Math.atan2(P[i][1] - P[i - 1][1], P[i][0] - P[i - 1][0]) - Math.atan2(P[i - 1][1] - P[i - 2][1], P[i - 1][0] - P[i - 2][0]); t += Math.abs(Math.atan2(Math.sin(a), Math.cos(a))); } return t / rad; };
+  const others = W.map((w, i) => [use[i] / all, w]).filter(([s, w]) => w !== p.way && s >= 0.1 && flownTo(w, p.brg) && turns(w[1]) < 300).sort((a, b) => b[0] - a[0]).slice(0, 2).map(q => q[1]);
+  return { tenths: all >= 20 ? Math.max(1, Math.min(9, Math.round(use[W.indexOf(p.way)] / all * 10))) : null, others };
+}
 function endPath(p, land) {
   if (!p.way) return rwyPath(p, land);
   // heights evened out so they only rise with the distance from the runway (midway between the highest so far and the lowest still to come)
@@ -1507,17 +1515,13 @@ function apBeam(v, p, len, half) {
   for (const [k, al] of [[1, 0.28], [-1, 0.14]]) { g.fillStyle = a; g.globalAlpha = al; g.beginPath(); g.moveTo(X(p.ax), Y(p.ay)); g.lineTo(X(e[0]), Y(e[1])); g.lineTo(X(e[0] - p.ux * half + k * p.uy * half), Y(e[1] - p.uy * half - k * p.ux * half)); g.closePath(); g.fill(); }
   g.globalAlpha = 1;
 }
-function apRoutes(cv, st, n, p) {          // the routes near the airport: the one drawn into the flight, and past flights' own or else the other runways'
-  const nm = 1852, path = endPath(p, !!n), key = n ? "in" : "out", same = R && R.from && D.from.code === R.from.code;
-  const flown = same && Array.isArray(R.tracks) ? R.tracks.filter(t => Array.isArray(t[key]) && t[key].length > 4) : [];
-  const ways = p.way ? (((flownGet(p.code) || {})[key] || {})[p.end] || []).filter(w => w !== p.way) : [];
-  const other = p.way || flown.length ? [] : p.all.filter(q => q.end !== p.end && (!q.wind || q.head > -5)).slice(0, 3).map(q => rwyPath(q, !!n));
-  const v = apView(cv, p, [...path, ...other.flat()]); if (!v) return;
-  const { g, W, H, X, Y } = v, acc = css("--acc"), sub = css("--sub"), ink = css("--ink");
+function apRoutes(cv, st, n, p) {          // the route near the airport, and faintly the one or two others it could well be (all the ways flown made a tangle)
+  const nm = 1852, v = apView(cv, p, endPath(p, !!n)); if (!v) return;
+  const { g, W, H, X, Y } = v, acc = css("--acc"), ink = css("--ink");
   const all = D.points.map(q => v.m(q.lat, q.lon)), near = all.filter((q, i) => D.points[i].rw && (n ? D.points[i].t > D.duration_min / 2 : D.points[i].t < D.duration_min / 2));
-  // heights along it: where it joins or leaves the route, and landing at 10 and 5 nm to go, takeoff at the first turn
+  // heights along it: where it joins or leaves the route, and landing at 10 nm to go, takeoff at the first turn
   const N = near.length, cum = [0]; for (let i = 1; i < N; i++) cum.push(cum[i - 1] + Math.hypot(near[i][0] - near[i - 1][0], near[i][1] - near[i - 1][1]) / nm);
-  const pts = D.points.filter(q => q.rw && (n ? q.t > D.duration_min / 2 : q.t < D.duration_min / 2)), put = [], tags = [], marks = n ? [[0, ""], [cum[N - 1] - 10, "10 nm"], [cum[N - 1] - 5, "5 nm"]] : [[cum[N - 1], ""], [p.L / nm + ILS.out, ""]];
+  const pts = D.points.filter(q => q.rw && (n ? q.t > D.duration_min / 2 : q.t < D.duration_min / 2)), put = [], tags = [], marks = n ? [[0, ""], [cum[N - 1] - 10, "10 nm"]] : [[cum[N - 1], ""], [p.L / nm + ILS.out, ""]];
   for (const [d, t] of N > 1 ? marks : []) {
     const [i, j, w] = bracket(cum, d), q = [0, 1].map(k => near[i][k] + (near[j][k] - near[i][k]) * w), fl = pts[i].fl + (pts[j].fl - pts[i].fl) * w, x = X(q[0]), y = Y(q[1]), text = (t ? t + "  " : "") + feet(fl);
     g.font = "12px B612,system-ui,sans-serif"; const tw = g.measureText(text).width, fx = v.fit(q[0], q[1])[0] - x, fy = v.fit(q[0], q[1])[1] - y;   // the edges count as when fitted, so a label keeps its side while the map is dragged
@@ -1540,9 +1544,9 @@ function apRoutes(cv, st, n, p) {          // the routes near the airport: the o
   }
   if (!pl && ov("cities")) { const keep = CITYSEL, kx = p.kx * v.sc, ky = p.ky * v.sc; CITYSEL = APCITY; const list = citySel(5, (la, lo) => lo * kx, la => -la * ky, "ap" + p.code + v.sc.toFixed(6), [p.o]); APCITY = CITYSEL; CITYSEL = keep;
     g.save(); g.globalAlpha = 1; drawCities(g, W, H, list, (la, lo) => { const q = v.m(la, lo); return [X(q[0]), Y(q[1]), 0.55]; }); g.restore(); }
-  // solid where aircraft really flew, dashed where it is a guess; w: [x, y, ..., guess] in the order flown
+  // solid where aircraft really flew, dashed where it is a guess
   const drawn = (w, gap, col, wide) => { for (let i = 1, a = 0; i < w.length; i++) if (i === w.length - 1 || gap(w[i + 1]) !== gap(w[i])) { v.line(w.slice(a, i + 1), col, wide, gap(w[i]) ? [wide * 2.5, wide * 2.5] : null); a = i; } };
-  g.globalAlpha = 0.75; for (const w of ways) drawn(w[1], q => !!q[3], sub, 1.4); for (const t of flown) v.line(t[key].map(q => v.m(q[0], q[1])), sub, 1.4); for (const o of other) v.line(o, sub, 1.4, [5, 5]); g.globalAlpha = 1;
+  g.globalAlpha = 0.6; for (const w of wayOdds(p, !!n).others) drawn(w[1], q => !!q[3], css("--sub"), 1.5); g.globalAlpha = 1;
   if (n) apBeam(v, p, ILS.faf * nm, 700);
   for (const q of RWG[p.code]) v.line([[q[2], q[3]], [q[4], q[5]]], ink, 3);
   v.line(all, css("--card"), 6); drawn(all.map((q, i) => [q[0], q[1], D.points[i]]), q => !!q[2].gap || (!!q[2].rw && !p.way), acc, 3);
@@ -1590,8 +1594,8 @@ function drawAirports(st) {
   set(".apf", fact(wxPic(sky ? sky.art : "cloud"), temp || word, temp ? word : "") +
     (f && f.wspd != null ? fact(from == null ? uico("wind") : `<svg viewBox="0 0 24 24" role="img" aria-label="Wind from ${from} degrees"><path transform="rotate(${(from + 180) % 360} 12 12)" d="M12 21V4M5.500 10.500L12 4l6.500 6.500" fill="none" stroke="var(--c1)" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/></svg>`, f.wspd ? `${f.wspd} kt` : "Calm", !f.wspd ? "" : cross > 15 ? `cross ${Math.round(cross)}` : f.wgst ? `gusts ${f.wgst}` : from == null ? "all round" : pk ? `cross ${Math.round(cross)}` : "", col) : "") +
     (bump >= 0 ? fact(`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${bump ? "M2 14c2-6 4-6 6 0s4 6 6 0 4-6 6 0" : "M2 12h20"}" fill="none" stroke="var(--c${bump})" stroke-width="2.400" stroke-linecap="round"/></svg>`, CATS[bump], bump ? "bumps" : n ? "descent" : "climb", bump > 1 ? `var(--c${bump})` : "") : ""));
-  const real = pk && pk.way, guess = pk && (!real || real[1].some(q => q[3])), key = (t, dash) => `<span><svg viewBox="0 0 24 8" aria-hidden="true"><path d="M1 4h22"${dash ? ' stroke-dasharray="6 5"' : ""}/></svg>${t}</span>`;
-  set(".apsrc", (real ? key("Flown") : "") + (guess ? key("Guess", true) : ""));   // whether the path drawn is real or made up
+  const real = pk && pk.way, guess = pk && (!real || real[1].some(q => q[3])), odds = real && wayOdds(pk, !!n), key = (t, how = "") => `<span><svg viewBox="0 0 24 8" aria-hidden="true"><path d="M1 4h22"${how}/></svg>${t}</span>`;
+  set(".apsrc", (real ? key(odds.tenths ? `Usual, ~${odds.tenths}0%` : "Usual") + (odds.others.length ? key("Also flown", ' style="stroke:var(--sub);stroke-width:1.5"') : "") : "") + (guess ? key("Guess", ' stroke-dasharray="6 5"') : ""));   // real or made up, and how likely
   setProp(box.querySelector(".apo"), "hidden", !apPlaces(a.code));
   const m = box.querySelector("canvas");
   m.setAttribute("aria-label", pk ? `${n ? "ILS approach to" : "Takeoff from"} runway ${pk.end}, from above` : `${name}, from above`);
