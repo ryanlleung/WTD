@@ -1925,7 +1925,7 @@ const GG3 = { pts: null, km: 0 };
 function gFit3() {
   const GP = gTilt0(), T = D.duration_min, c = trackAt(T / 2), a = trackAt(T * 0.45), z1 = trackAt(T * 0.55), k = Math.cos(c.lat * rad), LL = D.levels_fl, h = gTall() * Math.max(...D.points.map(p => altFl(p.t))) / LL[LL.length - 1];
   let b = Math.atan2((((z1.lon - a.lon + 540) % 360) - 180) * k, z1.lat - a.lat) - Math.PI / 2; if (Math.cos(b) < 0) b += Math.PI;
-  const o = { lat: c.lat, lon: c.lon, b, p: GP, z: 1 }, r1 = MV.gR1 || 150, w = (MV.gW || 400) / 2 - 46, hh = (MV.gH || 500) / 2 - MTOP - 24, keep = { lat: MV.glat, lon: MV.glon, b: MV.gb, p: MV.gp };
+  const o = { lat: c.lat, lon: c.lon, b, p: GP, z: 1 }, r1 = MV.gR1 || 150, w = (MV.gW || 400) / 2 - (MV.gW > 600 ? 70 : 46), hh = (MV.gH || 500) / 2 - MTOP - 24, keep = { lat: MV.glat, lon: MV.glon, b: MV.gb, p: MV.gp };
   for (let n = 0; n < 4; n++) {            // the size that fits, then the middle of what is drawn in the middle
     const A = gAxes(o.lat, o.lon, GP, o.b), box = [9, -9, 9, -9], s0 = Math.sin(GP);
     for (const p of D.points) for (const g of [1, 1 + h]) { const la = p.lat * rad, lo = p.lon * rad, q = [Math.cos(la) * Math.cos(lo) * g, Math.cos(la) * Math.sin(lo) * g, Math.sin(la) * g], x = q[0] * A.R[0] + q[1] * A.R[1] + q[2] * A.R[2], y = q[0] * A.U[0] + q[1] * A.U[1] + q[2] * A.U[2] - s0;
