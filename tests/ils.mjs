@@ -7,13 +7,13 @@ import { extractFunction, extractConst, readApp } from "../replay/lib/extract.mj
 const src = readApp(fileURLToPath(new URL("../site/app.js", import.meta.url)));
 const ctx = { Math, Date };
 vm.createContext(ctx);
-vm.runInContext(["const rad = Math.PI / 180;", extractConst(src, "PROF_UP"), ...["xyz", "angle", "gcKm", "ILS", "trackOn", "rampFl", "rwyKey", "rwyWant", "FLY", "bearingTo", "flownTo"].map(n => extractConst(src, n)),
-  ...["bracket", "planFl", "capFl", "altSteps", "altFrom", "altAt", "altFl", "herePace", "apWind", "rwyPick", "rwyPath", "rounded", "flownUse", "endPath", "ilsSync"].map(n => extractFunction(src, n)),
+vm.runInContext(["const rad = Math.PI / 180;", extractConst(src, "PROF_UP"), ...["xyz", "angle", "gcKm", "ILS", "trackOn", "rampFl", "rwyKey", "rwyWant", "FLY", "bearingTo", "flownTo", "tOf"].map(n => extractConst(src, n)),
+  ...["bracket", "planFl", "capFl", "altSteps", "altFrom", "altAt", "altFl", "herePace", "apWind", "rwyPick", "rwyPath", "rounded", "flownUse", "wayOdds", "endPath", "ilsSync"].map(n => extractFunction(src, n)),
   "var ALTK = null, F = null, R = {}, S = {}, D = null, AWX = null, LIVE_ENDS = null, RWO = {}, RWG = {}, INFO = {}, FLOWN = {};",
   "const flownGet = c => FLOWN[c], rwGeo = c => RWG[c], apInfo = c => INFO[c], tafAt = () => null;",
   "const liveSum = c => LIVE_ENDS && LIVE_ENDS[c] ? { L: { t: Date.now() }, ends: LIVE_ENDS[c] } : null;",
   "this.run = (d, awx, live, tk) => { D = d; AWX = awx; LIVE_ENDS = live || null; return ilsSync({ tk: tk ?? Date.now() }); };",
-  "this.set = (g, o, info) => { RWG = g; RWO = o; INFO = info; }; this.gcKm = gcKm; this.S = S; this.altFl = altFl; this.path = rwyPath; this.fly = f => { FLOWN = f; };"].join("\n"), ctx);
+  "this.set = (g, o, info) => { RWG = g; RWO = o; INFO = info; }; this.gcKm = gcKm; this.S = S; this.altFl = altFl; this.path = rwyPath; this.odds = wayOdds; this.fly = f => { FLOWN = f; };"].join("\n"), ctx);
 let bad = 0;
 const check = (ok, what) => { console.log((ok ? "PASS " : "FAIL ") + what); if (!ok) bad++; };
 
@@ -26,6 +26,13 @@ const flight = () => {
   return { from: { code: "AAA", lat: 0, lon: 100 }, to: { code: "BBB", lat: 0, lon: 110 }, duration_min: 120, points: pts, base: pts };
 };
 const obs = (dir, spd) => ({ airports: { AAA: { obs: { wdir: dir, wspd: spd, obsTime: Date.now() / 1000 } }, BBB: { obs: { wdir: dir, wspd: spd, obsTime: Date.now() / 1000 } } } });
+
+// how usual the way drawn is, and the others worth drawing: not rare ones, those from elsewhere, or rounds of the field
+{ const W = (n, dir, P) => { const s = Array(24).fill(0); s[dir / 15] = n; return [n, P, s]; }, arc = (deg, r) => Array.from({ length: 21 }, (_, i) => [r * Math.sin(deg * i / 20 * Math.PI / 180), r * Math.cos(deg * i / 20 * Math.PI / 180), 0, 0]);
+  const main = W(60, 90, arc(20, 9e4)), second = W(25, 90, arc(90, 5e4)), round = W(20, 90, arc(400, 1e4)), rare = W(5, 90, arc(60, 5e4)), away = W(500, 270, arc(30, 5e4)), few = W(8, 90, arc(20, 9e4));
+  ctx.fly({ AAA: { in: { "09": [away, main, second, round, rare], "27": [few] }, out: {} } }); const o = ctx.odds({ code: "AAA", end: "09", brg: 90, way: main }, true), f = ctx.odds({ code: "AAA", end: "27", brg: 90, way: few }, true), g = ctx.odds({ code: "AAA", end: "09", brg: 90, way: null }, true);
+  check(o.tenths === 5 && o.others.length === 1 && o.others[0] === second, "the way drawn says how many fly it; only another common one is drawn beside it");
+  check(f.tenths === null && !f.others.length && g.tenths === null && !g.others.length, "too few flights, or a guess: no figure"); ctx.fly({}); }
 
 // calm: the runway in line with the route: take off on 09 (eastbound), land on 09 (coming from the west)
 let d = flight(); ctx.run(d, null);
