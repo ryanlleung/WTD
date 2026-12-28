@@ -1842,7 +1842,7 @@ function zoomBy(f, px, py) {
   if (S.globe) {
     const z0 = MV.gz || 1, z = Math.max(g3() ? 0.6 : 1, Math.min(gzMax(), z0 * f)); if (z === z0) return; MV.gz = z;
     const st = D ? current() : null; if (!st || st.t < 0 || st.t > st.dur || allTab()) MV.follow = false;
-    if (g3()) { if (!MV.follow && px != null) { const at = z => gMid(MV.gR1 * z, MV.gp, MV.gH); gMove((MV.gW / 2 - px) * (z / z0 - 1), py - at(z) - (py - at(z0)) * z / z0, MV.gR1 * z); } mapSoon(); return; }
+    if (g3()) { if ((!MV.follow || MV.gAll) && px != null) { const at = z => gMid(MV.gR1 * z, MV.gp, MV.gH); gMove((MV.gW / 2 - px) * (z / z0 - 1), py - at(z) - (py - at(z0)) * z / z0, MV.gR1 * z); } mapSoon(); return; }
     if (!MV.follow && MV.ginv && MV.glon != null && px != null) {   // the place under the fingers stays under them; from the view as it is now, as several steps can come before it is drawn
       const a = MV.glat * rad; gHold(px - MV.ginv.cx, MV.ginv.cy - py, { r: MV.gR1 * z0, l0: MV.glon * rad, sp0: Math.sin(a), cp0: Math.cos(a) }, MV.gR1 * z); }
     mapSoon(); return;
@@ -1999,7 +1999,7 @@ function panBy(dx, dy) {
   $("gTall").addEventListener("click", () => { S.v3h = ((S.v3h != null ? S.v3h : 1) + 1) % G3H.length; save("wtd:state", S); mapSoon(); });
   $("zMe").addEventListener("click", () => {
     if (allTab()) { const st = current(), me = st.at || trackAt(st.tc); if (S.globe) { MV.glon = me.lon; MV.glat = me.lat; } else { MV.lon = MV.mLon + ((me.lon - MV.mLon + 540) % 360) - 180; MV.lat = me.lat; } mapSoon(); return; }   // there once, without following
-    MV.follow = true; if (S.globe && MV.lastMe) { MV.glon = MV.lastMe.lon; MV.glat = MV.lastMe.lat; } mapSoon(); });
+    MV.follow = true; MV.gAll = false; if (S.globe && MV.lastMe) { MV.glon = MV.lastMe.lon; MV.glat = MV.lastMe.lat; } mapSoon(); });
   $("layerMine").addEventListener("click", () => { xvShow(null, current().fl); S.layerFl = null; save("wtd:state", S); mapSoon(); });
   // the layers menu: icons that turn map overlays on and off (saved)
   // which views each layer reaches (data-v in index.html: f flat map, g globe, t the globe seen at an angle, d 3D view, c the altitude chart, which
@@ -4154,10 +4154,10 @@ const gPlace = (A, X, Y, Z) => { const q = [0, 1, 2].map(i => A.R[i] * X + A.U[i
 function drawGlobe(g, W, H, st, o) {
   const P = flyPts(), live = !allTab() && ((st.t >= 0 && st.t <= st.dur) || o.ring);
   const tilt = g3(); MV.gR1 = Math.min(W - 16, H - 2 * MTOP - 12) / 2; MV.gW = W; MV.gH = H;
-  if (tilt && (MV.glon == null || MV.gp == null)) { gShow(gFit3()); }   // the whole flight, in flight too: round the aircraft, one end was off the screen
+  if (tilt && (MV.glon == null || MV.gp == null)) { gShow(gFit3()); MV.gAll = true; }   // the whole flight, in flight too: round the aircraft, one end was off the screen
   if (MV.glon == null) { const c = live ? o.then : trackAt(st.dur / 2); MV.glon = c.lon; MV.glat = c.lat; }
   else if (MV.follow && live && tilt && o.ring) gKeep(o.then, MV.gR1 * (MV.gz || 1), W, H);
-  else if (MV.follow && live) { MV.glon = o.then.lon; MV.glat = o.then.lat; }
+  else if (MV.follow && live && !(tilt && MV.gAll)) { MV.glon = o.then.lon; MV.glat = o.then.lat; }
   MV.lastMe = o.me;
   const r = MV.gR1 * (MV.gz || 1), A = gAxes(MV.glat, MV.glon, tilt ? MV.gp : 0, tilt ? MV.gb : 0), [AR, AU, AV] = [A.R, A.U, A.V];
   const cx = W / 2, cy = tilt ? gMid(r, MV.gp, H) + r * Math.sin(MV.gp) : H / 2 + MTOP, l0 = MV.glon * rad, sp0 = Math.sin(MV.glat * rad), cp0 = Math.cos(MV.glat * rad);
@@ -4466,7 +4466,7 @@ function drawGlobe(g, W, H, st, o) {
   g.restore();
   if (!tilt && gReach >= 1) { g.beginPath(); g.arc(cx, cy, r, 0, 2 * Math.PI); g.strokeStyle = css("--line"); g.lineWidth = 1; g.stroke(); }
   const fit = tilt ? gFit3() : gFit(), z = MV.gz || 1; setProp($("zFit"), "hidden", (!tilt || Math.abs(MV.gb - fit.b) + Math.abs(MV.gp - fit.p) < 0.01) && Math.abs(z / fit.z - 1) < 0.01 && Math.abs(MV.glon - fit.lon) < 0.01 && Math.abs(MV.glat - fit.lat) < 0.01);
-  const gw = tilt && gWhole(); setProp($("zWorld"), "hidden", tilt ? Math.abs(z / gw.z - 1) < 0.02 && MV.gp < gw.p + 0.02 : z <= 1); if (tilt) v3TopSync(); setProp($("zMe"), "hidden", MV.follow);
+  const gw = tilt && gWhole(); setProp($("zWorld"), "hidden", tilt ? Math.abs(z / gw.z - 1) < 0.02 && MV.gp < gw.p + 0.02 : z <= 1); if (tilt) v3TopSync(); setProp($("zMe"), "hidden", MV.follow && !(tilt && MV.gAll && MV.lastMe && st.t >= 0 && st.t <= st.dur));
 }
 // ---------- the globe's terrain and shading on the graphics chip (WebGL1): one quad, each pixel projected back to a
 // place and looked up, with linear blending, in the world's shading picture and a terrain picture of the area in view.
