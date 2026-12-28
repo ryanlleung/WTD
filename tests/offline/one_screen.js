@@ -43,7 +43,25 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
     await page.click('nav [data-go=""]'); await sleep(300);
     return page;
   };
-  const jobs = [[360, 640, "light"], [800, 360, "dark"], [411, 731, "light"], [1280, 800, "dark"]].map(async a => { const p = await fits(...a); check(!p.errs.length, `${a[0]}×${a[1]}: no page errors`, p.errs); await p.context().close(); });
+  const jobs = [[360, 640, "light"], [800, 360, "dark"], [411, 731, "light"]].map(async a => { const p = await fits(...a); check(!p.errs.length, `${a[0]}×${a[1]}: no page errors`, p.errs); await p.context().close(); });
+  // a laptop: a panel on the left with one page always open, the map never covered, the profile under it, the altitude slider upright at the profile's heights
+  for (const [w, h] of [[900, 640], [1280, 800], [1920, 1000]]) jobs.push((async () => {
+    const p = await open(w, h, "light"), seen = [], tag = `${w}×${h} laptop: `;
+    const look = () => p.evaluate(() => { const r = s => { const b = document.querySelector(s).getBoundingClientRect(); return { l: b.left, r: b.right, t: b.top, b: b.bottom }; }, e = document.documentElement, st = r("#stage"), sh = [...document.querySelectorAll(".sheet")].filter(x => x.getClientRects().length), q = sh[0] && sh[0].getBoundingClientRect();
+      return { on: document.querySelector("main").dataset.sheet, n: sh.length, st, over: q ? q.right - st.l : 0, foot: q ? innerHeight - q.bottom : 9, scroll: [e.scrollWidth - innerWidth, e.scrollHeight - innerHeight], side: sh[0] ? sh[0].scrollWidth - sh[0].clientWidth : 9, chart: r("#chart"), mapT: r("#mapTG"), alt: r("#layerFlG"), inert: document.getElementById("home").inert,
+        cut: [...document.querySelectorAll("main button")].filter(b => b.getClientRects().length && !b.closest(".sheet") && (b.getBoundingClientRect().right > innerWidth + .5 || b.getBoundingClientRect().left < -.5)).map(b => b.id || b.textContent) }; });
+    const pages = [["wx", null], ["air", 'nav [data-go="air"]'], ["set", 'nav [data-go="set"]'], ["fly", "#flyBtn"], ["pos", "#posBtn"], ["set", "#posBtn"]];   // the last: closing Position goes back to the page before it
+    for (const [k, b] of pages) { if (b) { await p.click(b); await sleep(400); } const o = await look(); seen.push(o);
+      check(o.on === k && o.n === 1 && Math.abs(o.over) < 1 && Math.abs(o.foot) < 1 && o.side <= 0 && !o.inert && !o.cut.length && o.scroll.every(v => v <= 0) && o.st.l === seen[0].st.l && o.st.b === seen[0].st.b, tag + k + " stands beside the map", o); if (OUT) await p.screenshot({ path: `${OUT}/laptop_${w}_${k}.png` }); }
+    const o = seen[0]; check(o.st.r === w && o.st.t === 0 && o.chart.t >= o.st.b - 1 && o.chart.l === o.st.l && Math.abs(o.mapT.l - o.chart.l - 12) < 1 && Math.abs(o.chart.r - o.mapT.r - 12) < 1 && o.alt.l >= o.chart.r && o.alt.b - o.alt.t > o.alt.r - o.alt.l, tag + "the profile is under the map, the time slider under it, the altitude slider upright beside it", o);
+    await p.locator("#layerFl").focus(); await p.keyboard.press("ArrowDown"); const a = o.alt; await p.mouse.click((a.l + a.r) / 2, (a.t + a.b) / 2); await sleep(300);
+    const y = await p.evaluate(() => { const e = document.getElementById("layerFl"), r = i => document.getElementById(i).getBoundingClientRect(), t = r("layerFlG"), l = r("xsA"); return { v: (e.value - e.min) / (e.max - e.min), line: l.top - (t.bottom - (e.value - e.min) / (e.max - e.min) * (t.bottom - t.top)) }; });
+    check(Math.abs(y.v - .5) < .04 && Math.abs(y.line) < 2.5, tag + "the chart's altitude line stands at the slider's thumb", y);
+    await p.click("#flyBtn"); await p.keyboard.press("Escape"); await sleep(300); check((await look()).on === "set", tag + "Escape closes Flight, not the page under it"); await p.keyboard.press("Escape"); await sleep(200); check((await look()).on === "set", tag + "Escape leaves the page open");
+    for (const v of ["globe", "3d", "flat"]) { await p.click(`[data-view="${v}"]`); await sleep(400); } await p.click("#ovBtn"); check(await p.locator(".ov:visible").count() === 13, tag + "views and layers menu work"); await p.click("#ovBtn");
+    const n = await p.evaluate(() => { const w = document.getElementById("warnTop").getBoundingClientRect(), s = document.getElementById("stage").getBoundingClientRect(), c = document.getElementById("mapCtl").getBoundingClientRect(); return [w.height, w.left - s.left, s.bottom - w.bottom, c.left - w.right]; }); check(n[0] >= 44 && n[1] >= 0 && n[2] > 0 && n[3] >= 0, tag + "the warning stands at the foot of the map", n);
+    await p.setViewportSize({ width: 412, height: 820 }); await sleep(500); check(await p.evaluate(() => document.querySelector("main").dataset.sheet) === "" && await p.locator("#map").isVisible(), tag + "made narrow, it is the phone's map"); check(!p.errs.length, tag + "no page errors", p.errs); await p.context().close();
+  })());
   jobs.push((async () => {
     const p = await open(412, 820, "dark", null), s = await p.evaluate(() => [document.querySelector("main").dataset.sheet, document.getElementById("home").getClientRects().length, [...document.querySelectorAll("nav button")].filter(b => b.getClientRects().length).length]);
     check(s[0] === "fly" && !s[1] && s[2] === 2, "no flight yet: the Flight sheet and Setup only", s);

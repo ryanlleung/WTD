@@ -567,26 +567,31 @@ function futureFl(st, tt) {
 
 // ---------- one screen: the map (flat, globe or 3D) and sliders, or the altitude profile in the map's place; everything else is a sheet over them
 let SHEET = "", watcher = null;            // the sheet open now ("" = none: the map): prof (not a sheet: the profile's screen), fly, pos, air, wx, set
+const WIDE = matchMedia("(min-width:900px) and (min-height:601px)");   // a laptop: the sheets are a panel beside the map (the same query in index.html)
+let PAGE = "wx";                           // there one of the pages is always open; Flight and Position go back to this one
+const home = k => WIDE.matches && D && (!k || k === "prof") ? PAGE : k || "";
 function sheetSync() {                     // with no flight yet the Flight sheet stands in for the screen
+  SHEET = home(SHEET); if (["air", "wx", "set"].includes(SHEET)) PAGE = SHEET;
   const m = document.querySelector("main"), on = SHEET || (D ? "" : "fly");
   if (m.dataset.sheet !== on) m.dataset.sheet = on;
   for (const el of document.querySelectorAll(".sheet")) setProp(el, "hidden", el.id !== "sh-" + on);
   for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-current", String(b.dataset.go === on));
-  setProp($("home"), "inert", !!on && on !== "prof");
+  setProp($("home"), "inert", !!on && on !== "prof" && !WIDE.matches);
 }
 function openSheet(k) {
-  const was = SHEET; SHEET = k || ""; sheetSync();
+  const was = SHEET; SHEET = k || ""; sheetSync(); const top = SHEET && !(WIDE.matches && D && SHEET === PAGE);   // top: something over the screen that Escape closes
   if (SHEET === "fly" && was !== "fly" && WF) { qClear(); qSync(true); }
   if (D && SHEET !== was && (SHEET === "prof" || was === "prof" || SHEET === "wx" || SHEET === "air")) renderSoon();   // the weather and the runways are drawn only while open; the map and the profile are sized to the screen they get
   if (SHEET && SHEET !== was && SHEET !== "prof") { const el = $("sh-" + SHEET); el.scrollTop = 0; el.focus({ preventScroll: true }); }
-  if (SHEET && !watcher && "CloseWatcher" in window) {   // Android's back gesture (and Escape) closes the sheet, not the page
+  if (top && !watcher && "CloseWatcher" in window) {   // Android's back gesture (and Escape) closes the sheet, not the page
     try { watcher = new CloseWatcher(); watcher.onclose = () => { watcher = null; openSheet(""); }; } catch (e) { watcher = null; }
-  } else if (!SHEET && watcher) { const w = watcher; watcher = null; w.onclose = null; w.destroy(); }
+  } else if (!top && watcher) { const w = watcher; watcher = null; w.onclose = null; w.destroy(); }
 }
 document.querySelectorAll("nav button").forEach(b => b.addEventListener("click", () => openSheet(b.dataset.go)));   // the one open stays open: closing it threw a second tap, made because the first was slow to show, back to the map
 document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => openSheet("")));
 for (const [id, k] of [["flyBtn", "fly"], ["posBtn", "pos"], ["warnTop", "wx"]]) $(id).addEventListener("click", () => { openSheet(SHEET === k ? "" : k); });
 if (!("CloseWatcher" in window)) addEventListener("keydown", e => { if (e.key === "Escape" && SHEET && $("sug").style.display !== "block") openSheet(""); });
+WIDE.addEventListener("change", () => { openSheet(!WIDE.matches && SHEET === PAGE ? "" : SHEET); if (D) renderSoon(); });
 const viewNow = () => S.view3 ? "3d" : S.globe ? "globe" : "flat";
 const g3 = () => !!(S.globe && !S.view3 && S.g3 !== false && !GG.failed && R && R.world);   // the globe seen at an angle, the turbulence and the flight standing on it
 const up3 = () => !!S.view3 || g3();       // a view that shows every height: its altitude slider cuts the top off
@@ -767,6 +772,7 @@ function tracks(st, mm) {
 }
 function xsLines(mm) {
   const W = $("xs").clientWidth, H = $("xs").clientHeight, A = xsAxes(W, H), a = $("xsT"), b = $("xsA"), at = mm.set && mm.ring ? A.X(mm.tv) : null, fl = cut3() ? S.v3top : S.layerFl, y = fl == null ? null : A.Y(Math.max(A.f0, fl));
+  if (WIDE.matches) { const L = D.levels_fl, y = f => A.t + (1 - (f - A.f0) / (A.f1 - A.f0)) * (A.pb - A.t), q = $("sliders").style, hi = y(L[L.length - 1]); q.setProperty("--vy", hi.toFixed(1) + "px"); q.setProperty("--vh", (y(L[0]) - hi).toFixed(1) + "px"); }   // the upright altitude slider stands at the chart's heights
   const noT = at == null || at < 0 || at > W, noA = y == null || y < A.t || y > A.pb + .5;   // zoomed in they can be off the chart
   setProp(a, "hidden", noT); if (!noT) a.style.cssText = `transform:translate(${at.toFixed(1)}px,${A.t}px);height:${H - A.b - A.t}px`;
   setProp(b, "hidden", noA); if (!noA) b.style.cssText = `transform:translate(0,${y.toFixed(1)}px);width:${W}px`;
