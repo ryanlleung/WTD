@@ -78,7 +78,11 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
     check(w[0] === "Severe possible" && /^forecast/.test(w[1]) && w[2] === 1, "inside a warning the big status and the time slider say so too", w); await p.context().close(); }
   { const o = await page.evaluate(() => { const r = i => document.getElementById(i).getBoundingClientRect(), w = r("warnTop"); return [w.top - r("status").bottom, r("sliders").top - w.bottom, r("mapCtl").left - w.right]; });
     check(o[0] > 100 && o[1] >= 0 && o[1] < 20 && o[2] >= 0, "it stands at the foot of the map, clear of the status, the sliders and the map's buttons", o);
-    await page.click('[data-view="3d"]'); await sleep(300); const g = await page.evaluate(() => document.getElementById("v3Ctl").getBoundingClientRect().top - document.getElementById("warnTop").getBoundingClientRect().bottom); check(g >= 0, "and above the 3D view's buttons", g); await page.click('[data-view="flat"]'); await sleep(300); }
+    const at = () => page.evaluate(() => { const e = ["updMsg", "trkProg"].map(i => document.getElementById(i)), h = e.map(x => x.hidden), w = document.getElementById("warnTop").getBoundingClientRect(), c = [...document.querySelectorAll("#stage .ctl")].filter(x => x.getClientRects().length).map(x => x.getBoundingClientRect());
+      e.forEach(x => { x.hidden = false; }); const hs = [document.getElementById("warnTop"), ...e].map(x => x.offsetHeight); e.forEach((x, k) => { x.hidden = h[k]; });
+      return { y: Math.round(w.bottom), hs, clash: c.some(b => b.left < w.right && b.right > w.left && b.top < w.bottom && b.bottom > w.top) }; });
+    const all = []; for (const v of ["globe", "3d", "flat"]) { await page.click(`[data-view="${v}"]`); await sleep(300); all.push(await at()); }
+    check(all.every(a => a.y === all[0].y && !a.clash && a.hs.every(h => h === 44)), "every notice is as high as the buttons and at the same place in all three views", all); }
   await page.click("#warnTop"); check(await page.locator("#wxFig .wxl.hot").first().waitFor({ timeout: 2000 }).then(() => true, () => false), "a tap on it opens Weather");
   await page.keyboard.press("Escape"); await sleep(200); check(await page.locator("#stage").isVisible() && !await page.locator(".sheet:visible").count(), "Escape (Android's back) closes the sheet");
   // 2 days: the whole route, and moving the time leaves the view and the altitude alone
