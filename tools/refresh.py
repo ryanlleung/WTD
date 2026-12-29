@@ -37,6 +37,7 @@ JOBS = [
     ("flight numbers", ["tools/flight_numbers.py", "{}"], "data/flights", 3, ["index.json"] + [f"{c}.json" for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"] + [f"no{c}.json" for c in "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"]),
     ("weather in town", ["tools/city_wx.py", "{}"], "data/city", 5, ["index.json"] + [f"{c}.json" for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"]),
     ("routes flown", ["tools/all_routes.py", "publish", "{}", ".ways"], "data/ways", 3, []),   # read once a day by routes.yml
+    ("accuracy", ["tools/accuracy.py", "publish", "{}"], "data/accuracy", 2, ["index.json"]),   # scored once a day by routes.yml
     ("past routes", ["tools/vault.py", "export", "{}"], "data/tracks", 2, None),
 ]
 

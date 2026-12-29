@@ -1164,6 +1164,78 @@ def test_pilot_reports():
 
 
 
+def test_accuracy_score():
+    """Reports are tied to the flight that made them, read against the maps out at takeoff, and only counts are kept. Made-up flights."""
+    import tempfile
+    sys.path.insert(0, TOOLS)
+    import accuracy as ac
+    day = datetime(2026, 12, 12, tzinfo=timezone.utc)
+    t0 = int(day.timestamp())
+    levels = list(g.WAFS_LEVELS)
+    assert ac.unpack(ac.ar.polyline([(5000, -100), (4990, 200), (-3, 17900)])) == [(5000, -100), (4990, 200), (-3, 17900)]
+    row = [0.0] * 8
+    rough = [0.0] * 5 + [0.21, 0.0, 0.0]
+    assert math.isclose(ac.shown(row, row, 0.5, 340), ac.CALM) and math.isclose(ac.shown(rough, rough, 0.3, 340), 0.21)
+    assert math.isclose(ac.shown(rough, rough, 0, 365), (0.21 + ac.CALM) / 2) and ac.shown(row, rough, 1, 340) == 0.21
+    assert [ac.grade(v) for v in (0.12, 0.14, 0.2, 0.45)] == [0, 1, 2, 3]
+    # a map: rough air at FL340 north of 45N and west of 90W; which runs are asked for is noted
+    asked = []
+
+    def fetch(run, h):
+        asked.append((run, h))
+        lon = (np.arange(900) + 0.5) / 900 * 2 * g.WAFS_LON - g.WAFS_LON
+        img = np.zeros((600, 900))
+        r, _ = g.wafs_pixels(np.array([45.0]), np.array([0.0]))
+        img[:r[0], lon < -90] = 0.25
+        return {fl: img if fl == 340 else img * 0 for fl in levels}
+    m = ac.Maps(fetch)
+    t = t0 + 13 * 3600
+    assert ac.grade(m.read(50, -100, 340, t, t)) == 2 and ac.grade(m.read(50, -80, 340, t, t)) == 0
+    assert asked == [(day + timedelta(hours=6), 6), (day + timedelta(hours=6), 9)]      # the newest run with F06 or later
+    asked.clear()
+    m.read(50, -100, 340, t, t0 + 4 * 3600)                                             # taking off at 04Z: the run of 18Z the day before
+    assert asked == [(day - timedelta(hours=6), 18), (day - timedelta(hours=6), 21)]
+    # one flight, flown the day before too, further south; and another type beside it
+    pl = lambda pts: ac.ar.polyline([(round(a * 100), round(b * 100)) for a, b in pts])
+    fl = ac.ar.polyline([(0, 1), (100, 34), (900, 34), (1000, 1)])
+    ac.ar.AIRPORTS.update({"XXA": (50.0, -120.0, 0), "XXB": (50.0, -80.0, 0)})
+    ac.ar.NAMES["TST"] = "ZZ"
+    north, south = pl([(50, -120 + 2 * k) for k in range(21)]), pl([(50 - 8 * math.sin(math.pi * k / 20), -120 + 2 * k) for k in range(21)])
+    now = [t0 + 36000, t0 + 48000, "B738 X-TEST", north, fl, t0 + 36000]
+    ways = {"XXAXXB": {"ZZ235": [now, [t0 - 50400, t0 - 38400, "B738 X-TEST", south, fl, t0 - 50400]], "ZZ9": [[t0 + 36000, t0 + 48000, "A320 X-TESU", north, fl, t0 + 36000]]}}
+    way = ac.Way([(50, -120), (50, -80)])
+    lat, lon = way.at(0.5)
+    assert abs(lat - 50) < 0.01 and abs(lon + 100) < 0.1
+    rep = [50.0, -100.0, 340, t0 + 42000, 2, "B738", ""]
+    F = ac.Flights(ways, t0)
+    assert [F.rows[F.of(r)][4] if F.of(r) is not None else None for r in (rep, rep[:5] + ["A320", ""], rep[:5] + ["", "TST235"], rep[:5] + ["C172", ""], rep[:3] + [t0 + 45500, 2, "B738", ""],
+                                                                        rep[:2] + [250, t0 + 42000, 2, "B738", ""])] == ["ZZ235", "ZZ9", "ZZ235", None, None, None]
+    ways["XXAXXB"]["ZZ7"] = [list(now)]                                                   # the same type at the same place: it isn't clear which
+    assert ac.Flights(ways, t0).of(rep) is None
+    del ways["XXAXXB"]["ZZ7"]
+    got = ac.score(day, ways, [rep, [50.0, -70.0, 340, t0 + 42000, 0, "GLF5", ""]], ac.Maps(fetch))
+    assert (got["reports"], got["tied"], got["flights"]) == (2, 1, 1) and got["point"][2][2] == got["point"][0][0] == 1
+    assert got["here"][2][2] == 1 and got["route"][2][0] == 1 and got["straight"][2][2] == 1     # the way flown the day before was out of the rough air
+    assert "ZZ235" not in json.dumps(got) and "X-TEST" not in json.dumps(got)
+    # a full box is asked again in quarters
+    calls = []
+    ac.split_box(lambda e, a, b: calls.append(b) or [{}] * (400 if b[2] - b[0] > 20 else 3), "", 1, (0, 0, 40, 40))
+    assert len(calls) == 5
+    # the file: a line a day, days already in it aren't scored again, and the page's sums
+    import contextlib
+    import io
+    with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):       # its notices are for real days
+        path, seen = os.path.join(d, "a.json"), []
+        one = lambda x, w: seen.append(x) or {"day": x.strftime("%Y-%m-%d"), "reports": 4, "point": [[1, 1, 0, 0], [0] * 4, [0, 1, 1, 0], [0] * 4]}
+        assert ac.run(path, d, day + timedelta(days=1, hours=5), one) == ac.DAYS and seen[0] == day
+        assert ac.run(path, d, day + timedelta(days=2, hours=5), one) == 1 and seen[-1] == day + timedelta(days=1)
+        text = open(path, encoding="utf-8").read()
+        assert len(text.splitlines()) == ac.DAYS + 3
+        ac.publish(os.path.join(d, "out"), text)
+        doc = json.load(open(os.path.join(d, "out", "index.json")))
+    assert doc["days"] == ac.DAYS + 1 and doc["reports"] == 4 * doc["days"] and doc["to"] == "2026-12-13" and ac.percent(doc["point"]) == (50, 50)
+
+
 def test_watch_runs():
     """The watcher asks for a refresh while any time of the site's copy could be better, not only when its newest run is old."""
     sys.path.insert(0, TOOLS)
