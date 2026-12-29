@@ -5205,7 +5205,7 @@ async function buildWorld(lead = "") {
     const alts = tracks.filter(t => t.hand || trackOk(whole(t))).slice(0, 10).map(t => ({ day: t.day, hand: !!t.hand, route: densify(whole(t)), edr: [] }));
     const prof = !follow ? null : file && Array.isArray(file.levels) && file.levels.length ? file.levels
       : ((tracks.find(t => Array.isArray(t.prof) && t.prof.length > 3 && trackCover(whole(t)) >= 0.6) || {}).prof || null);
-    say("Loading the official forecast…");
+    say("Loading the forecast…");
     for (let i = 0; i < T.length; i++) {
       const out = !want(i), t = out ? null : await loadTile(WX.times[i].file);
       edr.push(route.map(p => L.map((_, k) => out ? null : tileValue(t, k, p.lat, p.lon))));
