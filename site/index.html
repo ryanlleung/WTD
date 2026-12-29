@@ -120,7 +120,7 @@ nav button[aria-current=true]{color:var(--acc)}
 .sheet>div{max-width:620px;margin:0 auto;padding:4px var(--pad) 18px;display:flex;flex-direction:column;gap:11px}
 .sh{display:flex;align-items:center;min-height:42px;margin-bottom:-6px}.sh b{flex:1;font-size:19px}.sh button{border:0;background:none;margin-right:-10px}
 main.empty .sh .x{display:none}
-.sheet h2{margin-top:6px}.eq>*{flex:1}.eq>button{padding:0 6px;font-size:14px}
+.sheet h2{margin-top:6px}.acr{display:flex;align-items:center;gap:8px;height:24px;font-size:14px}.acr>span{width:80px;flex:none}.acr>i{flex:1;display:flex;gap:1px;height:12px;border-radius:3px;overflow:hidden}.acr>i>i{min-width:0}.acr>b{width:36px;flex:none;text-align:right;font-weight:400;font-variant-numeric:tabular-nums}.eq>*{flex:1}.eq>button{padding:0 6px;font-size:14px}
 .set{display:flex;flex-direction:column;gap:9px}
 /* the flight search: the two airports, the flights between them by airline, recent ones, and a number box at the foot */
 #sh-fly>div{min-height:100%;padding-bottom:0}
@@ -368,6 +368,7 @@ nav{position:absolute;z-index:6;left:0;top:124px;width:var(--P);height:52px;back
 <div class="sub" id="keepMsg"></div><div class="sub" id="dataMsg"></div>
 <h2>Theme</h2>
 <div class="row eq" id="themes" role="group" aria-label="Theme"><button type="button" class="ib t" data-t="dark"><svg class="i" aria-hidden="true"><use href="#i-moon"/></svg><span>Dark</span></button><button type="button" class="ib t" data-t="light"><svg class="i" aria-hidden="true"><use href="#i-sun"/></svg><span>Light</span></button><button type="button" class="ib t" data-t="auto" aria-label="Match phone"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg><span>Phone</span></button></div>
+<div id="accBox" hidden></div>
 <h2>More</h2>
 <div class="row eq"><button id="install" type="button" hidden class="ib" aria-label="Add to home screen"><svg class="i" aria-hidden="true"><use href="#i-install"/></svg><span>Add to home screen</span></button><button id="full" type="button" hidden class="ib"><svg class="i" aria-hidden="true"><use href="#i-full"/></svg><span>Full screen</span></button></div>
 <details class="sub"><summary><svg class="i" aria-hidden="true"><use href="#i-key"/></svg>GitHub token</summary><div class="set"><p>Lets Update fetch a fresh forecast at once. Fine-grained, this repository only, Actions: read and write. Stays on this phone.</p>

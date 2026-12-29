@@ -577,6 +577,21 @@ function sheetSync() {                     // with no flight yet the Flight shee
   for (const el of document.querySelectorAll(".sheet")) setProp(el, "hidden", el.id !== "sh-" + on);
   for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-current", String(b.dataset.go === on));
   setProp($("home"), "inert", !!on && on !== "prof" && !WIDE.matches);
+  if (on === "set") accLoad();
+}
+// How often the forecast was right (tools/accuracy.py): a bar per thing pilots said, showing what WTD showed there; the number is the share that was the same.
+let accAt = 0;
+async function accLoad() {
+  if (Date.now() - accAt < 3600e3) return; accAt = Date.now();
+  let a; try { const r = await fetch("data/accuracy/index.json", { cache: "no-cache", signal: AbortSignal.timeout(15000) }); if (!r.ok) throw 0; a = await r.json(); } catch (e) { accAt = 0; return; }
+  const day = s => new Date(s + "T12:00Z").toLocaleDateString([], { day: "numeric", month: "short", timeZone: "UTC" }), sum = r => r.reduce((x, y) => x + y, 0), N = ["smooth", "light", "moderate", "severe"];
+  const when = (a.from === a.to ? "" : day(a.from) + "–") + day(a.to), P = a.point, both = t => t[2].map((v, k) => v + t[3][k]);
+  const same = t => Math.round(100 * (t[2] + t[3]) / sum(t)), rows = [["Smooth", P[0], Math.round(100 * P[0][0] / sum(P[0]))], ["Light", P[1], Math.round(100 * P[1][1] / sum(P[1]))], ["Moderate+", both(P), same(both(P))]].filter(r => sum(r[1]));
+  if (!rows.length) return;
+  $("accBox").innerHTML = `<div class="row"><h2 style="flex:1">Accuracy</h2><span class="sub" title="Mostly North America: few pilots report elsewhere">${a.reports.toLocaleString()} reports, ${when}</span></div>` +
+    rows.map(([n, t, p]) => `<div class="acr" role="img" aria-label="Pilots said ${n.toLowerCase()}: WTD showed ${t.map((v, k) => v ? N[k] + " " + Math.round(100 * v / sum(t)) + "%" : "").filter(Boolean).join(", ")}"><span>${n}</span><i>${t.map((v, k) => v ? `<i style="flex:${v};background:var(--c${k})"></i>` : "").join("")}</i><b>${p}%</b></div>`).join("") +
+    `<div class="sub">Left: pilots. Bar: forecast.${a.flights && sum(both(a.route)) >= 50 ? ` At takeoff, on ${a.flights.toLocaleString()} flights: ${same(both(a.route))}% of moderate.` : ""}</div>`;
+  $("accBox").hidden = false;
 }
 function openSheet(k) {
   const was = SHEET; SHEET = k || ""; sheetSync(); const top = SHEET && !(WIDE.matches && D && SHEET === PAGE);   // top: something over the screen that Escape closes

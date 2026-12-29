@@ -2,7 +2,8 @@ name: Read the routes flown
 
 # Reads what every airline flew the day before from adsb.lol's daily archive (tools/all_routes.py), so the page has most
 # flights' past routes without asking. Kept in GitHub's cache; the next refresh puts it on the site. Started by
-# forecast.yml when a day is missing.
+# forecast.yml when a day is missing. Then checks the forecast of past days against pilots' reports (tools/accuracy.py): only
+# counts are kept, a line a day, on the branch "accuracy", whose history shows that nothing is changed afterwards.
 on:
   schedule:
     - cron: "47 5 * * *"
@@ -11,10 +12,10 @@ on:
     types: [routes]
   push:
     branches: [main]
-    paths: ["tools/all_routes.py", ".github/workflows/routes.yml"]
+    paths: ["tools/all_routes.py", "tools/accuracy.py", ".github/workflows/routes.yml"]
 
 permissions:
-  contents: write      # asking for a refresh
+  contents: write      # asking for a refresh, and the accuracy branch
 
 concurrency:
   group: routes
@@ -48,3 +49,31 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X POST "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=refresh
+
+  score:
+    needs: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: .ways
+          key: ways-none
+          restore-keys: ways-
+      - name: Score the days not scored yet
+        run: |
+          python3 -m pip install -q --break-system-packages numpy pillow
+          rc=0; git ls-remote -q --exit-code origin refs/heads/accuracy || rc=$?      # 2: no such branch yet; anything else stops here, so no day is lost
+          if [ $rc != 2 ]; then git fetch -q origin accuracy; git show FETCH_HEAD:accuracy.json > accuracy.json; fi
+          python3 tools/accuracy.py score accuracy.json .ways
+      - name: Keep the counts
+        if: always()
+        run: |
+          [ -s accuracy.json ] || exit 0
+          parent=$(git ls-remote origin refs/heads/accuracy | cut -f1)
+          [ -z "$parent" ] || git diff --quiet --no-index <(git show "$parent:accuracy.json") accuracy.json || new=1
+          [ -z "$parent" ] || [ -n "$new" ] || exit 0
+          tree=$(printf '100644 blob %s\taccuracy.json\n' "$(git hash-object -w accuracy.json)" | git mktree)
+          export GIT_AUTHOR_NAME=github-actions GIT_AUTHOR_EMAIL=actions@users.noreply.github.com GIT_COMMITTER_NAME=github-actions GIT_COMMITTER_EMAIL=actions@users.noreply.github.com
+          git push -q origin "$(git commit-tree "$tree" ${parent:+-p "$parent"} -m "Accuracy, days scored: $(grep -c '"day":' accuracy.json)"):refs/heads/accuracy"
