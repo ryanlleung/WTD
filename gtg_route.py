@@ -1003,7 +1003,7 @@ def add_between(edr, est=None, parts=None, model=None):
 # A model learned from how much airliners' vertical rate wobbled in cruise (tools/learn_bumps.py) says where the rough air is
 # from FL240 up, from the official maps and WTD's GFS estimate together. It is never told the place, and sees only what stands for
 # turbulence itself. Wind speed, stability, vorticity and mountain waves are left out on purpose: they helped it find aircraft whose
-# vertical rate wobbles (0.79 against 0.75 in North America), but not the air pilots called rough, probably because aircraft ride smooth waves too.
+# vertical rate wobbles (0.78 against 0.71 in North America), but matched what pilots reported worse, perhaps because aircraft ride smooth waves too.
 BUMP_LEVELS = (240, 270, 300, 320, 340, 363, 390, 414, 450)
 BUMP_ALL = ("official", "official max 3", "official mean 7", "official below", "official above", "official worst", "est", "est mean 5", "est below", "est above",
             *("p " + n for n in BETWEEN_PARTS), *("mean " + n for n in ("ellrod1", "brown2", "frontRi", "deformation", "mountain_wave", "storm")))     # what is kept of each day
