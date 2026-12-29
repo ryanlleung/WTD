@@ -815,7 +815,8 @@ def save_mirror_tile(out_dir, valid, run, edr, cb, prev=None, low=None, between=
     image was there, "c" once the previous run was compared, so a file that gains either
     gets a new name (a phone keeps a file by name and would never fetch it again); "g"
     once it has the levels below the official maps (WTD's estimate from GFS). between: "m" with the
-    levels of BETWEEN, "l" when those are plain lines for lack of GFS."""
+    levels of BETWEEN, "l" when those are plain lines for lack of GFS, "b" learned ones, "f" with where
+    flights were really shaken learned in too (bump_levels)."""
     import gzip
     name = f"{valid:%Y%m%d%H}_{run:%Y%m%d%H}{'s' if cb is not None else ''}{'c' if prev is not None else ''}{'g' if low else ''}{between}.gz"
     with open(os.path.join(out_dir, name), "wb") as f:
@@ -998,6 +999,66 @@ def add_between(edr, est=None, parts=None, model=None):
     return dict(sorted(out.items()))
 
 
+# ---------- where airliners were really shaken
+# A model learned from how much airliners' vertical rate wobbled in cruise (tools/learn_bumps.py) says where the rough air is
+# from FL240 up, from the official maps and WTD's GFS estimate together. It is never told the place, and sees only what stands for
+# turbulence itself. Wind speed, stability, vorticity and mountain waves are left out on purpose: they helped it find aircraft whose
+# vertical rate wobbles (0.78 against 0.71 in North America), but matched what pilots reported worse, perhaps because aircraft ride smooth waves too.
+BUMP_LEVELS = (240, 270, 300, 320, 340, 363, 390, 414, 450)
+BUMP_ALL = ("official", "official max 3", "official mean 7", "official below", "official above", "official worst", "est", "est mean 5", "est below", "est above",
+            *("p " + n for n in BETWEEN_PARTS), *("mean " + n for n in ("ellrod1", "brown2", "frontRi", "deformation", "mountain_wave", "storm")))     # what is kept of each day
+BUMP_INPUTS = tuple(n for n in BUMP_ALL if not any(x in n for x in ("speed", "stability", "vorticity", "divergence", "theta", "mountain", "storm")))    # what the model sees
+
+
+def official_at(edr, fl):
+    """The official maps at any level, a plain line between two of them; blank counts as CALM."""
+    import numpy as np
+    full = lambda x: np.where(edr[x] > 0, edr[x], CALM)
+    if fl in edr:
+        return full(fl).astype("float32")
+    a, b = max(x for x in edr if x < fl), min(x for x in edr if x > fl)
+    return (full(a) + (full(b) - full(a)) * (fl - a) / (b - a)).astype("float32")
+
+
+def bump_inputs(edr, est, parts, fl, names=BUMP_INPUTS):
+    """What the model sees for level fl, [pixels, names]. edr: the official levels; est, parts: from fetch_between(..., LEVEL_HPA)."""
+    import numpy as np
+    k, own, p = BUMP_LEVELS.index(fl), official_at(edr, fl), dict(zip(BETWEEN_PARTS, parts[fl]))
+    lo, hi = BUMP_LEVELS[max(k - 1, 0)], BUMP_LEVELS[min(k + 1, len(BUMP_LEVELS) - 1)]
+    made = {"official": lambda: own, "official max 3": lambda: spread(own, 3, True), "official mean 7": lambda: spread(own, 7), "official below": lambda: official_at(edr, lo),
+            "official above": lambda: official_at(edr, hi), "official worst": lambda: np.max([official_at(edr, x) for x in WAFS_LEVELS if x >= 240], 0),
+            "est": lambda: est[fl], "est mean 5": lambda: spread(est[fl], 5), "est below": lambda: est[lo], "est above": lambda: est[hi]}
+    get = lambda n: made[n]() if n in made else p[n[2:]] if n[:2] == "p " else spread(p[n[5:]], 7)
+    return np.stack([get(n).ravel() for n in names], 1).astype("float32")
+
+
+def bump_model(site):
+    """The published model of tools/learn_bumps.py, or None: then the official maps stand as they are."""
+    import gzip
+    try:
+        import lightgbm
+        get = lambda name: http_get(f"{site.rstrip('/')}/data/bumps/{name}", timeout=60, tries=2)
+        ix = json.loads(get("index.json"))
+        if not ix.get("better") or ix["inputs"] != list(BUMP_INPUTS):
+            return None
+        return lightgbm.Booster(model_str=gzip.decompress(get("model.txt.gz")).decode()), ix["cuts"]
+    except Exception as e:
+        log(f"  no model from flights, so the official maps as they are: {e}")
+        return None
+
+
+def bump_levels(edr, est, parts, model, step=1):
+    """The levels from FL240 up as the model has them, in the official maps' steps. edr: the official levels; est, parts: fetch_between(..., LEVEL_HPA).
+    step 2 asks for every other pixel only, four times as fast: enough for the run before, which is compared within two pixels anyway (grow)."""
+    import numpy as np
+    shape, out = edr[340].shape, {}
+    for fl in BUMP_LEVELS:
+        x = bump_inputs(edr, est, parts, fl).reshape(*shape, -1)[::step, ::step]
+        v = between_values(model[0].predict(x.reshape(-1, x.shape[-1]), raw_score=True), model[1]).reshape(x.shape[:2])
+        out[fl] = np.repeat(np.repeat(v, step, 0), step, 1)[:shape[0], :shape[1]]
+    return out
+
+
 # ---------- how the rough air moves from one map to the next
 # Between two maps three hours apart a patch travels; fading one map into the other made narrow patches vanish half way.
 # For a node every 6 degrees, the shift of its surroundings (EDR above calm summed over the official heights, a degree a
@@ -1112,7 +1173,8 @@ def mirror(out_dir, hours=51, now=None, low=True, site=None):
     old = {x["utc"]: x for x in ix["times"]} if ix and bool(ix.get("low_run")) == low else {}
     copy = lambda o: o if o and site_file(site, "wafs", o["file"], out_dir, lambda body: bool(gzip.decompress(body))) else None
     model = between_model(site) if low and site else None
-    mend = lambda o: not o.get("between") or model and o["between"] != "learned"    # its levels in between can be better now
+    bumps = bump_model(site) if low and site else None
+    mend = lambda o: not o.get("between") or model and o["between"] != "learned" or bool(bumps) != bool(o.get("bumps"))    # its levels can be better now
     with ThreadPoolExecutor(6) as ex:
         better = dict(zip(valid, ex.map(lambda t: improves(t, now, old.get(iso(t))) or low and iso(t) in old and mend(old[iso(t)]), valid)))
         kept = dict(zip(valid, ex.map(lambda t: None if better[t] else copy(old.get(iso(t))), valid)))
@@ -1138,17 +1200,19 @@ def mirror(out_dir, hours=51, now=None, low=True, site=None):
         est = parts = None
         for back in (0, 6) if low else ():   # the maps' own GFS run, else the one before
             try:
-                est, parts = fetch_between(run - timedelta(hours=back), int((t - run).total_seconds() // 3600) + back)
-                est = fit_between(est, edr)
+                raw, parts = fetch_between(run - timedelta(hours=back), int((t - run).total_seconds() // 3600) + back, LEVEL_HPA if bumps else None)
+                est = fit_between(raw, edr)
                 break
             except Exception as e:
                 log(f"  between the maps' levels for {t:%d %b %H:%MZ}: {e}")
         if low:
-            edr, prev = add_between(edr, est, parts, model), prev and add_between(prev, est, parts, model)
-        name = save_mirror_tile(out_dir, t, run, edr, cb, prev, lows.get(t), ("b" if est and model else "m" if est else "l") if low else "")
+            shaken = bool(est and bumps)
+            new = lambda e, step: {**add_between(e, est, parts, model), **(bump_levels(e, raw, parts, bumps, step) if shaken else {})}
+            edr, prev = new(edr, 1), prev and new(prev, 2)
+        name = save_mirror_tile(out_dir, t, run, edr, cb, prev, lows.get(t), ("f" if shaken else "b" if est and model else "m" if est else "l") if low else "")
         log(f"  {t:%d %b %H:%MZ} from the {run:%d %b %HZ} run" + (f", compared with the {pr:%HZ} run" if prev is not None else ""))
         return {"utc": iso(t), "file": name, "run": run.strftime("%Y-%m-%dT%HZ"),
-                "storms": cb is not None, "prev_run": pr.strftime("%Y-%m-%dT%HZ") if prev is not None else None, "between": ("learned" if model else "rule") if est else False}
+                "storms": cb is not None, "prev_run": pr.strftime("%Y-%m-%dT%HZ") if prev is not None else None, "between": ("learned" if model else "rule") if est else False, "bumps": bool(low and shaken)}
     with ThreadPoolExecutor(2) as ex:        # two times at once, four images each
         kept.update(zip(fresh, ex.map(one, fresh)))
     times = [kept[t] for t in valid if kept.get(t)]
@@ -1171,6 +1235,8 @@ def mirror(out_dir, hours=51, now=None, low=True, site=None):
     }
     if low:
         index["note"] += " Between those levels, from 30,000 ft, NOAA's GFS wind forecast says how the turbulence changes with height."
+    if any(x.get("bumps") for x in times):
+        index["note"] += " From 24,000 ft up WTD moves the rough air to where flights were really shaken in air like it (flight data: adsb.lol, ODbL)."
     if has_low:
         index["note"] += (" Below 14,000 ft there is no official forecast: WTD's own estimate from NOAA's GFS (wind near the "
                           "ground, rising air on sunny days, wind shear, mountain waves, showers), with cloud, icing and rain.")

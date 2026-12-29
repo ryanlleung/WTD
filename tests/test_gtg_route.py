@@ -2,6 +2,7 @@
 
 Run:  python -m pytest tests   or   python tests/test_gtg_route.py
 """
+import gzip
 import json
 import math
 import os
@@ -12,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
 import gtg_route as g  # noqa: E402
 
 LISTING = """
@@ -1471,6 +1473,85 @@ def test_false_jumps_dropped_from_flown_paths():
     hold = line[:3] + [line[1], line[2]] + line[3:]                                    # so does holding near the airport
     assert tr.drop_jumps(hold) == hold
     assert tr.drop_jumps([]) == [] and tr.drop_jumps(line[:2]) == line[:2]
+
+
+def bump_trace(shake, turn=0, climb=0, kind="B789"):
+    """A made-up aircraft (no real one): 50 min of cruise, a point every 20 s, its vertical rate jumping by `shake` ft/min each time."""
+    return json.dumps({"icao": "000000", "t": kind, "timestamp": 1000000 * 86400.0, "trace": [
+        [20.0 * i, 10 + i / 100, 20.0, 35000 + climb * i, 480, 90, 0, shake * (-1) ** i + 200 * math.sin(i / 30), None, "adsb_icao", None, None, None, turn] for i in range(150)]}).encode()
+
+
+def test_bumps_from_tracks():
+    """The wobble is what jumps from point to point: not a smooth wave, not a climb, not a turn, and jets only."""
+    import learn_bumps as lb
+    calm, rough = lb.stretches(bump_trace(0)), lb.stretches(gzip.compress(bump_trace(150)))
+    assert len(calm) == len(rough) == 3 and max(x[5] for x in calm) < 5 and min(x[5] for x in rough) > 200, (calm, rough)
+    assert abs(rough[0][3] - 350) < 1 and lb.TYPES[rough[0][4]] == "B789"
+    assert not lb.stretches(bump_trace(150, turn=20)) and not lb.stretches(bump_trace(150, climb=100)) and not lb.stretches(bump_trace(150, kind="C172")) and not lb.stretches(b"no")
+    r = lb.bumpiness(np.array([0, 0, 0, 1, 1, 1]), np.array([1., 2, 3, 30, 20, 10]))
+    assert np.allclose(r, [1 / 6, 1 / 2, 5 / 6, 5 / 6, 1 / 2, 1 / 6])                    # ranked among its own type
+
+
+def test_bump_model_gate():
+    """The learned maps are used only while they beat NOAA's, everywhere together and in no part of the world worse."""
+    import learn_bumps as lb
+    a = {r: [10000, 300, 3000, 150, 1000, 75] for r in lb.REGIONS}
+    b = {r: [10000, 300, 3000, 180, 1000, 100] for r in lb.REGIONS}
+    ok = {"noaa": [.7, .6], "learned": [.72, .61]}
+    assert lb.better(a, b, ok) and not lb.better(a, a, ok) and not lb.better(b, a, ok)
+    assert not lb.better(a, b) and not lb.better(a, b, {"noaa": [.7, .6], "learned": [.72, .6]})     # pilots have the last word
+    assert abs(lb.agrees(np.array([0, 0, 1, 2]), np.array([0, .15, .15, .2]), 1) - 3.5 / 4) < 1e-9
+    assert not lb.better(a, {**b, "East Asia": [10000, 300, 3000, 120, 1000, 75]}, ok)
+    assert not lb.better(a, {**a, "everywhere": [10000, 300, 4000, 180, 2000, 105]}, ok)   # more found only by showing more
+    get = g.http_get
+    try:
+        for ix in ({"better": False, "inputs": list(g.BUMP_INPUTS), "cuts": []}, {"better": True, "inputs": ["other"], "cuts": []}):
+            g.http_get = lambda url, **k: json.dumps(ix).encode() if url.endswith("index.json") else gzip.compress(b"")
+            assert g.bump_model("https://example.invalid") is None
+        def gone(url, **k):
+            raise OSError("gone")
+        g.http_get = gone
+        assert g.bump_model("https://example.invalid") is None                          # nothing published: NOAA's maps as they are
+    finally:
+        g.http_get = get
+
+
+def test_bumps_learned_and_laid_on_the_maps():
+    """Learned from made-up stretches that are bumpy where the wind shear is: the maps then show it there, as much of it as NOAA has."""
+    try:
+        import lightgbm  # noqa: F401
+    except ImportError:
+        return
+    import numpy as np
+    import learn_bumps as lb
+    rng, n, days, i = np.random.default_rng(3), 3000, {}, g.BUMP_INPUTS.index("est")
+    for d in range(1, 13):                                                              # synthetic
+        X = rng.random((n, len(g.BUMP_INPUTS))).astype("float32")
+        off = np.where(rng.random(n) < .1, .21, np.where(rng.random(n) < .3, .15, 0)).astype("float32")
+        X[:, 0] = off
+        days[f"202601{d:02d}"] = {"type": np.zeros(n, "u1"), "rms": X[:, i] + .2 * rng.random(n), "lat": rng.integers(-10, 60, n), "lon": rng.integers(-130, 140, n), "X": X, "off": off,
+                               "said": (X[:900, i] * 3).astype("i1"), "said_X": X[:900], "said_off": off[:900]}
+    a, b, p = lb.compare(days)
+    assert lb.better(a, b, p) and p["reports"] == 12 * 900 and b["everywhere"][5] > 3 * a["everywhere"][5]
+    assert abs(b["everywhere"][4] / a["everywhere"][4] - 1) < .25                       # no more rough air than NOAA's
+    z = {k: np.concatenate([x[k] for x in days.values()]) for k in ("type", "rms", "X", "off")}
+    model, cuts = lb.teach(z["X"], lb.bumpiness(z["type"], z["rms"]), z["off"], trees=5)
+    assert [c[0] for c in cuts] == [.15, .21] and cuts[0][1] < cuts[1][1]
+
+    class Est:                                                                         # stands in for the model, which is slow on whole maps
+        def predict(self, x, raw_score):
+            return x[:, g.BUMP_INPUTS.index("est")]
+    shape = (g.WAFS_SIZE[1], g.WAFS_SIZE[0]); edr = {fl: np.zeros(shape, "float32") for fl in g.WAFS_LEVELS}
+    edr[340][100:140, 100:140] = .21
+    est = {fl: np.full(shape, .1, "float32") for fl in g.LEVEL_HPA}
+    parts = {fl: np.full((len(g.BETWEEN_PARTS), *shape), .5, "float32") for fl in est}
+    est[340][300:340, 300:340] = 1.0
+    assert abs(g.official_at(edr, 320)[120, 120] - (.21 + .12) / 2) < .01 and abs(g.official_at(edr, 340)[0, 0] - g.CALM) < 1e-6
+    out = g.bump_levels(edr, est, parts, (Est(), [[.15, .5], [.21, .9]]))
+    assert set(out) == set(g.BUMP_LEVELS) and out[340].shape == shape
+    half = g.bump_levels(edr, est, parts, (Est(), [[.15, .5], [.21, .9]]), 2)[340]
+    assert half.shape == shape and np.mean(half != out[340]) < .001
+    assert out[340][320, 320] >= .2 and out[340][120, 120] < .2 and out[450][320, 320] < .2
 
 
 if __name__ == "__main__":

@@ -12,10 +12,10 @@ on:
     types: [routes]
   push:
     branches: [main]
-    paths: ["tools/all_routes.py", "tools/accuracy.py", ".github/workflows/routes.yml"]
+    paths: ["tools/all_routes.py", "tools/accuracy.py", "tools/learn_bumps.py", ".github/workflows/routes.yml"]
 
 permissions:
-  contents: write      # asking for a refresh, and the accuracy branch
+  contents: write      # asking for a refresh, and the branches accuracy and bumps
 
 concurrency:
   group: routes
@@ -77,3 +77,33 @@ jobs:
           tree=$(printf '100644 blob %s\taccuracy.json\n' "$(git hash-object -w accuracy.json)" | git mktree)
           export GIT_AUTHOR_NAME=github-actions GIT_AUTHOR_EMAIL=actions@users.noreply.github.com GIT_COMMITTER_NAME=github-actions GIT_COMMITTER_EMAIL=actions@users.noreply.github.com
           git push -q origin "$(git commit-tree "$tree" ${parent:+-p "$parent"} -m "Accuracy, days scored: $(grep -c '"day":' accuracy.json)"):refs/heads/accuracy"
+
+  # Where airliners were really shaken, and the model learned from it (tools/learn_bumps.py). Kept on the branch "bumps", one commit
+  # replaced each time: WTD's own copy, should the flight archive stop one day.
+  bumps:
+    needs: read
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt orjson
+      - name: Read the days not in yet, and learn
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          rc=0; git ls-remote -q --exit-code origin refs/heads/bumps || rc=$?      # 2: no such branch yet; anything else stops here, so nothing is lost
+          mkdir .bumps
+          if [ $rc != 2 ]; then git fetch -q --depth 1 origin bumps; git archive FETCH_HEAD | tar x -C .bumps; fi
+          python tools/learn_bumps.py read .bumps
+      - name: Keep them
+        if: always()
+        run: |
+          cd .bumps && [ -n "$(ls)" ] || exit 0
+          export GIT_INDEX_FILE=$RUNNER_TEMP/bumps.index GIT_AUTHOR_NAME=github-actions GIT_AUTHOR_EMAIL=actions@users.noreply.github.com GIT_COMMITTER_NAME=github-actions GIT_COMMITTER_EMAIL=actions@users.noreply.github.com
+          G="git --git-dir=$GITHUB_WORKSPACE/.git --work-tree=."
+          $G add -A -f . && tree=$($G write-tree)
+          [ "$tree" != "$($G rev-parse -q --verify 'FETCH_HEAD^{tree}')" ] || exit 0
+          $G push -q -f origin "$($G commit-tree "$tree" -m "Bumps measured, and the model learned from them (tools/learn_bumps.py)"):refs/heads/bumps"
