@@ -26,6 +26,7 @@ JOBS = [
     ("tests", ["tests/test_gtg_route.py"], None, 5, None),
     ("forecast maps", ["gtg_route.py", "--mirror", "{}"], "data/wafs", 20, None),
     ("levels between", ["tools/learn_between.py", "{}"], "data/model", 15, ["index.json", "model.txt.gz"]),   # for the next refresh's forecast maps
+    ("hours between", ["tools/learn_middle.py", "{}"], "data/middle", 20, ["index.json", "model.txt.gz"]),   # the same
     ("learned from flights", ["tools/learn_bumps.py", "publish", "{}"], "data/bumps", 3, ["index.json", "model.txt.gz"]),   # the same
     ("winds", ["gtg_route.py", "--mirror-winds", "{}"], "data/wind", 10, ["index.json"]),
     ("warnings", ["tools/sigmets.py", "{}"], "data/sigmet", 4, ["latest.json"]),

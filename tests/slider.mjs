@@ -56,11 +56,22 @@ check(middle(90, 60)[0] === 8 && rd(90, 60, 160, 7) === rd(90, 60, 160, 717), "n
 { const b = new Uint8Array(3000).map((_, i) => 60 + (i * 7919) % 140), F = K.flowGrid(Buffer.from(b).toString("base64")), U = new Float32Array(gx), V = new Float32Array(gx), m = [0, 0]; let off = 0;
   for (const y of [0, 37, 151, 299]) { K.flowRow(ly, { F, sh: 2 }, y, 0, gx, U, V); for (let x = 0; x < gx; x++) { K.flowRead(F, -75 + (y + .5) / 2, -180 + (x + .5) / 2, m); off = Math.max(off, Math.abs(U[x] - 2 * m[0]), Math.abs(V[x] - 2 * m[1])); } } check(off < 1e-2, "a row of it at once is the same", off); }
 
+// ---------- a map half way between them: it is that map there, the band goes on moving on either side, and a map's own hour stays its own
+{ const l2 = { ...ly, th: [band(5), null] };
+  const rh = (t, k, x) => { const Q = K.layPair(l2, t, k), m = K.layPlace(l2, Q, x, 160, new Float64Array(12)); return K.betweenMaps(K.layRead(Q.A, 0, m, 0, 12), K.layRead(Q.B, 0, m, 6, 12), Q.wt); };
+  let same = true; for (let x = 0; x < gx; x++) if (rh(90, 340, x) !== (l2.th[0][160 * gx + x] || 12) || rh(0, 340, x) !== rd(0, 340, 160, x) || rh(180, 340, x) !== rd(180, 340, 160, x)) same = false;
+  check(same, "with a map half way, each of the three is itself at its own time", null);
+  const at = t => { let s = 0, n = 0; for (let x = -20; x < 40; x++) if (rh(t, 340, (x + gx) % gx) >= 20) { s += x; n++; } return n ? s / n : NaN; }; let worst = 0, last = at(0); for (let t = 5; t <= 180; t += 5) { const v = at(t); worst = Math.max(worst, Math.abs(v - last)); last = v; }
+  check(worst <= 1.6, "and the band moves on through it without a jump", worst);
+  const a = K.layPair(l2, 40, 340), b = K.layPair(l2, 140, 340); check(a.a === ly.tl[0] && a.b === ly.tl[1] && a.first && !b.first && Math.abs(b.w - 140 / 180) < 1e-9 && a.B === l2.th[0] && b.A === l2.th[0] && Math.abs(b.wt - 5 / 9) < 1e-9, "storms, cloud and how sure still come from NOAA's own maps", null); }
+
 // ---------- the status and the map say the same between two maps: both count calm air as CALM
 { const B = new Function("WX", "rad", "D", bracketSrc + cut("// ---------- how the rough air moves", "// ---------- interpolation over") + cut("function edrFl(", "function edrAt(") + cut("function tileValue(", "// The largest value within r pixels") + "; return { stepsBetween, edrFl, tileBumps };");
   const [w, h] = [900, 600], tile = v => new Uint8Array(w * h * 2).fill(v), wx = { size: [w, h], lat: 75.94, lon: 179.98, no_data: 255, thresholds: { moderate: .2 }, levels_fl: [340, 390], est_below_fl: 140 }, P = [{ lat: 40, lon: 10 }], f = B(wx, rad, { levels_fl: [340, 390] });
   const [one, two] = f.stepsBetween(tile(0), tile(21), null, P, [340, 390]), want = q => K.betweenMaps(.12, .21, q);
   check(Math.abs(one[0][0] - want(1 / 3)) < 1e-3 && Math.abs(two[0][0] - want(2 / 3)) < 1e-3, "the route's steps between two maps follow the map's rule", [one, two]);
+  const q3 = f.stepsBetween(tile(0), tile(21), null, P, [340, 390], tile(30));
+  check(q3.length === 3 && q3[1][0][0] === .3 && Math.abs(q3[0][0][0] - K.betweenMaps(.12, .3, .5)) < 1e-3 && Math.abs(q3[2][0][0] - K.betweenMaps(.3, .21, .5)) < 1e-3, "with a map half way the route's steps go through it", q3);
   check(f.edrFl([.21, 0], 360) <= f.edrFl([.21, .13], 360) + 1e-9, "a calm level is never rougher than one with a little in it", null);
   const spot = (vals, fl = 340) => { const t = tile(0), c = Math.floor((10 + wx.lon) / (2 * wx.lon) * w), mc = la => Math.log(Math.tan(Math.PI / 4 + la * rad / 2)), r = Math.floor((mc(wx.lat) - mc(40)) / (2 * mc(wx.lat)) * h); vals.forEach((v, i) => { t[(r - 1 + Math.floor(i / 3)) * w + c - 1 + i % 3] = v; }); wx.levels_fl = [fl, 390]; return f.tileBumps(t, 0, 40, 10); };
   check(spot([21, 0, 0, 0, 0, 0, 0, 0, 0]) === .21, "moderate anywhere near the route counts", null);

@@ -1354,6 +1354,63 @@ def test_flow_between_maps():
     assert new[0]["flow"] == "kept" and "flow" not in new[1]
 
 
+def test_map_half_way():
+    """One more map half way between two: rough air moved half the way, the model asked only where something is near, the page's own rule
+    low down, and a map made from the same two files taken over instead of made again."""
+    import gzip
+    import tempfile
+    import types
+    H, W = g.WAFS_SIZE[1], g.WAFS_SIZE[0]
+    way = np.zeros((25, 60, 2)); way[..., 0] = 4
+    east, down = g.flow_pixels(way)
+    assert abs(east - 4 * W / (2 * g.WAFS_LON)).max() < 1e-3 and not down.any()
+    a, b = np.full((H, W), g.CALM, "float32"), np.full((H, W), g.CALM, "float32")
+    a[300:310, 895:900] = .3; b[300:310, 5:10] = .3                      # ten pixels on, across 180 degrees
+    x, y = g.half_way(a, b, (east, down))
+    assert np.allclose(x[305, [0, 4]], .3, atol=.02) and np.allclose(x, y, atol=.02) and abs(g.middle_rule(x, y)[305, 450] - g.CALM) < 1e-6
+    levels = [*g.LOW_LEVELS, *sorted([*g.WAFS_LEVELS, *g.BETWEEN])]
+
+    class Booster:
+        asked = 0
+
+        def __init__(self, model_str=None):
+            pass
+
+        def predict(self, X, num_threads=0):
+            Booster.asked += len(X)
+            return X[:, 0]
+    was = g.fetch_between, sys.modules.get("lightgbm")
+    shape = (len(g.BETWEEN_PARTS), H, W)
+    g.fetch_between = lambda run, fhr, want, parts=True: ({fl: np.full((H, W), .05, "float32") for fl in want}, {fl: np.zeros(shape, "float32") for fl in want})
+    sys.modules["lightgbm"] = types.SimpleNamespace(Booster=Booster)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            def write(name, at):
+                t = np.zeros((len(levels) + 2, H, W), "uint8"); t[:len(levels), 300:330, at:at + 30] = 31; t[-1] = 7        # the last two aren't levels
+                with open(os.path.join(tmp, name), "wb") as f:
+                    f.write(gzip.compress(g.encode_runs(t)))
+            write("2030011500_2030011418scgb.gz", 400); write("2030011503_2030011418cgb.gz", 400)
+            times = [{"utc": "2030-01-15T00:00:00Z", "file": "2030011500_2030011418scgb.gz", "run": "2030-01-14T18Z"}, {"utc": "2030-01-15T03:00:00Z", "file": "2030011503_2030011418cgb.gz", "run": "2030-01-14T18Z"}]
+            g.add_middles(times, tmp, levels, None)
+            assert "mid" not in times[0]                                       # no model: the page fills the time itself
+            name = "2030011500_2030011418gb-2030011503_2030011418gbh.gz"
+            job = (tmp, times[0]["file"], times[1]["file"], name, levels, g.parse_run("2030-01-14T18Z"), 9, ("", [[.15, .14], [.31, .25]]))
+            assert g.make_middle(job) == name
+            with open(os.path.join(tmp, name), "rb") as f:
+                t = g.decode_runs(gzip.decompress(f.read()), len(levels) * H * W).reshape(len(levels), H, W)
+            assert (t[:, 315, 415] == 31).all() and not t[:, 100, 100].any() and 0 < Booster.asked < 9 * H * W / 50
+            kept, g.site_file = g.site_file, lambda site, folder, n, out, check: n == name
+            try:
+                g.add_middles(times, tmp, levels, None, "site", [{"mid": name}])
+            finally:
+                g.site_file = kept
+            assert times[0]["mid"] == name and "mid" not in times[1]
+    finally:
+        g.fetch_between = was[0]
+        if was[1]: sys.modules["lightgbm"] = was[1]
+        else: del sys.modules["lightgbm"]
+
+
 def test_copy_takes_over_what_is_current():
     """A refresh fetches from NOAA only what is better than the published copy, and never goes back to an older run."""
     import tempfile
