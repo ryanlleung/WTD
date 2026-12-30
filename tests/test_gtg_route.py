@@ -1411,6 +1411,37 @@ def test_map_half_way():
         else: del sys.modules["lightgbm"]
 
 
+def test_maps_half_way_come_in_a_refresh_of_their_own():
+    """A refresh publishes NOAA's maps without waiting for the maps half way, and asks for another only when that one has work to do."""
+    import json
+    import tempfile
+    import time
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+    import learn_middle as lm
+    was = os.environ.get("WTD_EXTRA")
+    try:
+        for v, wait in ((None, False), ("1", False), ("0", True)):
+            os.environ.pop("WTD_EXTRA", None)
+            if v: os.environ["WTD_EXTRA"] = v
+            assert g.middles_wait() is wait
+    finally:
+        os.environ.pop("WTD_EXTRA", None)
+        if was is not None: os.environ["WTD_EXTRA"] = was
+    row = lambda h, run="2030-01-14T18Z", **k: {"utc": f"2030-01-15T{h:02}:00:00Z", "run": run, "storms": True, **k}
+    with tempfile.TemporaryDirectory() as tmp:
+        def due(made, *times):
+            for folder, body in (("middle", {"code": lm.CODE, "made": made}), ("wafs", {"times": times})):
+                os.makedirs(os.path.join(tmp, folder), exist_ok=True)
+                with open(os.path.join(tmp, folder, "index.json"), "w") as f:
+                    json.dump(body, f)
+            return lm.due(tmp)
+        assert lm.due(tmp)                                                    # no model yet
+        now = time.time()
+        assert due(now, row(0), row(3)) and not due(now, row(0, mid="x"), row(3)) and not due(now, row(0), row(6))
+        assert not due(now, row(0, "2030-01-15T00Z"), row(3)) and not due(now, row(0), {**row(3), "storms": False})   # a run still coming in
+        assert due(now - 9 * 86400, row(0, mid="x"), row(3))
+
+
 def test_copy_takes_over_what_is_current():
     """A refresh fetches from NOAA only what is better than the published copy, and never goes back to an older run."""
     import tempfile

@@ -1295,6 +1295,11 @@ def make_middles(jobs):
     return [make_middle(j, kept) for j in jobs]
 
 
+def middles_wait():
+    """Whether this refresh leaves the slow work of the maps half way to the one after it (WTD_EXTRA in forecast.yml)."""
+    return os.environ.get("WTD_EXTRA") == "0"
+
+
 def add_middles(times, out_dir, levels, model, site=None, old=(), workers=None):
     """Give each entry of times (3 h apart, in order) the file of the map half way to the next ("mid"). One made from the same two maps
     is taken over from the site."""
@@ -1400,7 +1405,7 @@ def mirror(out_dir, hours=51, now=None, low=True, site=None):
     LV = (list(LOW_LEVELS) if has_low else []) + sorted([*WAFS_LEVELS, *(BETWEEN if low else ())])
     add_flow(times, out_dir, [k for k, fl in enumerate(LV) if fl in WAFS_LEVELS], ix["times"] if old else ())
     if low and site:
-        add_middles(times, out_dir, LV, middle_model(site), site, ix["times"] if old else ())
+        add_middles(times, out_dir, LV, None if middles_wait() else middle_model(site), site, ix["times"] if old else ())
     index = {
         "version": 2, "code": code_id(), "generated_utc": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "times": times, "coding": "runs",
         "format": "gzip of encode_runs: the 900x600 levels stacked top to bottom, then the storm cover, then the "
