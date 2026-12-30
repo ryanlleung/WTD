@@ -2,7 +2,7 @@
 //   node tests/status.mjs   (prints PASS/FAIL lines)
 import fs from "node:fs";
 const src = fs.readFileSync(new URL("../site/app.js", import.meta.url), "utf8"), i = src.indexOf("function worstSpell("), j = src.indexOf("const hm = m =>", i);
-const { worstSpell: worst, offMin, roughSpells } = new Function(src.slice(i, j) + "; return { worstSpell, offMin, roughSpells };")();
+const { worstSpell: worst, offMin, roughSpells, trackCat } = new Function(src.slice(i, j) + "; return { worstSpell, offMin, roughSpells, trackCat };")();
 let bad = 0; const check = (what, cats, want, dur = (cats.length - 1) * 5) => { const got = worst(t => cats[t / 5], dur), ok = got.join() === want.join(); console.log((ok ? "PASS " : "FAIL ") + what + (ok ? "" : "  " + JSON.stringify([got, want]))); if (!ok) bad++; };
 check("a short spell at takeoff, a longer one later: the longer", [2, 2, 0, 1, 2, 2, 2, 2, 1, 0], [2, 20, 40]);
 check("two as long: the first", [0, 2, 2, 0, 2, 2, 0], [2, 5, 15]);
@@ -18,5 +18,11 @@ check("no forecast", [-1, -1], [-1, 0, 0]);
   say("it grows along a long flight and never shrinks", all.every((v, k) => !k || v >= all[k - 1]) && all[15] >= all[0] + 15, all);
   const cats = [2, 0, 0, 1, 1, 0, 1, 0, 0, 0, 1], sp = c => JSON.stringify(roughSpells(t => c[t / 5], (c.length - 1) * 5));
   say("with moderate air only that is marked", sp(cats) === "[[0,5]]", sp(cats)); say("else light, a short gap within a spell", sp([0, ...cats.slice(1)]) === "[[15,35],[50,50]]", sp([0, ...cats.slice(1)]));
+}
+{ // the time slider's track in 90 stretches of a 15 h flight, about 10 min each: a 5 min moderate spell anywhere shows, a light one only where it stands
+  const n = 90, dur = 900, track = at => Array.from({ length: n }, (_, k) => trackCat(at, k / n * dur, (k + 1) / n * dur)), miss = [];
+  for (let m = 0; m < dur; m += 5) if (track(t => Math.abs(t - m) < 2.5 ? 2 : 0).filter(c => c === 2).length !== 1) miss.push(m);
+  const ok = !miss.length && track(t => t >= 100 && t <= 200 ? 1 : 0).filter(c => c).length === 10 && track(t => t > 450 ? -1 : 0).filter(c => c < 0).length === 45;
+  console.log((ok ? "PASS " : "FAIL ") + "a short moderate spell is on the time slider's track" + (ok ? "" : "  " + JSON.stringify(miss))); if (!ok) bad++;
 }
 process.exit(bad ? 1 : 0);
