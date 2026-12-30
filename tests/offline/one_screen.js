@@ -12,9 +12,9 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
 (async () => {
   if (OUT) require("fs").mkdirSync(OUT, { recursive: true });
   const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
-  const open = async (width, height, scheme, flight = WF) => {
+  const open = async (width, height, scheme, flight = WF, sig = SIG) => {
     const ctx = await browser.newContext({ reducedMotion: "reduce", viewport: { width, height }, colorScheme: scheme, serviceWorkers: "block" }); await ctx.clock.setFixedTime(NOW);
-    await ctx.route("**/data/sigmet/latest.json", r => r.fulfill({ json: SIG })); await ctx.route("https://**", r => r.abort());
+    await ctx.route("**/data/sigmet/latest.json", r => r.fulfill({ json: sig })); await ctx.route("https://**", r => r.abort());
     const page = await ctx.newPage(); page.errs = []; page.on("pageerror", e => page.errs.push(String(e)));
     if (flight) await page.addInitScript(`localStorage.getItem("wtd:wf") || localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify(flight))})`);
     await page.goto(BASE + "/WTD/"); if (flight) await page.waitForSelector("#stage", { state: "visible", timeout: 60000 }); await sleep(3000); return page;
@@ -102,6 +102,8 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
   check(/turbulence/i.test(await page.locator("#warnTop").textContent()) && await page.locator("#warnTop").isVisible(), "a warning ahead shows on the screen", await page.locator("#warnTop").textContent());
   { const p = await open(412, 820, "light", { ...WF, depMs: NOW - 3.5 * 3600e3 }), w = await p.evaluate(() => [document.getElementById("nowCat").textContent, document.getElementById("nextHour").textContent, document.querySelectorAll("#mapTW i").length]);
     check(w[0] === "Severe possible" && /^forecast/.test(w[1]) && w[2] === 1, "inside a warning the big status and the time slider say so too", w); await p.context().close(); }
+  { const p = await open(360, 640, "dark", { ...WF, depMs: NOW + 3 * 3600e3 }, { ...SIG, sigmets: [] }), w = await p.evaluate(() => { const r = i => document.getElementById(i).getBoundingClientRect(); return [nowCat.textContent, nextHour.textContent, document.getElementById("belt").hidden, r("belt").right - document.getElementById("nowLeft").parentNode.getBoundingClientRect().left, r("belt").top - r("nowCat").bottom]; });
+    check(w[0] === "Bumps possible" && /^moderate (at takeoff|after .+), ~\d/.test(w[1]) && !w[2] && w[3] < 0 && w[4] < 0, "a moderate patch is bumps possible, with how strong, about how long and the belt beside it", w); await p.context().close(); }
   { const o = await page.evaluate(() => { const r = i => document.getElementById(i).getBoundingClientRect(), w = r("warnTop"); return [w.top - r("status").bottom, r("sliders").top - w.bottom, r("mapCtl").left - w.right]; });
     check(o[0] > 100 && o[1] >= 0 && o[1] < 20 && o[2] >= 0, "it stands at the foot of the map, clear of the status, the sliders and the map's buttons", o);
     const at = () => page.evaluate(() => { const e = ["updMsg", "trkProg"].map(i => document.getElementById(i)), h = e.map(x => x.hidden), w = document.getElementById("warnTop").getBoundingClientRect(), c = [...document.querySelectorAll("#stage .ctl")].filter(x => x.getClientRects().length).map(x => x.getBoundingClientRect());

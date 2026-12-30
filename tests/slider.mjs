@@ -57,9 +57,13 @@ check(middle(90, 60)[0] === 8 && rd(90, 60, 160, 7) === rd(90, 60, 160, 717), "n
   for (const y of [0, 37, 151, 299]) { K.flowRow(ly, { F, sh: 2 }, y, 0, gx, U, V); for (let x = 0; x < gx; x++) { K.flowRead(F, -75 + (y + .5) / 2, -180 + (x + .5) / 2, m); off = Math.max(off, Math.abs(U[x] - 2 * m[0]), Math.abs(V[x] - 2 * m[1])); } } check(off < 1e-2, "a row of it at once is the same", off); }
 
 // ---------- the status and the map say the same between two maps: both count calm air as CALM
-{ const B = new Function("WX", "rad", "D", bracketSrc + cut("// ---------- how the rough air moves", "// ---------- interpolation over") + cut("function edrFl(", "function edrAt(") + cut("function tileValue(", "// The largest value within r pixels") + "; return { stepsBetween, edrFl };");
-  const [w, h] = [900, 600], tile = v => new Uint8Array(w * h * 2).fill(v), wx = { size: [w, h], lat: 75.94, lon: 179.98, no_data: 255 }, P = [{ lat: 40, lon: 10 }], f = B(wx, rad, { levels_fl: [340, 390] });
+{ const B = new Function("WX", "rad", "D", bracketSrc + cut("// ---------- how the rough air moves", "// ---------- interpolation over") + cut("function edrFl(", "function edrAt(") + cut("function tileValue(", "// The largest value within r pixels") + "; return { stepsBetween, edrFl, tileBumps };");
+  const [w, h] = [900, 600], tile = v => new Uint8Array(w * h * 2).fill(v), wx = { size: [w, h], lat: 75.94, lon: 179.98, no_data: 255, thresholds: { moderate: .2 }, levels_fl: [340, 390], est_below_fl: 140 }, P = [{ lat: 40, lon: 10 }], f = B(wx, rad, { levels_fl: [340, 390] });
   const [one, two] = f.stepsBetween(tile(0), tile(21), null, P, [340, 390]), want = q => K.betweenMaps(.12, .21, q);
   check(Math.abs(one[0][0] - want(1 / 3)) < 1e-3 && Math.abs(two[0][0] - want(2 / 3)) < 1e-3, "the route's steps between two maps follow the map's rule", [one, two]);
-  check(f.edrFl([.21, 0], 360) <= f.edrFl([.21, .13], 360) + 1e-9, "a calm level is never rougher than one with a little in it", null); }
+  check(f.edrFl([.21, 0], 360) <= f.edrFl([.21, .13], 360) + 1e-9, "a calm level is never rougher than one with a little in it", null);
+  const spot = (vals, fl = 340) => { const t = tile(0), c = Math.floor((10 + wx.lon) / (2 * wx.lon) * w), mc = la => Math.log(Math.tan(Math.PI / 4 + la * rad / 2)), r = Math.floor((mc(wx.lat) - mc(40)) / (2 * mc(wx.lat)) * h); vals.forEach((v, i) => { t[(r - 1 + Math.floor(i / 3)) * w + c - 1 + i % 3] = v; }); wx.levels_fl = [fl, 390]; return f.tileBumps(t, 0, 40, 10); };
+  check(spot([21, 0, 0, 0, 0, 0, 0, 0, 0]) === .21, "moderate anywhere near the route counts", null);
+  check(spot([15, 0, 0, 0, 0, 0, 0, 0, 0]) < .14 && spot(Array(9).fill(15)) === .15, "a touch of light beside the route is smooth, light all round is light", spot([15, 0, 0, 0, 0, 0, 0, 0, 0]));
+  check(spot(Array(9).fill(0)) === 0 && spot([15, 0, 0, 0, 0, 0, 0, 0, 0], 60) === .15, "calm stays calm; WTD's estimate low down counts at its worst", null); }
 process.exit(bad ? 1 : 0);

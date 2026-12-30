@@ -3,6 +3,8 @@
 {
 const $ = id => document.getElementById(id);
 const CATS = ["Smooth", "Light", "Moderate", "Severe"];
+// What a forecast is called on screen. Inside a moderate patch most minutes aren't moderate, so there it is "possible" (30 Dec).
+const SAYS = ["Smooth", "Light bumps", "Moderate bumps possible", "Severe"], SAYS2 = ["smooth", "light bumps", "maybe moderate", "severe"];   // the second: inside a line
 const LAND_URL = "https://cdn.jsdelivr.net/npm/world-atlas@2/land-110m.json";
 const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
@@ -663,7 +665,7 @@ function render() {
     $("freshOut").textContent = known ? `${wkClock(runMs)}, ${age} old` : "";
     ico($("keep"), ok ? "check" : "download", "Offline", ok ? "Saved for offline (tap to save again)" : "Download for offline"); $("keep").classList.toggle("good", ok); }
   $("thr").textContent = `Categories by EDR: light from ${T.light}, moderate from ${T.moderate}, severe from ${T.severe}. ` +
-    `Values are the highest within ${D.corridor_km} km of the track. Model run ${D.source.run_utc}, made ${D.generated_utc.replace("T", " ").replace("Z", " UTC")}.`;
+    `Moderate or worse counts from anywhere within ${D.corridor_km} km of the track, light from the average there. Model run ${D.source.run_utc}, made ${D.generated_utc.replace("T", " ").replace("Z", " UTC")}.`;
 
   $("source").textContent = D.source.note || "Turbulence: " + (D.source.provider || "forecast") + ".";
 
@@ -674,14 +676,14 @@ function render() {
   { // in flight: how it is now and for how long. Before: the worst of the flight, when its longest spell is and for how long
     // An official warning of severe turbulence at your height counts too, said as "possible" beside what the forecast has:
     // the bar saying "Severe turbulence now" over a big "Smooth" was two answers at once (25 Dec)
-    const at = t => cat(edrAt(t, futureFl(st, t))), lc = c => c < 0 ? "no data" : CATS[c].toLowerCase(); let c, line;
-    const W = warnsAhead(st).filter(w => (w.s.hazard === "TURB" || w.s.hazard === "MTW") && w.level), w = W[0], big = (a, b) => a < 3 ? `at takeoff, for ${hm(b - a)}` : `after ${hm(a)}, for ${hm(b - a)}`;
+    const at = t => cat(edrAt(t, futureFl(st, t))), lc = c => c < 0 ? "no data" : SAYS2[c]; let c, line;
+    const W = warnsAhead(st).filter(w => (w.s.hazard === "TURB" || w.s.hazard === "MTW") && w.level), w = W[0], big = (a, b, q) => `${a < 3 ? "at takeoff" : "after " + hm(a)}, ${q === 2 ? "~" : "for "}${hm(b - a)}`;
     if (flying) {
       c = cat(edrAt(st.tc, st.fl)); let t = st.t + 5; while (t < st.dur && at(t) === c) t += 5;
       if (w && w.t0 <= st.tc && c < 3) { warned = true; line = `forecast ${lc(c)}${w.t1 > st.tc ? ` · ${hm(w.t1 - st.t)}` : ""}`; }
       else if (c === 3 && w && w.t0 <= st.tc && w.t1 > t) line = `${hm(t - st.t)} · warn ${hm(w.t1 - st.t)}`;
       else {
-        line = w && w.t0 > st.tc && w.t0 < t && c < 3 ? `${span(w.t0 - st.t)}, then a warning` : t >= st.dur ? "to landing" : `${span(t - st.t)}, then ${lc(at(t))}`;
+        line = w && w.t0 > st.tc && w.t0 < t && c < 3 ? `${span(w.t0 - st.t)}, then a warning` : t >= st.dur ? "to landing" : `${c > 1 ? "~" : ""}${span(t - st.t)}, then ${lc(at(t))}`;
         if (c < 2 && t < st.dur && at(t) < 2 && !(w && w.t0 > st.tc && w.t0 < t)) {
           let tw = null, wc = 0; for (let u = t + 5; u <= st.dur; u += 5) { const q = at(u); if (q >= 2) { tw = u; wc = q; break; } }
           if (tw != null) line = `${lc(wc)} in ${hm(tw - st.t)}`;   // only what matters next: with the lighter spell before it, the line was cut off before the time
@@ -690,12 +692,12 @@ function render() {
     } else {
       const [q, t0, t1] = worstSpell(at, st.dur); c = q;
       if (w && c < 3) { warned = true; line = `${w.t0 < 3 ? "at takeoff" : "after " + hm(w.t0)}, forecast ${lc(c)}`; }
-      else line = c < 0 ? "" : !c ? "all the way" : big(t0, t1);
+      else line = c < 0 ? "" : !c ? "all the way" : big(t0, t1, q);
     }
-    if (warned) c = 3;
+    if (warned) c = 3; else if (c === 2 && line) line = (flying ? "moderate, " : "moderate ") + line;   // the big words say it kindly, the line how strong
     const col = c >= 0 && !over ? catColor(c) : css("--sub");
-    $("nowCat").textContent = over ? "Landed" : c < 0 ? "No data" : warned ? "Severe possible" : CATS[c]; $("nowCat").style.color = c > 0 && !over ? col : "";
-    $("nextHour").textContent = over ? `${span(-left)} ago` : line;
+    $("nowCat").textContent = over ? "Landed" : c < 0 ? "No data" : warned ? "Severe possible" : c === 2 ? "Bumps possible" : SAYS[c]; setProp($("belt"), "hidden", over || c < 2); $("nowCat").classList.toggle("pos", c === 2 && !over); $("nowCat").style.color = c > 0 && !over ? col : "";
+    $("nextHour").textContent = (over ? `${span(-left)} ago` : line).replace(/(\d) (h|min)\b(?: (\d\d)\b)?/g, (_, n, u, m) => `${n}\u00a0${u}${m ? "\u00a0" + m : ""}`);   // a time isn't broken over two lines
     [...$("dial").children].forEach((b, i) => { b.style.background = !over && i < c ? col : ""; });
     $("nowLeft").textContent = over ? "" : flying ? span(left) : late ? "late" : "in " + (st.t < -4320 ? `${Math.round(-st.t / 1440)} days` : st.t > -60 || st.t < -1440 ? span(-st.t < 1440 ? -st.t : Math.round(-st.t / 60) * 60) : hm(-st.t));
     // a takeoff time nobody set is not counted down to: it asks for the time instead (a tap opens Flight)
@@ -1738,7 +1740,7 @@ function drawAirports(st) {
   const fact = (icon, val, sub, col) => `<div>${icon}<span><b${col ? ` style="color:${col}"` : ""}>${val}</b><small>${sub || "&nbsp;"}</small></span></div>`;
   set(".apf", fact(wxPic(sky ? sky.art : "cloud"), temp || word, temp ? word : "") +
     (f && f.wspd != null ? fact(from == null ? uico("wind") : `<svg viewBox="0 0 24 24" role="img" aria-label="Wind from ${from} degrees"><path transform="rotate(${(from + 180) % 360} 12 12)" d="M12 21V4M5.500 10.500L12 4l6.500 6.500" fill="none" stroke="var(--c1)" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/></svg>`, f.wspd ? `${f.wspd} kt` : "Calm", !f.wspd ? "" : cross > 15 ? `cross ${Math.round(cross)}${f.wgst ? ` · G${f.wgst}` : ""}` : f.wgst ? `gusts ${f.wgst}` : from == null ? "all round" : pk ? `cross ${Math.round(cross)}` : "", col) : "") +
-    (bump >= 0 ? fact(`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${bump ? "M2 14c2-6 4-6 6 0s4 6 6 0 4-6 6 0" : "M2 12h20"}" fill="none" stroke="var(--c${bump})" stroke-width="2.400" stroke-linecap="round"/></svg>`, CATS[bump], bump ? "bumps" : n ? "descent" : "climb", bump > 1 ? `var(--c${bump})` : "") : ""));
+    (bump >= 0 ? fact(`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${bump ? "M2 14c2-6 4-6 6 0s4 6 6 0 4-6 6 0" : "M2 12h20"}" fill="none" stroke="var(--c${bump})" stroke-width="2.400" stroke-linecap="round"/></svg>`, CATS[bump], bump ? bump === 2 ? "bumps possible" : "bumps" : n ? "descent" : "climb", bump > 1 ? `var(--c${bump})` : "") : ""));
   const real = pk && pk.way, guess = pk && (!real || real[1].some(q => q[3])), odds = real && wayOdds(pk, !!n), key = (t, how = "") => `<span><svg viewBox="0 0 24 8" aria-hidden="true"><path d="M1 4h22"${how}/></svg>${t}</span>`;
   set(".apsrc", (real ? key(odds.tenths ? `Usual, ~${odds.tenths}0%` : "Usual") + (odds.others.length ? key("Also flown", ' style="stroke:var(--sub);stroke-width:1.5"') : "") : "") + (guess ? key("Guess", ' stroke-dasharray="6 5"') : ""));   // real or made up, and how likely
   setProp(box.querySelector(".apo"), "hidden", !apPlaces(a.code));
@@ -2431,7 +2433,7 @@ function listPatches(st) {
   ahead.slice(0, 8).forEach(s => {
     const row = document.createElement("div"), chip = document.createElement("i"), txt = document.createElement("span"), on = st.t >= s.t0 && st.t <= s.t1 && st.t <= st.dur;
     row.className = "p"; chip.style.background = catColor(s.c);
-    const b = document.createElement("b"); b.textContent = CATS[s.c];
+    const b = document.createElement("b"); b.textContent = SAYS[s.c];
     txt.append(b, ` · ${on ? "now, " + span(s.t1 - st.t + 5) + " more" : rel(st, s.t0)} · ${on ? "" : "about " + span(s.t1 - s.t0 + 5) + " · "}${clock(tOf(st, s.t0))}`);
     row.append(chip, txt); el.appendChild(row);
   });
@@ -2641,11 +2643,21 @@ function tileValue(t, k, lat, lon) {
   }
   return m < 0 ? null : m / 100;
 }
+// The turbulence on the route, in level k. Moderate or worse counts from any of the 3x3 pixels, so little of it is missed; short of
+// that it is their average, as the map has it at the spot: the worst of the nine called much smooth air light (30 Dec,
+// tools/accuracy.py: reading). Below the official maps it is the worst, as before: no reports to judge that by.
+function tileBumps(t, k, lat, lon) {
+  const m = tileValue(t, k, lat, lon); if (!m || m >= WX.thresholds.moderate - 1e-6 || WX.levels_fl[k] < (WX.est_below_fl || 0)) return m;
+  const [w, h] = WX.size, merc = la => Math.log(Math.tan(Math.PI / 4 + la * rad / 2)), top = merc(WX.lat), lo = ((lon + 180) % 360 + 360) % 360 - 180;
+  const c = Math.min(w - 1, Math.max(0, Math.floor((lo + WX.lon) / (2 * WX.lon) * w))), r = Math.floor((top - merc(lat)) / (2 * top) * h);
+  let s = 0; for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) { const v = t[(k * h + Math.min(h - 1, Math.max(0, r + dr))) * w + (c + dc + w) % w]; s += v > 0 && v !== WX.no_data ? v : CALM * 100; }
+  return Math.round(s / 9 * 10) / 1000;
+}
 // The route's turbulence an hour and two after a map, from it (ta) and the next (tb), moved along the way between them as on the maps.
 function stepsBetween(ta, tb, flow, route, L) {
   const F = flowGrid(flow), m = [0, 0], sh = L.map(flowShare), or = v => v > 0 ? v : CALM;
   return [1 / 3, 2 / 3].map(w => route.map(p => { if (F) flowRead(F, p.lat, p.lon, m); return L.map((_, k) => {
-    const u = m[0] * sh[k], v = m[1] * sh[k], a = tileValue(ta, k, p.lat - v * w, p.lon - u * w), b = tileValue(tb, k, p.lat + v * (1 - w), p.lon + u * (1 - w));
+    const u = m[0] * sh[k], v = m[1] * sh[k], a = tileBumps(ta, k, p.lat - v * w, p.lon - u * w), b = tileBumps(tb, k, p.lat + v * (1 - w), p.lon + u * (1 - w));
     if (a == null || b == null) return a == null ? b : a; const x = betweenMaps(or(a), or(b), w); return a > 0 || b > 0 ? Math.round(x * 1000) / 1000 : 0; }); }));
 }
 // The largest value within r pixels (one pixel is about 40 km), for the "could be bumpy" zone along the route.
@@ -4195,7 +4207,7 @@ function showPick(st, when, H) {
     if ((A || B) && y >= 0 && y < lay.ny) {
       const i = lay.rowOff[y] + lay.cols[x], px = (T, j) => { if (!T) return 0; const v = T[j * lay.plane + i]; return v === lay.nd ? 0 : v; };
       const at = j => { layPlace(lay, Q, x, y, m, Q.sh * flowShare(LL[j])); return betweenMaps(layRead(Q.A, j * lay.plane, m, 0, calm), layRead(Q.B, j * lay.plane, m, 6, calm), Q.wt) / 100; }, [j0, j1, wj] = bracket(LL, k);
-      hc = cat(at(j0) * (1 - wj) + at(j1) * wj); head = CATS[hc];
+      hc = cat(at(j0) * (1 - wj) + at(j1) * wj); head = SAYS[hc];
       const rough = LL.map((fl, j) => [fl, cat(at(j))]).filter(z => z[1] > 0), worst = Math.max(0, ...rough.map(z => z[1]));
       if (rough.length) lines.push((rough.length === 1 ? `Bumpy at ${feet(rough[0][0])}` : `Bumpy ${feet(rough[0][0]).replace(" ft", "")}–${feet(rough[rough.length - 1][0])}`) + (worst > 1 ? `, up to ${CATS[worst].toLowerCase()}` : ""));
       // how sure: the forecast before this one (NOAA's run 6 h older), and anything rough close by
@@ -4213,7 +4225,7 @@ function showPick(st, when, H) {
       const est = D.est_below_fl && LL[jn] < D.est_below_fl;   // below the official maps: WTD's estimate from GFS
       // said beside the category in two words; a smooth spot with rough air close by or in the forecast before is "maybe" that
       const maybe = hc === 0 ? Math.max(near, prevOk ? qc : 0) : 0;
-      if (hc > 0) head += minute > lay.T[lay.T.length - 1] || est || (prevOk && qc < hc) ? ", less sure" : prevOk ? ", likely" : "";
+      if (hc > 0) head += minute > lay.T[lay.T.length - 1] || est || (prevOk && qc < hc) ? ", less sure" : prevOk && hc !== 2 ? ", likely" : "";
       else if (maybe) head += `, maybe ${CATS[maybe].toLowerCase()}`;
       else if (hc === 0 && !rough.length) head += " at every height";
       const S2 = wt < 0.5 ? A : B; if (S2 && S2.length >= (LL.length + 1) * lay.plane && px(S2, LL.length) > 0) lines.push("Storm cloud");
@@ -5208,13 +5220,13 @@ async function buildWorld(lead = "") {
     say("Loading the forecast…");
     for (let i = 0; i < T.length; i++) {
       const out = !want(i), t = out ? null : await loadTile(WX.times[i].file);
-      edr.push(route.map(p => L.map((_, k) => out ? null : tileValue(t, k, p.lat, p.lon))));
+      edr.push(route.map(p => L.map((_, k) => out ? null : tileBumps(t, k, p.lat, p.lon))));
       cb.push(route.map(p => out ? null : tileValue(t, L.length, p.lat, p.lon)));
       hi.push(out ? null : route.map(p => L.map((_, k) => tileNear(t, k, p.lat, p.lon, 3))));
       pc.push(out || !WX.times[i].prev_run ? null : route.map(p => L.map((_, k) => tilePrev(t, k, p.lat, p.lon))));
       // below the official maps: cloud and icing at each wx level, then the weather at the ground (the worst in the 3x3 pixels)
       wxs.push(out || !WL ? null : route.map(p => [...WL, 0].map((_, k) => Math.round((tileValue(t, WX.wx_planes + k, p.lat, p.lon) || 0) * 100))));
-      for (const a of alts) a.edr.push(a.route.map(p => L.map((_, k) => out ? null : tileValue(t, k, p.lat, p.lon))));
+      for (const a of alts) a.edr.push(a.route.map(p => L.map((_, k) => out ? null : tileBumps(t, k, p.lat, p.lon))));
       if (t && was && T[i] - T[i - 1] <= 3 * 3600e3) mv[i - 1] = stepsBetween(was, t, WX.times[i - 1].flow, route, L);
       was = t;
     }
@@ -5256,7 +5268,7 @@ function worldEdited(id) {
 }
 // What a built flight depends on: the forecast files and the flight. The same again means
 // the saved flight is still right and only the map layer needs reading.
-const BUILD = 12;                          // bump when buildWorld changes what it makes, so saved flights are built again
+const BUILD = 13;                          // bump when buildWorld changes what it makes, so saved flights are built again
 const worldSig = () => JSON.stringify([BUILD, WX && WX.generated_utc, WX && WX.times.map(x => x.file).join(), WF, hereSig()]);
 let layerFor = null, loaded = false;
 function layerNow() {                      // the map layer for the saved flight, without building it again
