@@ -581,18 +581,16 @@ function sheetSync() {                     // with no flight yet the Flight shee
   setProp($("home"), "inert", !!on && on !== "prof" && !WIDE.matches);
   if (on === "set") accLoad();
 }
-// How often the forecast was right (tools/accuracy.py): a bar per thing pilots said, showing what WTD showed there; the number is the share that was the same.
+// How often the forecast was right (tools/accuracy.py), as two lines anyone can read: of the bumps pilots reported (moderate or worse) and of the smooth air they reported, how many in ten the forecast had.
 let accAt = 0;
 async function accLoad() {
   if (Date.now() - accAt < 3600e3) return; accAt = Date.now();
   let a; try { const r = await fetch("data/accuracy/index.json", { cache: "no-cache", signal: AbortSignal.timeout(15000) }); if (!r.ok) throw 0; a = await r.json(); } catch (e) { accAt = 0; return; }
-  const day = s => new Date(s + "T12:00Z").toLocaleDateString([], { day: "numeric", month: "short", timeZone: "UTC" }), sum = r => r.reduce((x, y) => x + y, 0), N = ["smooth", "light", "moderate", "severe"];
-  const when = (a.from === a.to ? "" : day(a.from) + "–") + day(a.to), P = a.point, both = t => t[2].map((v, k) => v + t[3][k]);
-  const same = t => Math.round(100 * (t[2] + t[3]) / sum(t)), rows = [["Smooth", P[0], Math.round(100 * P[0][0] / sum(P[0]))], ["Light", P[1], Math.round(100 * P[1][1] / sum(P[1]))], ["Moderate+", both(P), same(both(P))]].filter(r => sum(r[1]));
-  if (!rows.length) return;
-  $("accBox").innerHTML = `<div class="row"><h2 style="flex:1">Accuracy</h2><span class="sub" title="Mostly North America: few pilots report elsewhere">${a.reports.toLocaleString()} reports, ${when}</span></div>` +
-    rows.map(([n, t, p]) => `<div class="acr" role="img" aria-label="Pilots said ${n.toLowerCase()}: WTD showed ${t.map((v, k) => v ? N[k] + " " + Math.round(100 * v / sum(t)) + "%" : "").filter(Boolean).join(", ")}"><span>${n}</span><i>${t.map((v, k) => v ? `<i style="flex:${v};background:var(--c${k})"></i>` : "").join("")}</i><b>${p}%</b></div>`).join("") +
-    `<div class="sub">Left: pilots. Bar: forecast.${a.flights && sum(both(a.route)) >= 50 ? ` At takeoff, on ${a.flights.toLocaleString()} flights: ${same(both(a.route))}% of moderate.` : ""}</div>`;
+  const day = s => new Date(s + "T12:00Z").toLocaleDateString([], { day: "numeric", month: "short", timeZone: "UTC" }), sum = r => r.reduce((x, y) => x + y, 0);
+  const P = a.point, rough = P[2].map((v, k) => v + P[3][k]); if (!sum(rough) || !sum(P[0])) return;
+  const found = (rough[2] + rough[3]) / sum(rough), calm = P[0][0] / sum(P[0]), row = (c, t, v) => `<div class="acr"><i style="background:var(--c${c})"></i><span>${t}</span><b>${Math.round(10 * v)} in 10</b></div>`;
+  $("accBox").innerHTML = `<div class="row"><h2 style="flex:1">Accuracy</h2><span class="sub" title="${a.reports.toLocaleString()} pilot reports, mostly North America">Pilot reports, ${(a.from === a.to ? "" : day(a.from) + "–") + day(a.to)}</span></div>` +
+    row(2, "Real bumps we forecast", found) + row(0, "Smooth air we called smooth", calm) + (calm < .5 && found > calm ? `<div class="sub">Often smoother than forecast.</div>` : "");
   $("accBox").hidden = false;
 }
 function openSheet(k) {
@@ -1935,7 +1933,7 @@ function drawAircraft() {
   const html = `<div class="ac1">${t ? planeShape(...t.slice(1, 3), t[4], t[5]) : ""}<div><div class="acn">${esc(t ? t[0] : type)}</div><div class="apc">` +
     (n < of ? `<span class="tag" title="Days on this type, of the recent flights seen">${n} of ${of} days</span>` : "") +
     (t ? chip("size", `${Math.round(t[1])} × ${Math.round(t[2])} m`, "Length × wingspan") + chip("mass", `${t[3]} t`, "Largest takeoff weight: heavier aircraft feel bumps less") : "") + `</div></div></div>` +
-    `<div class="acr">` + P.slice(0, 6).map(([day, ty, reg]) => {
+    `<div class="acf">` + P.slice(0, 6).map(([day, ty, reg]) => {
       const when = new Date(day).toLocaleDateString([], { weekday: "short", day: "numeric" }), text = `<span class="sub">${esc(when)}</span><b>${esc(reg || ty)}</b>${reg && ty !== type ? `<span class="tag">${esc(ty)}</span>` : ""}`;
       return `<a${reg ? ` href="https://www.jetphotos.com/registration/${encodeURIComponent(reg)}" target="_blank" rel="noopener noreferrer" title="Photos of ${esc(reg)}"` : ""}>${text}</a>`; }).join("") + `</div>`;
   if (card.dataset.h !== html) { card.dataset.h = html; $("acBox").innerHTML = html; }

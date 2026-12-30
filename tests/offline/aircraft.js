@@ -21,8 +21,8 @@ let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "F
     const page = await ctx.newPage(), errors = []; page.on("pageerror", e => errors.push(String(e)));
     await page.addInitScript(`localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify({ ...wf, name, ...over }))})`);
     await page.goto(BASE + "/WTD/"); await sleep(4000); await page.click("#flyBtn"); await sleep(400);
-    const r = await page.evaluate(() => { const c = document.getElementById("acCard"); return { hidden: c.hidden, text: c.innerText.replace(/\s+/g, " "), svg: !!c.querySelector(".acs"), chips: [...c.querySelectorAll(".acr a")].map(a => a.innerText.replace(/\s+/g, " ")),
-      href: (c.querySelector(".acr a") || {}).href, wide: document.documentElement.scrollWidth - innerWidth, out: [...c.querySelectorAll("*")].some(e => e.getBoundingClientRect().right > c.getBoundingClientRect().right + 0.5) }; });
+    const r = await page.evaluate(() => { const c = document.getElementById("acCard"); return { hidden: c.hidden, fits: c.scrollHeight <= c.clientHeight + 1 && [...c.querySelectorAll("a")].every(a => a.getBoundingClientRect().bottom <= c.getBoundingClientRect().bottom + 0.5), text: c.innerText.replace(/\s+/g, " "), svg: !!c.querySelector(".acs"), chips: [...c.querySelectorAll(".acf a")].map(a => a.innerText.replace(/\s+/g, " ")),
+      href: (c.querySelector(".acf a") || {}).href, wide: document.documentElement.scrollWidth - innerWidth, out: [...c.querySelectorAll("*")].some(e => e.getBoundingClientRect().right > c.getBoundingClientRect().right + 0.5) }; });
     if (!r.hidden) await page.locator("#acCard").screenshot({ path: path.join(OUT, `aircraft_${width}_${dark ? "dark" : "light"}_${r.chips.length}.png`) });
     if (baro) { await page.click("#flyBtn"); await page.click("#posBtn"); await page.click("#baroMore summary"); await page.fill("#baro", baro); await page.press("#baro", "Enter"); await sleep(300); r.baro = await page.textContent("#baroMsg"); }
     r.errors = errors; await ctx.close(); return r;
@@ -34,7 +34,7 @@ let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "F
     check(/5 of 7 days/.test(r.text) && /67 × 65 m/.test(r.text) && /283 t/.test(r.text), w + "how often, size and weight", r);
     check(r.chips.length === 6 && /X-AAA$/.test(r.chips[0]) && /X-WWW B77W$/.test(r.chips[2]), w + "the last six aircraft, another type marked", r.chips);
     check(/\/X-AAA$/.test(r.href), w + "a tap opens photos of the aircraft", r.href);
-    check(r.wide <= 0 && !r.out && !r.errors.length, w + "nothing overflows, no page errors", r);
+    check(r.fits, w + "every aircraft stays above the next heading", r); check(r.wide <= 0 && !r.out && !r.errors.length, w + "nothing overflows, no page errors", r);
   }
   const none = r => !r.chips.length && !r.svg && (r.hidden || /Not known yet/.test(r.text));
   let r = await run(file({})); check(!r.hidden && /Boeing 787-9/.test(r.text) && r.chips.length === 1 && !/of \d+ days/.test(r.text), "an older route file: the aircraft on its paths", r);
