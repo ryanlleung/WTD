@@ -47,6 +47,7 @@ import learn_bumps as lb  # noqa: E402
 CODE = 1                # raise it when a day's file changes: every day is read again
 FIRST, N = datetime(2023, 3, 3, tzinfo=timezone.utc), 326             # to 22 Jan 2024
 LOCKED = {k for k in range(N) if k // 5 % 13 in (1, 4, 7, 10)}         # 100 of them, spread over the year
+SHORT = {"20230309", "20230331", "20230403"}                            # the archive holds only part of these days (150 to 290 MB, else 700 or more): not read
 OUT_H, UNSEEN_H, LEAD_H = ac.OUT_H, 6, 3
 HOURS = range(6, 37, 3)                                                 # what the old files hold of a run
 LEVELS = g.LEVEL_HPA                                                    # flight level -> hPa, the same for both forecasts
@@ -352,7 +353,7 @@ def words(s):
 
 
 def jobs(groups=16):
-    names = sorted((f"{d:%Y%m%d}" for d in days()), key=lambda x: (int(x[-1]) % 5, x))      # if it stops half way, what is there is spread over the year
+    names = sorted(({f"{d:%Y%m%d}" for d in days()} - SHORT), key=lambda x: (int(x[-1]) % 5, x))      # if it stops half way, what is there is spread over the year
     return [" ".join(names[k::groups]) for k in range(groups)]
 
 

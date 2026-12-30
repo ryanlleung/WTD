@@ -1535,7 +1535,7 @@ def test_back_test():
     import learn_bumps as lb
     import back_test as bt
     ds = bt.days()
-    assert len(ds) == 326 and len(bt.LOCKED) == 100 and ds[-1] < datetime(2024, 1, 24, tzinfo=timezone.utc) and sorted(" ".join(bt.jobs()).split()) == [f"{d:%Y%m%d}" for d in ds]
+    assert len(ds) == 326 and len(bt.LOCKED) == 100 and ds[-1] < datetime(2024, 1, 24, tzinfo=timezone.utc) and sorted(" ".join(bt.jobs()).split()) == [x for d in ds if (x := f"{d:%Y%m%d}") not in bt.SHORT]
     assert [bt.said(x) for x in ("LGT-MOD CHOP", "MOD CHOP", "SMOOTH/LIGHT CHOP", "NEG", "None", "SEV", "")] == [1, 2, 1, 0, None, 3, None]
     day = datetime(2023, 7, 1, tzinfo=timezone.utc)
     got = bt.pilots(day, "VALID,REPORT,TURBULENCE,FL,LAT,LON\n202307011200,a,MOD,34000,40,-100\n202307011200,a,MOD,34000,40,-100\n202307011200,b,MOD,9000,40,-100\n202307011200,c,None,34000,40,-100\n202307011200,d,LGT,None,40,-100\n")
@@ -1589,6 +1589,18 @@ def test_back_test():
         assert r["pilots"]["North America"]["noaa"]["table"] == [399, 0, 0, 801] and "elsewhere" not in r["pilots"] and r["flights"]["all"] == 2250
         assert bt.score(tmp, True)["days"] == 1 and "locked" in bt.words(bt.score(tmp, True)) and r["by"]["Mar-May"][0] == 18000
     assert lb.agrees(np.array([0, 1]), np.array([.1, .2]), 1) == 1
+
+
+def test_archive_on_new_years_eve():
+    """31 December's flights are in the next year's list."""
+    import tracks as tr
+    asked, http = [], tr.http
+    tr.http = lambda url, **k: asked.append(url) or ((200, json.dumps({"assets": [{"name": "x.tar.aa", "size": 5, "browser_download_url": url}]})) if "history_2027" in url else (404, ""))
+    try:
+        assert "globe_history_2027" in tr.archive_parts("2026.12.31")[0] and len(asked) == 4
+        assert tr.archive_parts("2026.12.30") == [] and len(asked) == 6
+    finally:
+        tr.http = http
 
 
 def test_bump_model_gate():
