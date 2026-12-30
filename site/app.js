@@ -1897,7 +1897,7 @@ function drawAircraft() {
   const html = `<div class="ac1">${t ? planeShape(...t.slice(1, 3), t[4], t[5]) : ""}<div><div class="acn">${esc(t ? t[0] : type)}</div><div class="apc">` +
     (n < of ? `<span class="tag" title="Days on this type, of the recent flights seen">${n} of ${of} days</span>` : "") +
     (t ? chip("size", `${Math.round(t[1])} × ${Math.round(t[2])} m`, "Length × wingspan") + chip("mass", `${t[3]} t`, "Largest takeoff weight: heavier aircraft feel bumps less") : "") + `</div></div></div>` +
-    `<div class="acr">` + P.slice(0, 6).map(([day, ty, reg]) => {
+    `<div class="acf">` + P.slice(0, 6).map(([day, ty, reg]) => {
       const when = new Date(day).toLocaleDateString([], { weekday: "short", day: "numeric" }), text = `<span class="sub">${esc(when)}</span><b>${esc(reg || ty)}</b>${reg && ty !== type ? `<span class="tag">${esc(ty)}</span>` : ""}`;
       return `<a${reg ? ` href="https://www.jetphotos.com/registration/${encodeURIComponent(reg)}" target="_blank" rel="noopener noreferrer" title="Photos of ${esc(reg)}"` : ""}>${text}</a>`; }).join("") + `</div>`;
   if (card.dataset.h !== html) { card.dataset.h = html; $("acBox").innerHTML = html; }
