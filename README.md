@@ -95,3 +95,7 @@ The repository, the site and the workflow logs are public, so none of them says 
 First run against live NOAA data: 9 Dec 2026. `--source wafs` keeps the original GTG code for anyone with access to the WAFS files. It has never run against real files.
 
 The map's Terrain layer (Layers menu) shades ground height from the open terrain tiles on AWS (Mapzen/Tilezen: SRTM, GMTED2010, ETOPO1 and others; registry.opendata.aws/terrain-tiles). `tools/terrain.py` turns them into small height tiles on each workflow run (kept in the Actions cache), and the page stretches the heights ×5 to ×40 (tap ×N in the menu) so mountains stand out.
+
+## Licence
+
+© 2026 Ryan Leung, all rights reserved: see [LICENSE](LICENSE). Versions up to commit 7d777eb were published under Apache 2.0 and stay so. Fonts and data from others keep their own licences: [THIRD_PARTY.md](THIRD_PARTY.md).
