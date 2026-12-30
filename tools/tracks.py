@@ -168,13 +168,17 @@ def archive_parts(day):
         elif status != 404:
             log(f"  archive {tag}: the release list answered HTTP {status}; trying the usual file names")
             urls = []
-            for suffix in ("aa", "ab", "ac", "ad", "ae", "af"):
-                url = ARCHIVE.format(y=y, tag=tag, name=f"{tag}.tar.{suffix}")
+            for suffix in ("", ".aa", ".ab", ".ac", ".ad", ".ae", ".af"):       # one whole file (2023 and 2024) or parts
+                url = ARCHIVE.format(y=y, tag=tag, name=f"{tag}.tar{suffix}")
                 try:
                     with urllib.request.urlopen(urllib.request.Request(url, method="HEAD", headers={"User-Agent": UA}), timeout=30):
                         urls.append(url)
                 except Exception:
-                    break
+                    if suffix:
+                        break
+                else:
+                    if not suffix:
+                        break
             if urls and not best[1]:
                 best = (1, urls)
     return best[1]

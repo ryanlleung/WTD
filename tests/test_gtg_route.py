@@ -1530,6 +1530,67 @@ def test_bumps_from_tracks():
     assert np.allclose(r, [1 / 6, 1 / 2, 5 / 6, 5 / 6, 1 / 2, 1 / 6])                    # ranked among its own type
 
 
+def test_back_test():
+    """Old flights are read against the maps that were out at takeoff, scored on the open days only. Made-up flights and maps."""
+    import learn_bumps as lb
+    import back_test as bt
+    ds = bt.days()
+    assert len(ds) == 65 and len(bt.LOCKED) == 20 and ds[-1] < datetime(2024, 1, 24, tzinfo=timezone.utc) and sorted(" ".join(bt.jobs()).split()) == [f"{d:%Y%m%d}" for d in ds]
+    assert [bt.said(x) for x in ("LGT-MOD CHOP", "MOD CHOP", "SMOOTH/LIGHT CHOP", "NEG", "None", "SEV", "")] == [1, 2, 1, 0, None, 3, None]
+    day = datetime(2023, 7, 1, tzinfo=timezone.utc)
+    got = bt.pilots(day, "VALID,REPORT,TURBULENCE,FL,LAT,LON\n202307011200,a,MOD,34000,40,-100\n202307011200,a,MOD,34000,40,-100\n202307011200,b,MOD,9000,40,-100\n202307011200,c,None,34000,40,-100\n202307011200,d,LGT,None,40,-100\n")
+    assert got.tolist() == [[day.timestamp() + 43200, 40, -100, 340, 2]]
+    # which run: never one that wasn't out at takeoff, never less than 6 h ahead
+    at = lambda h: day + timedelta(hours=h)
+    assert bt.run_for(at(15), at(12.5).timestamp()) == at(6) and bt.run_for(at(12), at(12.5).timestamp()) == at(6) and bt.run_for(at(15), at(10.9).timestamp()) == at(0)
+    asked, shape = [], (len(bt.FLS), g.WAFS_SIZE[1], g.WAFS_SIZE[0])
+
+    def maps(job):
+        asked.append(job)
+        a = np.zeros(shape, "float32"); a[bt.FLS.index(340)] = .3
+        b = np.full(shape, .1, "float32"); b[:, :, :450] = .3
+        return {"noaa": (a, a), "wtd": (b, b)}
+    t = at(13).timestamp()
+    out, age = bt.read(*(np.array(x, float) for x in ([t, t, t], [40, 40, 80], [-100, 100, 0], [340, 400, 340], [at(12).timestamp()] * 3)), maps=maps)
+    assert sorted(asked) == [(at(6), 6), (at(6), 9)] and age[0] == 6 and np.isnan(out["noaa"][0, 2])
+    assert np.allclose(out["noaa"][:, :2], [[.3, .12], [.3, 0]], atol=1e-3) and np.allclose(out["wtd"][:, :2], [[.3, .1], [.3, .1]], atol=1e-3)
+    import accuracy as ac
+    lv = list(g.WAFS_LEVELS); x, y = np.array([0, 0, 0, 0, .15, .3, 0, 0]), np.array([0, 0, 0, .2, .15, 0, 0, .2])
+    for fl in (300, 315, 340):                                          # blended as the daily score does it
+        k = max(i for i, q in enumerate(lv) if q <= fl); s = (fl - lv[k]) / (lv[k + 1] - lv[k])
+        mine = sum(w * bt.between(x[q], y[q], .3) for q, w in ((k, 1 - s), (k + 1, s)))
+        assert abs(mine - ac.shown(x, y, .3, fl)) < 1e-9
+    # an aircraft's day: takeoff not heard, so it may have left long before
+    bt.ar.load(numbers={})
+    j = json.loads(bump_trace(150))
+    one = bt.legs(json.dumps(j).encode())
+    assert len(one) == 3 and not one[0][2] and one[0][1] == j["timestamp"] + j["trace"][0][0] - 6 * 3600 and one[0][1] < one[0][3][0] < j["timestamp"] + 86400
+    # the score: NOAA's knows, WTD's doesn't
+    rng = np.random.default_rng(5)
+    with tempfile.TemporaryDirectory() as tmp:
+        for k in range(4):                                              # day 1 and 4 are locked
+            n = 6000
+            rows = np.zeros(n, bt.ROW)
+            rows["flight"], rows["t"] = np.arange(n) // 8, day.timestamp() + 43200
+            rows["lat"], rows["lon"], rows["fl"], rows["type"], rows["rms"] = 40, np.where(np.arange(n) % 2, -100, 20), 340, 3, rng.random(n) * (9 if k == 1 else 1)
+            pil = np.c_[np.full(400, day.timestamp() + 43200), np.full(400, 40), np.full(400, -100), np.full(400, 340), np.arange(400) % 3]
+            old = bt.read
+
+            def read(t, lat, lon, fl, off, m):
+                bumpy = np.r_[rows["rms"] > np.quantile(rows["rms"], .97), pil[:, 4] >= 2]
+                return {"noaa": np.array([np.where(bumpy, .3, .1)] * 2), "wtd": rng.random((2, len(t))) * .3}, np.full(len(t), 6.)
+            bt.read = read
+            try:
+                bt.one_day(ds[k], tmp, rows, pil, maps=None)
+            finally:
+                bt.read = old
+        r = bt.score(tmp)
+        assert r["days"] == 3 and r["tracks"]["everywhere"]["noaa"]["order"] > .98 and abs(r["tracks"]["everywhere"]["wtd"]["order"] - .5) < .05
+        assert r["pilots"]["North America"]["noaa"]["table"] == [399, 0, 0, 801] and "elsewhere" not in r["pilots"] and r["flights"]["all"] == 2250
+        assert bt.score(tmp, True)["days"] == 1 and "locked" in bt.words(bt.score(tmp, True)) and r["by"]["Mar-May"][0] == 18000
+    assert lb.agrees(np.array([0, 1]), np.array([.1, .2]), 1) == 1
+
+
 def test_bump_model_gate():
     """The learned maps are used only while they beat NOAA's, everywhere together and in no part of the world worse."""
     import learn_bumps as lb
