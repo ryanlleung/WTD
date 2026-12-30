@@ -153,11 +153,12 @@ class Chain(io.RawIOBase):
 def archive_parts(day):
     """Download addresses of the parts of one UTC day's archive ("2026.12.08"), or [] if
     it isn't published yet. Of the two copies, prod and staging, the larger is used."""
-    y, best = day[:4], (0, [])
+    best = (0, [])
+    years = [day[:4]] + ([str(int(day[:4]) + 1)] if day.endswith(".12.31") else [])     # 31 December is in the next year's list (2023, 2024 and 2025 were)
     head = {"Accept": "application/vnd.github+json"}
     if os.environ.get("GITHUB_TOKEN"):
         head["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
-    for kind in ("prod", "staging"):
+    for y, kind in ((y, kind) for y in years for kind in ("prod", "staging")):
         tag = f"v{day}-planes-readsb-{kind}-0"
         status, text = http(ARCHIVE_API.format(y=y, tag=tag), headers=head, timeout=30)
         if status == 200:
@@ -168,13 +169,17 @@ def archive_parts(day):
         elif status != 404:
             log(f"  archive {tag}: the release list answered HTTP {status}; trying the usual file names")
             urls = []
-            for suffix in ("aa", "ab", "ac", "ad", "ae", "af"):
-                url = ARCHIVE.format(y=y, tag=tag, name=f"{tag}.tar.{suffix}")
+            for suffix in ("", ".aa", ".ab", ".ac", ".ad", ".ae", ".af"):       # one whole file (2023 and 2024) or parts
+                url = ARCHIVE.format(y=y, tag=tag, name=f"{tag}.tar{suffix}")
                 try:
                     with urllib.request.urlopen(urllib.request.Request(url, method="HEAD", headers={"User-Agent": UA}), timeout=30):
                         urls.append(url)
                 except Exception:
-                    break
+                    if suffix:
+                        break
+                else:
+                    if not suffix:
+                        break
             if urls and not best[1]:
                 best = (1, urls)
     return best[1]

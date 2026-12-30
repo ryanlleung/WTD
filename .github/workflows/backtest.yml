@@ -1,0 +1,82 @@
+name: Back test
+
+# Reads WTD's forecasts on 326 old days (March 2023 to January 2024) along the routes really flown and scores them against the bumps met (tools/back_test.py).
+# Runs only when the tool changes, or when asked. Days already read with the same CODE are not read again. The days' numbers are
+# kept in the release "backtest"; the table is in the last job's log. The locked days are not scored here.
+on:
+  pull_request:
+    paths: ["tools/back_test.py", ".github/workflows/backtest.yml"]
+  workflow_dispatch:
+  repository_dispatch:
+    types: [backtest]
+
+permissions:
+  contents: write      # the release with the days' numbers
+
+concurrency:
+  group: backtest
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  days:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      groups: ${{ steps.days.outputs.groups }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt orjson
+      - id: days
+        run: echo "groups=$(python tools/back_test.py jobs)" >> "$GITHUB_OUTPUT"
+      - run: |
+          gh release view backtest > /dev/null || gh release create backtest --prerelease --latest=false --title "Back test" \
+            --notes "Numbers read by tools/back_test.py from old days. Flights: adsb.lol's archive (ODbL 1.0; so are these files). Forecasts: NOAA. Pilots' reports: Iowa Environmental Mesonet, Iowa State University."
+
+  read:
+    needs: days
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        days: ${{ fromJSON(needs.days.outputs.groups) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt orjson
+      - name: Read the days not read yet
+        env:
+          DAYS: ${{ matrix.days }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          code=$(python -c "import sys; sys.path.insert(0, 'tools'); import back_test; print(back_test.CODE)")
+          have=$(gh release view backtest --json assets -q '.assets[].name')
+          bad=0
+          for d in $DAYS; do
+            grep -qx "$code-$d.npz" <<< "$have" && continue
+            { python tools/back_test.py day "$d" out || python tools/back_test.py day "$d" out; } && gh release upload backtest "out/$code-$d.npz" --clobber || bad=1
+          done
+          exit $bad
+
+  score:
+    needs: read
+    if: always() && needs.read.result != 'skipped' && needs.read.result != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt orjson
+      - name: The table, open days only
+        run: |
+          code=$(python -c "import sys; sys.path.insert(0, 'tools'); import back_test; print(back_test.CODE)")
+          gh release download backtest -p "$code-*.npz" -D days
+          ls days | wc -l
+          python tools/back_test.py score days
