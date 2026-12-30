@@ -1482,6 +1482,43 @@ def bump_trace(shake, turn=0, climb=0, kind="B789"):
         [20.0 * i, 10 + i / 100, 20.0, 35000 + climb * i, 480, 90, 0, shake * (-1) ** i + 200 * math.sin(i / 30), None, "adsb_icao", None, None, None, turn] for i in range(150)]}).encode()
 
 
+def test_maps_saved():
+    """A zip a day of NOAA's maps, the oldest first, each day once; one with pictures missing waits while it is new. Made-up pictures."""
+    import io, zipfile
+    from unittest import mock
+    import save_maps as sm
+    now, png = datetime(2027, 1, 3, 6, tzinfo=timezone.utc), sm.PNG + b"x" + b"IEND\xaeB`\x82"
+
+    class Store:
+        def __init__(self):
+            self.kept, self.order = {"maps-2026-12": {"20261231.zip"}}, []
+
+        def names(self, tag):
+            return self.kept.get(tag)
+
+        def put(self, tag, path):
+            with open(path, "rb") as f:
+                self.order.append((tag, zipfile.ZipFile(io.BytesIO(f.read())).namelist()))
+            self.kept.setdefault(tag, set()).add(os.path.basename(path))
+
+    def fetch(url):
+        if "/20261229/" in url:
+            return None                                                                 # NOAA has none of that day
+        if "/20261230/" in url and "_F48_" in url or "/20270102/" in url and "_18_F48_" in url:
+            return None
+        return png
+    s = Store()
+    with tempfile.TemporaryDirectory() as tmp, mock.patch.object(sm, "DAYS", 5):
+        assert sm.run(tmp, now, s, fetch) == 2 and not os.listdir(tmp)
+        assert [(t, len(n)) for t, n in s.order] == [("maps-2026-12", 504), ("maps-2027-01", 540)], [(t, len(n)) for t, n in s.order]
+        assert s.order[0][1][0] == "20261230_00_F06_wafs_595_edr_m.png" and s.kept["maps-2027-01"] == {"20270101.zip"}
+        assert sm.run(tmp, now, s, fetch) == 0                                          # nothing twice; 2 Jan waits for its last map
+    import urllib.request
+    body = [png[:-3], png]                                                              # cut off, then whole
+    with mock.patch.object(urllib.request, "urlopen", lambda *a, **k: io.BytesIO(body.pop(0))), mock.patch.object(sm.time, "sleep", lambda s: None):
+        assert sm.get("https://example.invalid/a.png") == png
+
+
 def test_bumps_from_tracks():
     """The wobble is what jumps from point to point: not a smooth wave, not a climb, not a turn, and jets only."""
     import learn_bumps as lb
