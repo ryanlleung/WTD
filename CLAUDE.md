@@ -166,6 +166,7 @@ A turbulence companion for flights. `gtg_route.py` reads the official WAFS turbu
 
 ## Conventions
 
+- **All rights reserved** since 30 Dec (`LICENSE`; Apache 2.0 up to commit 7d777eb, which can't be taken back). Outside code, fonts and data keep their own licences: list anything new in `THIRD_PARTY.md`.
 - **Merge your own pull requests** once the tests pass and the page has been checked; the user said (11 Dec) "Just merge yourself every time". A merge to main also redeploys the site with a fresh forecast.
 - **Flight replay** (`replay/`, 13 Dec, T3 of the user's development plan): two synthetic flights (SIN–BKK short, HNL–MNL 12 h overnight) with delays, GPS outages, bad fixes, seat-back fixes, a run change and the 40 km boundary, replayed through `current`, `follow`, `locate`, `ifeSolve` read out of `app.js` by name, with a fake clock. Run `node replay/replay.mjs --check` after changing the position code; `--record` accepts new results. The README lists the hooks `app.js` would need and what the page does now.
 - Run `python tests/test_gtg_route.py` after changing the script. The tests need no network, no eccodes, no pillow and no scikit-learn (the model test is skipped without it).
