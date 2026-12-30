@@ -10,13 +10,13 @@ The official turbulence forecast along your flight, with every altitude on one c
   - what it is now, for how long, and what comes next
 
   It keeps working offline once it has been opened online.
-- **`.github/workflows/`** keeps the site fresh on GitHub's servers, with nothing to press. `watch.yml` notices when NOAA has a new run (four times a day), `forecast.yml` copies the maps, warnings, reports and airport weather to the site (about 3 minutes), `track.yml` collects past routes, and `tests.yml` checks every pull request.
+- **`.github/workflows/`** keeps the site fresh on GitHub's servers, with nothing to press. `watch.yml` notices when NOAA has a new run (four times a day), `forecast.yml` copies the maps, warnings, reports and airport weather to the site (about 3 minutes), `routes.yml` reads the routes every airline flew the day before, `track.yml` keeps those of the flights you follow, and `tests.yml` checks every pull request.
 
 ## One-time setup
 
 1. Go to **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**.
 2. Go to **Actions → Turbulence forecast → Run workflow** once, to publish the page straight away. After that it refreshes itself.
-3. Optional, for past routes: make a free [OpenSky Network](https://opensky-network.org/) API client and save it as the repository secrets `OPENSKY_CLIENT_ID` and `OPENSKY_CLIENT_SECRET`.
+3. Optional, to follow flights for longer than a week: save a long random text as the repository secret `FLIGHTS_KEY`. It locks the list of flights.
 4. Optional, for one-tap updates and past routes of new flights: a fine-grained GitHub token for this repository only (Actions: read and write), saved on the phone under **Setup → GitHub token**.
 
 ## Before a flight
@@ -24,9 +24,9 @@ The official turbulence forecast along your flight, with every altitude on one c
 The official forecast reaches about two days ahead, so open the page within two days of departure.
 
 1. Open `https://ryanlleung.github.io/WTD/` in Chrome on your phone.
-2. Tap the route at the top. Tap the two airports to choose them, then your flight (**Any flight** if it is not there), or type the flight number at the bottom. The flight lists and the look-up (from [adsbdb](https://www.adsbdb.com/)) are sometimes out of date.
+2. Tap the route at the top. Tap the two airports to choose them, then your flight (**Any flight** if it is not there), or type the flight number at the bottom. The flight lists (from [Virtual Radar Server](https://github.com/vradarserver/standing-data), and what flew in the last week) are sometimes out of date.
 3. Under **This flight**, enter the scheduled departure (in the departure airport's time), the flight time and the cruise level. The page remembers your flights under **Recent**.
-4. Optional: tick **Follow past routes**. The map then shows the flight's recent tracks, the forecast is read along the fullest one instead of the shortest path, and the page says how the forecast differs between the routes. Most airline flights of the last week are there at once (`tools/all_routes.py`, from adsb.lol's daily archive, under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/)). For the rest, fetching takes about half a minute and needs the GitHub token: the [OpenSky Network](https://opensky-network.org/) says which aircraft flew it each day, and [adsb.lol's daily archive](https://github.com/adsblol/globe_history_2026) gives that aircraft's path and altitudes. Both are built from volunteers' receivers on the ground, so long ocean flights are mostly missing. In flight, a GPS or seat-back fix more than 40 km off the planned route makes the page read the saved forecast again along a route through where you are.
+4. Optional: tick **Follow past routes**. The map then shows the flight's recent tracks, the forecast is read along the fullest one instead of the shortest path, and the page says how the forecast differs between the routes. Most airline flights of the last week are there at once (`tools/all_routes.py`, from adsb.lol's daily archive, under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/)). They are built from volunteers' receivers on the ground, so long ocean flights and much of India are mostly missing. In flight, a GPS or seat-back fix more than 40 km off the planned route makes the page read the saved forecast again along a route through where you are.
 5. Tap the position button at the top right, then **GPS**, and allow location access. **Setup** has the buttons to add the page to the home screen and to save the forecast for offline. Open it once more shortly before boarding so the newest forecast is saved for the flight.
 
 In the air:
@@ -38,7 +38,7 @@ In the air:
 How it times the flight:
 
 - You enter the scheduled departure and the gate-to-gate time. The page assumes takeoff 20 minutes after the scheduled departure and landing 10 minutes before the scheduled arrival.
-- For flights with past routes, it uses what OpenSky recorded on recent days instead: how long after the scheduled time the flight was first seen, and how long it was in the air. **Timing and levels** in the Flight sheet says which it is using.
+- For flights with past routes, it uses what adsb.lol recorded on recent days instead: how long after the scheduled time the flight was first seen, and how long it was in the air. **Timing and levels** in the Flight sheet says which it is using.
 - It does not have today's live delay. Free flight-status feeds need a key, and you are offline once on board; **Took off now**, GPS or a seat-back map fix correct the clock in the air.
 
 ## Running it on a laptop instead
@@ -63,7 +63,7 @@ Run `python tests/test_gtg_route.py` for the offline tests (`pip install -r requ
 
 ## Which flights are followed stays private
 
-The repository, the site and the workflow logs are public, so none of them says which flights are followed. The list and the past routes are kept sealed on the branch `state` (`tools/vault.py`). The list opens only with a repository secret (`FLIGHTS_KEY`, or `OPENSKY_CLIENT_SECRET` if that isn't set), and a flight's routes only with its flight number, which the page has once you type it. Your own times, positions and altitudes never leave the phone.
+The repository, the site and the workflow logs are public, so none of them says which flights are followed. The list and the past routes are kept sealed on the branch `state` (`tools/vault.py`). The list opens only with a repository secret (`FLIGHTS_KEY`), and a flight's routes only with its flight number, which the page has once you type it. Your own times, positions and altitudes never leave the phone.
 
 ## What the numbers mean
 

@@ -318,7 +318,7 @@ def fetch(routes, site, now=None):
 
 
 def blank(f):
-    return {"flight": f["flight"], "from": f["from"], "to": f["to"], "fetched": 0, "tracks": [], "levels": [], "flown": [], "source": SOURCE}
+    return {"flight": f["flight"], "from": f["from"], "to": f["to"], "fetched": 0, "tracks": [], "levels": [], "flown": [], "pair": False, "source": SOURCE}
 
 
 def main():

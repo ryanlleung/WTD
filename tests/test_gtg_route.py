@@ -401,21 +401,42 @@ def test_mirror_file_round_trip():
 TOOLS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools")
 
 
-def test_flown_paths_from_opensky():
+def test_kept_routes():
+    """What a followed flight's file keeps, from the site's own files of every flight: its paths for longer than a week, its times
+    and aircraft, others on the route; and nothing from sources used before."""
     sys.path.insert(0, TOOLS)
-    import tracks as tr
-    rows = [{"icao24": "a", "callsign": "TST123  ", "firstSeen": 100, "estArrivalAirport": "XBBB"},
-            {"icao24": "b", "callsign": "TST123", "firstSeen": 200, "estArrivalAirport": None},
-            {"icao24": "c", "callsign": "TST123", "firstSeen": 300, "estArrivalAirport": "XCCC"},
-            {"icao24": "d", "callsign": "TST999", "firstSeen": 400, "estArrivalAirport": "XBBB"}]
-    assert [f["icao24"] for f in tr.pick_flights(rows, "TST123", "XBBB")] == ["b", "a"]
-    assert [f["icao24"] for f in tr.pair_flights(rows, "XBBB")] == ["d", "a"]   # any flight seen arriving, for a number that didn't fly
-    seen = [dict(r, lastSeen=r["firstSeen"] + 50) for r in rows[:2]]
-    assert tr.flown_times(seen, "XBBB") == [[200, None], [100, 150]]   # landing time only when seen arriving
-    path = [[0, -33.9, 151.2, 0, 0, True], [1, -33.8, 151.2, 900, 0, False], [2, -33.79, 151.2, 1000, 0, False],
-            [3, None, None, 0, 0, False], [4, -33.0, 151.0, 9000, 0, False]]
-    assert tr.thin_path(path) == [[-33.8, 151.2], [-33.0, 151.0]]      # on the ground, too close and empty rows dropped
+    import all_routes as ar, tracks as tr
+    assert tr.unline(ar.polyline([(5147, -46), (4064, -7378), (-3, 18000)])) == [[5147, -46], [4064, -7378], [-3, 18000]]
     assert abs(tr.km([51.47, -0.45], [40.64, -73.78]) - 5540) < 15
+    day, t0 = 86400, 1893456000
+    row = lambda t, ac="B77W X-TEST", path=True, off=0: [t, abs(t) + 28800, ac, ar.polyline([(5147, -46), (5400 + off, -4000), (4064, -7378)]) if path else "", ar.polyline([(0, 2), (500, 37), (1000, 2)]) if path else ""]
+    d = {**tr.blank({"flight": "ZZ1", "from": "LHR", "to": "JFK"}), "source": "OpenSky Network; adsb.lol archive", "seen": [1], "callsign": "ZZZ1", "flown": [[5, 6]], "planes": [[5000, "A359 X-OLD"]], "levels": [[0, 350]],
+         "tracks": [{"day": None, "hand": True, "pts": [[5, 5]]}, {"day": 1000 * (t0 - 20 * day), "src": "adsb.lol", "pts": [[1, 1]], "avoid": {"a": 1}}, {"day": 1000 * (t0 + 100), "src": "adsb.lol", "pts": [[2, 2]], "avoid": {"b": 1}},
+                    {"day": 1000 * t0, "pts": [[3, 3]]}, {"day": 1000 * (t0 - 9 * day), "src": "adsb.lol", "other": True, "pts": [[4, 4]]}]}
+    ways = {"ZZ1": [row(t0), row(-(t0 - day), "B77W X-TWO"), row(t0 - 2 * day, "", False)], "ZZ2": [row(t0 + 50), row(t0 - 60)], "": [row(t0 + 70, off=1), row(t0 + 80, off=2)]}
+    tr.update(d, ways)
+    kinds = [(bool(t.get("hand")), bool(t.get("other")), t["day"] and t["day"] // 1000 - t0) for t in d["tracks"]]
+    assert kinds == [(True, False, None), (False, False, 0), (False, False, -day), (False, False, -20 * day), (False, True, 80), (False, True, 70), (False, True, 50), (False, True, -9 * day)], kinds
+    assert d["tracks"][1]["pts"] == [[51.47, -0.46], [54.0, -40.0], [40.64, -73.78]] and d["tracks"][1]["prof"] == [[0.0, 20], [0.5, 370], [1.0, 20]]
+    assert d["tracks"][1]["avoid"] == {"b": 1} and "avoid" not in d["tracks"][2] and d["tracks"][3]["avoid"] == {"a": 1}      # a score stays with its flight
+    assert d["flown"] == [[t0, t0 + 28800], [t0 - 2 * day, t0 - 2 * day + 28800]]              # only takeoffs that were heard
+    assert d["planes"] == [[1000 * t0, "B77W X-TEST"], [1000 * (t0 - day), "B77W X-TWO"]] and not d["pair"] and "seen" not in d and "callsign" not in d
+    same = json.dumps(d)
+    tr.update(d, ways)
+    assert json.dumps(d) == same                             # nothing new, nothing changed
+    tr.update(d, {"ZZ1": [row(t0 + k * day) for k in range(9, 0, -1)]})
+    assert [t["day"] // 1000 - t0 for t in d["tracks"] if not t.get("other") and not t.get("hand")] == [k * day for k in range(9, 2, -1)] and len(d["flown"]) == tr.TIMES
+    e = tr.blank({"flight": "ZZ9", "from": "LHR", "to": "JFK"})
+    tr.update(e, ways)
+    assert e["pair"] and e["flown"] == [] and "planes" not in e and len(e["tracks"]) == tr.OTHERS     # only others fly it: never their times or aircraft
+    asked, real = [], tr.http
+    try:
+        tr.http = lambda url: (asked.append(url), (500, ""))[1]
+        was = json.dumps(e)
+        tr.fetch({"ZZ9": e, "ZZ1": d}, "https://x")
+        assert json.dumps(e) == was and asked == [f"https://x/data/ways/{tr.bucket('LHRJFK')}.json"] * 1     # the site doesn't answer: all stays
+    finally:
+        tr.http = real
 
 
 def test_followed_flights_list():
@@ -424,14 +445,14 @@ def test_followed_flights_list():
     import tracks as tr
     codes = {"LHR", "JFK", "SIN", "BKK"}
     L = [{"flight": "ZY1", "from": "SIN", "to": "BKK"}]
-    q = lambda f, a, b, c="": {"flight": f, "from": a, "to": b, "callsign": c}
-    assert tr.add(L, q("zz 235", "lhr", "JFK", "zzz235"), codes) == ("added", [])
-    assert L[-1] == {"flight": "ZZ235", "from": "LHR", "to": "JFK", "auto": True, "callsign": "ZZZ235"}
+    q = lambda f, a, b: {"flight": f, "from": a, "to": b}
+    assert tr.add(L, q("zz 235", "lhr", "JFK"), codes) == ("added", [])
+    assert L[-1] == {"flight": "ZZ235", "from": "LHR", "to": "JFK", "auto": True}
     assert tr.add(L, q("ZZ235", "LHR", "JFK"), codes)[0] == "listed" and tr.add(L, q("ZZ235", "LHR", "SIN"), codes)[0] == "route"
     for bad in [("X", "LHR", "JFK"), ("ZZ235", "LHR", "XXX"), ("ZZ235", "LHR", "LHR"), ("ZZ2;rm", "LHR", "JFK")]:
         assert tr.add(L, q(*bad), codes)[0] == "bad"
-    tr.add(L, q("ZX1", "LHR", "JFK", "x;y"), codes)
-    assert "callsign" not in L[-1] and len(L) == 3
+    tr.add(L, q("ZX1", "LHR", "JFK"), codes)
+    assert len(L) == 3
     for i in range(tr.AUTO_KEEP):
         what, gone = tr.add(L, q(f"ZQ{i}", "BKK", "SIN"), codes)
     assert len(L) == 1 + tr.AUTO_KEEP and L[0]["flight"] == "ZY1" and L[-1]["flight"] == f"ZQ{tr.AUTO_KEEP - 1}" and gone[0]["flight"] == "ZX1"
@@ -473,6 +494,10 @@ def test_sealed_state():
         w = va.Vault("secret", files)
         assert [f["flight"] for f in w.flights] == ["TST123", "TST9"] and w.get("TST123") == {"tracks": [1]} and w.get("LHR-JFK") == {"flight": "TST123"}
         assert w.get("TST7") is None and va.Vault("other", files).lost and not w.lost
+        n = va.Vault("new", files, "secret")                     # a new key: the old one opens the list, and saving seals it with the new
+        n.save_list()
+        assert n.old and not n.lost and n.flights == w.flights and va.Vault("new", n.files).flights == w.flights and va.Vault("secret", n.files).lost
+        assert va.Vault("new", files, "wrong").lost and not va.Vault("secret", files, "new").old
         same = dict(w.files); w.put("TST9", {"tracks": [2]})
         assert w.files == same                                   # unchanged routes aren't sealed again
         w.drop(w.flights.pop(0)); w.save_list()
@@ -484,8 +509,8 @@ def test_sealed_state():
 
 
 def test_track_run_from_start_to_end():
-    """tools/tracks.py as the workflow runs it, against a made-up OpenSky: the saved routes are looked at, a look-up is
-    added and collected, and neither the log nor the branch names a flight or an airport."""
+    """tools/tracks.py as the workflow runs it, against a made-up site: the saved routes are looked at, a flight is added with its
+    routes, the list gets its new key and is never saved over when no key opens it, and neither the log nor the branch names a flight."""
     import contextlib, io, subprocess, tempfile, time
     sys.path.insert(0, TOOLS)
     try:
@@ -493,34 +518,23 @@ def test_track_run_from_start_to_end():
     except ImportError:
         print("  skipped: no cryptography")
         return
-    import avoid, tracks as tr, vault as va
+    import all_routes as ar, avoid, tracks as tr, vault as va
     now = int(time.time())
-    saved = {"flight": "ZY77", "from": "SIN", "to": "BKK", "callsign": "ZYY77", "fetched": now, "flown": [], "seen": [], "levels": [[0, 350]],
-             "tracks": [{"day": None, "hand": True, "pts": [[5, 102], [10, 101]]}]}
-    asked = []
-
-    def http(url, data=None, headers=None, timeout=40):
-        asked.append(url)
-        if url == tr.TOKEN_URL:
-            return 200, json.dumps({"access_token": "t"})
-        if "/flights/departure" in url:
-            return 200, json.dumps([{"icao24": "abc123", "callsign": "ZZZ235", "firstSeen": now - 90000, "lastSeen": now - 60000, "estArrivalAirport": "KJFK"}])
-        if "/tracks/all" in url:
-            return 200, json.dumps({"path": [[0, 51 + k * 0.1, -k * 2.0, 10000, 0, False] for k in range(30)]})
-        return 404, ""
-    real, cwd, env = (tr.http, tr.read_archive, tr.read_days.__defaults__, avoid.add_avoid, tr.read_aircraft), os.getcwd(), dict(os.environ)
-    tr.read_aircraft = lambda wanted: {h: "B77W X-TEST" for h in wanted}
-    tr.http, tr.read_days.__defaults__, avoid.add_avoid = http, (lambda day, wanted, deadline: None,), lambda *a, **k: None
+    saved = {**tr.blank({"flight": "ZY77", "from": "SIN", "to": "BKK"}), "fetched": now, "levels": [[0, 350]], "tracks": [{"day": None, "hand": True, "pts": [[5, 102], [10, 101]]}]}
+    row = [now - 90000, now - 60000, "B77W X-TEST", ar.polyline([(5100 + k * 10, -k * 200) for k in range(30)]), ar.polyline([(0, 2), (1000, 2)])]
+    real, cwd, env = (tr.http, avoid.add_avoid), os.getcwd(), dict(os.environ)
+    tr.http = lambda url, **k: (200, json.dumps({"LHRJFK": {"ZZ235": [row]}})) if url == f"https://x/data/ways/{tr.bucket('LHRJFK')}.json" else (404, "")
+    avoid.add_avoid = lambda *a, **k: None
     with tempfile.TemporaryDirectory() as d:
         repo, work, event = os.path.join(d, "r.git"), os.path.join(d, "w"), os.path.join(d, "event.json")
         subprocess.run(["git", "init", "-q", "--bare", repo], check=True)
         subprocess.run(["git", "clone", "-q", repo, work], check=True, stderr=subprocess.DEVNULL)
-        os.environ.update(FLIGHTS_KEY="k", OPENSKY_CLIENT_ID="i", OPENSKY_CLIENT_SECRET="s", GITHUB_EVENT_PATH=event, GITHUB_OUTPUT=os.path.join(d, "out"))
-        os.environ.pop("GITHUB_ACTIONS", None)
+        os.environ.update(OLD_FLIGHTS_KEY="k", WTD_SITE="https://x", GITHUB_EVENT_PATH=event, GITHUB_OUTPUT=os.path.join(d, "out"))
+        os.environ.pop("GITHUB_ACTIONS", None); os.environ.pop("FLIGHTS_KEY", None)
         os.chdir(work)
         try:
-            def go(ev):
-                tr.HIDE.clear(); tr.DEPARTURES.clear(); del asked[:]
+            def go(ev, key="k"):
+                tr.HIDE.clear()
                 open(os.environ["GITHUB_OUTPUT"], "w").close()
                 json.dump(ev, open(event, "w"))
                 out = io.StringIO()
@@ -528,23 +542,33 @@ def test_track_run_from_start_to_end():
                     assert tr.main() == 0
                 text, files = out.getvalue(), va.pull(work)[1]
                 public = text.encode() + b"".join(files.values()) + " ".join(files).encode()
-                assert not any(w in public for w in (b"ZY77", b"ZYY77", b"ZZ235", b"ZZZ235", b"LHR", b"EGLL", b"SIN", b"BKK", b"KJFK", b"X-TEST")), text
-                return open(os.environ["GITHUB_OUTPUT"]).read(), va.Vault("k", files)
-            changed, v = go({"schedule": "x"})                         # the first run ever: an empty list
-            assert v.flights == []
+                assert not any(w in public for w in (b"ZY77", b"ZZ235", b"LHR", b"SIN", b"BKK", b"JFK", b"X-TEST")), text
+                return open(os.environ["GITHUB_OUTPUT"]).read(), va.Vault(key, files), text
+            changed, v, text = go({"schedule": "x"})                   # the first run ever: an empty list
+            assert v.flights == [] and "No FLIGHTS_KEY" in text
             v.flights.append({"flight": "ZY77", "from": "SIN", "to": "BKK", "callsign": "ZYY77"})
             v.put("ZY77", saved)
             v.save_list()
             assert va.push(v.files, va.pull(work)[0], work)
-            changed, v = go({"schedule": "x"})                         # nothing new for it
-            assert changed == "changed=false\n" and [f["flight"] for f in v.flights] == ["ZY77"] and v.get("SIN-BKK") == {"flight": "ZY77"}
+            changed, v, _ = go({"schedule": "x"})                      # nothing new for it
+            assert changed == "changed=false\n" and v.flights == [{"flight": "ZY77", "from": "SIN", "to": "BKK"}] and v.get("SIN-BKK") == {"flight": "ZY77"}
             assert v.get("ZY77")["tracks"][0]["hand"] and v.get("ZY77")["levels"] == [[0, 350]]
-            changed, v = go({"inputs": {"flight": "zz235", "from": "LHR", "to": "JFK", "callsign": "ZZZ235"}})
-            assert changed == "changed=true\n" and len(v.flights) == 2 and len(v.get("ZZ235")["tracks"]) == tr.WANT and v.get("ZZ235")["fetched"] >= now
-            assert v.get("ZZ235")["planes"][0][1] == "B77W X-TEST"
-            assert len({u for u in asked if "/flights/departure" in u}) == len([u for u in asked if "/flights/departure" in u]) == tr.DAYS_BACK
-            changed, v = go({"schedule": "x"})                         # nothing new: the site isn't deployed again
-            assert changed == "changed=false\n" and len(v.flights) == 2
+            changed, v, _ = go({"inputs": {"flight": "zz235", "from": "LHR", "to": "JFK"}})
+            f = v.get("ZZ235")
+            assert changed == "changed=true\n" and len(v.flights) == 2 and len(f["tracks"]) == 1 and f["fetched"] >= now and f["planes"][0][1] == "B77W X-TEST" and f["flown"] == [row[:2]]
+            os.environ["FLIGHTS_KEY"] = "new"
+            changed, v, text = go({"schedule": "x"}, "new")            # nothing new: the site isn't deployed again; the list has its new key
+            assert changed == "changed=false\n" and len(v.flights) == 2 and "new key" in text and va.Vault("k", v.files).lost
+            del os.environ["OLD_FLIGHTS_KEY"]
+            assert len(go({"schedule": "x"}, "new")[1].flights) == 2   # and the old one can go
+            os.environ["FLIGHTS_KEY"] = "wrong"
+            sha = va.pull(work)[0]
+            try:
+                go({"schedule": "x"})
+                raise AssertionError("saved over a list it couldn't open")
+            except SystemExit as e:
+                assert "Nothing was touched" in str(e) and va.pull(work)[0] == sha
+            os.environ["FLIGHTS_KEY"] = "new"
             for bad in ({"flight": "ZZ235", "from": "LHR", "to": "SIN"}, {"flight": "rm -rf", "from": "LHR", "to": "JFK"}):
                 try:
                     go({"client_payload": bad})
@@ -553,168 +577,18 @@ def test_track_run_from_start_to_end():
                     assert "ZZ235" not in str(e) and "LHR" not in str(e)
         finally:
             os.chdir(cwd); os.environ.clear(); os.environ.update(env); tr.HIDE.clear()
-            tr.http, tr.read_archive, tr.read_days.__defaults__, avoid.add_avoid, tr.read_aircraft = real
+            tr.http, avoid.add_avoid = real
 
 
-def test_collect_keeps_other_numbers_on_the_pair():
-    """Other flight numbers between the same airports are kept as extra routes, marked other; not for timing or aircraft."""
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
-    import tracks as tr
-    now = 1_900_000_000
-    day = [{"icao24": "a1", "callsign": "TST1  ", "firstSeen": now - 5000, "lastSeen": now - 1000, "estArrivalAirport": "XBBB"},
-           {"icao24": "b2", "callsign": "TST2", "firstSeen": now - 4000, "lastSeen": now - 900, "estArrivalAirport": "XBBB"},
-           {"icao24": "c3", "callsign": "TST3", "firstSeen": now - 3000, "lastSeen": now - 800, "estArrivalAirport": "XCCC"}]
-    old_dep, old_http = tr.departures, tr.http
-    try:
-        tr.DEPARTURES.clear()
-        tr.departures = lambda icao, b, e, auth: (200, json.dumps(day)) if e == now else (404, "")
-        tr.http = lambda *a, **k: (404, "")
-        tracks, flown, seen, pair = tr.collect("T1", {"icao": "XAAA"}, {"icao": "XBBB"}, "TST1", "tok", now=now)
-        assert not pair and flown == [[now - 5000, now - 1000]]                       # timing from this number only
-        assert [(s["icao24"], bool(s.get("other"))) for s in seen] == [("a1", False), ("b2", True)]   # c3 went elsewhere
-        tracks, flown, seen, pair = tr.collect("T9", {"icao": "XAAA"}, {"icao": "XBBB"}, "TST9", "tok", now=now)
-        assert pair and flown == [] and [s["icao24"] for s in seen] == ["b2", "a1"] and not any(s.get("other") for s in seen)
-    finally:
-        tr.departures, tr.http = old_dep, old_http
-    files = {"T1": {"tracks": [], "seen": [{"icao24": "a1", "first": now - 5000, "last": now - 1000},
-                                          {"icao24": "b2", "first": now - 4000, "last": now - 900, "other": True}]}}
-    row = lambda t: [t, 22.0 + (t - now + 5000) / 500, 114.0 - (t - now + 5000) / 100, 35000, 0, False]
-    trace = {"a1": [row(t) for t in range(now - 5000, now - 1000, 60)], "b2": [row(t) for t in range(now - 4000, now - 900, 60)]}
-    tr.add_archive(files, now=now + 3 * 86400, reader=lambda d, w, dl: trace)
-    kinds = sorted((t["day"] // 1000, bool(t.get("other"))) for t in files["T1"]["tracks"])
-    assert kinds == [(now - 5000, False), (now - 4000, True)], kinds
-
-
-def test_archive_read_by_jumping():
-    """Only the folders needed are read out of a day's archive, wherever they stand in it, and nothing is missed."""
-    import io, random, tarfile, time
-    from concurrent.futures import ThreadPoolExecutor
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
-    import tracks as tr
-    rnd, files, buf = random.Random(1), {}, io.BytesIO()
-    order = [f"{i:02x}" for i in range(256)]
-    rnd.shuffle(order)
-    with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as tar:
-        for xx in order:
-            d = tarfile.TarInfo(f"./traces/{xx}"); d.type = tarfile.DIRTYPE; tar.addfile(d)
-            for h in rnd.sample(range(1, 4096), 8):
-                h = f"{h:04x}{xx}"
-                files[h] = rnd.randbytes(rnd.randint(10, 6000)) + b"ustar" + rnd.randbytes(700)      # a false mark in each
-                i = tarfile.TarInfo(f"./traces/{xx}/trace_full_{h}.json"); i.size = len(files[h]); tar.addfile(i, io.BytesIO(files[h]))
-    whole = buf.getvalue()
-
-    class Src:
-        size, got = len(whole), 0
-
-        def read(self, at, n):
-            self.got += n
-            return whole[at:at + n]
-    real = tr.LOOK, tr.LOOK_STEP, tr.CHUNK
-    tr.LOOK, tr.LOOK_STEP, tr.CHUNK = 8 << 10, 128 << 10, 10000
-    try:
-        with ThreadPoolExecutor(4) as pool:
-            for want in ([order[0]], [order[255]], order[100:103], [order[7], order[200]]):
-                hs, src = {h for h in files if h[-2:] in want}, Src()
-                assert tr.jump_archive(src, hs | {"abcd" + want[0]}, pool) == {h: files[h] for h in hs}
-                assert src.got < len(whole) * 0.6, (src.got, len(whole))
-    finally:
-        tr.LOOK, tr.LOOK_STEP, tr.CHUNK = real
-
-
-def test_archive_reads_no_more_than_is_kept():
-    """A busy pair has a dozen flights a day: only the newest that can be kept are read, and none again the next time."""
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
-    import tracks as tr
-    now = 1796729400
-    seen = [{"icao24": f"{i:06x}", "first": now - 90000 - i * 7200, "last": now - 88000 - i * 7200, **({"other": True} if i % 2 else {})} for i in range(80)]
-    files = {"T1": {"seen": seen, "tracks": []}}
-    jobs, days = tr.archive_jobs(files, now + 86400)
-    assert [sum(bool(j[2].get("other")) == o for j in jobs) for o in (False, True)] == [tr.ARCHIVE_KEEP + 2, tr.OTHERS + 2]
-    assert jobs[0][0] == seen[0]["first"] and len(days) <= 3
-    files["T1"]["tracks"] = [{"day": j[0] * 1000, "src": "adsb.lol"} for j in jobs]
-    assert tr.archive_jobs(files, now + 86400) == ([], [])
-
-
-def test_archive_tracks():
-    """The adsb.lol archive reader, on a small made-up archive built here in memory."""
-    import gzip, io, json as js, tarfile
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
-    import tracks as tr
-    first = 1796729400                     # a made-up flight: 6 h, north along 150E, FL320 then FL340
-    rows = [[-3600.0, -34.0, 150.0, "ground", 0]] + \
-           [[k * 60.0, -34.0 + k * 0.12, 150.0, min(32000 + (2000 if k > 180 else 0), k * 2000, (360 - k) * 2000), 450] for k in range(1, 360)] + \
-           [[9 * 3600.0, 9.0, 150.0, 30000, 450]]          # the aircraft's next flight, hours later
-    trace = {"icao": "780abc", "r": "X-TEST", "t": "B77W", "timestamp": float(first), "trace": rows}
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w") as tar:
-        for name, body in (("./traces/bc/trace_full_780abc.json", gzip.compress(js.dumps(trace).encode())),
-                           ("./traces/ff/trace_full_ffffff.json", js.dumps({"timestamp": 0, "trace": []}).encode())):
-            info = tarfile.TarInfo(name); info.size = len(body); tar.addfile(info, io.BytesIO(body))
-    whole = buf.getvalue()
-
-    class Parts(tr.Chain):                 # the same reader, fed from memory in two parts
-        def __init__(self, urls, deadline):
-            super().__init__(urls, deadline)
-            self.urls = [io.BytesIO(whole[:700]), io.BytesIO(whole[700:])]
-
-        def readinto(self, b):
-            while self.urls:
-                n = self.urls[0].readinto(b)
-                if n:
-                    return n
-                self.urls.pop(0)
-            return 0
-    real = (tr.Chain, tr.archive_parts)
-    tr.Chain, tr.archive_parts = Parts, lambda day: ["x"]
-    try:
-        got = tr.read_archive("2026.12.08", {"780ABC"}, 1e12)
-    finally:
-        tr.Chain, tr.archive_parts = real
-    assert list(got) == ["780abc"] and len(got["780abc"]) == len(rows)
-    pts, prof = tr.cut_trace(got["780abc"], first, first + 6 * 3600)
-    assert pts[0][0] < -33 and 8.5 < pts[-1][0] < 9.3 and len(pts) > 100       # this flight only, in the air
-    assert prof[0][0] == 0 and max(f for _, f in prof) == 340 and any(f == 320 for _, f in prof)
-    pts2, _ = tr.cut_trace(got["780abc"], first, None)                          # no landing time: stops at the long gap
-    assert pts2 == pts
-    # the detail near each airport: 100 km flown north at 200 m a second, climbing out of A and down into B
-    leg = [[first + 5 * i, 10 + 0.009 * i, 20.0, min(30000, 500 + 150 * i, 500 + 150 * (1000 - i))] for i in range(1001)]
-    out, near = tr.cut_ends(leg, first, first + 5000)
-    assert out[0] == [10.0, 20.0] and near[-1] == [19.0, 20.0]
-    assert all(abs(tr.km(e[0], e[-1]) - 59.5) < 1.5 and 50 < len(e) < 62 for e in (out, near))
-    assert tr.cut_ends(leg[100:-100], first, first + 5000) == ([], [])         # not seen low: nothing said about the airport
-    files = {"XX1": {"tracks": [{"day": None, "hand": True, "pts": [[0, 0]]}, {"day": first * 1000, "pts": [[1, 1]]}],
-                     "seen": [{"icao24": "780abc", "first": first, "last": first + 6 * 3600}]}}
-    tr.add_archive(files, now=first + 2 * 86400, reader=lambda day, wanted, deadline: got)
-    kinds = [(t.get("hand"), t.get("src")) for t in files["XX1"]["tracks"]]
-    assert kinds == [(True, None), (None, "adsb.lol")]                          # replaces OpenSky's path of that day
-    assert files["XX1"]["tracks"][1]["ac"] == "B77W X-TEST"
-    tr.add_archive(files, now=first + 2 * 86400, reader=lambda *a: 1 / 0)       # nothing left to fetch
-
-
-def test_planes():
-    """Which aircraft flew a flight: known from the archive or looked up once, kept by day, never another flight's."""
-    import contextlib, io
-    sys.path.insert(0, TOOLS)
-    import tracks as tr
-    asked, real = [], dict(tr.AIRCRAFT)
-    tr.AIRCRAFT.clear(); tr.AIRCRAFT["aaa111"] = "B77W X-ONE"
-    see = lambda *rows: [{"icao24": h, "first": t, "last": None} for h, t in rows]
-    files = {"XX1": {"seen": see(("AAA111", 300), ("bbb222", 200), ("ccc333", 100)), "planes": [[50000, "A359 X-OLD"]]},
-             "XX2": {"seen": see(("ddd444", 300)), "pair": True}}
-
-    def reader(want):
-        asked.append(want)
-        return {"bbb222": "A359 X-TWO"}
-    try:
-        with contextlib.redirect_stdout(io.StringIO()) as out:
-            tr.add_planes(files, reader)
-            assert files["XX1"]["planes"] == [[300000, "B77W X-ONE"], [200000, "A359 X-TWO"], [50000, "A359 X-OLD"]]
-            assert asked == [{"bbb222", "ccc333"}] and "planes" not in files["XX2"]
-            files["XX1"]["seen"] = files["XX1"]["seen"][:2]
-            tr.add_planes(files, lambda want: 1 / 0)                            # all known: nothing is fetched
-        assert "X-" not in out.getvalue()                                       # the public log names no aircraft
-    finally:
-        tr.AIRCRAFT.clear(); tr.AIRCRAFT.update(real)
+def test_only_permitted_sources():
+    """No code asks the sources WTD may not use (THIRD_PARTY.md says why)."""
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    hosts = ("opensky-network.org", "adsbdb.com", "adsb.fi", "airplanes.live", "tar1090-db", "Mictronics/")
+    for folder in ("tools", "site", ".github/workflows", "."):
+        for name in sorted(os.listdir(os.path.join(root, folder))):
+            if name.endswith((".py", ".js", ".html", ".yml")):
+                text = open(os.path.join(root, folder, name), encoding="utf-8").read()
+                assert not [h for h in hosts if h in text], (folder, name)
 
 
 def test_avoidance_score():
@@ -722,7 +596,7 @@ def test_avoidance_score():
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
     import avoid as av
     rough = lambda lat, lon, fl, t: 0.25 if abs(lat) < 2 and 9 < lon < 21 and fl >= 330 else 0.0
-    files = {"XX1": {"from": "AAA", "to": "BBB", "levels": [[0, 350]], "seen": [],
+    files = {"XX1": {"from": "AAA", "to": "BBB", "levels": [[0, 350]],
                      "tracks": [{"day": 1000 * 1796700000, "hand": True, "end": 1796700000 + 4 * 3600, "pts": [[5, 10], [5, 20]]},
                                 {"day": 1000 * 1796600000, "pts": [[0, 15]]},                 # too little seen: not scored
                                 {"day": 1000 * 1790000000, "hand": True, "pts": [[5, 15]]}]}}  # too old
@@ -945,15 +819,18 @@ def test_routes_of_every_flight():
               "aa0002": leg("LHR", "JFK", day2 + 3600, 8, "TST123"),
               "aa0003": leg("LHR", "JFK", day2 + 7200, 8, "TST9AB"),                       # not the number on the ticket
               "aa0004": leg("LAX", "NRT", day2 + 100, 11, "TST55", (0, 0.985)),            # lost before Tokyo, over the date line; listed below
-              "aa0005": leg("LAX", "NRT", day2 + 100, 11, "TST56", (0, 0.985)),            # not listed: no telling where it went
-              "aa0006": leg("LHR", "JFK", day2 + 100, 8, "N123AB")}                        # not an airline
+              "aa0005": leg("LAX", "NRT", day2 + 100, 11, "TST56", (0, 0.985)),            # not listed, but the airline flies there
+              "aa0006": leg("LHR", "JFK", day2 + 100, 8, "N123AB"),                        # not an airline
+              "aa0007": leg("SIN", "BKK", day2 + 100, 2.5, "TST7QQ", (0, 0.92)),           # lost coming down, number unknown: where the airline flies
+              "aa0008": leg("SIN", "BKK", day2 + 100, 2.5, "TST8QQ", (0.08, 1)),           # not heard until it climbed
+              "aa0009": leg("SIN", "BKK", day2 + 100, 2.5, "TST9QQ", (0, 0.8))}            # lost in cruise: it may have gone anywhere
     days = {"2030.01.01": day1, "2030.01.02": day2}
 
     def source(day):
         if day not in days:
             raise LookupError("not published")
         return [t for t in (trace(h, r, days[day]) for h, r in planes.items()) if len(t[1]) > 200]
-    lists = {"L": {"airlines": {"TST": ["ZZ", "Test Air"]}, "from": {"LAX": {"NRT": "TST55"}, "LHR": {"JFK": "TST123"}}}}
+    lists = {"L": {"airlines": {"TST": ["ZZ", "Test Air"]}, "from": {"LAX": {"NRT": "TST55"}, "LHR": {"JFK": "TST123"}, "SIN": {"BKK": "TST1", "HKT": "TST2"}}}}
     with tempfile.TemporaryDirectory() as d:
         w, o = os.path.join(d, "w"), os.path.join(d, "o")
         multiprocessing.set_start_method("forkserver", force=True)   # as on GitHub's machines, where workers start with nothing
@@ -961,13 +838,14 @@ def test_routes_of_every_flight():
         assert not ar.due(w, now) and ar.read(w, now, source, numbers=lists, least=1) == 0
         multiprocessing.set_start_method(None, force=True)
         ways = ar.saved(w)["ways"]
-        assert sorted(ways) == ["JFKLHR", "LAXNRT", "LHRJFK"] and sorted(ways["LHRJFK"]) == ["", "ZZ123"] and list(ways["LAXNRT"]) == ["ZZ55"], ways.keys()
+        assert sorted(ways) == ["JFKLHR", "LAXNRT", "LHRJFK", "SINBKK"] and len(ways["SINBKK"][""]) == 2 and sorted(ways["LHRJFK"]) == ["", "ZZ123"] and sorted(ways["LAXNRT"]) == ["ZZ55", "ZZ56"], ways
         assert [r[0] for r in ways["LHRJFK"]["ZZ123"]] == [day2 + 3600, day1 + 3600]
         over, = ways["JFKLHR"]["ZZ124"]                      # one flight, though in two days' files
         assert over[:3] == [day1 + 60000, day1 + 60000 + 12 * 3600, "B77W X-AA0001"], over
         assert ways["LAXNRT"]["ZZ55"][0][1] == 0             # its landing wasn't seen
         ar.publish(o, w)
-        assert len(os.listdir(o)) == ar.BUCKETS + 1
+        assert len(os.listdir(o)) == ar.BUCKETS + 2
+        assert json.load(open(os.path.join(o, "noZ.json"))) == {"ZZ": "55LAXNRT,56LAXNRT,123LHRJFK,124JFKLHR"}      # which way each number flew
         if shutil.which("node"):
             r = subprocess.run(["node", os.path.join(os.path.dirname(os.path.abspath(__file__)), "ways.mjs"), o], capture_output=True, text=True)
             assert r.returncode == 0 and "FAIL" not in r.stdout, r.stdout + r.stderr

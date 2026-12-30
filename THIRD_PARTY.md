@@ -10,9 +10,29 @@ These keep their own licences. WTD's [LICENSE](LICENSE) doesn't cover them.
 | `site/flown/` | Derived from [adsb.lol](https://www.adsb.lol/) | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
 | `site/places/` | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, through [Overture Maps](https://overturemaps.org/) | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
 | Built-up areas in `site/places/` | © ESA WorldCover 2021, contains modified Copernicus Sentinel data | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Past routes (`data/ways/`, `data/tracks/`, branch `state`), live aircraft | [adsb.lol](https://www.adsb.lol/) | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
+| `data/flights/` | [Virtual Radar Server standing data](https://github.com/vradarserver/standing-data) | CC0 |
+| Forecasts, airport reports, warnings, reports from aircraft, GOES images | NOAA / US National Weather Service | Public domain; the turbulence maps are made with the UK Met Office |
+| Volcanic ash, Himawari images | [Japan Meteorological Agency](https://www.jma.go.jp/jma/en/copyright.html) (images through NOAA) | Free with credit |
+| `geo/terrain/`, `geo/airports/` | Mapzen Terrain Tiles on AWS | [Credit to each source](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) |
+| Coastlines, borders, lakes, cities | [Natural Earth](https://www.naturalearthdata.com/) | Public domain |
 | Idea of decoding NOAA's map images | [jetcalm-data](https://github.com/JuicyPasta/jetcalm-data) | MIT, below |
 
-Flight paths and routes collected later from adsb.lol, on the site and on this repository's data branches, are under the ODbL too.
+Flight paths and routes collected later from adsb.lol, on the site and on this repository's data branches, are under the ODbL too. Anyone may download, share and reuse those files under it.
+
+## Not to be used
+
+Looked at on 30 December 2026. WTD must not take data from these unless their owners agree or a plan is paid for, even while it earns nothing:
+
+| Source | Why |
+|---|---|
+| OpenSky Network | Research and non-commercial use only, no passing on |
+| adsbdb | Its routes need David J Taylor's permission |
+| adsb.fi | Personal use only |
+| airplanes.live | Commercial use needs a paid plan |
+| Mictronics' aircraft list | No licence given |
+
+Before adding a source: read its terms, add it to the table above and, if it asks for credit, to Data sources in Setup (`site/index.html`).
 
 ## MIT License
 
