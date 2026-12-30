@@ -14,6 +14,7 @@ one refresh 8801 refresh_interrupt.js @ + & one cache 8802 cache_owner.js @ % + 
 one here 8804 here_history.js @ + & one pick 8805 route_pick.js @ % & one track 8806 track_ask.js @ % &
 one screen 8811 one_screen.js @ + & one ready 8820 ready_routes.js @ % & one accuracy 8822 accuracy.js @ % + & one winds 8823 wind_route.js @ % + &
 ( one clock 8808 flight_clock.js @; one alt 8809 alt_quick.js @ +; one nums 8810 flight_numbers.js @ % +; one plane 8812 aircraft.js @ % +; one wx 8813 weather_sheet.js @ % +; one pzoom 8817 profile_zoom.js @ % + ) &
+one big 8825 big_screen.js @ &
 one globe 8814 globe_warnings.js @ + & ( one gzoom 8815 globe_zoom.js @; one gtilt 8816 globe_tilt.js @ +; one hours 8818 hour_labels.js @ +; one clock1 8820 one_clock.js @ +; one flight3d 8819 flight3d.js @ + ) &
 wait
 { cp -r "$W/site" "$W/new"; python3 serve.py "$W/new" 8824 >/dev/null 2>&1 & new=$!; one move 8823 move.js @ http://127.0.0.1:8824 % "$W/new"; kill $new; }   # two addresses
