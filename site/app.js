@@ -66,6 +66,7 @@ const valid = d => validFlight(d) || validRoute(d);
 function setData(d, from) {
   if (!valid(d)) throw new Error("That isn't a WTD forecast file.");
   save("wtd:data", d);
+  if (D && D.none) { D = R = null; S.layerFl = S.v3top = null; MAPA = null; save("wtd:state", S); }   // the first flight over the world's map: at its own altitude and time
   if (validRoute(d)) { R = d; pickFlight(); }
   else { R = null; D = d; $("flightCard").hidden = true; $("manualT").max = String(Math.ceil(d.duration_min)); }
   if (from) $("dataMsg").textContent = `Loaded from ${from}.`;
@@ -397,6 +398,7 @@ function altAt(K, i, t) {
 }
 // the level used along the flight: the plan, with the altitudes set by hand in it
 function altFl(t) {
+  if (D.none) return D.cruise_fl;
   const K = altSteps(); if (!K.L.length) return planFl(t);
   let i = K.L.length - 1; while (i >= 0 && K.L[i].t > t) i--;
   return altAt(K, i, t);
@@ -501,7 +503,7 @@ let fixWas = null;                         // an earlier fix, for the speed when
 // What a fix says. "air": on this flight. "gate": still at the departure airport. "landed": at the destination, the flight
 // over. null: not on this flight (at home, on a train, on another flight), so the clock is used. One you enter always counts.
 function fixKind(p) {
-  if (!D || !p) return null;
+  if (!D || D.none || !p) return null;
   if (p.ife) return "air";
   const dep = Date.parse(D.dep_utc) + (D.shift_min || 0) * 60000, tk = S.takeoff || dep, dur = D.duration_min * 60000, late = p.ts - dep;
   const flying = p.v != null && p.v >= 60 || p.alt != null && p.alt > 4500;   // 60 m/s is 216 km/h
@@ -551,6 +553,7 @@ function flightClock() {
 
 // ---------- current state
 function current() {
+  if (D.none) return { t: -1, tc: 0, dur: D.duration_min, how: "", off: null, at: null, gate: false, fl: D.cruise_fl, flHow: "planned", gpsFl: null, depMs: Infinity, tk: 9e15, k: 1, sh: 0 };   // no flight: the world's map alone (worldShow)
   const now = Date.now(), dur = D.duration_min, shift = (D.shift_min || 0) * 60000, depMs = Date.parse(D.dep_utc) + shift, tk = S.takeoff || depMs, fix = S.mode === "auto" ? fixNow() : null, pc = herePace();
   let t = pc ? (pc.at - tk) / 60000 + (now - pc.at) / 60000 * pc.k : (now - tk) / 60000, off = null, at = null;   // the clock; two or more fixes far enough apart give the flight's own pace
   let how = S.takeoff ? (S.takeoffHow || "time since you took off") + (pc ? `, ${pc.k > 1 ? "ahead of" : "behind"} plan ×${pc.k.toFixed(2)}` : "") : "time since expected takeoff";
@@ -585,10 +588,11 @@ function futureFl(st, tt) {
 let SHEET = "", watcher = null;            // the sheet open now ("" = none: the map): prof (not a sheet: the profile's screen), fly, pos, air, wx, set
 const WIDE = matchMedia("(min-width:900px) and (min-height:601px)");   // a laptop: the sheets are a panel beside the map (the same query in index.html)
 let PAGE = "wx";                           // there one of the pages is always open; Flight and Position go back to this one
-const home = k => WIDE.matches && D && (!k || k === "prof") ? PAGE : k || "";
-function sheetSync() {                     // with no flight yet the Flight sheet stands in for the screen
+const home = k => WIDE.matches && D && (!k || k === "prof") ? (D.none ? "fly" : PAGE) : k || "";   // with no flight the search is the page that is always there
+let HOLD = !load("wtd:wf") && !load("wtd:data");   // a first visit: the world's map is on its way, so the Flight sheet doesn't flash up before it
+function sheetSync() {                     // with no flight and no forecast the Flight sheet stands in for the screen
   SHEET = home(SHEET); if (["air", "wx", "set"].includes(SHEET)) PAGE = SHEET;
-  const m = document.querySelector("main"), on = SHEET || (D ? "" : "fly");
+  const m = document.querySelector("main"), on = SHEET || (D || HOLD ? "" : "fly");
   if (m.dataset.sheet !== on) m.dataset.sheet = on;
   for (const el of document.querySelectorAll(".sheet")) setProp(el, "hidden", el.id !== "sh-" + on);
   for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-current", String(b.dataset.go === on));
@@ -608,7 +612,7 @@ async function accLoad() {
   $("accBox").hidden = false;
 }
 function openSheet(k) {
-  const was = SHEET; SHEET = k || ""; sheetSync(); const top = SHEET && !(WIDE.matches && D && SHEET === PAGE);   // top: something over the screen that Escape closes
+  const was = SHEET; SHEET = k || ""; sheetSync(); const top = SHEET && !(WIDE.matches && D && (D.none || SHEET === PAGE));   // top: something over the screen that Escape closes
   if (SHEET === "fly" && was !== "fly" && WF) { qClear(); qSync(true); }
   if (D && SHEET !== was && (SHEET === "prof" || was === "prof" || SHEET === "wx" || SHEET === "air")) renderSoon();   // the weather and the runways are drawn only while open; the map and the profile are sized to the screen they get
   if (SHEET && SHEET !== was && SHEET !== "prof") { const el = $("sh-" + SHEET); el.scrollTop = 0; el.focus({ preventScroll: true }); }
@@ -618,18 +622,18 @@ function openSheet(k) {
 }
 document.querySelectorAll("nav button").forEach(b => b.addEventListener("click", () => openSheet(b.dataset.go)));   // the one open stays open: closing it threw a second tap, made because the first was slow to show, back to the map
 document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => openSheet("")));
-for (const [id, k] of [["flyBtn", "fly"], ["posBtn", "pos"], ["warnTop", "wx"]]) $(id).addEventListener("click", () => { openSheet(SHEET === k ? "" : k); });
+for (const [id, k] of [["flyBtn", "fly"], ["findGo", "fly"], ["posBtn", "pos"], ["warnTop", "wx"]]) $(id).addEventListener("click", () => { openSheet(SHEET === k ? "" : k); });
 if (!("CloseWatcher" in window)) addEventListener("keydown", e => { if (e.key === "Escape" && SHEET && $("sug").style.display !== "block") openSheet(""); });
-WIDE.addEventListener("change", () => { openSheet(!WIDE.matches && SHEET === PAGE ? "" : SHEET); if (D) renderSoon(); });
-const viewNow = () => S.view3 ? "3d" : S.globe ? "globe" : "flat";
-const g3 = () => !!(S.globe && !S.view3 && S.g3 !== false && !GG.failed && R && R.world);   // the globe seen at an angle, the turbulence and the flight standing on it
-const up3 = () => !!S.view3 || g3();       // a view that shows every height: its altitude slider cuts the top off
+WIDE.addEventListener("change", () => { openSheet(!WIDE.matches && (SHEET === PAGE || D && D.none) ? "" : SHEET); if (D) renderSoon(); });
+const viewNow = () => S.view3 && !(D && D.none) ? "3d" : S.globe ? "globe" : "flat";
+const g3 = () => !!(viewNow() === "globe" && S.g3 !== false && !GG.failed && R && R.world && !(R.none && GG.wd === null));   // the globe seen at an angle, the turbulence and the flight standing on it
+const up3 = () => viewNow() === "3d" || g3();       // a view that shows every height: its altitude slider cuts the top off
 const cut3 = () => up3() && SHEET !== "prof";   // Profile always uses the single-altitude slider, even when Map is in 3D/tilted globe
 function viewSync() {
   const v = viewNow(); $("stage").dataset.v = v;
   document.querySelectorAll("[data-view]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.view === v)));
   $("mapFig").classList.toggle("off", v === "3d"); $("v3Card").classList.toggle("off", v !== "3d");
-  for (const id of ["gTilt", "gTall", "gNear"]) setProp($(id), "hidden", v !== "globe" || !(R && R.world) || GG.failed || (id !== "gTilt" && !g3())); $("gTilt").setAttribute("aria-pressed", String(g3())); $("gNear").setAttribute("aria-pressed", String(!!S.g3near));
+  for (const id of ["gTilt", "gTall", "gNear"]) setProp($(id), "hidden", v !== "globe" || !(R && R.world) || GG.failed || (id !== "gTilt" && !g3()) || (id === "gNear" && R.none)); $("gTilt").setAttribute("aria-pressed", String(g3())); $("gNear").setAttribute("aria-pressed", String(!!S.g3near));
   setProp($("mapCtl"), "hidden", v === "3d"); setProp($("v3Ctl"), "hidden", v !== "3d");
 }
 // a notice over the foot of the map: an icon and one line of text; a tap opens the sheet it is about
@@ -684,13 +688,26 @@ const renderSoon = () => { if (!rq) rq = requestAnimationFrame(() => { rq = 0; r
 // Dragging, zooming, the map's sliders and taps change only the map: it alone is drawn
 // again, once per frame, without the chart and the text under it.
 const mapSoon = () => { if (!mq && !rq) mq = requestAnimationFrame(() => { mq = 0; if (D) drawMap(current(), true); }); };
+function dataSync() {                      // the forecast's age on the refresh button, and what Setup says about it
+  const T = D.thresholds, runMs = Date.parse(D.source.run_utc.replace(/Z$/, ":00Z")), ageH = (Date.now() - runMs) / 3.6e6;
+  { const ok = load("wtd:offok") === offKey(), known = isFinite(ageH) && ageH >= 0, f = $("fresh"), age = known ? `${Math.round(ageH)} h` : "—";   // the refresh button: the forecast's age, and a green tick once this flight is saved for offline
+    ico(f, "refresh", age, `Refresh. Forecast ${known ? age + " old" : ""}${ok ? ", saved offline" : ", not saved offline"}${navigator.onLine ? "" : ". You're offline"}`);
+    f.className = "ib" + (ok ? " ok" : "") + (ageH > 24 ? " warn" : "") + (navigator.onLine ? "" : " off"); setProp(f, "hidden", false);
+    $("freshOut").textContent = known ? `${wkClock(runMs)}, ${age} old` : "";
+    ico($("keep"), ok ? "check" : "download", "Offline", ok ? "Saved for offline (tap to save again)" : "Download for offline"); $("keep").classList.toggle("good", ok); }
+  $("thr").textContent = `Categories by EDR: light from ${T.light}, moderate from ${T.moderate}, severe from ${T.severe}. ` +
+    `Moderate or worse counts from anywhere within ${D.corridor_km} km of the track, light from the average there. Model run ${D.source.run_utc}, made ${D.generated_utc.replace("T", " ").replace("Z", " UTC")}.`;
+
+  $("source").textContent = D.source.note || "Turbulence: " + (D.source.provider || "forecast") + ".";
+}
 function render() {
   CSSC.clear(); if (mq) { cancelAnimationFrame(mq); mq = 0; }
-  document.querySelector("main").classList.toggle("empty", !D); sheetSync(); viewSync();
+  { const c = document.querySelector("main").classList; c.toggle("empty", !D || !!D.none); c.toggle("world", !!D && !!D.none); } sheetSync(); viewSync();
   if (!D) return;
+  if (D.none) { dataSync(); drawMap(current()); return; }
   hereSync(); hereListDraw();
   ilsSync(current());                       // the runways at each end, once known (changes the route's ends)
-  const st = current(), T = D.thresholds;
+  const st = current();
   const ex = R && swapped ? swapped : null;   // your flight is beyond the forecast: what shows is an example leaving now
   $("title").textContent = `${D.from.code}\u00a0→\u00a0${D.to.code}`;
   { const xs = D.points.find(p => p.xt), xi = $("xtIco"), sh = D.shift_min || 0;   // past the forecast: a mark, the details in its title
@@ -701,16 +718,7 @@ function render() {
     const name = (ex && ex.name) || D.flight, depShow = S.takeoff && !ex ? S.takeoff : st.depMs, off = Math.abs(depShow - Date.now()) / 36e5;
     const h = (name ? `<span title="Flight">${String(name).replace(/[<&]/g, "")}</span>` : "") + u("takeoff", (off < 12 ? clock : off < 144 ? wkClock : dayOnly)(depShow), (ex ? "Example leaving" : S.takeoff ? "Took off" : D.sched_utc ? "Takeoff" : "Departs") + ", phone time" + (guess ? ". A guess: tap to set yours" : ""), guess) + u("time", hm(D.duration_min), "Flight time") + k;
     const r = $("route"); r.classList.toggle("far", off >= 12); if (r.dataset.h !== h) { r.dataset.h = h; r.innerHTML = h; } }
-  const runMs = Date.parse(D.source.run_utc.replace(/Z$/, ":00Z")), ageH = (Date.now() - runMs) / 3.6e6;
-  { const ok = load("wtd:offok") === offKey(), known = isFinite(ageH) && ageH >= 0, f = $("fresh"), age = known ? `${Math.round(ageH)} h` : "—";   // the refresh button: the forecast's age, and a green tick once this flight is saved for offline
-    ico(f, "refresh", age, `Refresh. Forecast ${known ? age + " old" : ""}${ok ? ", saved offline" : ", not saved offline"}${navigator.onLine ? "" : ". You're offline"}`);
-    f.className = "ib" + (ok ? " ok" : "") + (ageH > 24 ? " warn" : "") + (navigator.onLine ? "" : " off"); setProp(f, "hidden", false);
-    $("freshOut").textContent = known ? `${wkClock(runMs)}, ${age} old` : "";
-    ico($("keep"), ok ? "check" : "download", "Offline", ok ? "Saved for offline (tap to save again)" : "Download for offline"); $("keep").classList.toggle("good", ok); }
-  $("thr").textContent = `Categories by EDR: light from ${T.light}, moderate from ${T.moderate}, severe from ${T.severe}. ` +
-    `Moderate or worse counts from anywhere within ${D.corridor_km} km of the track, light from the average there. Model run ${D.source.run_utc}, made ${D.generated_utc.replace("T", " ").replace("Z", " UTC")}.`;
-
-  $("source").textContent = D.source.note || "Turbulence: " + (D.source.provider || "forecast") + ".";
+  dataSync();
 
   const over = st.t > st.dur, flying = st.t >= 0 && !over, late = st.t < 0 && st.gate && st.depMs < Date.now();
   const land = tOf(st, st.dur), left = (land - Date.now()) / 60000;
@@ -1944,7 +1952,7 @@ function drawAircraft() {
 // ---------- map zoom: the buttons, a two-finger pinch, and dragging once zoomed in
 let MAPT = null;                           // the minute of the flight the map's time slider is set to; null = now
 let MAPA = null, PLAY = null;              // the All times tab: the moment shown (ms; null = now), and the timer while it plays
-const allTab = () => !!(S.mapAll && WX && WX.times && WX.times.length > 1 && R && R.world);
+const allTab = () => !!((S.mapAll || R && R.none) && WX && WX.times && WX.times.length > 1 && R && R.world);
 // The moment the map shows. Flight tab: a minute of the flight. All times tab: any moment the forecast covers.
 // tv: the minute of the flight (kept within it); ring: whether to mark where the flight is then.
 function mapMoment(st) {
@@ -2033,6 +2041,7 @@ function gHold(u, v, G, r) {
 const GLAT = 88;                           // the globe turns this far north and south
 // The globe on the whole route: its middle in the middle, as large as fits between the buttons.
 function gFit() {
+  if (D.none) return { z: 1, ...D.home };
   const c = trackAt(D.duration_min / 2), r1 = MV.gR1 || 150, s0 = Math.sin(c.lat * rad), c0 = Math.cos(c.lat * rad); let z = gzMax();
   for (const p of D.points) { const a = p.lat * rad, d = (p.lon - c.lon) * rad, k = Math.cos(a) * Math.cos(d);
     if (s0 * Math.sin(a) + c0 * k <= 0.1) { z = 1; break; }
@@ -2084,6 +2093,7 @@ const GG3 = { pts: null, km: 0 };
 // The whole flight, with north up. A flight over the top of the world, or one nearly half way round from north to south, would have an end
 // behind the globe: then from another side, or less tilted, whichever shows it largest.
 function gFit3() {
+  if (D.none) return { ...gWhole(), ...D.home };
   const GP = gTilt0(), c = trackAt(D.duration_min / 2), LL = D.levels_fl, r1 = MV.gR1 || 150, w = (MV.gW || 400) / 2 - (MV.gW > 600 ? 70 : 46), up = 20, hh = (MV.gH || 500) / 2 - MTOP - 24 - up, h = gTall() * Math.max(...D.points.map(p => altFl(p.t))) / LL[LL.length - 1];
   const key = [GP, w, hh, r1, h, c.lat, c.lon, gzMax()].join(); if (GG3.fit && GG3.fit.key === key && GG3.fit.pts === D.points) return Object.assign({}, GG3.fit.o);   // asked for at every drawing
   const Q = D.points.map(p => { const la = p.lat * rad, lo = p.lon * rad; return [Math.cos(la) * Math.cos(lo), Math.cos(la) * Math.sin(lo), Math.sin(la)]; });
@@ -2111,7 +2121,7 @@ gMove(dx, dy, MV.gR || 150); mapSoon(); return;
   MV.lat = Math.max(-85, Math.min(85, MV.cLat + dy / MV.s)); MV.cLon = MV.lon; MV.cLat = MV.lat; mapSoon();
 }
 {
-  const canTilt = () => !!(S.globe && !S.view3 && !GG.failed && R && R.world);
+  const canTilt = () => !!(S.globe && viewNow() === "globe" && !GG.failed && R && R.world);
   CAMS.map = { move: panBy, zoom: zoomBy, turns: canTilt, north: () => 0, tap: pickAt, untap: () => { PICK = null; mapSoon(); }, home: () => $("zFit").click(),
     turn: (db, dp) => { if (!dp) return; if (!g3()) { S.g3 = true; save("wtd:state", S); MV.gp = GPLIM[0]; PICK = null; render(); } gTurn(dp); } };   // tilts only: Ryan disliked it turning. Straight down, tilting it is the tilt button
   mapHands($("map"), CAMS.map); camButtons(() => CAMS.map, $("zIn"), $("zOut"));
@@ -2154,7 +2164,7 @@ gMove(dx, dy, MV.gR || 150); mapSoon(); return;
   // is always on screen): the menu lists only the layers that change something you can see
   const ovSync = () => {
     const cur = viewNow()[0] === "3" ? "d" : g3() ? "t" : viewNow()[0];
-    document.querySelectorAll(".ov[data-v]").forEach(b => setProp(b, "hidden", !b.dataset.v.includes(cur) && !b.dataset.v.includes("c")));
+    document.querySelectorAll(".ov[data-v]").forEach(b => setProp(b, "hidden", !b.dataset.v.includes(cur) && (D && D.none || !b.dataset.v.includes("c"))));
     document.querySelectorAll(".ov[data-ov]").forEach(b => b.setAttribute("aria-pressed", String(ov(b.dataset.ov))));
     $("ovReliefV").textContent = "×" + texag(); $("ovRelief").setAttribute("aria-pressed", String(ov("terrain")));
   };
@@ -2205,7 +2215,7 @@ function drawMap(st, quick) {
   const lonsU = [P[0].lon]; for (let i = 1; i < P.length; i++) { const d = ((P[i].lon - lonsU[i - 1] + 540) % 360) - 180; lonsU.push(lonsU[i - 1] + d); }
   const lats = P.map(p => p.lat), m = 3;
   const la0 = Math.min(...lats) - m, la1 = Math.max(...lats) + m, lo0 = Math.min(...lonsU) - m, lo1 = Math.max(...lonsU) + m;
-  const k0 = Math.cos(((la0 + la1) / 2) * Math.PI / 180), sx = (W - 88) / ((lo1 - lo0) * k0), sy = Math.max(60, H - 2 * MTOP - 24) / (la1 - la0), s1 = Math.min(sx, sy);
+  const k0 = Math.cos(((la0 + la1) / 2) * Math.PI / 180), sx = (W - 88) / ((lo1 - lo0) * k0), sy = Math.max(60, H - 2 * MTOP - 24) / (la1 - la0), s1 = D.none ? Math.max(W / 360 / k0, H / 150) : Math.min(sx, sy);   // no flight: the world, filling the screen
   const key = D.from.code + D.to.code; if (MV.key !== key) { MV.key = key; PICK = null; MV.z = 1; MV.lon = null; MV.lat = null; MV.glon = null; MV.gp = null; MV.gz = 1; MV.follow = true; MV.auto = false; }
   if (!MV.auto && !allTab() && st.t >= 0 && st.t <= st.dur) { MV.auto = true; MV.z = Math.max(1, Math.min(6, st.dur / 150)); MV.follow = true; }   // in flight the map opens on you, about two and a half hours wide
   // the zoom counts from the size that fits the route: a zoomed map keeps its size when the route changes (past routes arriving, another runway)
@@ -2213,7 +2223,7 @@ function drawMap(st, quick) {
   const me = st.at || trackAt(st.tc);
   if (MAPT != null && MAPT > st.dur) MAPT = null;
   const mm = mapMoment(st), tv = mm.tv, then = mm.ring ? youAt(st, tv) : me, when = mm.when;   // the moment the map shows
-  { const t = $("mapTabs"); setProp(t, "hidden", !(R && R.world && WX)); setProp($("tabFlight"), "ariaSelected", String(!mm.all)); setProp($("tabAll"), "ariaSelected", String(mm.all));
+  { const t = $("mapTabs"); setProp(t, "hidden", !(R && R.world && WX) || !!R.none); setProp($("tabFlight"), "ariaSelected", String(!mm.all)); setProp($("tabAll"), "ariaSelected", String(mm.all));
     setProp($("mapNow"), "className", "sb" + (mm.set ? "" : " idle")); }   // always shown, same size; faded when already at now
   if (mm.all) { setProp($("mapT"), "step", "1"); setProp($("mapT"), "max", String(Math.round((mm.T1 - mm.T0) / 60000))); setProp($("mapT"), "value", String(Math.round((when - mm.T0) / 60000))); }
   else { setProp($("mapT"), "step", "1"); setProp($("mapT"), "max", String(TS_N)); setProp($("mapT"), "value", String(tsPos(tv, st.dur))); }
@@ -2231,7 +2241,7 @@ function drawMap(st, quick) {
   const s = s1 * MV.z, cLon = MV.lon == null ? (lo0 + lo1) / 2 : MV.lon, cLat = MV.lat == null ? ((la0 + la1) / 2) * wf : MV.lat;
   MV.s = s; MV.k0 = k0; MV.cLon = cLon; MV.cLat = cLat; MV.mLon = (lo0 + lo1) / 2; MV.mLat = (la0 + la1) / 2; MV.then = then;
   const ox = W / 2 - (cLon - lo0) * k0 * s, oy = H / 2 + MTOP - (la1 - cLat) * s, mid = cLon;
-  setProp($("zFit"), "hidden", MV.z === 1 && MV.lon == null); setProp($("zWorld"), "hidden", MV.z <= MV.zMin + 1e-6); setProp($("zMe"), "hidden", MV.z <= 1 || MV.follow);
+  setProp($("zFit"), "hidden", !!D.none || MV.z === 1 && MV.lon == null); setProp($("zWorld"), "hidden", MV.z <= MV.zMin + 1e-6); setProp($("zMe"), "hidden", !!D.none || MV.z <= 1 || MV.follow);
   const X = lo => ox + (lo + 360 * Math.round((mid - lo) / 360) - lo0) * k0 * s, Y = la => oy + (la1 - la) * s;
   const Xraw = lo => ox + (lo - lo0) * k0 * s;
   MV.inv = { ox, oy, lo0, la1, k0, s }; MV.W = W; MV.H = H; MV.pxy = PICK && [X(PICK.lon), Y(PICK.lat)];   // for taps: screen back to a place
@@ -2241,7 +2251,7 @@ function drawMap(st, quick) {
   if (lay) {
     const k = layerLevel(st), LL = D.levels_fl, f = $("layerFl"); setProp(f, "min", String(LL[0])); setProp(f, "max", String(LL[LL.length - 1])); setProp(f, "value", String(k));
     const yf = S.layerFl == null ? layerYou(st) : null, low = yf != null && yf < LL[0] - 5;   // under the lowest forecast level: say where you are
-    { const a = (k * 100).toLocaleString(), b = "ft" + (S.layerFl != null ? "" : low ? " · lowest" : !mm.all && (mm.set ? mm.ring : st.t >= 0 && st.t <= st.dur) ? " · you" : " · cruise"), fly = S.layerFl != null && k !== Math.round(st.fl), o = $("layerOut");
+    { const a = (k * 100).toLocaleString(), b = "ft" + (S.layerFl != null || D.none ? "" : low ? " · lowest" : !mm.all && (mm.set ? mm.ring : st.t >= 0 && st.t <= st.dur) ? " · you" : " · cruise"), fly = !D.none && S.layerFl != null && k !== Math.round(st.fl), o = $("layerOut");
       if (o.dataset.v !== a + "|" + b + "|" + fly) {
         o.dataset.v = a + "|" + b + "|" + fly; const x = document.createElement("span"), y = document.createElement("span"); y.className = "sub"; x.textContent = a; y.textContent = b; o.title = a + " " + b;
         if (fly) {
@@ -2304,7 +2314,7 @@ function drawMap(st, quick) {
   { const kR = layerLevel(st); for (const r of repLive(when)) { const x = X(r[1]), y = Y(r[0]); if (x > -8 && x < W + 8 && y > -8 && y < H + 8) repMark(g, x, y, r, kR); } }
   if (ov("cities")) {                       // chosen at a zoom a quarter-step below this one, so a pinch only spreads them
     const sb = Math.pow(2, Math.floor(Math.log2(s) * 4) / 4), sp = W / (k0 * sb), rk = sp > 140 ? 1 : sp > 70 ? 2 : sp > 30 ? 3 : sp > 12 ? 4 : 5;
-    drawCities(g, W, H, citySel(rk, (la, lo) => lo * k0 * sb, la => -la * sb, "f" + k0.toFixed(4) + ":" + sb, [[P[0].lat, P[0].lon], [P[P.length - 1].lat, P[P.length - 1].lon]]), (la, lo) => [X(lo), Y(la)]);
+    drawCities(g, W, H, citySel(rk, (la, lo) => lo * k0 * sb, la => -la * sb, "f" + k0.toFixed(4) + ":" + sb, D.none ? [] : [[P[0].lat, P[0].lon], [P[P.length - 1].lat, P[P.length - 1].lon]]), (la, lo) => [X(lo), Y(la)]);
   }
   const wd0 = lay && R.wind_levels_fl && S.windOn ? windGrid(lay, when) : null;
   if (wd0) {    // wind arrows at the slider's level and moment
@@ -2333,6 +2343,7 @@ function drawMap(st, quick) {
     for (const [la, lo] of pts) { const x = X(lo); px != null && Math.abs(x - px) < W / 2 ? g.lineTo(x, Y(la)) : g.moveTo(x, Y(la)); px = x; }
     g.stroke(); g.restore();
   };
+  if (!D.none) {
   flown.forEach(t => thin(t.pts, []));
   for (const a of ov("paths") ? D.alts || [] : []) {          // the other flown routes, coloured where they would be rough
     g.lineWidth = 2; g.lineCap = "round";
@@ -2371,7 +2382,8 @@ function drawMap(st, quick) {
   { const at = (p, i) => [Xraw(lonsU[i]), Y(p.lat)];
     for (const [i, name] of [[0, D.from.code], [P.length - 1, D.to.code]]) apLabel(g, ...at(P[i], i), ...leaves(P, at, i > 0), name, W, H); }
   }
-  if (!quick) {
+  }
+  if (!quick && !D.none) {
   drawAircraft();
   drawAirports(st);
   // warnings on the route, and the wind along it
@@ -2420,9 +2432,9 @@ function drawMap(st, quick) {
   if (mm.ring) {                            // where the flight is at the slider's time
     g.save(); g.strokeStyle = css("--ink"); g.lineWidth = 2; g.setLineDash([3, 3]); g.beginPath(); g.arc(X(then.lon), Y(then.lat), 8, 0, 7); g.stroke(); g.restore();
   }
-  hereDraw(g, (la, lo) => { const x = X(lo), y = Y(la); return x > -20 && x < W + 20 && y > -20 && y < H + 20 ? [x, y] : null; });
+  if (!D.none) hereDraw(g, (la, lo) => { const x = X(lo), y = Y(la); return x > -20 && x < W + 20 && y > -20 && y < H + 20 ? [x, y] : null; });
   if (PICK) pickMark(g, ...MV.pxy);
-  { // you: a blue dot with a white edge and a pointer the way the flight is heading
+  if (!D.none) { // you: a blue dot with a white edge and a pointer the way the flight is heading
     const x = X(me.lon), y = Y(me.lat), a = trackAt(Math.max(0, st.tc - 3)), b = trackAt(Math.min(st.dur, st.tc + 3));
     const hx = X(b.lon) - X(a.lon), hy = Y(b.lat) - Y(a.lat), hn = Math.hypot(hx, hy);
     g.fillStyle = css("--you"); g.strokeStyle = "#fff"; g.lineWidth = 3; g.lineJoin = "round";
@@ -2750,7 +2762,7 @@ function tilePrev(t, k, lat, lon) {
 // red and green hold the eastward and northward wind.
 let WN = null; const windTiles = new Map();
 async function loadWinds() {
-  try { const r = await fetch("data/wind/index.json", { cache: "no-store", signal: live(10000) }); if (!r.ok) return; const j = await r.json(); if (j && Array.isArray(j.times) && j.times.length) { WN = j; if (R && R.world && !R.wind) addWinds(R, worldRun); } } catch (e) {}
+  try { const r = await fetch("data/wind/index.json", { cache: "no-store", signal: live(10000) }); if (!r.ok) return; const j = await r.json(); if (j && Array.isArray(j.times) && j.times.length) { WN = j; if (R && R.none) { R.wind_levels_fl = j.levels_fl; mapSoon(); } else if (R && R.world && !R.wind) addWinds(R, worldRun); } } catch (e) {}
 }
 // Winds along the route, added to a built flight once their images are in: the flight is
 // shown without them, so the turbulence never waits for the winds.
@@ -2928,7 +2940,7 @@ function repMark(g, x, y, r, k) {
 }
 // Warnings the planned route passes through: [{ s, t0, t1 }] with flight minutes.
 function sigOnRoute(st) {
-  const out = [];
+  const out = []; if (D.none) return out;
   for (const s of sigLive()) {
     let t0 = null, t1 = null;
     for (const p of D.points) if ((!s.vaa || !st || (tOf(st, p.t) >= s.from * 1000 && tOf(st, p.t) < s.to * 1000)) && inRing(s.pts, p.lat, p.lon)) { if (t0 == null) t0 = p.t; t1 = p.t; }
@@ -3842,7 +3854,7 @@ function v3TopSync() {                     // the altitude cut's slider, for the
 }
 function draw3D(st, own) {
   const card = $("v3Card"), lay = R && R.world && LAYER ? LAYER : null;
-  if (!S.view3 || !lay || MV.when == null) { V3.stale = true; return; }
+  if (viewNow() !== "3d" || !lay || MV.when == null) { V3.stale = true; return; }
   V3.stale = false;
   const minute = Math.round(MV.when / 60000) * 60000;   // always every 2,000 ft: fewer layers while the time moved, then more, made the shapes jump
   const G = v3Region(lay), Fr = v3Frame(), N = Fr.n, stp = lay.step, LL = D.levels_fl, top = LL[LL.length - 1], gl3 = !!v3glInit();
@@ -4335,8 +4347,8 @@ function pickAt(cx0, cy0) {
 }
 function showPick(st, when, H) {
   const box = $("pickBox"), body = $("pickBody"); if (!PICK || !D) { box.hidden = true; return; }
-  setProp($("pickHere"), "hidden", PICK.here != null); setProp($("pickDel"), "hidden", PICK.here == null);
-  if (PICK.here != null) {                 // an entered position: when, how far into the flight, how
+  setProp($("pickHere"), "hidden", !!D.none || PICK.here != null); setProp($("pickDel"), "hidden", PICK.here == null);
+  if (PICK.here != null && !D.none) {      // an entered position: when, how far into the flight, how
     const e = hereList().find(z => z.ts === PICK.here); if (!e) { PICK = null; box.hidden = true; return; }
     body.textContent = ""; const h = document.createElement("b"); h.textContent = clock(e.ts) + " · " + fromNow(e.ts);
     const sub = document.createElement("div"); sub.className = "sub"; sub.textContent = `+${span(e.t)} · ${HERE_HOW[e.how] || e.how}`;
@@ -4400,7 +4412,7 @@ function showPick(st, when, H) {
   sw.style.cssText = `display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:6px;background:${hc >= 0 ? catColor(hc) : css("--na")}`;
   h.append(sw, head); body.appendChild(h);
   const sub = document.createElement("div"); sub.className = "sub";
-  sub.textContent = `${feet(k)} · ${(allTab() ? day : clock)(when)} · ${d < 80 ? "on your route" : (Math.round(d / 10) * 10).toLocaleString() + " km off route"}`; body.appendChild(sub);
+  sub.textContent = `${feet(k)} · ${(allTab() ? day : clock)(when)}` + (D.none ? "" : ` · ${d < 80 ? "on your route" : (Math.round(d / 10) * 10).toLocaleString() + " km off route"}`); body.appendChild(sub);
   for (const t of lines) { const e = document.createElement("div"); e.textContent = t; if (t.startsWith("Warning")) e.style.fontWeight = "600"; body.appendChild(e); }
   box.hidden = false;
   const low = MV.pxy && MV.pxy[1] > H / 2;   // keep the card off the spot: at the top when the spot is low
@@ -4409,7 +4421,7 @@ function showPick(st, when, H) {
 // The place on the ground seen at X, Y, Z (shares of the radius along the screen's axes): [lat, lon].
 const gPlace = (A, X, Y, Z) => { const q = [0, 1, 2].map(i => A.R[i] * X + A.U[i] * Y + A.V[i] * Z); return [Math.asin(Math.max(-1, Math.min(1, q[2]))) / rad, Math.atan2(q[1], q[0]) / rad]; };
 function drawGlobe(g, W, H, st, o) {
-  const P = flyPts(), live = !allTab() && ((st.t >= 0 && st.t <= st.dur) || o.ring);
+  const P = D.none ? [] : flyPts(), live = !allTab() && ((st.t >= 0 && st.t <= st.dur) || o.ring);
   const tilt = g3(); MV.gR1 = Math.min(W - 16, H - 2 * MTOP - 12) / 2; MV.gW = W; MV.gH = H;
   if (tilt && (MV.glon == null || MV.gp == null)) { gShow(gFit3()); MV.gAll = true; }   // the whole flight, in flight too: round the aircraft, one end was off the screen
   if (MV.glon == null) { const c = live ? o.then : trackAt(st.dur / 2); MV.glon = c.lon; MV.glat = c.lat; }
@@ -4607,7 +4619,7 @@ function drawGlobe(g, W, H, st, o) {
     }
     if (ov("cities")) {                     // chosen on a flat stand-in for the sphere at this zoom, so turning it doesn't swap them
       const rb = Math.pow(2, Math.floor(Math.log2(r) * 4) / 4), kr = rb * rad;
-      drawCities(g, W, H, citySel(gz < 1.5 ? 1 : gz < 3 ? 2 : gz < 6 ? 3 : gz < 11 ? 4 : 5, null, kr, "g" + rb, [[P[0].lat, P[0].lon], [P[P.length - 1].lat, P[P.length - 1].lon]]),
+      drawCities(g, W, H, citySel(gz < 1.5 ? 1 : gz < 3 ? 2 : gz < 6 ? 3 : gz < 11 ? 4 : 5, null, kr, "g" + rb, D.none ? [] : [[P[0].lat, P[0].lon], [P[P.length - 1].lat, P[P.length - 1].lon]]),
         (la, lo) => { const q = pj(la, lo); return q[2] > 0.1 ? [q[0], q[1], (q[2] - 0.1) / 0.25] : null; });   // fading towards the rim, where they crowd
     }
   }
@@ -4667,9 +4679,9 @@ function drawGlobe(g, W, H, st, o) {
   const on = tilt ? pu : (la, lo) => pj(la, lo);
   if (tilt) {                              // the globe's edge, then the turbulence over the land and its names
     g.beginPath(); g.arc(cx, cy, r, 0, 2 * Math.PI); g.strokeStyle = css("--line"); g.lineWidth = 1; g.stroke();
-    if (layG) try { const q = { cx, cy, r, A, W, H, lay3: layG, minute: Math.round(o.when / 60000) * 60000, hOf }; if (S.g3near || !globeWorld(g, q)) if (globeShapes(q)) g.drawImage(GG.cv, 0, 0, W, H); } catch (e) { GG.failed = true; mapSoon(); }
+    if (layG) try { const q = { cx, cy, r, A, W, H, lay3: layG, minute: Math.round(o.when / 60000) * 60000, hOf }; if (D.none) { if (!globeWorld(g, q) && GG.wd === null) renderSoon(); } else if (S.g3near || !globeWorld(g, q)) if (globeShapes(q)) g.drawImage(GG.cv, 0, 0, W, H); } catch (e) { GG.failed = true; mapSoon(); }
   }
-  if (tilt) {                              // its track on the ground, a faint wall up to it, and a line down each hour
+  if (tilt && !D.none) {                   // its track on the ground, a faint wall up to it, and a line down each hour
     const Q = P.map(p => [pj(p.lat, p.lon), pu(p.lat, p.lon, plan(p.t))]); g.save(); g.fillStyle = css("--sub"); g.globalAlpha = 0.13;
     for (let i = 0; i < P.length;) { if (Q[i][0][2] <= 0) { i++; continue; } let j = i; while (j + 1 < P.length && Q[j + 1][0][2] > 0) j++;
       g.beginPath(); for (let k = i; k <= j; k++) g.lineTo(Q[k][0][0], Q[k][0][1]); for (let k = j; k >= i; k--) g.lineTo(Q[k][1][0], Q[k][1][1]); g.closePath(); g.fill(); i = j + 1; }
@@ -4683,6 +4695,7 @@ function drawGlobe(g, W, H, st, o) {
         for (let f = ev; f <= top; f += ev) { const q = at(f); g.moveTo(q[0], q[1]); g.lineTo(q[0] + sx * 4, q[1] + sy * 4); g.fillText(`${f / 10}k`, Math.max(24, q[0] + sx * 7), q[1] + sy * 7); } g.stroke(); } }
     g.restore();
   }
+  if (!D.none) {                           // the flight
   const lineUp = () => { g.beginPath(); let go = false; for (const p of P) { const q = pu(p.lat, p.lon, plan(p.t)); if (q[2] > 0) { go ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); go = true; } else go = false; } g.stroke(); };
   g.lineCap = "round"; g.lineJoin = "round"; g.lineWidth = 6; g.strokeStyle = css("--card"); if (tilt) lineUp(); else line(P.map(p => [p.lat, p.lon]));
   g.lineWidth = 3.5;
@@ -4712,10 +4725,11 @@ function drawGlobe(g, W, H, st, o) {
   for (const [i, name] of [[0, D.from.code], [P.length - 1, D.to.code]]) { const on = p => pj(p.lat, p.lon), q = on(P[i]); if (q[2] <= 0) continue;
     let v = leaves(P, on, i > 0); const n = Math.hypot(v[0], v[1]) || 1; if (Math.hypot(q[0] - v[0] / n * 34 - cx, q[1] - v[1] / n * 24 - cy) > r) v = [q[0] - cx, q[1] - cy];   // at the rim: inwards, not cut off by it
     apLabel(g, q[0], q[1], ...v, name, W, H); }
+  }
   if (o.ring) { const q = on(o.then.lat, o.then.lon, plan(o.tv)); if (q[2] > 0) { g.save(); g.strokeStyle = css("--ink"); g.lineWidth = 2; g.setLineDash([3, 3]); g.beginPath(); g.arc(q[0], q[1], 8, 0, 7); g.stroke(); g.restore(); } }
-  hereDraw(g, (la, lo) => { const q = pj(la, lo); return q[2] > 0 ? [q[0], q[1]] : null; });
+  if (!D.none) hereDraw(g, (la, lo) => { const q = pj(la, lo); return q[2] > 0 ? [q[0], q[1]] : null; });
   MV.pxy = null; if (PICK) { const q = pj(PICK.lat, PICK.lon); if (q[2] > 0) { MV.pxy = [q[0], q[1]]; pickMark(g, q[0], q[1]); } }
-  { const q = on(o.me.lat, o.me.lon, st.fl);   // you, with a pointer the way the flight is heading
+  if (!D.none) { const q = on(o.me.lat, o.me.lon, st.fl);   // you, with a pointer the way the flight is heading
     if (q[2] > 0) {
       g.fillStyle = css("--you"); g.strokeStyle = "#fff"; g.lineWidth = 3; g.lineJoin = "round";
       const [a, b] = [Math.max(0, st.tc - 3), Math.min(st.dur, st.tc + 3)].map(t => Object.assign({}, trackAt(t), { tm: t })), qa = on(a.lat, a.lon, plan(a.tm)), qb = on(b.lat, b.lon, plan(b.tm)), hx = qb[0] - qa[0], hy = qb[1] - qa[1], hn = Math.hypot(hx, hy);
@@ -4725,8 +4739,8 @@ function drawGlobe(g, W, H, st, o) {
     } }
   g.restore();
   if (!tilt && gReach >= 1) { g.beginPath(); g.arc(cx, cy, r, 0, 2 * Math.PI); g.strokeStyle = css("--line"); g.lineWidth = 1; g.stroke(); }
-  const fit = tilt ? gFit3() : gFit(), z = MV.gz || 1; setProp($("zFit"), "hidden", (!tilt || Math.abs(MV.gp - fit.p) < 0.01) && Math.abs(z / fit.z - 1) < 0.01 && Math.abs(MV.glon - fit.lon) < 0.01 && Math.abs(MV.glat - fit.lat) < 0.01);
-  const gw = tilt && gWhole(); setProp($("zWorld"), "hidden", tilt ? Math.abs(z / gw.z - 1) < 0.02 && MV.gp < gw.p + 0.02 : z <= 1); if (tilt) v3TopSync(); setProp($("zMe"), "hidden", MV.follow && !(tilt && MV.gAll && MV.lastMe && st.t >= 0 && st.t <= st.dur));
+  const fit = tilt ? gFit3() : gFit(), z = MV.gz || 1; setProp($("zFit"), "hidden", !!D.none || (!tilt || Math.abs(MV.gp - fit.p) < 0.01) && Math.abs(z / fit.z - 1) < 0.01 && Math.abs(MV.glon - fit.lon) < 0.01 && Math.abs(MV.glat - fit.lat) < 0.01);
+  const gw = tilt && gWhole(); setProp($("zWorld"), "hidden", tilt ? Math.abs(z / gw.z - 1) < 0.02 && MV.gp < gw.p + 0.02 : z <= 1); if (tilt) v3TopSync(); setProp($("zMe"), "hidden", !!D.none || MV.follow && !(tilt && MV.gAll && MV.lastMe && st.t >= 0 && st.t <= st.dur));
 }
 // ---------- the globe's terrain and shading on the graphics chip (WebGL1): one quad, each pixel projected back to a
 // place and looked up, with linear blending, in the world's shading picture and a terrain picture of the area in view.
@@ -5431,6 +5445,18 @@ function prunePost() {
 }
 let stageFailed = false; const LATE = 6;   // hours of delay a saved forecast covers
 let starting = false;                       // the list of forecasts, or a newer forecast, is on its way
+// With no flight yet: the world's turbulence for the two days NOAA's maps cover, over your part of the world (told by the phone's
+// time zone). D and R stand in for a flight and are marked none, so the map, globe, sliders and layers work as they do with one.
+function worldShow() {
+  if (D && !D.none || WX.times.length < 2) return;
+  const lon = Math.max(-170, Math.min(170, -new Date().getTimezoneOffset() / 4)), now = new Date().toISOString(), pt = d => ({ t: d < 0 ? 0 : 60, lat: 5 + d, lon: lon + d, fl: 360, edr: WX.levels_fl.map(() => null) }), end = { code: "", name: "", lat: 5, lon }, last = WX.times[WX.times.length - 1];
+  const both = { none: true, from: end, to: end, thresholds: WX.thresholds, levels_fl: WX.levels_fl, est_below_fl: WX.est_below_fl || null, corridor_km: 60, generated_utc: WX.generated_utc, source: { note: WX.note, run_utc: last.run } };
+  if (!D && !$("sh-fly").hidden) SHEET = "fly";   // the search stood in and may be in use: the map waits behind it
+  D = { ...both, version: 1, flight: "", dep_utc: now, duration_min: 60, cruise_fl: 360, points: [pt(-1), pt(1)], home: { lat: 25, lon } };
+  R = { ...both, world: true, wind_levels_fl: WN && WN.levels_fl };
+  const run = ++worldRun; layerFor = WX.generated_utc; render();
+  makeLayer(run).then(() => { if (run === worldRun) mapSoon(); afterLoad(); });
+}
 async function startWorld() {
   starting = true;
   try {
@@ -5449,7 +5475,7 @@ async function startWorld() {
   if (WF && WF.from && WF.to) {
     if (R && R.world && R.sig && R.sig === worldSig()) { if (R.how) qSay(R.how); if (layerFor !== WX.generated_utc) layerNow(); }   // nothing new: keep the flight
     else buildWorld();
-  } else { airports().catch(() => {}); qSay(""); }   // for the suggestions; runways once a flight is up
+  } else { airports().catch(() => {}); qSay(""); worldShow(); }   // for the suggestions; runways once a flight is up
   return true;
 }
 [1, 2, 3].forEach(k => autoComplete("ifeP" + k, a => `${a.name} (${a.code})`, () => {
@@ -5907,7 +5933,7 @@ async function fetchSite(manual) {
     const r = await fetch("data/latest.json", { cache: "no-store" });
     if (!r.ok) throw new Error(r.status === 404 ? "No forecast on the site yet. Run the workflow." : "HTTP " + r.status);
     const d = await r.json();
-    const have = R || D;
+    const have = D && D.none ? null : R || D;
     if (!have || !have.generated_utc || d.generated_utc > have.generated_utc || manual) setData(d, "the site");
     else $("dataMsg").textContent = "You already have the newest forecast.";
   } catch (e) {
@@ -6025,7 +6051,7 @@ addEventListener("visibilitychange", () => { if (document.visibilityState === "v
 // The site gathers its data when asked to. With the token saved, opening the page asks for a new copy when the warnings and
 // reports on the site are over half an hour old and the flight is near (from two days before it leaves until it lands).
 function askFresh() {
-  const now = Date.now(); if (!ghTok() || !navigator.onLine || updating || !D || !WF || document.visibilityState !== "visible") return;
+  const now = Date.now(); if (!ghTok() || !navigator.onLine || updating || !D || D.none || !WF || document.visibilityState !== "visible") return;
   if (sigAge() < 1800 || now - (load("wtd:asked") || 0) < 20 * 60000 || WF.depMs - now > 48 * 3600e3 || now > WF.depMs + WF.dur * 60000) return;
   save("wtd:asked", now);
   gh(`/workflows/${WF_FILE}/dispatches`, { method: "POST", body: JSON.stringify({ ref: "main" }) })
@@ -6220,7 +6246,7 @@ async function loadLand() {
 // ---------- start
 const saved = load("wtd:data");
 if (valid(saved)) { snapPrep(saved); setData(saved); $("dataMsg").textContent = "Loaded the saved forecast."; }
-snapLoad(); quickStart(); startWorld().then(ok => { if (!ok) fetchSite(false); }); loadLand();
+snapLoad(); quickStart(); startWorld().then(ok => { if (!ok) fetchSite(false); }).finally(() => { if (HOLD) { HOLD = false; render(); } }); if (HOLD) setTimeout(() => { if (HOLD) { HOLD = false; render(); } }, 2500); loadLand();
 if (S.gps) {                               // GPS was left on: start it again only round the flight
   const dep = D ? Date.parse(D.dep_utc) + (D.shift_min || 0) * 60000 : NaN;
   if (Date.now() > dep - 3 * 3600e3 && Date.now() < dep + (D.duration_min + 180) * 60000) gpsStart(); else { S.gps = false; save("wtd:state", S); }
@@ -6240,11 +6266,11 @@ async function keepOffline() {
   try {
     const want = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", ...FONTS, "airports.json", "apinfo.json", "rwgeo.json", "data/wx/airports.json", "data/sigmet/latest.json", "data/pirep/latest.json", "data/sat/index.json", LAND_URL, "geo/borders.json", "geo/water.json", "geo/regions.json", "geo/cities.json"]);
     if (SAT) want.add("data/sat/now.png?" + encodeURIComponent(SAT.meta.made));
-    if (D) for (const e of [D.from, D.to]) if (FLW[e.code.slice(0, 2)]) want.add("flown/" + e.code.slice(0, 2) + ".json");
-    if (D) for (const e of [D.from, D.to]) if ((PLC.get(e.code) || {}).paths) want.add(`places/${e.code}.gz`);
-    if (D && await apTerrIx()) for (const e of [D.from, D.to]) { want.add("geo/airports/index.json"); if (ATX.set.has(e.code)) want.add(`geo/airports/${e.code}.bin?v=${ATX.id}`); }
-    if (D) for (const e of [D.from, D.to]) if (CITY[e.code[0]]) want.add("data/city/" + e.code[0] + ".json");
-    if (D && AP) for (const e of [D.from, D.to]) { const ap = AP.get(e.code); if (ap && ap.icao && WXR.has(ap.icao[0])) want.add("data/wx/r/" + ap.icao[0] + ".json"); }   // airport weather beyond the main list
+    if (D && !D.none) for (const e of [D.from, D.to]) if (FLW[e.code.slice(0, 2)]) want.add("flown/" + e.code.slice(0, 2) + ".json");
+    if (D && !D.none) for (const e of [D.from, D.to]) if ((PLC.get(e.code) || {}).paths) want.add(`places/${e.code}.gz`);
+    if (D && !D.none && await apTerrIx()) for (const e of [D.from, D.to]) { want.add("geo/airports/index.json"); if (ATX.set.has(e.code)) want.add(`geo/airports/${e.code}.bin?v=${ATX.id}`); }
+    if (D && !D.none) for (const e of [D.from, D.to]) if (CITY[e.code[0]]) want.add("data/city/" + e.code[0] + ".json");
+    if (D && !D.none && AP) for (const e of [D.from, D.to]) { const ap = AP.get(e.code); if (ap && ap.icao && WXR.has(ap.icao[0])) want.add("data/wx/r/" + ap.icao[0] + ".json"); }   // airport weather beyond the main list
     for (const [dir, list] of [["data/wafs/", WX], ["data/wind/", WN]]) if (list) { want.add(dir + "index.json"); list.times.forEach(t => { want.add(dir + t.file); if (t.mid) want.add(dir + t.mid); }); }
     for (const r of performance.getEntriesByType("resource")) if (r.name.startsWith(location.origin) && /\/data\/(tracks|ways)\//.test(r.name)) want.add(r.name.split("?")[0]);
     try {   // finer coastlines: all of the 1:50m level, and the 1:10m tiles along the route and next to it
@@ -6252,7 +6278,7 @@ async function keepOffline() {
       for (const L of ix.levels) {
         const has = new Set(L.t), d = L.d, pick = new Set();
         if (L.lv === 1) L.t.forEach(k => pick.add(k));
-        else if (D) for (const p of D.points) for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+        else if (D && !D.none) for (const p of D.points) for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
           const lo = (Math.floor((p.lon + 180) / d) + i) * d - 180, la = (Math.floor((p.lat + 90) / d) + j) * d - 90;
           const k = (((lo + 180) % 360 + 360) % 360 - 180) + "_" + la; if (has.has(k)) pick.add(k);
         }
@@ -6265,7 +6291,7 @@ async function keepOffline() {
       for (const L of ix.levels) {
         const has = new Set(L.t), d = L.d, pick = new Set();
         if (L.lv === 1) L.t.forEach(k => pick.add(k));
-        else if (D) for (const p of D.points) {
+        else if (D && !D.none) for (const p of D.points) {
           const k = (Math.floor((((p.lon + 180) % 360 + 360) % 360) / d) * d - 180) + "_" + (Math.floor((p.lat + 90) / d) * d - 90);
           if (has.has(k)) pick.add(k);
         }
@@ -6282,7 +6308,7 @@ async function keepOffline() {
     await new Promise(r => setTimeout(r, 800));          // the store is written just after each answer arrives
     for (const u of urls) if (!await caches.match(new URL(u, location.href).href, { ignoreSearch: true })) missing.push(u);
     let kept = false; try { kept = !!(navigator.storage && navigator.storage.persist && await navigator.storage.persist()); } catch (e) {}
-    const flight = D ? `${D.flight || D.from.code + "–" + D.to.code}` : "";
+    const flight = D && !D.none ? `${D.flight || D.from.code + "–" + D.to.code}` : "";
     const bad = missing.filter(u => need.has(u)), opt = [...new Set(missing.filter(u => !need.has(u)).map(u =>   // optional layers: the flight opens without them
       /\/wafs\//.test(u) ? "other forecast times" : /\/wind\//.test(u) ? "winds" : /\/wx\//.test(u) ? "airport weather" : /sigmet/.test(u) ? "warnings" : /\/(tracks|ways)\//.test(u) ? "past routes" : /runways/.test(u) ? "runways" : /terrain/.test(u) ? "terrain" : "map outlines"))];
     let used = ""; try { const e = navigator.storage && navigator.storage.estimate && await navigator.storage.estimate(); if (e && e.usage) used = ` WTD uses ${(e.usage / 1e6).toFixed(1)} MB on this phone.`; } catch (e) {}
@@ -6300,7 +6326,7 @@ async function offCheck() {
   const need = flightFiles(WX); if (need.length && !await allInStore("data/wafs/", need)) { save("wtd:offok", null); renderSoon(); }
 }
 setTimeout(offCheck, 6000);
-function offKey() { return D ? `${D.from.code}-${D.to.code}-${D.sched_utc || D.dep_utc}` : ""; }
+function offKey() { return D && !D.none ? `${D.from.code}-${D.to.code}-${D.sched_utc || D.dep_utc}` : ""; }
 { // the whole page full screen (Android Chrome), where the browser can and it isn't already an app
   const b = $("full"), root = document.documentElement;
   if (document.fullscreenEnabled && !matchMedia("(display-mode: standalone)").matches) { b.hidden = false;

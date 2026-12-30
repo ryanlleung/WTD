@@ -63,9 +63,19 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
     await p.setViewportSize({ width: 412, height: 820 }); check(await p.waitForFunction(() => !document.querySelector("main").dataset.sheet, null, { timeout: 40000 }).then(() => true, () => false) && await p.locator("#map").isVisible(), tag + "made narrow, it is the phone's map", await p.evaluate(() => [document.querySelector("main").dataset.sheet, innerWidth, innerHeight, matchMedia("(min-width:900px) and (min-height:601px)").matches, document.getElementById("stage").dataset.v])); check(!p.errs.length, tag + "no page errors", p.errs); await p.context().close();
   })());
   jobs.push((async () => {
-    const p = await open(412, 820, "dark", null), s = await p.evaluate(() => [document.querySelector("main").dataset.sheet, document.getElementById("home").getClientRects().length, [...document.querySelectorAll("nav button")].filter(b => b.getClientRects().length).length]);
-    check(s[0] === "fly" && !s[1] && s[2] === 2, "no flight yet: the Flight sheet and Setup only", s);
-    await p.click('nav [data-go="set"]:visible'); check(await p.locator("#updNow").isVisible(), "Setup opens without a flight"); await p.context().close();
+    // no flight yet: the world's turbulence, a way to find a flight, and nothing that needs one
+    const look = p => p.evaluate(() => { const v = s => [...document.querySelectorAll(s)].filter(b => b.getClientRects().length), c = document.getElementById("map"), g = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let blue = 0;
+      for (let i = 0; i < g.length; i += 4) blue += g[i + 2] > 150 && g[i + 2] > g[i] + 50; const e = document.documentElement;
+      return { nav: v("nav button").map(b => b.textContent.trim()).join(), sheet: v(".sheet").map(b => b.id).join(), gone: v("#status, #chart, #tabAll, [data-view='3d'], #zFit").map(b => b.id || b.dataset.view), blue, scroll: [e.scrollWidth - innerWidth, e.scrollHeight - innerHeight], text: /NaN|undefined/.test(document.body.innerText), title: document.getElementById("title").textContent }; });
+    const small = async (w, h) => { const p = await open(w, h, "dark", null), s = await look(p); check(s.nav === "Map,Flight,Setup" && !s.sheet && !s.gone.length && s.blue > 500 && s.scroll.every(x => x <= 0) && !s.text, `${w}×${h}, no flight yet: the world map, with the search above it`, s); return p; };
+    const p = await small(412, 820); await (await small(360, 640)).context().close();
+    await p.click('nav [data-go="set"]:visible'); check(await p.locator("#updNow").isVisible(), "Setup opens without a flight"); await p.click('nav [data-go=""]:visible');
+    const box = await p.locator("#map").boundingBox(); await p.mouse.click(box.x + 200, box.y + 250); await sleep(600); check(await p.locator("#pickBox").isVisible() && !await p.locator("#pickHere").isVisible(), "a tap on the world map says what is there");
+    await p.click('[data-view="globe"]'); await sleep(1500); check(await p.locator("#map").isVisible() && !p.errs.length, "the globe works without a flight", p.errs);
+    await p.click("#findGo"); check(await p.locator("#qFrom").isVisible(), "the search opens the Flight sheet");
+    await p.fill("#qFrom", "LAX"); await p.press("#qFrom", "Enter"); await p.fill("#qTo", "NRT"); await p.press("#qTo", "Enter"); await p.click("#qAny"); await p.waitForSelector("#status", { state: "visible", timeout: 30000 }); await sleep(1500);
+    const f = await look(p); check(/LAX.*NRT/.test(f.title) && !f.sheet && !await p.locator("#findGo").isVisible() && !p.errs.length, "a flight chosen takes the world map's place", [f, p.errs]); await p.context().close();
+    const l = await open(1440, 800, "light", null), t = await look(l); check(t.nav === "Flight,Setup" && t.sheet === "sh-fly" && !t.gone.length && t.scroll.every(x => x <= 0) && !l.errs.length, "laptop, no flight yet: the search in the panel, the world map beside it", [t, l.errs]); await l.context().close();
   })());
   jobs.push((async () => {   // no takeoff time given: a small mark on the time in the header, no bar; a tap on it opens Flight
     const p = await open(412, 820, "dark", { ...WF, guess: true }), g = p.locator("#route .guess"), m = await p.evaluate(() => { const x = s => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left, innerWidth - r.right]; };

@@ -33,7 +33,7 @@ const built = page => page.evaluate(() => { const d = JSON.parse(localStorage.ge
     page.on("pageerror", e => errors.push(String(e)));
     if (prep) await page.addInitScript(prep);
     await page.goto(BASE + "/WTD/"); await sleep(1500);
-    if (act) await act(page);
+    if (act) { await page.click("#findGo"); await act(page); }
     for (let i = 0; i < 80 && !await built(page); i++) await sleep(250);   // a busy machine can take longer to build the flight
     await sleep(3000);
     const b = await built(page) || {}; b.errors = errors; await ctx.close(); return b;
