@@ -801,6 +801,25 @@ def test_flight_number_with_several_routes():
     assert r.returncode == 0 and "FAIL" not in r.stdout, r.stdout + r.stderr
 
 
+def test_best_heard_path_is_kept():
+    """A long flight heard well one day and hardly on the next keeps the good path (tools/all_routes.py)."""
+    sys.path.insert(0, TOOLS)
+    import all_routes as ar
+    now, day = 1893456000 + 8 * 86400, 86400
+    whole, half, hardly = (ar.polyline([(0, i * 200) for i in range(n)] + [(0, 3800)]) for n in (19, 10, 2))
+    row = lambda ago, path: ("LHRJFK", "ZZ123", [int(now - ago * day), 0, "", path, "??", int(now - ago * day)])
+    kept = lambda ways, no="ZZ123": {round((now - r[5]) / day): r[3] for r in ways["LHRJFK"][no] if r[3]}
+    ways = ar.merge({}, [row(k, p) for k, p in ((1, hardly), (2, hardly), (3, hardly), (4, half), (5, hardly), (6, whole), (7, whole))], now)
+    assert kept(ways) == {1: hardly, 2: hardly, 3: hardly, 4: half, 6: whole} and len(ways["LHRJFK"]["ZZ123"]) == 7, kept(ways)
+    now += 3 * day                                           # the best is too old by now: the next best is still there
+    assert set(kept(ar.merge(ways, [], now)).values()) == {hardly, half}
+    now -= 3 * day
+    ways = ar.merge({}, [row(k, whole) for k in range(1, 7)], now)
+    assert sorted(kept(ways)) == [1, 2, 3]                   # all heard: the newest alone
+    ways = ar.merge({}, [("LHRJFK", "", row(k / 10, whole if k == 9 else hardly)[2]) for k in range(1, 10)], now)
+    assert [r[3] for r in ways["LHRJFK"][""]] == [hardly] * 4 + [whole]      # numbers not known: the same
+
+
 def test_routes_of_every_flight():
     """tools/all_routes.py on a made-up day and a half, and the page reading what it writes (tests/ways.mjs)."""
     import gzip
@@ -859,6 +878,18 @@ def test_routes_of_every_flight():
         if shutil.which("node"):
             r = subprocess.run(["node", os.path.join(os.path.dirname(os.path.abspath(__file__)), "ways.mjs"), o], capture_output=True, text=True)
             assert r.returncode == 0 and "FAIL" not in r.stdout, r.stdout + r.stderr
+
+
+def test_terrain_one_sharpness():
+    """Which terrain tiles a view draws, also on a 4K screen (tests/terrain.mjs)."""
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        print("  skipped: no node")
+        return
+    here = os.path.dirname(os.path.abspath(__file__))
+    r = subprocess.run(["node", os.path.join(here, "terrain.mjs")], capture_output=True, text=True)
+    assert r.returncode == 0 and "FAIL" not in r.stdout, r.stdout + r.stderr
 
 
 def test_extrapolate_past_forecast():

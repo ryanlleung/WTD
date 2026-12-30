@@ -44,6 +44,10 @@ const cors = { "access-control-allow-origin": "*" };
   o = await open("TST777"); await o.until(async () => (await o.d()).route_kind, 15); d = await o.d();
   check(d.route_kind === "track" && /others on this route/.test(d.how) && d.flown.length === 1 && d.flown[0][0] === off, "a flight hardly heard follows another on the route, with its own times", { k: d.route_kind, how: d.how, f: d.flown }); await o.ctx.close();
   fs.writeFileSync(wfile, all);
+  // a file kept for the flight that only has another flight's path: the ones on the site join it, each once
+  const kept = seal(tdir, "TST779", { flight: "TST779", from: "LHR", to: "FRA", levels: [], flown: [], fetched: 1, tracks: [{ day: (off + 9000) * 1000, src: "adsb.lol", other: true, pts: [[51.47, -0.46], [50.6, 5], [50.03, 8.57]] }] });
+  o = await open("TST779"); await o.until(async () => (await o.d()).route_kind, 15); d = await o.d();
+  check(d.route_kind === "track" && d.alts.length === 2, "a kept file without a path of its own gains the others heard on the route", { k: d.route_kind, a: d.alts.map(a => a.day) }); await o.ctx.close(); fs.unlinkSync(kept);
 
   fs.unlinkSync(wfile);                    // from here on the path is only on the branch
   const git = (r, u) => /\/contents\/tracks\//.test(u) ? r.fulfill({ body: sealed, contentType: "application/octet-stream", headers: cors }) : r.fulfill({ status: 204, headers: cors });
