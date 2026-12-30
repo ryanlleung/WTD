@@ -233,12 +233,12 @@ function buildFlight() {
   $("manualT").max = String(Math.ceil(dur));
   const arr = F.depMs + F.dur * 60000, t0 = T[0], t1 = T[T.length - 1];
   const offTo = R.source && R.source.official_to_utc ? Date.parse(R.source.official_to_utc) : null;
-  const stops = offTo != null && offTo >= t1;   // the file ends where the official forecast does
-  const official = stops ? (arr <= offTo ? "" : "It ends where the official forecast does, about two days ahead. ")
-    : offTo == null ? "None of it is the official forecast: NOAA's maps couldn't be read, so it is all WTD's estimate. "
+  const stops = offTo != null && offTo >= t1;   // the file ends where the NOAA forecast does
+  const official = stops ? (arr <= offTo ? "" : "It ends where the NOAA forecast does, about two days ahead. ")
+    : offTo == null ? "None of it is NOAA's forecast: its maps couldn't be read, so it is all WTD's estimate. "
     : arr <= offTo ? ""
-    : F.depMs >= offTo ? `The official forecast ends ${day(offTo)}, before this flight, so this is WTD's estimate. Run the workflow again within two days of departure. `
-    : `The official forecast ends ${day(offTo)}, part-way through this flight. The rest is WTD's estimate. `;
+    : F.depMs >= offTo ? `The NOAA forecast ends ${day(offTo)}, before this flight, so this is WTD's estimate. Run the workflow again within two days of departure. `
+    : `The NOAA forecast ends ${day(offTo)}, part-way through this flight. The rest is WTD's estimate. `;
   const again = R.world ? "Open this page again within two days of departure." : "Run the workflow again within two days of departure.";
   const later = swapped ? `${swapped.name || "Your flight"} on ${day(swapped.depMs)} is still beyond the forecast, so this shows a flight leaving now instead. ${again} ` : "";
   $("fMore").textContent = tm.note + levelNote + ` Forecast covers ${day(t0)} to ${day(t1)}.`;
