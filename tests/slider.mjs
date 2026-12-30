@@ -90,4 +90,11 @@ check(middle(90, 60)[0] === 8 && rd(90, 60, 160, 7) === rd(90, 60, 160, 717), "n
   const g = new Uint8Array(st.plane), sq = (y0, x0, n) => { for (let y = y0; y < y0 + n; y++) for (let x = x0; x < x0 + n; x++) g[y * 720 + x % 720] = 120; }; sq(100, 716, 8); sq(200, 300, 1); const v = Z.inkRound(g.slice(), 720, 300), at = (y, x) => v[y * 720 + x % 720];
   check(at(104, 720) === 120 && at(100, 716) < at(100, 720) && at(100, 720) < 120 && at(99, 715) < 28 && at(104, 714) < 28, "a square of storm cells gets round corners and keeps its size, over the map's edge too", [at(104, 720), at(100, 716), at(100, 720), at(99, 715), at(104, 714)]);
   check(at(200, 300) > 28 && at(200, 302) < 28, "a storm of one cell stays", [at(200, 300), at(200, 302)]); }
+// ---------- WTD's estimate below the official maps: its patches rounded, none of it lost
+{ const R = new Function(cut("let RND = [];", "function layerFine(") + "; return { cellRound, estRound };")(), w = 30, h = 20, V = new Float32Array(w * h).fill(12), put = (y0, x0, n, v) => { for (let y = y0; y < y0 + n; y++) for (let x = x0; x < x0 + n; x++) V[y * w + x] = v; };
+  put(3, 3, 12, 17); put(8, 8, 1, 12); put(10, 24, 1, 21); const at = (v, y, x) => v[y * w + x], one = R.estRound(V.slice(), w, h, 1), half = R.estRound(V.slice(), w, h, .5);
+  check(one.every((v, i) => v >= V[i]) && at(one, 10, 24) === 21, "low down nothing the estimate has is lost, a patch of one cell included", at(one, 10, 24));
+  check(at(one, 8, 8) >= 14 && at(one, 2, 8) < 14 && at(one, 2, 2) < at(one, 2, 8), "a hole of one cell closes, and a patch grows by less than a cell", [at(one, 8, 8), at(one, 2, 8), at(one, 2, 2)]);
+  check(Math.abs(at(half, 8, 8) - (12 + at(one, 8, 8)) / 2) < 1e-4 && R.estRound(V.slice(), w, h, 0).every((v, i) => v === V[i]), "less and less of it up to the official maps", at(half, 8, 8));
+  const F = new Float32Array(20).fill(7); check(R.cellRound(F, 5, 4).every(v => Math.abs(v - 7) < 1e-5), "level ground stays level, at the edges too", F[0]); }
 process.exit(bad ? 1 : 0);
