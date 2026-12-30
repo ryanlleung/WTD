@@ -2,10 +2,12 @@
 
 Run:  python -m pytest tests   or   python tests/test_gtg_route.py
 """
+import glob
 import gzip
 import json
 import math
 import os
+import re
 import tempfile
 import sys
 from datetime import datetime, timedelta, timezone
@@ -1663,6 +1665,25 @@ def test_bumps_learned_and_laid_on_the_maps():
     half = g.bump_levels(edr, est, parts, (Est(), [[.15, .5], [.21, .9]]), 2)[340]
     assert half.shape == shape and np.mean(half != out[340]) < .001
     assert out[340][320, 320] >= .2 and out[340][120, 120] < .2 and out[450][320, 320] < .2
+
+
+def test_airport_labels():
+    """The airport map names only where passengers go, and the city an airport serves, not its district."""
+    import airport_info as ai
+    import airport_layout as al
+    say = lambda n, **k: al.name_of({"name": n, **k})
+    for n in ("JETEX- IGA", "PS LAX", "Atlantic Aviation", "GA TERMINAL", "Gulf Helicopters", "Emiri Terminal", "Terminal A / Terminal B Bridge", "Terminal F Ticketing", "Terminal 514"):
+        assert say(n) == "", n
+    assert say("Terminl 8") == "Terminal 8" and say("- Domestic Terminal") == "Domestic Terminal" and say("El Prat Barcelona – T2A") == "T2A"
+    assert say("Terminal 3 Copenhagen Airport") == "Terminal 3" and say("Terminal 3 (check-in)", ref="115") == "Terminal 3" and say("", ref="5") == "Terminal 5"
+    assert all(al.FREIGHT.search(n) for n in ("None FDX", "None UPS", "Terminal Kargo", "Terminal de Frêt")) and not al.FREIGHT.search("Terminal 1")
+    root = os.path.dirname(al.HERE) if al.HERE.endswith("tools") else al.HERE
+    for f in glob.glob(os.path.join(root, "site", "layout", "*.gz")):
+        for x in json.loads(gzip.open(f).read()).get("t", []):
+            assert not x[0] or al.PLACE.search(x[0]) or re.fullmatch("Terminal .+", x[0]), (f, x[0])
+            assert not al.FREIGHT.search(x[0]) and not al.OTHERS.search(x[0]), (f, x[0])
+    names = {a[0]: a[2] for a in json.load(open(os.path.join(root, "site", "airports.json"), encoding="utf-8"))["airports"]}
+    assert names["IST"] == "Istanbul" and all(names[c] == n for c, n in ai.TOWN.items())
 
 
 if __name__ == "__main__":

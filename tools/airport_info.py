@@ -43,6 +43,29 @@ def quiet(folder=None):
     return len(codes)
 
 
+# airlines' airports that site/airports.json names after the district or village they stand in, or misspells: the city they serve
+TOWN = dict(x.split(" ", 1) for x in """ACH St. Gallen|BFN Bloemfontein|BEG Belgrade|BJX Leon|BKO Bamako|BVC Boa Vista|CEB Cebu|CGY Cagayan de Oro|CHQ Chania
+CNN Kannur|COV Adana|CTS Sapporo|CVG Cincinnati|DLU Dali|DRP Legazpi|DSS Dakar|ENU Enugu|ESM Esmeraldas|EZE Buenos Aires|GOI Goa|GOX Goa
+HYN Taizhou|IAD Washington|IBR Ibaraki|IEG Zielona Gora|IST Istanbul|JHB Johor Bahru|JYV Jyvaskyla|KCZ Kochi|KRS Kristiansand|LCA Larnaca
+LCG A Coruna|MCY Sunshine Coast|MDE Medellin|MFM Macau|MLA Malta|NAG Nagpur|NAT Natal|NGO Nagoya|NLU Mexico City|NTL Newcastle|NYT Naypyidaw
+OGZ Vladikavkaz|OVD Asturias|PBM Paramaribo|PDG Padang|PPK Petropavl|PQC Phu Quoc|PTY Panama City|PXO Porto Santo|RIY Mukalla|RMU Murcia
+SAG Shirdi|SAL San Salvador|SAP San Pedro Sula|SHO Manzini|SID Sal|SPX Cairo|SUV Suva|SVD Kingstown|SZB Kuala Lumpur|SZY Olsztyn|SZZ Szczecin
+TAG Bohol|TER Terceira|TRF Sandefjord|UPG Makassar|USM Ko Samui|VIT Vitoria-Gasteiz|VOL Volos|WTB Toowoomba|WXN Wanzhou|XFN Xiangyang
+XIY Xi'an|XRY Jerez de la Frontera|YHU Montreal|ZIA Moscow|ZNZ Zanzibar""".replace("\n", "|").split("|"))
+
+
+def towns():
+    """Puts the names in TOWN into site/airports.json."""
+    path = os.path.join(HERE, "site", "airports.json")
+    with open(path, encoding="utf-8") as f:
+        doc = json.load(f)
+    for a in doc["airports"]:
+        a[2] = TOWN.get(a[0], a[2])
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(doc, f, ensure_ascii=False, separators=(",", ":"))
+    return len(TOWN)
+
+
 def build(folder=None):
     have = {a[0] for a in json.load(open(os.path.join(HERE, "site", "airports.json")))["airports"]}
     countries = {c["code"]: c["name"] for c in rows("countries.csv", folder)}
@@ -97,5 +120,6 @@ def build(folder=None):
 
 
 if __name__ == "__main__":
+    print("towns put right:", towns())
     print("airports without airline flights:", quiet(sys.argv[1] if len(sys.argv) > 1 else None))
     print("airports, with placed runways:", *build(sys.argv[1] if len(sys.argv) > 1 else None))
