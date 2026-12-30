@@ -1,6 +1,6 @@
 // The map moved by hand as in Google Maps and Earth, the same on the flat map, the globe and the 3D view: it glides on when let go, the
 // wheel zooms smoothly and by how far it was turned, double tap, double tap held, two fingers tapped, the zoom buttons on a laptop,
-// the compass, the right mouse button and the keys. Synthetic flight.
+// the compass, the right mouse button and the keys. The globe keeps north up: it tilts, but never turns. Synthetic flight.
 //   node tests/offline/controls.js [http://127.0.0.1:8765] [out dir]   (prints PASS/FAIL lines)
 const { chromium } = require("playwright");
 const BASE = process.argv[2] || "http://127.0.0.1:8765", OUT = process.argv[3] || "", NOW = Date.parse("2030-01-15T07:00:00Z"), sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -34,7 +34,11 @@ const spy = () => { const C = CanvasRenderingContext2D.prototype, o = C.fillText
     await p.click(`#${pre}In`); b = await still(p); const z = size(b) / size(a); await p.click(`#${pre}Out`); const c = await still(p); check(z > 1.7 && z < 2.3 && Math.abs(size(c) / size(a) - 1) < 0.03, n + "+ and \u2212 zoom twice and back", [z, size(c) / size(a)]); a = await home();
     await p.mouse.dblclick(...p.mid); b = await still(p); check(size(b) / size(a) > 1.7 && await p.locator("#pickBox").isHidden(), n + "a double click zooms in, without a tap card", size(b) / size(a)); a = await home();
     await p.keyboard.press("ArrowRight"); b = await still(p); check(mv(a, b)[0] < -40, n + "an arrow key moves it", mv(a, b)); await p.keyboard.press("+"); const k = await still(p); check(size(k) / size(b) > 1.4, n + "+ zooms", size(k) / size(b)); await p.keyboard.press("r"); b = await still(p); check(Math.abs(size(b) / size(a) - 1) < 0.02 && Math.hypot(...mv(a, b)) < 3, n + "R: the first view again", mv(a, b));
-    if (view !== "flat") {
+    if (view === "globe") {
+      await drag(p, 80, 0, { button: "right" }); b = await still(p); check(turned(a, b) < 0.01 && Math.hypot(...mv(a, b)) < 1, n + "the right button sideways doesn't turn it", [turned(a, b), mv(a, b)]);
+      await drag(p, 0, 50, { button: "right" }); b = await still(p); check(Math.abs(b.IST[1] - b.LHR[1]) / Math.abs(a.IST[1] - a.LHR[1]) > 1.05, n + "the right button down tilts it", [a, b]); if (OUT) await p.screenshot({ path: `${OUT}/${view}.png` }); a = await home();
+      await p.keyboard.press("Shift+ArrowRight"); b = await still(p); check(turned(a, b) < 0.01, n + "Shift and an arrow don't turn it", turned(a, b)); check(!await p.locator("#zNorth").count(), n + "no compass");
+    } else if (view !== "flat") {
       await drag(p, 80, 0, { button: "right" }); b = await still(p); check(turned(a, b) > 0.2, n + "the right button turns it", turned(a, b));
       await p.click(`#${pre}North`); b = await still(p); const need = () => p.$eval(`#${pre}North svg`, e => e.style.transform); check(b.IST[0] > b.LHR[0] && b.IST[1] > b.LHR[1] && /\(-?0(\.0)?deg/.test(await need()), n + "the compass brings north up", [b, await need()]); if (OUT) await p.screenshot({ path: `${OUT}/${view}.png` });
       const q = await p.locator(`#${pre}North`).boundingBox(), x = q.x + 22, y = q.y + 22; await p.mouse.move(x, y - 18); await p.mouse.down(); for (let i = 1; i <= 9; i++) await p.mouse.move(x + 18 * Math.sin(i * Math.PI / 18), y - 18 * Math.cos(i * Math.PI / 18)); await p.mouse.up(); check(/\((8\d|9\d)/.test(await (await still(p), need())), n + "the compass dragged round turns it", await need());
