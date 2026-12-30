@@ -7,7 +7,8 @@ let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "F
 const WF = { name: "TST123", from: { code: "KIX", icao: "RJBB", name: "Osaka", lat: 34.434, lon: 135.233, tz: "Asia/Tokyo" }, to: { code: "HKG", icao: "VHHH", name: "Hong Kong", lat: 22.309, lon: 113.915, tz: "Asia/Hong_Kong" }, depMs: NOW + 2 * 3600e3, dur: 240, cruise: 370, follow: false, src: "public" };
 (async () => {
   const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] }), errs = [];
-  const up = p => p.waitForSelector("#stage", { state: "visible", timeout: 60000 }).catch(async e => { console.log("no map after 60 s; still waiting for", [...p.asked], await p.evaluate(() => document.querySelector("main").className + " " + document.body.innerText.slice(0, 300))); throw e; });
+  // software graphics at 4K can hold the page up for 10 to 45 s after a drag on GitHub's machine, in the version before this one as well (30 Dec)
+  const up = p => p.waitForSelector("#stage", { state: "visible", timeout: 120000 }).catch(async e => { console.log("no map after 120 s; still waiting for", [...p.asked], await p.evaluate(() => document.querySelector("main").className + " " + document.body.innerText.slice(0, 300))); throw e; });
   const open = async (width, height, dpr) => {
     const ctx = await browser.newContext({ reducedMotion: "reduce", viewport: { width, height }, deviceScaleFactor: dpr, serviceWorkers: "block" }); await ctx.clock.setFixedTime(NOW); await ctx.route("https://**", r => r.abort());
     const p = await ctx.newPage(); p.on("pageerror", e => errs.push(String(e))); p.asked = new Set(); p.on("request", r => p.asked.add(r.url())); for (const k of ["requestfinished", "requestfailed"]) p.on(k, r => p.asked.delete(r.url()));
@@ -24,7 +25,7 @@ const WF = { name: "TST123", from: { code: "KIX", icao: "RJBB", name: "Osaka", l
   const p = await open(2560, 1300, 1.5); check(await share(p) === 1.5, "every point of the screen at first", await share(p));
   const g = await drag(p, 16); check(g <= 6, "dragging the map moves the ground's picture, it isn't drawn again each step", g); check(await share(p) === 1.5, "quick: it stays at every point", await share(p));
   await drag(p, 80); await sleep(300); check(await share(p) === 1, "pictures 80 ms apart: fewer points, but one a point at least", await share(p));
-  await p.reload(); await up(p); await sleep(1500); check(await share(p) === 1, "and still so when the page is opened again", await share(p));
+  await p.reload({ waitUntil: "commit", timeout: 120000 }); await up(p); await sleep(1500); check(await share(p) === 1, "and still so when the page is opened again", await share(p));
   const q = await open(412, 820, 2.625); await drag(q, 80); await sleep(300); check(Math.abs(await share(q) - 2.63) < 0.02, "a phone always has every point", await share(q));
   check(!errs.length, "no page errors", errs); await browser.close(); process.exit(bad ? 1 : 0);
 })();

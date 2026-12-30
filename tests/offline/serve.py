@@ -58,7 +58,7 @@ class H(SimpleHTTPRequestHandler):
 
 
 class Server(ThreadingHTTPServer):
-    request_queue_size = 128                   # Python's 5 is too few with every check running at once: connections were dropped, and the page then waits out its time limit
+    request_queue_size = 128   # Python's 5 overflows with every check running at once
 
 
 if __name__ == "__main__":

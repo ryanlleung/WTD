@@ -38,4 +38,4 @@ jobs:
         with: { node-version: 22 }
       - run: pip install -r requirements.txt
       - run: npm install --no-save --no-package-lock playwright@1.63.0 && npx playwright install --with-deps chromium
-      - run: timeout 400 tests/offline/diag.sh   # temporary
+      - run: tests/offline/all.sh
