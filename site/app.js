@@ -739,7 +739,7 @@ function render() {
     }
     if (warned) c = 3; else if (c === 2 && line) line = (flying ? "moderate, " : "moderate ") + line;   // the big words say it kindly, the line how strong
     const col = c >= 0 && !over ? catColor(c) : css("--sub");
-    $("nowCat").textContent = over ? "Landed" : c < 0 ? "No data" : warned ? "Severe possible" : c === 2 ? "Bumps possible" : SAYS[c]; setProp($("belt"), "hidden", over || c < 2); $("nowCat").classList.toggle("pos", c === 2 && !over); $("nowCat").style.color = c > 0 && !over ? col : "";
+    $("nowCat").textContent = over ? "Landed" : c < 0 ? "No data" : warned ? "Severe possible" : c === 2 ? "Bumps possible" : SAYS[c]; $("nowCat").classList.toggle("pos", c === 2 && !over); $("nowCat").style.color = c > 0 && !over ? col : "";
     $("nextHour").textContent = (over ? `${span(-left)} ago` : line).replace(/(\d) (h|min)\b(?: (\d\d)\b)?/g, (_, n, u, m) => `${n}\u00a0${u}${m ? "\u00a0" + m : ""}`);   // a time isn't broken over two lines
     [...$("dial").children].forEach((b, i) => { b.style.background = !over && i < c ? col : ""; });
     $("nowLeft").textContent = over ? "" : flying ? span(left) : late ? "late" : "in " + (st.t < -4320 ? `${Math.round(-st.t / 1440)} days` : st.t > -60 || st.t < -1440 ? span(-st.t < 1440 ? -st.t : Math.round(-st.t / 60) * 60) : hm(-st.t));
