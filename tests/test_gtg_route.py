@@ -1411,6 +1411,21 @@ def test_map_half_way():
         else: del sys.modules["lightgbm"]
 
 
+def test_maps_half_way_never_hold_up_the_rest():
+    """The work runs in new processes (a copy of one where LightGBM used threads waits for ever), and one that doesn't end is given up."""
+    import inspect
+    assert 'get_context("spawn")' in inspect.getsource(g.add_middles)
+    import time
+    was, g.MIDDLE_WAIT = g.MIDDLE_WAIT, 0
+    times = [{"utc": "2030-01-15T00:00:00Z", "file": "a.gz", "run": "2030-01-14T18Z"}, {"utc": "2030-01-15T03:00:00Z", "file": "b.gz", "run": "2030-01-14T18Z"}]
+    t0 = time.time()
+    try:
+        g.add_middles(times, "/nowhere", [140], ("", []))
+    finally:
+        g.MIDDLE_WAIT = was
+    assert "mid" not in times[0] and time.time() - t0 < 30
+
+
 def test_maps_half_way_come_in_a_refresh_of_their_own():
     """A refresh publishes NOAA's maps without waiting for the maps half way, and asks for another only when that one has work to do."""
     import json
