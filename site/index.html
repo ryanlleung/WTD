@@ -29,7 +29,7 @@ try { const u = localStorage.getItem("wtd:snapimg"); if (u) { const i = new Imag
 html,body{height:100%;overflow:hidden;overscroll-behavior:none}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 B612,system-ui,-apple-system,Roboto,sans-serif;font-variant-numeric:tabular-nums}
 main{position:fixed;inset:0;display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
-main.empty .needs-flight{display:none!important}
+main.empty .needs-flight,main.empty:not(.world) .needs-map{display:none!important}
 main:not(.empty) .only-empty{display:none!important}
 h1,h2{margin:0}
 h2{font:700 12px/1.4 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--acc)}
@@ -79,6 +79,9 @@ main[data-sheet=prof] #chart{flex:1;height:auto;min-height:0}
 #status .m{flex:1}#status .r{flex:none;text-align:right;white-space:nowrap}
 #nowCat{font-size:24px;line-height:1.1;font-weight:700}#nextHour{line-height:1.35;font-size:14px}#nowCat{white-space:nowrap}@media(max-width:380px){#nowCat.pos{font-size:18px}#nextHour{font-size:13px}}#status.guess .r{color:var(--c2);cursor:pointer}#status.guess #nowEnd{color:inherit}
 #nowLeft{font:700 16px/1.35 var(--mono);letter-spacing:-.02em}
+/* no flight yet: the world's map, with the way to the search in the status' place */
+#findGo{flex:none;display:flex;align-items:center;gap:9px;height:46px;min-height:46px;margin:2px var(--pad) 8px;padding:0 12px;background:var(--card);color:var(--sub);text-align:left}#findGo .i{color:var(--acc)}
+main.world #flyBtn{display:flex;align-items:center}main.world .ts{display:none}
 /* the map, the globe and the 3D view share one space */
 #stage{position:relative;flex:1;min-height:120px;overflow:hidden;background:var(--sea)}
 .fig{position:absolute;inset:0}.fig canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block}.fig.off{visibility:hidden;pointer-events:none}
@@ -118,7 +121,7 @@ nav button[aria-current=true]{color:var(--acc)}
 .sheet{position:absolute;inset:0;z-index:5;overflow:auto;overscroll-behavior:contain;background:var(--bg);border-top:1px solid var(--line);outline:0}
 .sheet>div{max-width:620px;margin:0 auto;padding:4px var(--pad) 18px;display:flex;flex-direction:column;gap:11px}
 .sh{display:flex;align-items:center;min-height:42px;margin-bottom:-6px}.sh b{flex:1;font-size:19px}.sh button{border:0;background:none;margin-right:-10px}
-main.empty .sh .x{display:none}
+main.empty:not(.world) .sh .x{display:none}
 .sheet h2{margin-top:6px}.acr{display:flex;align-items:center;gap:8px;min-height:28px}.acr>i{width:10px;height:10px;border-radius:50%;flex:none}.acr>span{flex:1}.acr>b{flex:none}.eq>*{flex:1}.eq>button{padding:0 6px;font-size:14px}
 .set{display:flex;flex-direction:column;gap:9px}
 /* the flight search: the two airports, the flights between them by airline, recent ones, and a number box at the foot */
@@ -172,28 +175,33 @@ main #home #chart{display:block}#stage{grid-row:1/4;min-height:0}#status{grid-co
 /* a laptop: everything but the map in a panel on the left, the profile under the map as wide as it, the time slider under that and the
    altitude slider upright beside it, on the profile's own heights (--vy, --vh from xsLines). WIDE in app.js is the same query. */
 @media (min-width:900px) and (min-height:601px){
-main.empty nav{justify-content:center}main.empty nav button{flex:0 0 130px}
-main.empty .qbox{position:static;margin:0;padding:0;border:0}
-main:not(.empty){--P:clamp(340px,24vw,440px);--S:clamp(250px,36vh,480px);--V:72px;
+main.empty:not(.world) nav{justify-content:center}main.empty:not(.world) nav button{flex:0 0 130px}
+main.empty:not(.world) .qbox{position:static;margin:0;padding:0;border:0}
+main:is(:not(.empty),.world){--P:clamp(340px,24vw,440px);--S:clamp(250px,36vh,480px);--V:72px;
 .top{position:absolute;z-index:6;left:0;top:0;width:var(--P);height:62px;padding-top:6px;align-items:flex-start}.top>.ib{min-height:30px;height:30px}#flyBtn .ts{overflow:visible;margin-top:6px}
 #home{display:block}#home>*{position:absolute}
-#status{left:0;top:62px;width:var(--P);height:62px;padding-top:6px}#nowCat.pos{font-size:18px}#nextHour{font-size:13px;line-height:1.15}
 nav{position:absolute;z-index:6;left:0;top:124px;width:var(--P);height:52px;background:none;border-bottom:1px solid var(--line)}nav button{height:51px}nav button[aria-current=true]{box-shadow:inset 0 -2px var(--acc)}
 :is([data-go=""],[data-go=prof]){display:none}
 .sheet{top:176px;width:var(--P);right:auto;border-top:0}.sheet:is(#sh-air,#sh-wx,#sh-set) .x{display:none}#wxTitle{font-size:14px}
 #body::after{content:"";position:absolute;z-index:6;left:calc(var(--P) - 1px);top:0;bottom:0;width:1px;background:var(--edge);pointer-events:none}
 #stage{left:var(--P);right:0;top:0;bottom:var(--S)}.ctl>.zb{display:grid}.apm .ctl{flex-direction:column-reverse}
-#chart{display:block;left:var(--P);right:var(--V);bottom:60px;height:calc(var(--S) - 60px);border-top:1px solid var(--line)}
 #sliders{left:var(--P);right:0;bottom:0;height:var(--S);padding:0;pointer-events:none;border-top:1px solid var(--line)}#sliders button,#sliders input{pointer-events:auto}
+#pops{left:calc(var(--P) + var(--pad));right:auto;width:min(420px,calc(100% - var(--P) - 76px));bottom:calc(var(--S) + 12px)}#warnTop:not([hidden]){display:flex}
+}
+main:not(.empty){
+#status{left:0;top:62px;width:var(--P);height:62px;padding-top:6px}#nowCat.pos{font-size:18px}#nextHour{font-size:13px;line-height:1.15}
+#chart{display:block;left:var(--P);right:var(--V);bottom:60px;height:calc(var(--S) - 60px);border-top:1px solid var(--line)}
 .srow:has(#mapT){position:absolute;left:0;right:var(--V);bottom:4px}
 .legend{right:auto;left:210px;top:auto;bottom:29px}.legend.l2{left:385px;top:auto;right:calc(var(--V) + 64px);overflow:hidden;white-space:nowrap}
 :is(#layerBox,#v3Box){position:absolute;right:0;top:-1px;width:var(--V);height:100%;padding:0}
 :is(#layerBox,#v3Box) .tr{position:absolute;left:23px;top:calc(var(--vy,10px) + var(--vh,100px));width:var(--vh,100px);transform:rotate(-90deg);transform-origin:0 0}
 :is(#layerBox,#v3Box) .sl{position:absolute;left:0;right:2px;bottom:31px;height:27px;display:block;line-height:1.1;text-align:center}:is(#layerBox,#v3Box) .sl span{display:block;font-size:11px}:is(#layerBox,#v3Box) .sl span:first-child{font-size:14px}
 :is(#layerBox,#v3Box) .sb{right:14px;bottom:4px;top:auto}
-#pops{left:calc(var(--P) + var(--pad));right:auto;width:min(420px,calc(100% - var(--P) - 76px));bottom:calc(var(--S) + 12px)}#warnTop:not([hidden]){display:flex}
 .apg{min-height:400px}.apt button{gap:6px;padding:0 4px}.apt .i{width:17px;height:17px}.apt b{font-size:16px}.apt span{font-size:12px}.rwc{flex-wrap:wrap;max-height:172px;overflow:hidden auto}.rwc button{flex:0 0 calc(25% - 4.5px)}
-}}
+}
+/* with no flight: the search in the panel, the two sliders under the map */
+main.world{--S:112px;nav{top:62px}.sheet{top:114px}#findGo,#sh-fly .x{display:none}#sliders{padding-top:4px}}
+}
 @media (min-width:900px) and (max-width:1149px) and (min-height:601px){main:not(.empty) .legend{left:166px;gap:6px}main:not(.empty) .legend.l2{left:300px}main:not(.empty) .legend span{gap:2px}}
 @media (max-width:379px){.top{gap:5px}.seg button{padding:0 7px}.top>.ib{padding:0 7px;font-size:13px}h1{font-size:19px}.ts{font-size:11px}#route{gap:4px}#route.far [title=Flight]{display:none}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -265,16 +273,17 @@ nav{position:absolute;z-index:6;left:0;top:124px;width:var(--P);height:52px;back
   <button type="button" id="fresh" class="ib" hidden aria-label="Refresh"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg><span></span></button>
 </header>
 <div id="body">
-<div id="home" class="needs-flight">
-  <section id="status" aria-label="Turbulence now">
+<div id="home" class="needs-map">
+  <section id="status" class="needs-flight" aria-label="Turbulence now">
     <div id="dial" aria-hidden="true"><i></i><i></i><i></i></div>
     <div class="m"><div><span id="nowCat">Waiting</span></div><div id="nextHour"></div></div>
     <div class="r"><div id="nowLeft"></div><div class="sub" id="nowEnd"></div></div>
   </section>
+  <button type="button" id="findGo" class="only-empty"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><span>Find your flight</span></button>
   <section id="stage">
     <div class="fig" id="mapFig"><canvas id="map" role="img" aria-label="Map of the route coloured by turbulence at the planned altitude"></canvas></div>
     <div class="fig off" id="v3Card"><canvas id="v3gl" aria-hidden="true"></canvas><canvas id="v3" role="img" aria-label="Turbulence round the route in 3D, every altitude. Drag to move, two fingers to zoom, turn and tilt."></canvas><div id="v3Note"></div></div>
-    <div class="ctl" style="left:var(--pad);top:8px" role="group" aria-label="View"><button type="button" data-view="globe" aria-label="Globe" title="Globe"><svg class="i" aria-hidden="true"><use href="#i-globe"/></svg></button><button type="button" data-view="flat" aria-label="Flat map" title="Flat map"><svg class="i" aria-hidden="true"><use href="#i-flat"/></svg></button><button type="button" data-view="3d" aria-label="3D view" title="3D"><svg class="i" aria-hidden="true"><use href="#i-cube"/></svg></button></div>
+    <div class="ctl" style="left:var(--pad);top:8px" role="group" aria-label="View"><button type="button" data-view="globe" aria-label="Globe" title="Globe"><svg class="i" aria-hidden="true"><use href="#i-globe"/></svg></button><button type="button" data-view="flat" aria-label="Flat map" title="Flat map"><svg class="i" aria-hidden="true"><use href="#i-flat"/></svg></button><button type="button" data-view="3d" class="needs-flight" aria-label="3D view" title="3D"><svg class="i" aria-hidden="true"><use href="#i-cube"/></svg></button></div>
     <div class="ctl" style="right:var(--pad);top:8px"><div class="seg" id="mapTabs" role="tablist" aria-label="Map time"><button type="button" role="tab" id="tabFlight" aria-selected="true">Flight</button><button type="button" role="tab" id="tabAll" aria-selected="false" aria-label="All forecast times">2 days</button></div><button type="button" id="ovBtn" aria-label="Layers" title="Layers" aria-expanded="false"><svg class="i" aria-hidden="true"><use href="#i-layers"/></svg></button></div>
     <div class="ctl" id="mapCtl" style="right:var(--pad);bottom:8px;flex-flow:column-reverse wrap-reverse;max-height:calc(100% - 68px)"><button type="button" id="zOut" class="zb" aria-label="Zoom out" title="Zoom out"><svg class="i" aria-hidden="true"><use href="#i-minus"/></svg></button><button type="button" id="zIn" class="zb" aria-label="Zoom in" title="Zoom in"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button><button type="button" id="zMe" aria-label="Follow my position" title="Follow me" hidden><svg class="i" aria-hidden="true"><use href="#i-me"/></svg></button><button type="button" id="zFit" aria-label="Show the whole route" title="Whole route" hidden><svg class="i" aria-hidden="true"><use href="#i-fit"/></svg></button><button type="button" id="zWorld" aria-label="Show the whole world" title="World"><svg class="i" aria-hidden="true"><use href="#i-world"/></svg></button><button type="button" id="gNear" aria-pressed="false" aria-label="Show only rough air near the route" title="Near route" hidden><svg class="i" aria-hidden="true"><use href="#i-near"/></svg></button><button type="button" id="gTall" aria-label="Make the heights taller or flatter" title="Heights" hidden><svg class="i" aria-hidden="true"><use href="#i-height"/></svg></button><button type="button" id="gTilt" aria-pressed="false" aria-label="Tilt the globe: the flight and the turbulence at their heights" title="Tilt" hidden><svg class="i" aria-hidden="true"><use href="#i-tilt"/></svg></button></div>
     <div class="ctl" id="v3Ctl" style="right:var(--pad);bottom:8px;flex-flow:column-reverse wrap-reverse;max-height:calc(100% - 68px)" hidden><button type="button" id="v3Out" class="zb" aria-label="Zoom out" title="Zoom out"><svg class="i" aria-hidden="true"><use href="#i-minus"/></svg></button><button type="button" id="v3In" class="zb" aria-label="Zoom in" title="Zoom in"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button><button type="button" id="v3North" aria-label="North up" title="North up"><svg class="i" aria-hidden="true"><use href="#i-north"/></svg></button><button type="button" id="v3Reset" aria-label="Back to the first view" title="First view"><svg class="i" aria-hidden="true"><use href="#i-reset"/></svg></button><button type="button" id="v3H" aria-label="Make the heights taller or flatter" title="Heights"><svg class="i" aria-hidden="true"><use href="#i-height"/></svg></button><button type="button" id="v3Near" aria-pressed="true" aria-label="Show only rough air near the route" title="Near route"><svg class="i" aria-hidden="true"><use href="#i-near"/></svg></button></div>
@@ -291,12 +300,12 @@ nav{position:absolute;z-index:6;left:0;top:124px;width:var(--P);height:52px;back
       <button type="button" class="ov" data-ov="storm" data-v="fgt" aria-label="Storm tops seen by satellite, and lightning, now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 14h11a3.5 3.5 0 0 0 .5-6.96A5 5 0 0 0 8 6.5 4 4 0 0 0 6 14z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12.5 14 10 18h3l-1.5 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Storms</span></button>
       <button type="button" class="ov" data-ov="cloud" data-v="fgc" aria-label="Cloud and icing below 16,000 ft"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 9.1 4.5 4.5 0 0 0 7 18z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span>Cloud</span></button>
       <button type="button" class="ov" data-ov="maybe" data-v="fgc" aria-label="Where it could be bumpy"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor"/><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.5 2.5"/></svg><span>Maybe</span></button>
-      <button type="button" class="ov" data-ov="paths" data-v="fgt" aria-label="Past flown paths and the shortest path"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19C8 19 9 5 21 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M3 19 21 5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-dasharray="2.5 2.5"/></svg><span>Paths</span></button>
+      <button type="button" class="ov needs-flight" data-ov="paths" data-v="fgt" aria-label="Past flown paths and the shortest path"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19C8 19 9 5 21 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M3 19 21 5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-dasharray="2.5 2.5"/></svg><span>Paths</span></button>
     </div>
     <div id="pickBox" role="status" hidden><button type="button" id="pickX" class="ib" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button><div id="pickBody"></div>
       <button type="button" id="pickHere" class="ib" aria-label="I'm here: set my position to this spot"><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg><span>I'm here</span></button><button type="button" id="pickDel" class="ib" aria-label="Delete this entered position" hidden><svg class="i" aria-hidden="true"><use href="#i-x"/></svg><span>Delete</span></button></div>
   </section>
-  <section id="chart"><canvas id="xs" role="img" aria-label="Turbulence by flight time and altitude. Pinch to zoom, drag to move."></canvas><div id="xsT" hidden></div><div id="xsA" hidden></div><div class="ctl" style="right:var(--pad);bottom:64px"><button type="button" id="xsFit" aria-label="Show the whole flight" title="Whole flight" hidden><svg class="i" aria-hidden="true"><use href="#i-fit"/></svg></button></div></section>
+  <section id="chart" class="needs-flight"><canvas id="xs" role="img" aria-label="Turbulence by flight time and altitude. Pinch to zoom, drag to move."></canvas><div id="xsT" hidden></div><div id="xsA" hidden></div><div class="ctl" style="right:var(--pad);bottom:64px"><button type="button" id="xsFit" aria-label="Show the whole flight" title="Whole flight" hidden><svg class="i" aria-hidden="true"><use href="#i-fit"/></svg></button></div></section>
   <section id="sliders">
     <div class="legend"><span title="Stay strapped in"><i style="background:var(--c3)"></i>Severe</span><span title="Hard to walk"><i style="background:var(--c2)"></i>Mod</span><span title="Drinks ripple"><i style="background:var(--c1)"></i>Light</span></div>
     <div class="legend l2"><span id="lgJet" hidden title="Jet stream: wind of 80 kt or more, not turbulence"><i style="background:light-dark(rgba(124,58,237,.3),rgba(196,181,253,.4))"></i>Jet stream</span><span id="lgCloud" hidden title="Cloud"><i style="background:light-dark(rgba(100,116,139,.45),rgba(226,232,240,.45))"></i>Cloud</span><span id="lgIce" hidden title="Icing in cloud"><b style="color:light-dark(#0369a1,#7dd3fc)">✱</b>Icing</span><span id="lgStorm" hidden title="Storm cloud"><i style="background:#8b5cf6"></i>Storm</span><span id="lgNone" hidden title="No forecast for this time"><i class="hatch"></i>No data</span></div>
@@ -381,7 +390,7 @@ nav{position:absolute;z-index:6;left:0;top:124px;width:var(--P);height:52px;back
 <div id="pops"><div class="note" id="updMsg" hidden role="status"></div>
 <button type="button" class="note needs-flight" id="warnTop" hidden></button></div>
 </div>
-<nav aria-label="Pages"><button type="button" data-go="" class="needs-flight"><svg class="i" aria-hidden="true"><use href="#i-flat"/></svg><span>Map</span></button><button type="button" data-go="prof" class="needs-flight"><svg class="i" aria-hidden="true"><use href="#i-prof"/></svg><span>Profile</span></button><button type="button" data-go="fly" class="only-empty"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><span>Flight</span></button><button type="button" data-go="air" class="needs-flight"><svg class="i" aria-hidden="true"><use href="#i-tower"/></svg><span>Airports</span></button><button type="button" data-go="wx" class="needs-flight"><svg class="i" aria-hidden="true"><use href="#i-cloud"/></svg><span>Weather</span></button><button type="button" data-go="set"><svg class="i" aria-hidden="true"><use href="#i-gear"/></svg><span>Setup</span></button></nav>
+<nav aria-label="Pages"><button type="button" data-go="" class="needs-map"><svg class="i" aria-hidden="true"><use href="#i-flat"/></svg><span>Map</span></button><button type="button" data-go="prof" class="needs-flight"><svg class="i" aria-hidden="true"><use href="#i-prof"/></svg><span>Profile</span></button><button type="button" data-go="fly" class="only-empty"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><span>Flight</span></button><button type="button" data-go="air" class="needs-flight"><svg class="i" aria-hidden="true"><use href="#i-tower"/></svg><span>Airports</span></button><button type="button" data-go="wx" class="needs-flight"><svg class="i" aria-hidden="true"><use href="#i-cloud"/></svg><span>Weather</span></button><button type="button" data-go="set"><svg class="i" aria-hidden="true"><use href="#i-gear"/></svg><span>Setup</span></button></nav>
 <div hidden><h2 id="patchH"></h2><div id="patches"></div></div>   <!-- rough patches: hidden at the user's request (11 Dec); still filled, so it can come back -->
 </main>
 
