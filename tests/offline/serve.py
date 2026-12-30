@@ -20,7 +20,7 @@ class H(SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
 
     def end_headers(self):
-        self.send_header("Cache-Control", "max-age=600")   # as GitHub Pages
+        self.send_header("Cache-Control", "max-age=600"); self.send_header("Access-Control-Allow-Origin", "*")   # as GitHub Pages
         super().end_headers()
 
     def do_GET(self):
