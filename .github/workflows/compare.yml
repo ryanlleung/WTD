@@ -1,0 +1,25 @@
+name: Compare OpenSky and adsb.lol
+
+# One comparison, on the branch it was made on. Public airports only, and only counts are printed (the log is public).
+on:
+  push:
+    branches: [claude/project-thread-cqusx2]
+    paths: ["tools/compare/**", ".github/workflows/compare.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt
+      - env:
+          OPENSKY_CLIENT_ID: ${{ secrets.OPENSKY_CLIENT_ID }}
+          OPENSKY_CLIENT_SECRET: ${{ secrets.OPENSKY_CLIENT_SECRET }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python -u tools/compare/opensky.py 2026-12-27
