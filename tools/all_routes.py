@@ -12,8 +12,8 @@ all airlines' flights alike, so it says nothing about which ones anybody follows
 A flight counts when it uses an airline's callsign and both its airports are clear: seen low near one, or
 that number's airport in Virtual Radar Server's list and the path lost within END_KM of it, or the one the airline flies to there (lost_end). The files are BUCKETS equal parts of
 all pairs of airports (bucket), so a look-up is one small download whatever the airport: {"LHRJFK": {"BA117": [[takeoff (s; first
-seen when it wasn't heard, then negative), landing (0: not heard), "B77W X-TEST", path, levels], ...]}}, newest first; path and levels are only kept for the newest KEEP. Under ""
-are the newest OTHERS flights whose callsign isn't the number on the ticket (BAW31B): only good as others on the route. path is
+seen when it wasn't heard, then negative), landing (0: not heard), "B77W X-TEST", path, levels], ...]}}, newest first; path and levels are only kept for the newest KEEP
+and for older ones that were heard better (best_heard). Under "" are the newest OTHERS flights, and again better heard ones, whose callsign isn't the number on the ticket (BAW31B): only good as others on the route. path is
 encoded as Google's polylines are, in hundredths of a degree, and levels too, as pairs of (thousandths of the flight, flight level / 10).
 """
 import calendar
@@ -39,12 +39,13 @@ try:
 except ImportError:
     loads = json.loads
 
-CODE = 3                # raise it when what is kept changes: everything is read again
-SHOWN = {2, CODE}       # what the site may still show until that is done (the rows look the same)
+CODE = 4                # raise it when what is kept changes: everything is read again
+SHOWN = {3, CODE}       # what the site may still show until that is done (the rows look the same)
 BUCKETS = tr.BUCKETS
 DAYS = 7                # how long a flight is kept
 KEEP = 3                # paths kept per number on a pair
 OTHERS = 4              # and of flights whose number isn't known
+UNHEARD_KM, FOLLOW, BETTER = 400, 0.65, 0.05     # a step this long wasn't heard (as in site/app.js); an older path is kept when this much more of it was
 END_KM = 150            # a path lost further than this from an airport doesn't count as reaching it (fitsEnds in site/app.js)
 LOW_FT, NEAR_KM = 6000, 25     # seen this low (above the field) and near: that airport
 TOL_KM = 1.5            # how far the kept path may be off the one flown
@@ -265,8 +266,35 @@ def read_day(day, before, source=files_of):
     return flights, tails
 
 
+def heard(row):
+    """How well receivers heard a row's path: its steps under UNHEARD_KM as a share of the way, and 1 more when no gap is over FOLLOW of
+    it, so that the page follows it (trackCover, trackOk in site/app.js)."""
+    p = [(a / 100, b / 100) for a, b in tr.unline(row[3])]
+    d = [tr.km(a, b) for a, b in zip(p, p[1:])]
+    way, gap = sum(d) or 1, max((x for x in d if x >= UNHEARD_KM), default=0)
+    return sum(x for x in d if x < UNHEARD_KM) / way + (gap / way <= FOLLOW)
+
+
+def best_heard(rows, n):
+    """Which of a number's rows (newest first) keep their path: the newest n, and each older one heard better than all after it. Some
+    days hardly anything of a long flight is heard, so with the newest alone a route came and went from day to day."""
+    keep, top = set(range(min(n, len(rows)))), None
+    for i in range(n, len(rows)):
+        if not rows[i][3]:
+            continue
+        if top is None:
+            top = max((heard(r) for r in rows[:n] if r[3]), default=0)
+        if top > 2 - BETTER:
+            break
+        h = heard(rows[i])
+        if h > top + BETTER:
+            keep.add(i)
+            top = h
+    return keep
+
+
 def merge(ways, flights, now):
-    """Add a day's flights: {pair: {number: rows}}, newest first, KEEP of them with their path, none older than DAYS."""
+    """Add a day's flights: {pair: {number: rows}}, newest first, with the paths best_heard names, none older than DAYS."""
     for pair, no, row in flights:
         ways.setdefault(pair, {}).setdefault(no, []).append(row)
     for pair in list(ways):
@@ -276,10 +304,13 @@ def merge(ways, flights, now):
                 if now - r[5] < (DAYS + 1) * 86400 and (not no or not any(abs(r[5] - k) < 3600 for k in best)):   # the same flight once
                     best[r[5]] = r
             rows = [best[k] for k in sorted(best, reverse=True)]
+            keep = best_heard(rows, KEEP if no else OTHERS)
             if not no:
-                rows = rows[:OTHERS]
-            for r in rows[KEEP:] if no else ():
-                r[3] = r[4] = ""
+                rows = [r for i, r in enumerate(rows) if i in keep]
+            else:
+                for i, r in enumerate(rows):
+                    if i not in keep:
+                        r[3] = r[4] = ""
             if rows:
                 ways[pair][no] = rows
             else:

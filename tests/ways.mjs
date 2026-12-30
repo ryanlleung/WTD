@@ -7,7 +7,7 @@ import { extractConst, extractFunction, readApp } from "../replay/lib/extract.mj
 
 const src = readApp(fileURLToPath(new URL("../site/app.js", import.meta.url))), ctx = {};
 vm.createContext(ctx);
-vm.runInContext(["const rad = Math.PI / 180;", ...["xyz", "angle", "gcKm", "UNHEARD", "trackOk"].map(n => extractConst(src, n)), ...["gcPoint", "windOcean", "trackGap", "waysUrl", "unline", "waysOf"].map(n => extractFunction(src, n))].join("\n") + "; this.f = { waysUrl, waysOf };", ctx);
+vm.runInContext(["const rad = Math.PI / 180;", ...["xyz", "angle", "gcKm", "UNHEARD", "trackOk"].map(n => extractConst(src, n)), ...["gcPoint", "windOcean", "trackGap", "trackCover", "waysUrl", "unline", "waysOf"].map(n => extractFunction(src, n))].join("\n") + "; this.f = { waysUrl, waysOf };", ctx);
 const { waysUrl, waysOf } = ctx.f, get = (no, a, b) => waysOf(JSON.parse(readFileSync(process.argv[2] + "/" + waysUrl(a, b).split("/").pop())), no, a, b);
 let bad = 0;
 const check = (ok, what, x) => { console.log((ok ? "PASS " : "FAIL ") + what + (ok ? "" : " " + JSON.stringify(x))); if (!ok) bad++; };
