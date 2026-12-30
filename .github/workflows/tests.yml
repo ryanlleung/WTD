@@ -25,6 +25,7 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python tests/test_gtg_route.py
       - run: node replay/replay.mjs --check
+      - run: node tests/host.mjs
 
   page:
     runs-on: ubuntu-latest
