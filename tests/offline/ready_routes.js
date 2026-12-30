@@ -38,6 +38,13 @@ const cors = { "access-control-allow-origin": "*" };
   o = await open("TST888"); await o.until(async () => (await o.d()).route_kind === "track", 15); d = await o.d();
   check(d.route_kind === "track" && /others on this route/.test(d.how) && !d.flown.length && !o.asks.some(u => /track\.yml/.test(u)), "a number not seen lately follows the others on the route", { k: d.route_kind, how: d.how }); await o.ctx.close();
 
+  // its own flight was heard only near the airports: follow another flight that was heard, with this one's times
+  const all = fs.readFileSync(wfile), few = line([[5147, -46], [5140, -20], [5010, 830], [5003, 857]]);
+  fs.writeFileSync(wfile, JSON.stringify({ LHRFRA: { TST777: [[off, off + 4800, "A320 X-TEST", few, ""]], TST778: [[off - 9000, off - 4200, "A320 X-TESU", bow(1.5), flat]] } }));
+  o = await open("TST777"); await o.until(async () => (await o.d()).route_kind, 15); d = await o.d();
+  check(d.route_kind === "track" && /others on this route/.test(d.how) && d.flown.length === 1 && d.flown[0][0] === off, "a flight hardly heard follows another on the route, with its own times", { k: d.route_kind, how: d.how, f: d.flown }); await o.ctx.close();
+  fs.writeFileSync(wfile, all);
+
   fs.unlinkSync(wfile);                    // from here on the path is only on the branch
   const git = (r, u) => /\/contents\/tracks\//.test(u) ? r.fulfill({ body: sealed, contentType: "application/octet-stream", headers: cors }) : r.fulfill({ status: 204, headers: cors });
   let hang = true; o = await open("TST555", git, ctx => ctx.route("**/data/wafs/*.gz", r => hang ? undefined : r.continue())); await sleep(4000); hang = false; const was = (await o.d()).route_kind; await o.away(1);

@@ -5245,8 +5245,9 @@ function unline(s) {                       // pairs of whole numbers from their 
 function waysOf(j, nm, from, to) {
   const P = (j || {})[from + to]; if (!P) return null;
   const rows = nm && P[nm] || [], tk = (r, other) => ({ day: Math.abs(r[0]) * 1000, src: "adsb.lol", ac: r[2], pts: unline(r[3]).map(([a, b]) => [a / 100, b / 100]), prof: unline(r[4]).map(([f, l]) => [f / 1000, l * 10]), ...(other ? { other: true } : {}) });
-  const own = rows.filter(r => r[3]).map(r => tk(r));
-  const rest = Object.keys(P).filter(n => n !== nm).flatMap(n => P[n].slice(0, n ? 1 : 4)).filter(r => r[3]).sort((a, b) => Math.abs(b[0]) - Math.abs(a[0])).slice(0, own.length ? 4 : 8).map(r => tk(r, true));
+  const own = rows.filter(r => r[3]).map(r => tk(r)), good = t => trackOk(t.pts.map(([lat, lon]) => ({ lat, lon }))), first = (a, b) => good(b) - good(a) || b.day - a.day;
+  // the others: of each number the newest path that can be followed, else its newest; those that can be followed first
+  const rest = Object.keys(P).filter(n => n !== nm).flatMap(n => P[n].filter(r => r[3]).map(r => tk(r, true)).sort(first).slice(0, n ? 1 : 4)).sort(first).slice(0, own.some(good) ? 4 : 8);
   if (!own.length && !rest.length) return null;
   return { flight: nm, from, to, fetched: 1, tracks: [...own, ...rest], levels: [], flown: rows.filter(r => r[0] > 0).map(r => [r[0], r[1] || null]), planes: rows.filter(r => r[2]).map(r => [Math.abs(r[0]) * 1000, r[2]]), pair: !own.length };
 }
@@ -5381,7 +5382,12 @@ async function buildWorld(lead = "") {
     if (nm) try { file = await (named || trackFile(nm)); if (file && (file.from !== WF.from.code || file.to !== WF.to.code)) file = null; } catch (e) { file = undefined; }
     const near = await ready; if (near && !near.pair && !(file && file.tracks.length)) file = near;
     if (file === null && byPair && byPair !== nm) try { pairFile = await recentTracks(byPair, WF.from.code, WF.to.code); if (pairFile) { file = pairFile; nm = byPair; } } catch (e) {}
-    if (near && !(file && file.tracks.length) && near.tracks.some(t => fitsEnds(t, WF.from, WF.to) && trackOk(whole(t)))) file = near;   // others on the route, better than waiting
+    const good = t => t.hand || fitsEnds(t, WF.from, WF.to) && trackOk(whole(t));
+    if (near && near.tracks.some(good) && !(file && file.tracks.some(good))) {   // nothing to follow in the file kept for it: what others on the route flew
+      const f = file && file.tracks.length ? { ...file, tracks: [...file.tracks, ...near.tracks] } : near;
+      if (file && file === pairFile && f !== near) pairFile = f;
+      file = f;
+    }
     if (run !== worldRun) return;
     if (file && file !== pairFile && Array.isArray(file.flown)) flown = file.flown;   // another number's paths, never its times
     const planes = file && file !== pairFile ? planesOf(file) : [];
@@ -5395,7 +5401,7 @@ async function buildWorld(lead = "") {
         if (file === undefined) throw new Error("no answer");
         const got = file;
         tracks = got ? got.tracks.filter(t => t && Array.isArray(t.pts) && t.pts.length && fitsEnds(t, WF.from, WF.to)) : [];
-        tracks = [...tracks.filter(t => t.hand), ...tracks.filter(t => !t.hand).map(t => [(t.other ? 0 : 8) + (trackOk(whole(t)) ? 4 : 0) + Math.round(trackCover(whole(t)) * 4), t]).sort((a, b) => b[0] - a[0] || b[1].day - a[1].day).map(x => x[1])];   // the fullest first, then the newest
+        tracks = [...tracks.filter(t => t.hand), ...tracks.filter(t => !t.hand).map(t => [(trackOk(whole(t)) ? 16 : 0) + (t.other ? 0 : 8) + Math.round(trackCover(whole(t)) * 4), t]).sort((a, b) => b[0] - a[0] || b[1].day - a[1].day).map(x => x[1])];   // those that can be followed first (another flight's too, when this one's can't), then its own, the fullest, the newest
         if (tracks.length) {
           const flown = whole(tracks[0]), cover = trackCover(flown);
           if (tracks[0].hand) { path = flown; kind = "track"; throw { sparse: "Route: entered by hand.", done: true }; }
@@ -5480,7 +5486,7 @@ function worldEdited(id) {
 }
 // What a built flight depends on: the forecast files and the flight. The same again means
 // the saved flight is still right and only the map layer needs reading.
-const BUILD = 16;                          // bump when buildWorld changes what it makes, so saved flights are built again
+const BUILD = 17;                          // bump when buildWorld changes what it makes, so saved flights are built again
 const worldSig = () => JSON.stringify([BUILD, WX && WX.generated_utc, WX && WX.times.map(x => x.file + (x.mid || "")).join(), WF, hereSig()]);
 let layerFor = null, loaded = false;
 function layerNow() {                      // the map layer for the saved flight, without building it again
