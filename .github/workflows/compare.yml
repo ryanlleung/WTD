@@ -22,4 +22,4 @@ jobs:
           OPENSKY_CLIENT_ID: ${{ secrets.OPENSKY_CLIENT_ID }}
           OPENSKY_CLIENT_SECRET: ${{ secrets.OPENSKY_CLIENT_SECRET }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: python -u tools/compare/opensky.py 2026-12-27
+        run: python -u tools/compare/paths.py 2026-12-27
