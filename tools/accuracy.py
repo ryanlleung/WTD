@@ -13,7 +13,7 @@ are kept, a line a day, on the branch "accuracy": no flight numbers, no reports.
             say for that minute of the flight, on the way the same flight number flew the time before, which is what WTD draws?
 "straight"  the same on the shortest path, as apps without past routes draw it.
 
-The forecast is read as the page reads it: the worst of 3x3 map pixels, a straight line between levels, two maps blended in time
+The forecast is read as the page reads it: moderate or worse from any of 3x3 map pixels, else their average (reading); a straight line between levels, two maps blended in time
 (betweenMaps in site/app.js), but from the official levels alone and without moving patches between maps.
 Limits: nearly all reports are from North America, and pilots say little when it is smooth.
 """
@@ -37,7 +37,7 @@ import gtg_route as g  # noqa: E402
 from avoid import gc  # noqa: E402
 from pireps import category  # noqa: E402
 
-CODE = 1                # raise it when the way of scoring changes: every day NOAA still has is scored again
+CODE = 2                # raise it when the way of scoring changes: every day NOAA still has is scored again
 DAYS = 27               # reports are served 30 days back, maps about as long
 MINUTES = 60            # per run of the tool; the rest of the days wait for the next
 RATE = 1.3              # requests a second to the report service, which allows 100 a minute
@@ -123,7 +123,7 @@ class Maps:
                 break
             if (r, h) not in self.kept:
                 got = self.fetch(r, h)
-                self.kept[r, h] = None if got is None else np.stack([worst(got[fl]) for fl in g.WAFS_LEVELS])
+                self.kept[r, h] = None if got is None else np.stack([reading(got[fl]) for fl in g.WAFS_LEVELS])
             if self.kept[r, h] is not None:
                 return self.kept[r, h]
         return None
@@ -140,11 +140,19 @@ class Maps:
         return shown(a[:, row[0], col[0]], b[:, row[0], col[0]], (t - v.timestamp()) / 10800, fl)
 
 
-def worst(img):
-    """The highest of the 3x3 pixels round each one (tileValue in site/app.js)."""
+def nine(img, two):
+    """The 3x3 pixels round each one, put together two at a time."""
     p = np.pad(np.asarray(img, np.float32), ((1, 1), (0, 0)), mode="edge")
-    p = np.maximum(np.maximum(p[:-2], p[1:-1]), p[2:])
-    return np.maximum(np.maximum(np.roll(p, 1, 1), p), np.roll(p, -1, 1))
+    p = two(two(p[:-2], p[1:-1]), p[2:])
+    return two(two(np.roll(p, 1, 1), p), np.roll(p, -1, 1))
+
+
+def reading(img):
+    """What the page takes for the route (tileBumps in site/app.js): the highest of the 3x3 pixels if that is moderate or worse, else
+    their average, calm counting as CALM. The highest alone (until 30 Dec 2026) called much smooth air light."""
+    top = nine(img, np.maximum)
+    mean = np.round(nine(np.where(np.asarray(img) > 0, img, CALM), np.add) / 9, 3)
+    return np.where(top >= LIMITS[1] - 1e-6, top, np.where(top > 0, mean, 0)).astype(np.float32)
 
 
 def shown(a, b, w, fl):
