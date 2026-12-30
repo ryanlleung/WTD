@@ -542,7 +542,7 @@ def build(o, ground, buildings):
         if g.area > 300 and area.contains(g.centroid) and not gone(tags or {}):
             if not tags:
                 maybe.append((name_of(seen) if HALL.search(seen["name"] + seen["name:en"]) else "", seen, g))
-            elif not re.search(r"cargo|carga|freight|fracht|fedex|\bups\b|\bdhl\b|货|貨", str(tags.get("name:en")) + str(tags.get("name")), re.I):
+            elif not re.search(r"cargo|carga|freight|fracht|fedex|\bups\b|\bdhl\b|货|貨", f'{tags.get("name:en")} {tags.get("name")}', re.I):
                 halls.append((g.area, name_of(tags), g))
     known = shapely.union_all([g for _, _, g in halls]) if halls else None
     for name, seen, g in maybe:
