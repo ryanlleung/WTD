@@ -1535,7 +1535,7 @@ def test_back_test():
     import learn_bumps as lb
     import back_test as bt
     ds = bt.days()
-    assert len(ds) == 65 and len(bt.LOCKED) == 20 and ds[-1] < datetime(2024, 1, 24, tzinfo=timezone.utc) and sorted(" ".join(bt.jobs()).split()) == [f"{d:%Y%m%d}" for d in ds]
+    assert len(ds) == 326 and len(bt.LOCKED) == 100 and ds[-1] < datetime(2024, 1, 24, tzinfo=timezone.utc) and sorted(" ".join(bt.jobs()).split()) == [f"{d:%Y%m%d}" for d in ds]
     assert [bt.said(x) for x in ("LGT-MOD CHOP", "MOD CHOP", "SMOOTH/LIGHT CHOP", "NEG", "None", "SEV", "")] == [1, 2, 1, 0, None, 3, None]
     day = datetime(2023, 7, 1, tzinfo=timezone.utc)
     got = bt.pilots(day, "VALID,REPORT,TURBULENCE,FL,LAT,LON\n202307011200,a,MOD,34000,40,-100\n202307011200,a,MOD,34000,40,-100\n202307011200,b,MOD,9000,40,-100\n202307011200,c,None,34000,40,-100\n202307011200,d,LGT,None,40,-100\n")
@@ -1568,11 +1568,11 @@ def test_back_test():
     # the score: NOAA's knows, WTD's doesn't
     rng = np.random.default_rng(5)
     with tempfile.TemporaryDirectory() as tmp:
-        for k in range(4):                                              # day 1 and 4 are locked
+        for k in (0, 1, 2, 5):                                          # days 5 to 9 are locked
             n = 6000
             rows = np.zeros(n, bt.ROW)
             rows["flight"], rows["t"] = np.arange(n) // 8, day.timestamp() + 43200
-            rows["lat"], rows["lon"], rows["fl"], rows["type"], rows["rms"] = 40, np.where(np.arange(n) % 2, -100, 20), 340, 3, rng.random(n) * (9 if k == 1 else 1)
+            rows["lat"], rows["lon"], rows["fl"], rows["type"], rows["rms"] = 40, np.where(np.arange(n) % 2, -100, 20), 340, 3, rng.random(n) * (9 if k == 5 else 1)
             pil = np.c_[np.full(400, day.timestamp() + 43200), np.full(400, 40), np.full(400, -100), np.full(400, 340), np.arange(400) % 3]
             old = bt.read
 

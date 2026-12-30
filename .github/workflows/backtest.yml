@@ -1,6 +1,6 @@
 name: Back test
 
-# Reads WTD's forecasts on 65 old days along the routes really flown and scores them against the bumps met (tools/back_test.py).
+# Reads WTD's forecasts on 326 old days (March 2023 to January 2024) along the routes really flown and scores them against the bumps met (tools/back_test.py).
 # Runs only when the tool changes, or when asked. Days already read with the same CODE are not read again. The days' numbers are
 # kept in the release "backtest"; the table is in the last job's log. The locked days are not scored here.
 on:
@@ -40,7 +40,7 @@ jobs:
   read:
     needs: days
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
@@ -68,7 +68,7 @@ jobs:
     needs: read
     if: always() && needs.read.result != 'skipped' && needs.read.result != 'cancelled'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

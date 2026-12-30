@@ -2,12 +2,12 @@
 """The back tester: WTD's forecasts on old days, read along the routes airliners really flew, against the bumps they really met.
 
     python tools/back_test.py day YYYYMMDD OUT      one day -> OUT/<CODE>-<YYYYMMDD>.npz (about 5 min, 2 GB downloaded, 2 MB kept)
-    python tools/back_test.py jobs                  the days, in groups, for .github/workflows/backtest.yml, which reads them all in 15 min
+    python tools/back_test.py jobs                  the days, in groups, for .github/workflows/backtest.yml, which reads them all in about 80 min
     python tools/back_test.py score DIR [--final]   the table; --final only for the locked days, once, when a change is finished
 
-Days: every fifth one of those with both real flights (adsb.lol's archive, from 3 March 2023) and NOAA's own worldwide turbulence
-forecast (its public bucket has it from 30 Nov 2022 to 23 Jan 2024). LOCKED ones are read but never scored without --final, so that
-nothing is tuned on them.
+Days: all those with both real flights (adsb.lol's archive, from 3 March 2023) and NOAA's own worldwide turbulence forecast (its public
+bucket has it from 30 Nov 2022 to 23 Jan 2024). LOCKED ones are read but never scored without --final, so that nothing is tuned on them;
+they come five in a row, because one day's weather is much like the next.
 
 Two forecasts, both from the same run of NOAA's model and read alike (reading, shown in tools/accuracy.py):
   "noaa"  NOAA's turbulence forecast (EDPARM, 0.25 degrees). Its half of today's official maps, without the UK Met Office's.
@@ -45,8 +45,8 @@ import gtg_route as g  # noqa: E402
 import learn_bumps as lb  # noqa: E402
 
 CODE = 1                # raise it when a day's file changes: every day is read again
-FIRST, STEP, N = datetime(2023, 3, 3, tzinfo=timezone.utc), 5, 65
-LOCKED = {k for k in range(N) if k % 13 in (1, 4, 7, 10)}              # 20 of them, spread over the year
+FIRST, N = datetime(2023, 3, 3, tzinfo=timezone.utc), 326             # to 22 Jan 2024
+LOCKED = {k for k in range(N) if k // 5 % 13 in (1, 4, 7, 10)}         # 100 of them, spread over the year
 OUT_H, UNSEEN_H, LEAD_H = ac.OUT_H, 6, 3
 HOURS = range(6, 37, 3)                                                 # what the old files hold of a run
 LEVELS = g.LEVEL_HPA                                                    # flight level -> hPa, the same for both forecasts
@@ -61,7 +61,7 @@ REGIONS = ("everywhere", "North America", "elsewhere")
 
 
 def days():
-    return [FIRST + timedelta(days=STEP * k) for k in range(N)]
+    return [FIRST + timedelta(days=k) for k in range(N)]
 
 
 # ---- the flights ----
@@ -352,7 +352,7 @@ def words(s):
 
 
 def jobs(groups=16):
-    names = [f"{d:%Y%m%d}" for d in days()]
+    names = sorted((f"{d:%Y%m%d}" for d in days()), key=lambda x: (int(x[-1]) % 5, x))      # if it stops half way, what is there is spread over the year
     return [" ".join(names[k::groups]) for k in range(groups)]
 
 
