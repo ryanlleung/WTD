@@ -131,7 +131,7 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
   // every control there is, in every view and sheet
   const skip = new Set(["hardReload", "updNow", "keep", "full", "install", "file"]);
   for (const v of ["flat", "globe", "3d"]) { await page.click(`[data-view="${v}"]`); await page.click("#ovBtn");
-    for (const b of await page.locator("#ovMenu button:visible, .ctl button:visible:not([data-view]):not(#ovBtn)").all()) if (await b.isVisible()) await b.click({ timeout: 3000 }).catch(e => page.errs.push(v + " " + String(e).split("\n")[0]));
+    for (const b of await page.locator("#ovMenu button:visible, .ctl button:visible:not([data-view]):not(#ovBtn)").elementHandles()) if (await sleep(60), await b.isVisible()) await b.click({ timeout: 3000 }).catch(e => page.errs.push(v + " " + String(e).split("\n")[0]));
     await page.click("#tabFlight"); await set("mapT", 1); await set("mapT", 0); if (v === "3d") await set("v3Top", 0.6); else { await page.mouse.click(200, 300); await page.mouse.wheel(0, -300); } await sleep(150); }
   for (const k of ["fly", "pos", "air", "wx", "set"]) { await page.evaluate(() => { const b = document.querySelector(".sheet:not([hidden]) [data-close]"); if (b) b.click(); }); await page.click(k === "fly" ? "#flyBtn" : k === "pos" ? "#posBtn" : `nav [data-go="${k}"]:visible`);
     for (const b of await page.locator(`#sh-${k} summary:visible, #sh-${k} button:visible:not([data-close]):not(.rf):not([aria-label="Forget this flight"])`).all()) { const id = await b.getAttribute("id").catch(() => null); if (!skip.has(id) && await b.isVisible() && await b.isEnabled({ timeout: 500 }).catch(() => false)) await b.click({ timeout: 3000 }).catch(() => {}); }

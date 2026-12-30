@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>WTD turbulence</title>
+<meta name="description" content="Flight turbulence companion: a turbulence forecast from NOAA data along your route, every altitude at once, with your GPS position in flight.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="preload" href="b612.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#05080b">
+<script>try { const t = (JSON.parse(localStorage.getItem("wtd:state")) || {}).theme; if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+try { const u = localStorage.getItem("wtd:snapimg"); if (u) { const i = new Image(); i.src = u; window.WTD_SNAP = i; if (i.decode) i.decode().catch(() => {}); } } catch (e) {}</script>
+<style>
+/* Glass cockpit, one screen: header, status, the map (flat, globe or 3D),
+   two sliders, the bottom bar; the altitude profile, on the time slider's own scale, takes the map's place on its own screen. Everything else is a sheet over the screen. The page itself never scrolls.
+   The chart and the slider tracks run the width of the screen less --pad either side (XPAD in app.js), so their places match. */
+@font-face{font-family:B612;src:url(b612.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:B612;src:url(b612-bold.woff2) format("woff2");font-weight:600 700;font-display:swap}
+@font-face{font-family:"B612 Mono";src:url(b612-mono-bold.woff2) format("woff2");font-weight:700;font-display:swap}
+:root{color-scheme:light dark;--bg:light-dark(#f4f7f8,#05080b);--card:light-dark(#ffffff,#0b1116);--ink:light-dark(#0c171c,#e6f1f5);
+--sub:light-dark(#4b616b,#8aa1ab);--line:light-dark(#cdd8dd,#1d2a32);--edge:light-dark(#b4c3ca,#2b4652);--btn:light-dark(#ffffff,#101a21);--sea:light-dark(#b1d0d4,#0d3d4b);
+--acc:light-dark(#00756c,#2ee6d6);--onacc:light-dark(#ffffff,#00201d);--you:light-dark(#c01a93,#ff4fd8);--land:light-dark(#eff0ec,#20272b);--good:light-dark(#1a7a45,#5fd08f);
+--c0:light-dark(#3a9d5d,#2f8f5b);--c1:light-dark(#2f7fd1,#3ea3ff);--c2:light-dark(#e0701a,#ff8f2b);--c3:light-dark(#b3261e,#ff4d4d);--na:light-dark(#c9d2d7,#2a3942);--town:light-dark(rgba(70,60,60,.16),rgba(190,200,205,.13));--road:light-dark(#d2a468,#8a6a3c);--water:light-dark(#2f6f95,#6fb0d6);
+--pad:12px;--mono:"B612 Mono",ui-monospace,monospace}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;overflow:hidden;overscroll-behavior:none}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 B612,system-ui,-apple-system,Roboto,sans-serif;font-variant-numeric:tabular-nums}
+main{position:fixed;inset:0;display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+main.empty .needs-flight{display:none!important}
+main:not(.empty) .only-empty{display:none!important}
+h1,h2{margin:0}
+h2{font:700 12px/1.4 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--acc)}
+.sub{color:var(--sub);font-size:13px}.err{color:var(--c3)}
+.i{width:20px;height:20px;flex:none;display:block}
+.row{display:flex;gap:8px;align-items:center}
+button,select{font:inherit;color:var(--ink);background:var(--btn);border:1px solid var(--edge);border-radius:4px;min-height:44px;padding:0 12px}
+button{cursor:pointer;touch-action:manipulation}button:disabled{opacity:.5}
+.ib,.sb{display:inline-flex;align-items:center;justify-content:center;gap:7px}
+button.primary,button[aria-pressed=true].t,button.on{background:var(--acc);border-color:var(--acc);color:var(--onacc)}
+button.good{color:var(--good)}
+:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+input[type=text],input[type=number],input[type=password],input[type=datetime-local]{font:inherit;color:var(--ink);background:transparent;border:0;outline:0;width:100%;height:44px;padding:0}
+input::placeholder{color:var(--sub);opacity:1}
+input[type=number]{-moz-appearance:textfield;appearance:textfield}input::-webkit-inner-spin-button{display:none}
+.f{display:flex;align-items:center;gap:8px;height:46px;padding:0 10px;border:1px solid var(--edge);border-radius:4px;background:var(--card);color:var(--sub)}
+.f:focus-within{border-color:var(--acc)}.f>small{flex:none;font-size:12px;white-space:nowrap}.f>input:not([type=checkbox]){flex:1;width:0}.f .i{width:18px;height:18px}
+.f>select{border:0;background:transparent;padding:0;min-height:42px;flex:1}.f option{background:var(--card)}
+/* header */
+.top{flex:none;display:flex;align-items:center;gap:6px;padding:5px var(--pad) 3px}
+#flyBtn{flex:1;display:block;border:0;background:none;padding:0;min-height:46px;text-align:left}
+#flyBtn>span{display:flex;align-items:center;gap:6px}#flyBtn .i{color:var(--sub);width:17px;height:17px}
+h1{font:700 21px/1.15 var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ts{font-size:12px;line-height:1.5;color:var(--sub);overflow:hidden;white-space:nowrap}.ts .i,#flyBtn .ts .i{width:13px;height:13px}
+.ts .guess{color:var(--c2)}.f.guess{border-color:var(--c2)}
+.ts span{display:inline-flex;align-items:center;gap:3px}#route{gap:9px}
+.top>.ib{flex:none;padding:0 10px;font-size:14px;min-height:42px;gap:5px}.top>.ib .i{width:17px;height:17px}
+#posBtn.live{color:var(--good)}#fresh.off{opacity:.7}#fresh.ok::after{content:"";width:13px;height:13px;margin-left:-1px;background:var(--good);-webkit-mask:var(--tick) center/contain no-repeat;mask:var(--tick) center/contain no-repeat;--tick:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 12.5 9 18.5 21 5.5' fill='none' stroke='black' stroke-width='3.4'/%3E%3C/svg%3E")}#fresh[data-busy] .i{animation:spin 1s linear infinite reverse}@keyframes spin{to{transform:rotate(360deg)}}#fresh.warn{color:var(--c3);border-color:var(--c3)}
+/* one-line notices */
+.note{flex:none;display:flex;align-items:center;gap:8px;width:100%;min-height:32px;padding:5px var(--pad);border:0;border-top:1px solid var(--line);border-radius:0;background:var(--card);font-size:13px;text-align:left}
+.note .i{width:17px;height:17px;color:var(--c2)}.note>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#updMsg button{min-height:36px;margin-left:auto}.note .nx{flex:none;min-width:38px;min-height:36px;padding:0;margin-left:auto;border:0;background:none;color:var(--sub)}#updMsg .primary~.nx{margin-left:4px}.note .nx .i{width:16px;height:16px;color:var(--sub)}
+/* they float in one place on every tab, so none moves when the tab changes: over the foot of the map, just above the sliders, left of the map's buttons and 44px high like them */
+#pops{position:absolute;left:var(--pad);right:calc(var(--pad) + 52px);bottom:115px;z-index:40;display:flex;flex-direction:column;gap:6px;pointer-events:none}#pops>*{pointer-events:auto;box-sizing:border-box;min-height:44px;padding:3px 10px;border:1px solid var(--line);border-radius:10px;background:var(--card);box-shadow:0 4px 14px rgb(0 0 0/.35)}#pops #warnTop>span{white-space:normal;line-height:1.3}
+#pops .i{width:17px;height:17px;color:var(--sub)}#pops #warnTop .i{color:var(--c2)}#pops #warnTop{order:-1}#pops .nx .i{width:16px;height:16px}
+main:not([data-sheet=""]) #warnTop,main:has(#pickBox:not([hidden]),#ovMenu:not([hidden])) #warnTop{display:none}
+#stage[data-v=globe],#stage[data-v="3d"]{background:var(--bg)}
+#body{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
+#home{flex:1;min-height:0;display:flex;flex-direction:column}
+/* the altitude profile has a screen of its own (Profile in the bar), in the map's place; on its side or on a laptop it is with the map */
+main:not([data-sheet=prof]) #chart{display:none}
+main[data-sheet=prof] #home{display:flex}main[data-sheet=prof] #stage{position:absolute;inset:0;visibility:hidden}main[data-sheet=prof] #stage *{visibility:hidden!important}
+main[data-sheet=prof] #chart{flex:1;height:auto;min-height:0}
+/* status */
+#status{flex:none;display:flex;align-items:center;gap:11px;padding:3px var(--pad) 8px}
+#dial{flex:none;display:flex;gap:4px;align-items:flex-end;height:34px}#dial i{width:9px;border-radius:2px;background:var(--na)}#dial i:nth-child(1){height:13px}#dial i:nth-child(2){height:23px}#dial i:nth-child(3){height:34px}
+#status .m{flex:1}#status .r{flex:none;text-align:right;white-space:nowrap}
+#nowCat{font-size:24px;line-height:1.1;font-weight:700}#nextHour{line-height:1.35;font-size:14px}#nowCat{white-space:nowrap}@media(max-width:380px){#nowCat.pos{font-size:18px}#nextHour{font-size:13px}}#status.guess .r{color:var(--c2);cursor:pointer}#status.guess #nowEnd{color:inherit}
+#nowLeft{font:700 16px/1.35 var(--mono);letter-spacing:-.02em}
+/* the map, the globe and the 3D view share one space */
+#stage{position:relative;flex:1;min-height:120px;overflow:hidden;background:var(--sea)}
+.fig{position:absolute;inset:0}.fig canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block}.fig.off{visibility:hidden;pointer-events:none}
+.ctl{position:absolute;display:flex;gap:4px}.ctl>button,.seg{background:light-dark(rgba(255,255,255,.93),rgba(11,17,22,.92))}
+.ctl>button{width:44px;height:44px;padding:0;display:grid;place-items:center}.ctl>button .i{width:22px;height:22px}.ctl>.zb{display:none}
+.ctl>button[aria-pressed=true],.ctl>button[aria-expanded=true]{background:var(--acc);border-color:var(--acc);color:var(--onacc)}
+.seg{display:flex;height:44px;border:1px solid var(--edge);border-radius:4px;overflow:hidden}
+.seg button{border:0;border-radius:0;min-height:0;padding:0 10px;font-size:13px;background:none}.seg button[aria-selected=true]{background:var(--acc);color:var(--onacc)}
+#ovMenu{position:absolute;right:var(--pad);top:58px;max-height:calc(100% - 64px);overflow:auto;display:grid;grid-template-columns:repeat(5,minmax(0,62px));max-width:calc(100% - 2*var(--pad));gap:4px;padding:6px;border:1px solid var(--edge);border-radius:4px;background:var(--card)}
+.ov{min-height:52px;padding:0;border:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:11px;color:var(--sub)}.ov svg{width:21px;height:21px}
+.ov[aria-pressed=true]{background:var(--acc);color:var(--onacc)}
+#pickBox{position:absolute;left:var(--pad);max-width:calc(100% - 68px);max-height:calc(100% - 66px);overflow:auto;background:var(--card);border:1px solid var(--edge);border-radius:4px;padding:6px 44px 7px 9px;font-size:13px;line-height:1.35}
+#pickX{position:absolute;right:0;top:0;width:44px;min-height:44px;padding:0;border:0;background:none}
+#pickBox .ib{min-height:44px;margin-top:6px}
+#v3Note{position:absolute;left:var(--pad);bottom:6px;font-size:12px;color:var(--sub);pointer-events:none}
+/* chart and sliders: one set of columns */
+#chart{position:relative;overflow:hidden;flex:none;height:clamp(124px,21.5dvh,210px)}
+#chart canvas{touch-action:none;position:absolute;left:0;top:0;width:100%;height:100%;display:block}
+#xsT,#xsA{position:absolute;left:0;top:0;pointer-events:none}#xsT{width:2px;margin-left:-1px;background:var(--acc)}#xsA{height:0;border-top:1.5px dashed var(--ink);opacity:.7}
+.legend{position:absolute;right:calc(var(--pad) + 52px);top:0;height:27px;display:flex;align-items:center;gap:9px;font-size:11px;color:var(--sub);pointer-events:none}.legend.l2{top:52px}
+.legend span{display:flex;align-items:center;gap:4px}.legend i{width:11px;height:8px;border-radius:2px}
+.legend i.hatch{background:repeating-linear-gradient(135deg,var(--sub) 0 1.5px,transparent 1.5px 4px)}
+#sliders{position:relative;flex:none;padding:0 0 3px}
+.srow{position:relative;height:52px;padding:0 var(--pad)}
+.sl{display:flex;align-items:center;gap:7px;height:27px;white-space:nowrap}.sl span:first-child{font-size:14px;font-weight:700}.sl .sub{font-size:12px}.sl .fly{position:relative;z-index:1;width:44px;min-height:26px;height:26px;padding:0;color:var(--acc)}.sl .fly .i{width:17px;height:17px}
+.tr{position:relative;height:25px}.tr>div{position:absolute;left:0;right:0;top:9px;height:8px;border-radius:2px;background:var(--na)}
+.tr>#mapTW{top:3px;height:4px;background:none}#mapTW i{position:absolute;top:0;height:3px;background:repeating-linear-gradient(90deg,var(--h) 0 6px,transparent 6px 9px)}
+.tr>input{position:absolute;left:-10px;top:-6px;width:calc(100% + 20px);height:37px;margin:0;-webkit-appearance:none;appearance:none;background:transparent;cursor:pointer}
+.tr>input::-webkit-slider-runnable-track{height:25px;background:transparent}
+.tr>input::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:25px;border-radius:4px;background:var(--bg);border:3px solid var(--ink)}
+.tr>input::-moz-range-thumb{width:20px;height:25px;box-sizing:border-box;border-radius:4px;background:var(--bg);border:3px solid var(--ink)}
+.sb{position:absolute;right:var(--pad);top:0;width:44px;min-height:26px;height:26px;padding:0}.sb::before{content:"";position:absolute;inset:-6px -10px -2px}.sb .i{width:17px;height:17px}.sb.idle{opacity:.45}
+/* bottom bar and sheets */
+nav{flex:none;display:flex;border-top:1px solid var(--line);background:var(--card)}
+nav button{flex:1;height:54px;padding:0;border:0;border-radius:0;background:none;font-size:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--sub)}nav .i{width:22px;height:22px}
+nav button[aria-current=true]{color:var(--acc)}
+.sheet{position:absolute;inset:0;z-index:5;overflow:auto;overscroll-behavior:contain;background:var(--bg);border-top:1px solid var(--line);outline:0}
+.sheet>div{max-width:620px;margin:0 auto;padding:4px var(--pad) 18px;display:flex;flex-direction:column;gap:11px}
+.sh{display:flex;align-items:center;min-height:42px;margin-bottom:-6px}.sh b{flex:1;font-size:19px}.sh button{border:0;background:none;margin-right:-10px}
+main.empty .sh .x{display:none}
+.sheet h2{margin-top:6px}.acr{display:flex;align-items:center;gap:8px;min-height:28px}.acr>i{width:10px;height:10px;border-radius:50%;flex:none}.acr>span{flex:1}.acr>b{flex:none}.eq>*{flex:1}.eq>button{padding:0 6px;font-size:14px}
+.set{display:flex;flex-direction:column;gap:9px}
+/* the flight search: the two airports, the flights between them by airline, recent ones, and a number box at the foot */
+#sh-fly>div{min-height:100%;padding-bottom:0}
+.ends{display:flex;align-items:center;gap:6px}.end{flex:1;min-width:0;height:76px;padding:9px 12px;border:1px solid var(--edge);border-radius:4px;background:var(--card);cursor:pointer;display:flex;flex-direction:column;justify-content:center;gap:3px}
+.end:focus-within{border-color:var(--acc)}.end input{width:100%;height:32px;padding:0;font-size:26px;font-weight:700}.end input:focus{font-size:20px}.end input::placeholder{font-weight:400;font-size:20px}.end small{font-size:13px;color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.end small:empty{display:none}
+#qSwap{width:44px;padding:0;border:0;background:none;flex:none}#qSwap .i{width:22px;height:22px}
+#qFly,#qRec{display:flex;flex-direction:column;gap:7px}#qFly .fg+.sub{margin-top:5px}#qRec{gap:2px}#qRec[hidden]{display:none}
+.fg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.fb{display:flex;align-items:center;justify-content:center;gap:6px;min-width:0;padding:0 4px;font-weight:700;background:var(--card);white-space:nowrap}.fb.two{grid-column:span 2}.fb.more,.fb.two,.fb.any,#qAny{font-weight:400}.fb .i{width:17px;height:17px;color:var(--acc);flex:none}
+.fb.on{background:var(--card);color:var(--acc);border-color:var(--acc)}
+#qMsg:empty,#baroMsg:empty,#altMsg:empty,#ifeMsg:empty,#gpsMsg:empty{display:none}#qSaved,#qOut{margin:0 calc(-1*var(--pad))}#qOut:empty{display:none}#qOut>.sub{padding:8px var(--pad)}
+.qr{display:flex;border-bottom:1px solid var(--line)}.qr:last-child{border:0}.qr .del{flex:none;width:48px;border:0;background:none;color:var(--sub)}.qr .del .i{width:16px;height:16px}
+.q1{display:flex;align-items:center;gap:12px;flex:1;width:100%;min-width:0;min-height:56px;padding:6px var(--pad);border:0;border-radius:0;background:none;text-align:left;line-height:1.3}.qr .q1{padding-right:0}
+#qOut .q1{border-bottom:1px solid var(--line)}.q1>.i{width:20px;height:20px;color:var(--sub);flex:none}.q1.cur>.i{color:var(--acc)}
+.q1>span{flex:1;min-width:0}.q1 b,.q1 small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.q1 small,.q1 em{font-size:13px;color:var(--sub);font-style:normal}.q1 em{white-space:nowrap}
+.qbox{position:sticky;bottom:0;z-index:2;margin:auto calc(-1*var(--pad)) 0;padding:9px var(--pad);background:var(--bg);border-top:1px solid var(--line)}.qbox .f{height:50px;padding-right:0}.qbox .f>input{font-size:17px}.qbox button{border:0;background:none;width:48px;height:48px;padding:0}
+#sh-fly.picking :is(.needs-flight,#qMsg:not(.err)),#sh-fly:not([data-mode=""]) :is(.needs-flight,#qFly,#qRec,#qMsg:not(.err)),#sh-fly[data-mode=ends] .qbox,#sh-fly[data-mode=no] .ends{display:none!important}
+#sh-fly[data-mode=no] .qbox{order:-1;position:static;margin:0;padding:0;border:0}#sh-fly[data-mode=no] .sh{order:-2}
+.lines{display:flex;flex-direction:column;gap:9px;font-size:14px}.lines>div,.wl{display:flex;gap:9px;align-items:flex-start}.wl .i{width:18px;height:18px;margin-top:1px;color:var(--sub)}
+.sheet details{border-top:1px solid var(--line)}.sheet details+details{margin-top:-11px}
+summary{min-height:48px;display:flex;align-items:center;gap:10px;cursor:pointer;list-style:none}summary::-webkit-details-marker{display:none}summary .i{color:var(--sub)}
+summary::after{content:"";margin:0 5px 0 auto;width:8px;height:8px;border-right:2px solid var(--sub);border-bottom:2px solid var(--sub);transform:rotate(45deg)}details[open]>summary::after{transform:rotate(-135deg)}
+details>*:not(summary){margin-bottom:10px}details p{margin:0}
+input[type=file]{font:inherit;font-size:13px;color:var(--sub);max-width:100%}input[type=file]::file-selector-button{font:inherit;color:var(--ink);background:var(--btn);border:1px solid var(--edge);border-radius:4px;min-height:44px;padding:0 12px;margin-right:8px}
+#hereList .row{gap:6px}#hereList .row>span{display:inline-flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap}#hereList button{border-color:var(--line)}
+#sug{position:absolute;z-index:20;display:none;background:var(--card);border:1px solid var(--edge);border-radius:4px;overflow:hidden}
+#sug div{padding:0 12px;min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px solid var(--line);cursor:pointer}#sug div:first-child{border-top:0}#sug div.on{background:var(--line)}#sug small{color:var(--sub);white-space:nowrap}
+/* weather: where you land, its next hours, then a line each for the way there */
+#sigMsg{display:none}#wxTitle{font-size:16px;font-weight:400;color:var(--sub);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wxi{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}.wxi *{vector-effect:non-scaling-stroke}.wxi .dot{stroke-width:2.8}.wxh{display:flex;align-items:center;justify-content:space-between;gap:12px}.wxh b{display:block;font-size:60px;font-weight:400;line-height:1}.wxh span{display:block;font-size:18px;line-height:1.25;margin-top:6px}.wxh span.big{font-size:28px;font-weight:400;margin:0}.wxh svg{width:84px;height:84px;flex:none;color:var(--sub)}
+.wxhr{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);margin-top:16px;padding:12px 0;border-top:1px solid var(--line)}.wxhr>div{display:flex;flex-direction:column;align-items:center;gap:6px}.wxhr small{font-size:13px;color:var(--sub);white-space:nowrap}.wxhr svg{width:30px;height:30px;color:var(--sub)}.wxhr b{font-weight:400}
+#wxFig h2{font-family:inherit;font-size:16px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--sub);margin:10px 0 8px}.wxl{display:flex;align-items:center;gap:14px;min-height:62px;padding:8px 0;border-top:1px solid var(--line);line-height:1.3}.wxl .i{width:26px;height:26px;flex:none}.wxl>div{min-width:0}.wxl b{display:block;font-size:17px}.wxl small{font-size:14px;color:var(--sub)}.wxl.hot .i,.wxl.hot b{color:var(--c2)}
+.avr{display:flex;gap:10px;align-items:center;margin-top:7px}.avr>b{width:52px;flex:none}.avr>div{flex:1;display:flex;flex-direction:column;gap:2px}.avb{display:flex;align-items:center;height:12px;font-size:11px}.avb i{height:9px}.avb span{margin-left:5px}
+/* airports: a page for takeoff and one for landing: the routes from above, every runway end, and the facts */
+#sh-air{border-top:0}#sh-air>div,#apCard{max-width:none;height:100%;padding:0}.apg{height:100%;min-height:440px;display:grid;grid-template:auto minmax(0,1fr) auto auto/minmax(0,1fr)}
+.apt{display:grid;grid-template-columns:1fr 1fr}.apt button{display:flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 6px;border:0;border-bottom:2px solid var(--line);border-radius:0;background:none;color:var(--sub);white-space:nowrap}.apt [aria-pressed=true]{color:var(--ink);border-color:var(--acc)}.apt [aria-pressed=true] .i{color:var(--acc)}.apt b{font-size:17px}.apt span{font-size:13px}
+.apm .ctl{right:var(--pad);bottom:28px}.apm{position:relative;overflow:hidden;background:var(--sea)}.apm canvas{position:absolute;inset:0;width:100%}
+.aph{position:absolute;left:var(--pad);top:9px;right:104px;font-size:14px;line-height:1.3;text-shadow:0 0 4px var(--bg),0 0 4px var(--bg);pointer-events:none}.sheet .aph h2{margin:0;font:700 20px/1.2 inherit;font-family:inherit;font-size:20px;letter-spacing:0;text-transform:none;color:var(--ink)}.aph>span{display:block}.aph .apw{display:flex;gap:6px;align-items:center;color:var(--c2)}.rwlvt{display:-webkit-box!important;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.apw .i{width:16px;height:16px;flex:none}
+.apsrc{position:absolute;left:var(--pad);bottom:8px;display:flex;flex-direction:column;gap:3px;font-size:14px;line-height:1.2;color:var(--ink);text-shadow:0 0 4px var(--bg),0 0 4px var(--bg);pointer-events:none}.aph h2,.aph>span{width:fit-content}.aph h2,.aph>span,.apsrc:not(:empty),.apo{background:color-mix(in srgb,var(--bg) 80%,transparent);border-radius:4px;padding:2px 6px;margin:0 -6px -2px}.sheet .aph h2{margin:0 -6px}.apo{position:absolute;right:var(--pad);bottom:8px;font-size:11px;color:var(--sub);text-decoration:none;text-shadow:0 0 3px var(--bg),0 0 3px var(--bg)}.apsrc span{display:flex;align-items:center;gap:6px}.apsrc svg{width:24px;height:8px;fill:none;stroke:var(--acc);stroke-width:3}
+.rwlive{position:absolute;right:var(--pad);top:10px;display:inline-flex;align-items:center;gap:6px;font-size:14px}.rwlive svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+.rwc{display:flex;gap:6px;padding:7px var(--pad);overflow-x:auto;scrollbar-width:none;border-top:1px solid var(--line)}.rwc:empty{display:none}.rwc button{flex:1 0 62px;min-height:46px;padding:0 6px;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.2}.rwc b{font-size:16px}.rwc small{font-size:12px;color:var(--sub);white-space:nowrap}.rwc .bad{color:var(--c2)}.rwc [aria-pressed=true]{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}.rwc [aria-pressed=true] b{color:var(--acc)}
+.apf{height:60px;padding:0 max(var(--pad),calc(50% - 310px));display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--line)}.apf>div{display:flex;align-items:center;gap:8px;min-width:0}.apf svg{width:28px;height:28px;flex:none}.apf .i{width:24px;height:24px}.apf span{min-width:0;line-height:1.25;white-space:nowrap}.apf b{display:block;font-size:16px}.apf small{font-size:13px;color:var(--sub)}
+@media (orientation:landscape) and (max-height:600px){.apg{min-height:0;grid-template:auto minmax(0,1fr) auto/minmax(0,1fr) 350px}.apt{grid-column:1/3}.apm{grid-row:2/4}.rwc{border-top:0;border-left:1px solid var(--edge);flex-wrap:wrap;align-content:flex-start;overflow:hidden auto}.rwc button{flex:0 0 76px}.apf{grid-area:3/2;border-left:1px solid var(--edge)}}
+/* on its side: the map on the left, the rest on the right */
+@media (orientation:landscape) and (max-height:600px){
+#home{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto}
+main #home #chart{display:block}#stage{grid-row:1/4;min-height:0}#status{grid-column:2;grid-row:1}#chart{grid-column:2;grid-row:2;height:auto}#sliders{grid-column:2;grid-row:3}
+#pops{right:calc(45.4545% + var(--pad) + 52px)}}
+@media (orientation:landscape) and (max-height:480px){#pops{bottom:63px}.top{padding-top:0;padding-bottom:0}nav button{height:44px;flex-direction:row;gap:7px}#status{padding-bottom:3px}main[data-sheet=prof] :is(#layerBox,#v3Box){display:none}main:not([data-sheet=prof]) #home #chart{display:none}main:not([data-sheet=prof]) #status{align-self:start}main[data-sheet=prof] .l2{display:none}.qbox{position:static}}
+@media (orientation:landscape) and (max-height:480px){.apt button{min-height:36px}.apf{height:46px}.rwc{padding:4px var(--pad)}.rwc button{min-height:36px}}
+/* a laptop: everything but the map in a panel on the left, the profile under the map as wide as it, the time slider under that and the
+   altitude slider upright beside it, on the profile's own heights (--vy, --vh from xsLines). WIDE in app.js is the same query. */
+@media (min-width:900px) and (min-height:601px){
+main.empty nav{justify-content:center}main.empty nav button{flex:0 0 130px}
+main.empty .qbox{position:static;margin:0;padding:0;border:0}
+main:not(.empty){--P:clamp(340px,24vw,440px);--S:clamp(250px,36vh,480px);--V:72px;
+.top{position:absolute;z-index:6;left:0;top:0;width:var(--P);height:62px;padding-top:6px;align-items:flex-start}.top>.ib{min-height:30px;height:30px}#flyBtn .ts{overflow:visible;margin-top:6px}
+#home{display:block}#home>*{position:absolute}
+#status{left:0;top:62px;width:var(--P);height:62px;padding-top:6px}#nowCat.pos{font-size:18px}#nextHour{font-size:13px;line-height:1.15}
+nav{position:absolute;z-index:6;left:0;top:124px;width:var(--P);height:52px;background:none;border-bottom:1px solid var(--line)}nav button{height:51px}nav button[aria-current=true]{box-shadow:inset 0 -2px var(--acc)}
+:is([data-go=""],[data-go=prof]){display:none}
+.sheet{top:176px;width:var(--P);right:auto;border-top:0}.sheet:is(#sh-air,#sh-wx,#sh-set) .x{display:none}#wxTitle{font-size:14px}
+#body::after{content:"";position:absolute;z-index:6;left:calc(var(--P) - 1px);top:0;bottom:0;width:1px;background:var(--edge);pointer-events:none}
+#stage{left:var(--P);right:0;top:0;bottom:var(--S)}.ctl>.zb{display:grid}.apm .ctl{flex-direction:column-reverse}
+#chart{display:block;left:var(--P);right:var(--V);bottom:60px;height:calc(var(--S) - 60px);border-top:1px solid var(--line)}
+#sliders{left:var(--P);right:0;bottom:0;height:var(--S);padding:0;pointer-events:none;border-top:1px solid var(--line)}#sliders button,#sliders input{pointer-events:auto}
+.srow:has(#mapT){position:absolute;left:0;right:var(--V);bottom:4px}
+.legend{right:auto;left:210px;top:auto;bottom:29px}.legend.l2{left:385px;top:auto;right:calc(var(--V) + 64px);overflow:hidden;white-space:nowrap}
+:is(#layerBox,#v3Box){position:absolute;right:0;top:-1px;width:var(--V);height:100%;padding:0}
+:is(#layerBox,#v3Box) .tr{position:absolute;left:23px;top:calc(var(--vy,10px) + var(--vh,100px));width:var(--vh,100px);transform:rotate(-90deg);transform-origin:0 0}
+:is(#layerBox,#v3Box) .sl{position:absolute;left:0;right:2px;bottom:31px;height:27px;display:block;line-height:1.1;text-align:center}:is(#layerBox,#v3Box) .sl span{display:block;font-size:11px}:is(#layerBox,#v3Box) .sl span:first-child{font-size:14px}
+:is(#layerBox,#v3Box) .sb{right:14px;bottom:4px;top:auto}
+#pops{left:calc(var(--P) + var(--pad));right:auto;width:min(420px,calc(100% - var(--P) - 76px));bottom:calc(var(--S) + 12px)}#warnTop:not([hidden]){display:flex}
+.apg{min-height:400px}.apt button{gap:6px;padding:0 4px}.apt .i{width:17px;height:17px}.apt b{font-size:16px}.apt span{font-size:12px}.rwc{flex-wrap:wrap;max-height:172px;overflow:hidden auto}.rwc button{flex:0 0 calc(25% - 4.5px)}
+}}
+@media (min-width:900px) and (max-width:1149px) and (min-height:601px){main:not(.empty) .legend{left:166px;gap:6px}main:not(.empty) .legend.l2{left:300px}main:not(.empty) .legend span{gap:2px}}
+@media (max-width:379px){.top{gap:5px}.seg button{padding:0 7px}.top>.ib{padding:0 7px;font-size:13px}h1{font-size:19px}.ts{font-size:11px}#route{gap:4px}#route.far [title=Flight]{display:none}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+#acBox .acn{font-size:20px;font-weight:700;line-height:1.1}.apk{display:inline-flex;align-items:flex-start;gap:3px}.apk svg{width:14px;height:14px;flex:none;color:var(--sub);margin-top:2px}.apc{display:flex;flex-wrap:wrap;align-items:center;gap:3px 10px;font-size:13px;line-height:1.3;margin-top:5px}
+.tag{font-size:11px;font-weight:600;color:var(--sub);background:light-dark(#eef0f3,#24272b);border-radius:3px;padding:1px 5px}
+#acBox .ac1{display:flex;gap:12px;align-items:center;margin-top:4px}
+#acBox .acs{flex:none;width:72px;height:72px;fill:var(--ink)}
+#acBox .acf{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+#acBox .acf a{display:inline-flex;gap:5px;align-items:center;min-height:44px;padding:0 9px;font-size:13px;border:1px solid var(--line);border-radius:4px;color:var(--ink);text-decoration:none;white-space:nowrap}
+#credits a{color:inherit}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-sun" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M4 3v5h5M20 21v-5h-5"/></g></symbol>
+<symbol id="i-reload" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.4-5.7L20 8.5"/><path d="M20 3.5v5h-5"/><path d="M13 7.5 10 12.5h4l-3 4.5" stroke-width="1.6"/></g></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></g></symbol>
+<symbol id="i-swap" viewBox="0 0 24 24"><path d="M4 9h15l-4-4M20 15H5l4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="i-go" viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol><symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol><symbol id="i-north" viewBox="0 0 24 24"><path d="M12 2 8 12h8z" fill="var(--c3)"/><path d="M12 22 8 12h8z" fill="currentColor" opacity=".45"/></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+<symbol id="i-gps" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 1.5V5M12 19v3.5M1.5 12H5M19 12h3.5"/></g></symbol>
+<symbol id="i-pin" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 22s7-6.6 7-12a7 7 0 0 0-14 0c0 5.4 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/></g></symbol>
+<symbol id="i-takeoff" viewBox="0 0 24 24"><path d="M2.5 19h19M3 13.5l2.6-.8 2.4 2 4.4-1.4-4.6-6.6 2.6-.8 7 5.6 3-.9a1.6 1.6 0 0 1 .9 3.1L7.7 17.3 3 13.5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+<symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 20h16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-install" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M12 7v7M9 11l3 3 3-3"/></g></symbol>
+<symbol id="i-phone" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18h3"/></g></symbol>
+<symbol id="i-globe" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18M5 7h14M5 17h14"/></g></symbol>
+<symbol id="i-flat" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 6.5 9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20zM9 4v13.5M15 6.5V20"/></g></symbol>
+<symbol id="i-world" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8V3h5M21 8V3h-5M3 16v5h5M21 16v5h-5"/><circle cx="12" cy="12" r="5.5"/><ellipse cx="12" cy="12" rx="2.3" ry="5.5"/><path d="M6.5 12h11"/></g></symbol>
+<symbol id="i-fit" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 15v5h-5"/><circle cx="7" cy="17" r="1.8"/><circle cx="17" cy="7" r="1.8"/><path d="M8.5 15.5 15.5 8.5" stroke-dasharray="2 2"/></g></symbol>
+<symbol id="i-me" viewBox="0 0 24 24"><path d="M21 3 3 10.5l7.5 3 3 7.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+<symbol id="i-now" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5"/><path d="M4 3.5v5h5"/><path d="M12 8v4.5l3 1.8"/></g></symbol>
+<symbol id="i-reset" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5"/><path d="M4 3.5v5h5"/></g></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M4.5 12.5 9.5 17.5 19.5 6.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-unfull" viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></g></symbol>
+<symbol id="i-temp" viewBox="0 0 24 24"><path d="M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0zM12 10v6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-prof" viewBox="0 0 24 24"><path d="M3 4v16h18M5.5 16.5 10 9h6l4.5 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-land" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M2.5 20.5h19"/><path transform="rotate(38 12 11) translate(0 -1.5)" d="M3 13.5l2.6-.8 2.4 2 4.4-1.4-4.6-6.6 2.6-.8 7 5.6 3-.9a1.6 1.6 0 0 1 .9 3.1L7.7 17.3 3 13.5z"/></g></symbol>
+<symbol id="i-plane" viewBox="0 0 24 24"><path d="M21 15.5v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0v5l-8 5v2l8-2.5v5l-2 1.5v1.5l3.5-1 3.5 1v-1.5L13 18v-5z" fill="currentColor"/></symbol>
+<symbol id="i-near" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round"><path d="M3 17C8 17 9 7 21 7" stroke-width="2"/><path d="M3 13C7 13 8 3 21 3M3 21C9 21 10 11 21 11" stroke-width="1.2" stroke-dasharray="2 2.5"/></g></symbol>
+<symbol id="i-height" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M8 6.5 12 3l4 3.5M8 17.5l4 3.5 4-3.5"/><path d="M3 21h4M17 21h4"/></g></symbol>
+<symbol id="i-track" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="4" cy="18" r="2"/><circle cx="20" cy="6" r="2"/><path d="M5.5 16.5C9 15 7 10 11 10s3-3.5 7.5-3"/></g></symbol>
+<symbol id="i-line" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="4" cy="18" r="2"/><circle cx="20" cy="6" r="2"/><path d="M5.6 16.8 18.4 7.2"/></g></symbol>
+<symbol id="i-time" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></g></symbol>
+<symbol id="i-xt" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h7"/><path d="M12 12h6" stroke-dasharray="1.5 3"/><path d="M17 8l4 4-4 4"/><path d="M9 6v12" stroke-width="1.4"/></g></symbol>
+<symbol id="i-ils" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6l20 12M2 19h20M9 19v-2"/><path d="M5 4l2 3-3.4 1z"/></g></symbol>
+<symbol id="i-cube" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7z"/><path d="M3.5 7 12 11.5 20.5 7M12 11.5v10"/></g></symbol>
+<symbol id="i-tilt" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 18.5a11 6.5 0 0 1 19 0"/><path d="M5.5 14.5Q12 4.5 18.5 14.5"/><path d="M12 7.5V14" stroke-dasharray="1.5 2.5"/></g></symbol>
+<symbol id="i-layers" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3 2.5 8 12 13l9.5-5z"/><path d="m2.5 12 9.5 5 9.5-5M2.5 16l9.5 5 9.5-5"/></g></symbol>
+<symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-gear" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></g></symbol>
+<symbol id="i-tower" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 5h12l-2 6H8zM9.500 11v10M14.500 11v10M7 21h10M12 2v3"/></g></symbol>
+<symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18h10a4 4 0 0 0 .6-7.950A6 6 0 0 0 6.200 9.100 4.500 4.500 0 0 0 7 18z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+<symbol id="i-warn" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M12 3 2 20h20z"/><path d="M12 10v4.500M12 17.200v.3"/></g></symbol>
+<symbol id="i-wind" viewBox="0 0 24 24"><path d="M3 8h11a3 3 0 1 0-3-3M3 12h16a3 3 0 1 1-3 3M3 16h8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+<symbol id="i-storm" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M6 14h11a3.500 3.500 0 0 0 .5-6.960A5 5 0 0 0 8 6.500 4 4 0 0 0 6 14z"/><path d="M12.500 14 10 18h3l-1.500 4"/></g></symbol>
+<symbol id="i-trop" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 7h18" stroke-dasharray="1 3.500"/><path d="M12 20v-9M8.500 14.500 12 11l3.500 3.500"/></g></symbol>
+<symbol id="i-key" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="8" cy="15" r="4"/><path d="m11 12 8.500-8.500M16 7l3 3"/></g></symbol>
+<symbol id="i-file" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M6 2.500h8l4.500 4.500v14.500H6z"/><path d="M14 2.500V7h4.500"/></g></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.500M12 7.500v.2"/></g></symbol>
+</defs></svg>
+<main class="empty">
+<header class="top">
+  <button type="button" id="flyBtn" aria-label="Change flight"><span><h1 id="title">WTD turbulence</h1><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg></span><div class="ts"><span id="route"></span> <span id="xtIco" hidden role="img" aria-label="Extrapolated past the forecast"><svg class="i" aria-hidden="true"><use href="#i-xt"/></svg></span></div></button>
+  <button type="button" id="posBtn" class="ib needs-flight" aria-label="Position and altitude"><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg><span>Clock</span></button>
+  <button type="button" id="fresh" class="ib" hidden aria-label="Refresh"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg><span></span></button>
+</header>
+<div id="body">
+<div id="home" class="needs-flight">
+  <section id="status" aria-label="Turbulence now">
+    <div id="dial" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div class="m"><div><span id="nowCat">Waiting</span></div><div id="nextHour"></div></div>
+    <div class="r"><div id="nowLeft"></div><div class="sub" id="nowEnd"></div></div>
+  </section>
+  <section id="stage">
+    <div class="fig" id="mapFig"><canvas id="map" role="img" aria-label="Map of the route coloured by turbulence at the planned altitude"></canvas></div>
+    <div class="fig off" id="v3Card"><canvas id="v3gl" aria-hidden="true"></canvas><canvas id="v3" role="img" aria-label="Turbulence round the route in 3D, every altitude. Drag to move, two fingers to zoom, turn and tilt."></canvas><div id="v3Note"></div></div>
+    <div class="ctl" style="left:var(--pad);top:8px" role="group" aria-label="View"><button type="button" data-view="globe" aria-label="Globe" title="Globe"><svg class="i" aria-hidden="true"><use href="#i-globe"/></svg></button><button type="button" data-view="flat" aria-label="Flat map" title="Flat map"><svg class="i" aria-hidden="true"><use href="#i-flat"/></svg></button><button type="button" data-view="3d" aria-label="3D view" title="3D"><svg class="i" aria-hidden="true"><use href="#i-cube"/></svg></button></div>
+    <div class="ctl" style="right:var(--pad);top:8px"><div class="seg" id="mapTabs" role="tablist" aria-label="Map time"><button type="button" role="tab" id="tabFlight" aria-selected="true">Flight</button><button type="button" role="tab" id="tabAll" aria-selected="false" aria-label="All forecast times">2 days</button></div><button type="button" id="ovBtn" aria-label="Layers" title="Layers" aria-expanded="false"><svg class="i" aria-hidden="true"><use href="#i-layers"/></svg></button></div>
+    <div class="ctl" id="mapCtl" style="right:var(--pad);bottom:8px;flex-flow:column-reverse wrap-reverse;max-height:calc(100% - 68px)"><button type="button" id="zOut" class="zb" aria-label="Zoom out" title="Zoom out"><svg class="i" aria-hidden="true"><use href="#i-minus"/></svg></button><button type="button" id="zIn" class="zb" aria-label="Zoom in" title="Zoom in"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button><button type="button" id="zMe" aria-label="Follow my position" title="Follow me" hidden><svg class="i" aria-hidden="true"><use href="#i-me"/></svg></button><button type="button" id="zFit" aria-label="Show the whole route" title="Whole route" hidden><svg class="i" aria-hidden="true"><use href="#i-fit"/></svg></button><button type="button" id="zWorld" aria-label="Show the whole world" title="World"><svg class="i" aria-hidden="true"><use href="#i-world"/></svg></button><button type="button" id="gNear" aria-pressed="false" aria-label="Show only rough air near the route" title="Near route" hidden><svg class="i" aria-hidden="true"><use href="#i-near"/></svg></button><button type="button" id="gTall" aria-label="Make the heights taller or flatter" title="Heights" hidden><svg class="i" aria-hidden="true"><use href="#i-height"/></svg></button><button type="button" id="gTilt" aria-pressed="false" aria-label="Tilt the globe: the flight and the turbulence at their heights" title="Tilt" hidden><svg class="i" aria-hidden="true"><use href="#i-tilt"/></svg></button></div>
+    <div class="ctl" id="v3Ctl" style="right:var(--pad);bottom:8px;flex-flow:column-reverse wrap-reverse;max-height:calc(100% - 68px)" hidden><button type="button" id="v3Out" class="zb" aria-label="Zoom out" title="Zoom out"><svg class="i" aria-hidden="true"><use href="#i-minus"/></svg></button><button type="button" id="v3In" class="zb" aria-label="Zoom in" title="Zoom in"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button><button type="button" id="v3North" aria-label="North up" title="North up"><svg class="i" aria-hidden="true"><use href="#i-north"/></svg></button><button type="button" id="v3Reset" aria-label="Back to the first view" title="First view"><svg class="i" aria-hidden="true"><use href="#i-reset"/></svg></button><button type="button" id="v3H" aria-label="Make the heights taller or flatter" title="Heights"><svg class="i" aria-hidden="true"><use href="#i-height"/></svg></button><button type="button" id="v3Near" aria-pressed="true" aria-label="Show only rough air near the route" title="Near route"><svg class="i" aria-hidden="true"><use href="#i-near"/></svg></button></div>
+    <div id="ovMenu" role="group" aria-label="Layers" hidden>
+      <button type="button" class="ov" data-ov="terrain" data-v="fgcdt" aria-label="Terrain (shaded relief)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 20 9 7l4 7 2-3 7 9z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 7l-1.5 5 2.5-1.5 1 2" fill="none" stroke="currentColor" stroke-width="1.1"/></svg><span>Terrain</span></button>
+      <button type="button" class="ov" id="ovRelief" data-v="fgdt" aria-label="How much the terrain's heights are stretched (tap to change)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 20 9 9l4 6 2-2 7 7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M19 3v8M16.5 5.5 19 3l2.5 2.5M16.5 8.5 19 11l2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="ovReliefV">×10</span></button>
+      <button type="button" class="ov" data-ov="borders" data-v="fgt" aria-label="Country borders"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7l5-3 6 2 5-2v13l-5 2-6-2-5 3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span>Borders</span></button>
+      <button type="button" class="ov" data-ov="regions" data-v="fgt" aria-label="States, provinces and prefectures"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7l5-3 6 2 5-2v13l-5 2-6-2-5 3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 4v16M15 6v15M4 12h16" stroke="currentColor" stroke-width="1.1" stroke-dasharray="2 2"/></svg><span>Regions</span></button>
+      <button type="button" class="ov" data-ov="cities" data-v="fgt" aria-label="Cities"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21V10h5v11M8 21V4h8v17M16 21v-8h5v8M2 21h20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span>Cities</span></button>
+      <button type="button" class="ov" data-ov="warn" data-v="fgt" aria-label="Official warnings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 20h20z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 10v4.5M12 17v.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Warnings</span></button>
+      <button type="button" class="ov" data-ov="wind" data-v="fg" aria-label="Wind arrows"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h11a3 3 0 1 0-3-3M3 12h16a3 3 0 1 1-3 3M3 16h8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><span>Wind</span></button>
+      <button type="button" class="ov" data-ov="jet" data-v="fg" aria-label="Jet stream (80 kt or more) at the slider's level"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 14c4-5 7-5 10-2s6 3 10-2" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M2 19c4-5 7-5 10-2s6 3 10-2" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" opacity=".6"/><path d="M17 6h5v5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Jet</span></button>
+      <button type="button" class="ov" data-ov="reps" data-v="fg" aria-label="Turbulence reports from aircraft, last 6 hours"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 21 19H3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M7 15c1.5-2 3-2 5 0s3.5 2 5 0" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span>Reports</span></button>
+      <button type="button" class="ov" data-ov="storm" data-v="fgt" aria-label="Storm tops seen by satellite, and lightning, now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 14h11a3.5 3.5 0 0 0 .5-6.96A5 5 0 0 0 8 6.5 4 4 0 0 0 6 14z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12.5 14 10 18h3l-1.5 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Storms</span></button>
+      <button type="button" class="ov" data-ov="cloud" data-v="fgc" aria-label="Cloud and icing below 16,000 ft"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 9.1 4.5 4.5 0 0 0 7 18z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span>Cloud</span></button>
+      <button type="button" class="ov" data-ov="maybe" data-v="fgc" aria-label="Where it could be bumpy"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor"/><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.5 2.5"/></svg><span>Maybe</span></button>
+      <button type="button" class="ov" data-ov="paths" data-v="fgt" aria-label="Past flown paths and the shortest path"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19C8 19 9 5 21 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M3 19 21 5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-dasharray="2.5 2.5"/></svg><span>Paths</span></button>
+    </div>
+    <div id="pickBox" role="status" hidden><button type="button" id="pickX" class="ib" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button><div id="pickBody"></div>
+      <button type="button" id="pickHere" class="ib" aria-label="I'm here: set my position to this spot"><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg><span>I'm here</span></button><button type="button" id="pickDel" class="ib" aria-label="Delete this entered position" hidden><svg class="i" aria-hidden="true"><use href="#i-x"/></svg><span>Delete</span></button></div>
+  </section>
+  <section id="chart"><canvas id="xs" role="img" aria-label="Turbulence by flight time and altitude. Pinch to zoom, drag to move."></canvas><div id="xsT" hidden></div><div id="xsA" hidden></div><div class="ctl" style="right:var(--pad);bottom:64px"><button type="button" id="xsFit" aria-label="Show the whole flight" title="Whole flight" hidden><svg class="i" aria-hidden="true"><use href="#i-fit"/></svg></button></div></section>
+  <section id="sliders">
+    <div class="legend"><span title="Stay strapped in"><i style="background:var(--c3)"></i>Severe</span><span title="Hard to walk"><i style="background:var(--c2)"></i>Mod</span><span title="Drinks ripple"><i style="background:var(--c1)"></i>Light</span></div>
+    <div class="legend l2"><span id="lgJet" hidden title="Jet stream: wind of 80 kt or more, not turbulence"><i style="background:light-dark(rgba(124,58,237,.3),rgba(196,181,253,.4))"></i>Jet stream</span><span id="lgCloud" hidden title="Cloud"><i style="background:light-dark(rgba(100,116,139,.45),rgba(226,232,240,.45))"></i>Cloud</span><span id="lgIce" hidden title="Icing in cloud"><b style="color:light-dark(#0369a1,#7dd3fc)">✱</b>Icing</span><span id="lgStorm" hidden title="Storm cloud"><i style="background:#8b5cf6"></i>Storm</span><span id="lgNone" hidden title="No forecast for this time"><i class="hatch"></i>No data</span></div>
+    <div class="srow"><span id="mapTOut" class="sl"></span><div class="tr"><div id="mapTG"></div><div id="mapTW"></div><input type="range" id="mapT" min="0" max="540" step="1" aria-label="Time shown"></div><button type="button" id="mapNow" class="sb" aria-label="Back to now and my position" title="Now"><svg class="i" aria-hidden="true"><use href="#i-now"/></svg></button></div>
+    <div class="srow" id="layerBox" hidden><span id="layerOut" class="sl"></span><div class="tr"><div id="layerFlG"></div><input type="range" id="layerFl" min="140" max="450" step="2" aria-label="Altitude shown on the map"></div><button type="button" id="layerMine" class="sb" aria-label="Back to my altitude" title="My altitude"><svg class="i" aria-hidden="true"><use href="#i-plane"/></svg></button></div>
+    <div class="srow" id="v3Box" hidden><span id="v3TopOut" class="sl"></span><div class="tr"><div id="v3TopG"></div><input type="range" id="v3Top" min="140" max="450" step="2" aria-label="Hide the turbulence above this altitude in the 3D view"></div><button type="button" id="v3All" class="sb" aria-label="Show all heights" title="All heights"><svg class="i" aria-hidden="true"><use href="#i-height"/></svg></button></div>
+  </section>
+</div>
+<section class="sheet" id="sh-fly" data-mode="" aria-label="Flight" tabindex="-1" hidden><div>
+<div class="sh"><b>Flight</b><button type="button" class="ib x" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+<div class="set" id="findCard" hidden>
+<div class="ends"><label class="end"><input type="text" id="qFrom" aria-label="From" placeholder="From" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="go"><small id="qFromN"></small></label><button type="button" id="qSwap" class="ib" aria-label="Swap the airports" title="Swap"><svg class="i" aria-hidden="true"><use href="#i-swap"/></svg></button><label class="end"><input type="text" id="qTo" aria-label="To" placeholder="To" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="go"><small id="qToN"></small></label></div>
+<div id="qFly" role="group" aria-label="Flights between these airports"></div>
+<div id="qOut" role="group" aria-label="Found"></div>
+<div class="sub" id="qMsg" role="status"></div>
+<div id="qRec" hidden><div class="sub">Recent</div><div id="qSaved" role="group" aria-label="Recent flights"></div></div>
+</div>
+<div class="needs-flight" id="acCard" hidden><h2>Aircraft</h2><div id="acBox"></div></div>
+<div class="set needs-flight" id="flightCard" hidden>
+<div class="row"><h2 style="flex:1">This flight</h2><select id="fDir" aria-label="Direction"></select></div>
+<div class="sub" id="fDepLabel" style="margin-bottom:-5px">Departs</div>
+<div class="row"><label class="f" style="flex:1" title="Departs"><svg class="i" aria-hidden="true"><use href="#i-time"/></svg><input type="datetime-local" id="fDep" aria-labelledby="fDepLabel"></label></div>
+<div class="row"><label class="f" style="flex:1" title="Gate to gate"><small>Gate to gate</small><input type="text" id="fDur" aria-label="Gate to gate" placeholder="9h00"></label><label class="f" style="flex:.75" title="Cruise flight level"><svg class="i" aria-hidden="true"><use href="#i-height"/></svg><small>FL</small><input type="number" id="fCruise" aria-label="Cruise flight level" min="100" max="50000" step="10"></label></div>
+<div class="row" id="fNameRow"><label class="f" style="flex:1" title="Flight number"><small>Flight no.</small><input type="text" id="fName" aria-label="Flight number" placeholder="optional"></label></div>
+<label class="row" style="min-height:44px"><input type="checkbox" id="qTrack" checked style="width:20px;height:20px;margin:0;accent-color:var(--acc)">Follow past routes</label>
+<div class="sub" id="fMsg"></div>
+<details class="sub"><summary><svg class="i" aria-hidden="true"><use href="#i-info"/></svg>Timing and levels</summary><div id="fMore"></div></details>
+</div>
+<div class="qbox"><label class="f"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><input type="text" id="qNo" aria-label="Flight number" placeholder="Or a flight number" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go"><button type="button" id="qX" class="ib" aria-label="Clear" title="Clear" hidden><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></label></div>
+</div></section>
+<section class="sheet" id="sh-pos" aria-label="Position" tabindex="-1" hidden><div>
+<div class="sh"><b>Position</b><button type="button" class="ib x" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+<div><div id="nowDetail"></div><div class="sub" id="nowWhere"></div></div>
+<div class="row eq"><button id="gpsBtn" type="button" class="ib" aria-label="Start GPS"><svg class="i" aria-hidden="true"><use href="#i-gps"/></svg><span>GPS</span></button><button id="tookOff" type="button" class="ib" aria-label="Took off now"><svg class="i" aria-hidden="true"><use href="#i-takeoff"/></svg><span>Took off now</span></button></div>
+<div class="sub" id="gpsMsg"></div>
+<div class="row sub"><span id="tkOut" style="flex:1"></span><button id="resetTk" type="button" class="ib" style="font-size:13px;min-height:44px" aria-label="Back to the scheduled takeoff"><svg class="i" aria-hidden="true"><use href="#i-reset"/></svg><span>Schedule</span></button></div>
+<div id="altPop" class="set"><div class="row"><h2 style="flex:1">Altitude</h2><button type="button" id="altDesc" class="ib t" aria-pressed="false" title="Descending from here" style="min-height:44px;font-size:13px" hidden><svg class="i" aria-hidden="true"><use href="#i-land"/></svg><span>Descending</span></button><b id="altVal" style="font-size:18px"></b></div>
+<div class="row"><button type="button" id="altDn" aria-label="1,000 ft lower" style="width:54px;font-size:22px;padding:0">−</button><label class="f" style="flex:1" title="Altitude on the screen"><input type="number" id="ifeAlt" aria-label="Type your altitude" placeholder="On the screen" min="0" inputmode="decimal" enterkeyhint="done"><select id="ifeAltUnit" aria-label="Altitude unit" style="flex:none"><option value="ft">ft</option><option value="m">m</option></select></label><button type="button" id="altUp" aria-label="1,000 ft higher" style="width:54px;font-size:22px;padding:0">+</button></div><div id="altQuick" class="row" style="gap:4px"></div><div id="altList" class="row" style="gap:6px;flex-wrap:wrap" hidden></div><div class="sub err" id="altMsg" role="status"></div>
+<details class="sub" id="baroMore"><summary><svg class="i" aria-hidden="true"><use href="#i-height"/></svg>From cabin pressure</summary><form id="baroForm" class="row"><label class="f" style="flex:1" title="Cabin pressure from a barometer app, hPa or inHg"><small>hPa</small><input type="text" id="baro" inputmode="decimal" autocomplete="off" aria-label="Cabin pressure from a barometer app, in hPa or inHg"></label><button type="submit" class="ib" aria-label="Estimate my altitude from cabin pressure" title="Estimate my altitude from cabin pressure"><svg class="i" aria-hidden="true"><use href="#i-go"/></svg></button></form></details><div class="sub" id="baroMsg" role="status"></div></div>
+<div class="set" id="ifeCard"><h2>Seat-back screen</h2>
+<label class="f" style="flex:none" title="Time left"><svg class="i" aria-hidden="true"><use href="#i-time"/></svg><input type="text" id="ifeLeft" aria-label="Time left" placeholder="Time left, like 5h 40" autocomplete="off" enterkeyhint="next"></label>
+<details class="sub" id="ifeMore"><summary><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg>Distances to cities</summary><div class="set">
+<div class="row"><label class="f" style="flex:3" title="City or airport"><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg><input type="text" id="ifeP1" aria-label="First city or airport" placeholder="City or airport" autocomplete="off"></label><label class="f" style="flex:2" title="Distance"><input type="number" id="ifeD1" aria-label="Distance to the first city" placeholder="Distance" min="0" inputmode="decimal" enterkeyhint="next"></label></div>
+<div class="row"><label class="f" style="flex:3" title="City or airport"><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg><input type="text" id="ifeP2" aria-label="Second city or airport" placeholder="City or airport" autocomplete="off"></label><label class="f" style="flex:2" title="Distance"><input type="number" id="ifeD2" aria-label="Distance to the second city" placeholder="Distance" min="0" inputmode="decimal" enterkeyhint="next"></label></div>
+<div class="row"><label class="f" style="flex:3" title="City or airport"><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg><input type="text" id="ifeP3" aria-label="Third city or airport" placeholder="City, optional" autocomplete="off"></label><label class="f" style="flex:2" title="Distance"><input type="number" id="ifeD3" aria-label="Distance to the third city" placeholder="Distance" min="0" inputmode="decimal" enterkeyhint="next"></label></div>
+<div class="row"><label class="f" style="flex:1" title="Coordinates"><svg class="i" aria-hidden="true"><use href="#i-world"/></svg><input type="text" id="ifeXY" aria-label="Coordinates" placeholder="Or latitude, longitude" autocomplete="off" enterkeyhint="next"></label><select id="ifeUnit" aria-label="Distance unit"><option value="1">km</option><option value="1.609344">miles</option><option value="1.852">nm</option></select></div></div></details>
+<div class="row"><button id="ifeGo" type="button" class="primary ib" style="flex:1"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span>Set</span></button><button id="ifeClear" type="button">Clear</button></div>
+<div class="sub" id="ifeMsg" role="status"></div>
+<div id="hereList" hidden></div></div>
+<details class="sub"><summary><svg class="i" aria-hidden="true"><use href="#i-gear"/></svg>Source</summary><div class="set">
+<label class="f"><small>Position</small><select id="mode"><option value="auto">GPS, else clock</option><option value="clock">Clock only</option><option value="manual">By hand</option></select></label>
+<div class="row"><input type="range" id="manualT" min="0" max="600" step="5" value="0" aria-label="Minutes into flight" style="flex:1;accent-color:var(--acc)"><span id="manualOut"></span></div>
+<label class="f"><small>Altitude</small><select id="alt"><option value="auto">GPS, else plan</option><option value="plan">Plan</option><option value="fixed">Set by hand</option></select></label>
+</div></details>
+</div></section>
+<section class="sheet" id="sh-air" aria-label="Airports" tabindex="-1" hidden><div>
+<div id="apCard" hidden><div id="apBox" class="apg"></div></div>
+</div></section>
+<section class="sheet" id="sh-wx" aria-label="Weather" tabindex="-1" hidden><div>
+<div class="sh"><b id="wxTitle">Weather</b><button type="button" class="ib x" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+<div id="wxFig"></div>
+<div id="sigMsg" class="lines" hidden></div>
+<details id="avoidWrap" hidden><summary><svg class="i" aria-hidden="true"><use href="#i-track"/></svg>Past flights</summary><div id="avoidBox" class="sub" hidden></div></details>
+</div></section>
+<section class="sheet" id="sh-set" aria-label="Setup" tabindex="-1" hidden><div>
+<div class="sh"><b>Setup</b><button type="button" class="ib x" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+<div class="row"><h2 style="flex:1">Forecast</h2><span class="sub" id="freshOut"></span></div>
+<div class="row eq"><button type="button" id="updNow" class="ib" aria-label="Update forecast"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg><span>Update</span></button><button id="keep" type="button" class="ib" aria-label="Download for offline"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg><span>Offline</span></button><button type="button" id="hardReload" class="ib" aria-label="Force reload: newest version of the page"><svg class="i" aria-hidden="true"><use href="#i-reload"/></svg><span>Reload</span></button></div>
+<div class="sub" id="keepMsg"></div><div class="sub" id="dataMsg"></div>
+<h2>Theme</h2>
+<div class="row eq" id="themes" role="group" aria-label="Theme"><button type="button" class="ib t" data-t="dark"><svg class="i" aria-hidden="true"><use href="#i-moon"/></svg><span>Dark</span></button><button type="button" class="ib t" data-t="light"><svg class="i" aria-hidden="true"><use href="#i-sun"/></svg><span>Light</span></button><button type="button" class="ib t" data-t="auto" aria-label="Match phone"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg><span>Phone</span></button></div>
+<div id="accBox" hidden></div>
+<h2>More</h2>
+<div class="row eq"><button id="install" type="button" hidden class="ib" aria-label="Add to home screen"><svg class="i" aria-hidden="true"><use href="#i-install"/></svg><span>Add to home screen</span></button><button id="full" type="button" hidden class="ib"><svg class="i" aria-hidden="true"><use href="#i-full"/></svg><span>Full screen</span></button></div>
+<details class="sub"><summary><svg class="i" aria-hidden="true"><use href="#i-key"/></svg>GitHub token</summary><div class="set"><p>Lets Update fetch a fresh forecast at once. Fine-grained, this repository only, Actions: read and write. Stays on this phone.</p>
+<div class="row"><label class="f" style="flex:1"><input type="password" id="tok" autocomplete="off" placeholder="github_pat_…" aria-label="GitHub token"></label><button type="button" id="tokSave">Save</button><button type="button" id="tokForget">Forget</button></div><div id="tokMsg"></div></div></details>
+<details class="sub"><summary><svg class="i" aria-hidden="true"><use href="#i-file"/></svg>Load a file</summary><input type="file" id="file" aria-label="Forecast file" accept=".json,.zip,application/json,application/zip"></details>
+<details class="sub"><summary><svg class="i" aria-hidden="true"><use href="#i-info"/></svg>About the forecast</summary><div class="set"><p id="source"></p><p id="thr"></p><p>Big jets like the 777 and A350 usually feel less than the category suggests.</p></div></details>
+<details class="sub" id="credits"><summary><svg class="i" aria-hidden="true"><use href="#i-info"/></svg>Data sources</summary><div class="set"><p>Forecasts, airport reports, warnings, satellite images: <a href="https://aviationweather.gov" target="_blank" rel="noopener">NOAA / US National Weather Service</a>; turbulence maps made with the UK Met Office</p><p>Volcanic ash, Himawari images: <a href="https://www.jma.go.jp/jma/en/copyright.html" target="_blank" rel="noopener">Japan Meteorological Agency</a></p><p>Past flights, live aircraft: <a href="https://www.adsb.lol" target="_blank" rel="noopener">adsb.lol</a>, <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener">ODbL</a></p><p>Flight numbers: <a href="https://github.com/vradarserver/standing-data" target="_blank" rel="noopener">Virtual Radar Server</a></p><p>Roads, water, towns by airports: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, ODbL; built-up areas © <a href="https://esa-worldcover.org" target="_blank" rel="noopener">ESA WorldCover 2021</a>, modified Copernicus Sentinel data, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></p><p>Terrain: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Mapzen Terrain Tiles and their sources</a></p><p>Airports, coastlines: <a href="https://ourairports.com/data/" target="_blank" rel="noopener">OurAirports</a>, <a href="https://github.com/mwgg/Airports" target="_blank" rel="noopener">mwgg</a>, <a href="https://www.naturalearthdata.com" target="_blank" rel="noopener">Natural Earth</a></p><p>WTD combines and changes them. None of them endorses it.</p></div></details>
+<div class="sub">A forecast only. Follow the seatbelt sign.<br><span id="build" title="When this version of the page was published"></span></div>
+</div></section>
+<div id="pops"><div class="note" id="updMsg" hidden role="status"></div>
+<button type="button" class="note needs-flight" id="warnTop" hidden></button></div>
+</div>
+<nav aria-label="Pages"><button type="button" data-go="" class="needs-flight"><svg class="i" aria-hidden="true"><use href="#i-flat"/></svg><span>Map</span></button><button type="button" data-go="prof" class="needs-flight"><svg class="i" aria-hidden="true"><use href="#i-prof"/></svg><span>Profile</span></button><button type="button" data-go="fly" class="only-empty"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><span>Flight</span></button><button type="button" data-go="air" class="needs-flight"><svg class="i" aria-hidden="true"><use href="#i-tower"/></svg><span>Airports</span></button><button type="button" data-go="wx" class="needs-flight"><svg class="i" aria-hidden="true"><use href="#i-cloud"/></svg><span>Weather</span></button><button type="button" data-go="set"><svg class="i" aria-hidden="true"><use href="#i-gear"/></svg><span>Setup</span></button></nav>
+<div hidden><h2 id="patchH"></h2><div id="patches"></div></div>   <!-- rough patches: hidden at the user's request (11 Dec); still filled, so it can come back -->
+</main>
+
+<div id="sug"></div>
+<script id="appjs" src="app.js?v=22b275d4d5"></script>
+</body>
+</html>

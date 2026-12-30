@@ -629,7 +629,7 @@ function viewSync() {
   const v = viewNow(); $("stage").dataset.v = v;
   document.querySelectorAll("[data-view]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.view === v)));
   $("mapFig").classList.toggle("off", v === "3d"); $("v3Card").classList.toggle("off", v !== "3d");
-  setProp($("zNorth"), "hidden", !g3()); for (const id of ["gTilt", "gTall", "gNear"]) setProp($(id), "hidden", v !== "globe" || !(R && R.world) || GG.failed || (id !== "gTilt" && !g3())); $("gTilt").setAttribute("aria-pressed", String(g3())); $("gNear").setAttribute("aria-pressed", String(!!S.g3near));
+  for (const id of ["gTilt", "gTall", "gNear"]) setProp($(id), "hidden", v !== "globe" || !(R && R.world) || GG.failed || (id !== "gTilt" && !g3())); $("gTilt").setAttribute("aria-pressed", String(g3())); $("gNear").setAttribute("aria-pressed", String(!!S.g3near));
   setProp($("mapCtl"), "hidden", v === "3d"); setProp($("v3Ctl"), "hidden", v !== "3d");
 }
 // a notice over the foot of the map: an icon and one line of text; a tap opens the sheet it is about
@@ -2039,8 +2039,8 @@ function gFit() {
     z = Math.min(z, (MV.gW / 2 - 56) / r1 / Math.abs(Math.cos(a) * Math.sin(d)), (MV.gH / 2 - MTOP - 60) / r1 / Math.abs(c0 * Math.sin(a) - s0 * k)); }
   return { z: Math.max(1, z), lon: c.lon, lat: c.lat };
 }
-// ---------- the globe seen at an angle (g3): MV.gp is the tilt (0 straight down), MV.gb the compass direction that is up on the
-// screen. The place looked at (MV.glat, MV.glon) stays in the middle; one finger moves it, two tilt, turn and zoom.
+// ---------- the globe seen at an angle (g3): MV.gp is the tilt (0 straight down). North is always up: it spins about its axis like a
+// globe on a stand and never rolls. The place looked at (MV.glat, MV.glon) stays in the middle; one finger moves it, two tilt and zoom.
 const gTilt0 = () => { gTall(); return Math.max(0.6, 1 - GG3.km / 25000); };   // the first tilt: a long flight, seen from further out, less, or the land beyond it is over the horizon
 const GPLIM = [0.25, 1.3], G3H = [0.5, 1, 1.6, 2.4];
 // Where the place looked at stands on the screen, from the top: MTOP under the middle, but with the horizon in view the globe moves
@@ -2049,27 +2049,29 @@ function gMid(r, p, H) {
   const m = H / 2 + MTOP, s = r * Math.sin(p), gap = m + s - r * (1 + gTall(r / (MV.gR1 || r))) - 2 * MTOP - 6; return m - Math.max(0, Math.min(gap, (gap - (H - m - s - r)) / 2));
 }
 // The axes of the screen on the sphere: right, up and towards the viewer (and the ground's own: ahead, and the place looked at).
-function gAxes(lat, lon, p, b) {
-  const la = lat * rad, lo = lon * rad, sa = Math.sin(la), ca = Math.cos(la), so = Math.sin(lo), co = Math.cos(lo), sb = Math.sin(b), cb = Math.cos(b), sp = Math.sin(p), cp = Math.cos(p);
-  const e = [-so, co, 0], n = [-sa * co, -sa * so, ca], u = [ca * co, ca * so, sa], mix = (a, x, c, y) => a.map((v, i) => v * x + c[i] * y), f = mix(e, sb, n, cb);
-  return { R: mix(e, cb, n, -sb), U: mix(f, cp, u, sp), V: mix(u, cp, f, -sp), f, u };
+function gAxes(lat, lon, p) {
+  const la = lat * rad, lo = lon * rad, sa = Math.sin(la), ca = Math.cos(la), so = Math.sin(lo), co = Math.cos(lo), sp = Math.sin(p), cp = Math.cos(p);
+  const n = [-sa * co, -sa * so, ca], u = [ca * co, ca * so, sa], mix = (a, x, c, y) => a.map((v, i) => v * x + c[i] * y);
+  return { R: [-so, co, 0], U: mix(n, cp, u, sp), V: mix(u, cp, n, -sp), u };
 }
-function gMove(dx, dy, r) {                // the ground moves with the finger; what is ahead stays ahead, over a pole too
-  const p = MV.gp || 0, A = gAxes(MV.glat, MV.glon, p, MV.gb || 0), c = Math.max(0.35, Math.cos(p)), lim = x => Math.max(-0.5, Math.min(0.5, x)), x = lim(-dx / r), y = lim(dy / r / c);
-  const q = A.u.map((v, i) => v + A.R[i] * x + A.f[i] * y), n = Math.hypot(...q); MV.glat = Math.max(-GLAT, Math.min(GLAT, Math.asin(q[2] / n) / rad)); MV.glon = Math.atan2(q[1], q[0]) / rad;
-  const B = gAxes(MV.glat, MV.glon, 0, 0), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; MV.gb = Math.atan2(dot(A.f, B.R), dot(A.f, B.f));
+// The ground moves with the finger. Near a pole a sideways step would spin the whole globe, so there it turns by the finger only so fast.
+function gMove(dx, dy, r) {
+  const lim = x => Math.max(-0.5, Math.min(0.5, x)), c = Math.max(0.35, Math.cos(g3() ? MV.gp || 0 : 0)), k = Math.max(Math.cos(MV.glat * rad), Math.min(0.5, 0.5 * (MV.gR1 || r) / r));
+  MV.glon = ((MV.glon - lim(dx / r) / k / rad) % 360 + 540) % 360 - 180; MV.glat = Math.max(-GLAT, Math.min(GLAT, MV.glat + lim(dy / r / c) / rad));
 }
 // Seen at an angle, with the time slider moved: the globe stays still, so that what moves is the turbulence, and only follows once the
 // flight would leave the screen.
 function gKeep(p, r, W, H) {
   const mx = Math.min(56, W / 5), my = Math.min(70, H / 5), la = p.lat * rad, lo = p.lon * rad, mid = gMid(r, MV.gp, H), v = [Math.cos(la) * Math.cos(lo), Math.cos(la) * Math.sin(lo), Math.sin(la)], dot = a => a[0] * v[0] + a[1] * v[1] + a[2] * v[2];
-  for (let n = 0; n < 4; n++) {
-    const A = gAxes(MV.glat, MV.glon, MV.gp, MV.gb || 0); if (dot(A.V) <= 0.05) { MV.glat = p.lat; MV.glon = p.lon; return; }
+  const there = () => { MV.glat = Math.max(-GLAT, Math.min(GLAT, p.lat)); MV.glon = p.lon; };
+  for (let n = 0; n < 12; n++) {
+    const A = gAxes(MV.glat, MV.glon, MV.gp); if (dot(A.V) <= 0.05) return there();
     const x = r * dot(A.R), y = r * (Math.sin(MV.gp) - dot(A.U)), dx = Math.max(mx - W / 2, Math.min(W / 2 - mx, x)) - x, dy = Math.max(my + 2 * MTOP - mid, Math.min(H - mid - my / 2, y)) - y;   // from the middle
     if (Math.abs(dx) + Math.abs(dy) < 0.5) return; gMove(dx, dy, r);
   }
+  there();                                 // past a pole, which it can't be moved over
 }
-const gTurn = (db, dp) => { MV.gb = (MV.gb || 0) + db; MV.gp = Math.max(GPLIM[0], Math.min(GPLIM[1], (MV.gp || gTilt0()) + dp)); mapSoon(); };
+const gTurn = dp => { MV.gp = Math.max(GPLIM[0], Math.min(GPLIM[1], (MV.gp || gTilt0()) + dp)); mapSoon(); };
 // How far up the top of the forecast stands, as a share of the Earth's radius: at true scale (0.2%) nothing could be seen. More for a
 // longer flight, which is seen from further out.
 function gTall(z) {
@@ -2079,50 +2081,53 @@ function gTall(z) {
 // The whole globe with the turbulence standing on it, over the place looked at now.
 function gWhole() { const p = 0.35; return { p, z: Math.max(0.6, Math.min((MV.gW / 2 - 8) / (1 + gTall(1)), (MV.gH / 2 - MTOP - 8) / (1 + Math.sin(p))) / (MV.gR1 || 150)) }; }
 const GG3 = { pts: null, km: 0 };
-// The whole flight from its side, up being whichever side is nearer north.
+// The whole flight, with north up. A flight over the top of the world, or one nearly half way round from north to south, would have an end
+// behind the globe: then from another side, or less tilted, whichever shows it largest.
 function gFit3() {
-  const GP = gTilt0(), T = D.duration_min, c = trackAt(T / 2), a = trackAt(T * 0.45), z1 = trackAt(T * 0.55), k = Math.cos(c.lat * rad), LL = D.levels_fl, h = gTall() * Math.max(...D.points.map(p => altFl(p.t))) / LL[LL.length - 1];
-  let b = Math.atan2((((z1.lon - a.lon + 540) % 360) - 180) * k, z1.lat - a.lat) - Math.PI / 2; if (Math.cos(b) < 0) b += Math.PI;
-  const o = { lat: c.lat, lon: c.lon, b, p: GP, z: 1 }, r1 = MV.gR1 || 150, w = (MV.gW || 400) / 2 - (MV.gW > 600 ? 70 : 46), hh = (MV.gH || 500) / 2 - MTOP - 24, keep = { lat: MV.glat, lon: MV.glon, b: MV.gb, p: MV.gp };
-  for (let n = 0; n < 4; n++) {            // the size that fits, then the middle of what is drawn in the middle
-    const A = gAxes(o.lat, o.lon, GP, o.b), box = [9, -9, 9, -9], s0 = Math.sin(GP);
-    for (const p of D.points) for (const g of [1, 1 + h]) { const la = p.lat * rad, lo = p.lon * rad, q = [Math.cos(la) * Math.cos(lo) * g, Math.cos(la) * Math.sin(lo) * g, Math.sin(la) * g], x = q[0] * A.R[0] + q[1] * A.R[1] + q[2] * A.R[2], y = q[0] * A.U[0] + q[1] * A.U[1] + q[2] * A.U[2] - s0;
-      box[0] = Math.min(box[0], x); box[1] = Math.max(box[1], x); box[2] = Math.min(box[2], y); box[3] = Math.max(box[3], y); }
-    o.z = Math.max(0.6, Math.min(gzMax(), 2 * w / r1 / Math.max(1e-6, box[1] - box[0]), 2 * hh / r1 / Math.max(1e-6, box[3] - box[2])));
-    if (n < 3) { Object.assign(MV, { glat: o.lat, glon: o.lon, gb: o.b, gp: GP }); gMove(-(box[0] + box[1]) / 2, (box[2] + box[3]) / 2, 1); o.lat = MV.glat; o.lon = MV.glon; o.b = MV.gb; }
-  }
-  Object.assign(MV, { glat: keep.lat, glon: keep.lon, gb: keep.b, gp: keep.p }); return o;
+  const GP = gTilt0(), c = trackAt(D.duration_min / 2), LL = D.levels_fl, r1 = MV.gR1 || 150, w = (MV.gW || 400) / 2 - (MV.gW > 600 ? 70 : 46), up = 20, hh = (MV.gH || 500) / 2 - MTOP - 24 - up, h = gTall() * Math.max(...D.points.map(p => altFl(p.t))) / LL[LL.length - 1];
+  const key = [GP, w, hh, r1, h, c.lat, c.lon, gzMax()].join(); if (GG3.fit && GG3.fit.key === key && GG3.fit.pts === D.points) return Object.assign({}, GG3.fit.o);   // asked for at every drawing
+  const Q = D.points.map(p => { const la = p.lat * rad, lo = p.lon * rad; return [Math.cos(la) * Math.cos(lo), Math.cos(la) * Math.sin(lo), Math.sin(la)]; });
+  const from = (lat, lon, p) => {          // the size that fits, then the middle of what is drawn in the middle, a little up: a notice may stand at the foot
+    const o = { lat, lon, p, z: 1, see: 1 };
+    for (let n = 0; n < 6; n++) {
+      const A = gAxes(o.lat, o.lon, p), dot = (a, q) => a[0] * q[0] + a[1] * q[1] + a[2] * q[2], s0 = Math.sin(p); let x0 = 9, x1 = -9, y0 = 9, y1 = -9; o.see = 1;
+      for (const q of Q) { const x = dot(A.R, q), y = dot(A.U, q); o.see = Math.min(o.see, dot(A.V, q)); for (const g of [1, 1 + h]) { x0 = Math.min(x0, x * g); x1 = Math.max(x1, x * g); y0 = Math.min(y0, y * g - s0); y1 = Math.max(y1, y * g - s0); } }
+      o.z = Math.max(0.6, Math.min(gzMax(), 2 * w / r1 / Math.max(1e-6, x1 - x0), 2 * hh / r1 / Math.max(1e-6, y1 - y0)));
+      if (n < 5) { o.lat = Math.max(-GLAT, Math.min(GLAT, o.lat + ((y0 + y1) / 2 - up / r1 / o.z) / Math.cos(p) / rad)); o.lon = ((o.lon + Math.max(-0.5, Math.min(0.5, (x0 + x1) / 2 / Math.max(0.15, Math.cos(o.lat * rad)))) / rad) % 360 + 540) % 360 - 180; }
+    }
+    return o;
+  };
+  let o = from(c.lat, c.lon, GP);
+  if (o.see < 0.08) for (const p of [GP, (GP + 0.35) / 2, 0.35]) for (let k = 0; k < 12; k++) { const q = from(c.lat, c.lon + k * 30, p); if (q.see < 0.08 ? q.see > o.see : o.see < 0.08 || q.z > o.z * 1.05) o = q; }
+  GG3.fit = { key, pts: D.points, o }; return Object.assign({}, o);
 }
-const gShow = o => { MV.glat = o.lat; MV.glon = o.lon; MV.gb = o.b; MV.gz = o.z; MV.gp = o.p; };
+const gShow = o => { MV.glat = o.lat; MV.glon = o.lon; MV.gz = o.z; MV.gp = o.p; };
 function panBy(dx, dy) {
   MV.follow = false;
-  if (g3()) { gMove(dx, dy, MV.gR || 150); mapSoon(); return; }
   if (S.globe) {                           // turn the globe: drag right and the world turns right
-    const r = MV.gR || 150; MV.glon = ((MV.glon - dx / r / rad / Math.max(0.15, Math.cos(MV.glat * rad))) % 360 + 540) % 360 - 180; MV.glat = Math.max(-GLAT, Math.min(GLAT, MV.glat + dy / r / rad)); mapSoon(); return;   // by the finger's own distance, up north too
+gMove(dx, dy, MV.gR || 150); mapSoon(); return;
   }
   MV.lon = MV.cLon - dx / (MV.k0 * MV.s); if (MV.mLon != null) MV.lon = MV.mLon + ((MV.lon - MV.mLon + 540) % 360) - 180;   // stays within the drawn copies of the world
   MV.lat = Math.max(-85, Math.min(85, MV.cLat + dy / MV.s)); MV.cLon = MV.lon; MV.cLat = MV.lat; mapSoon();
 }
 {
   const canTilt = () => !!(S.globe && !S.view3 && !GG.failed && R && R.world);
-  CAMS.map = { move: panBy, zoom: zoomBy, turns: canTilt, north: () => -(MV.gb || 0), tap: pickAt, untap: () => { PICK = null; mapSoon(); }, home: () => $("zFit").click(),
-    turn: (db, dp) => { if (!g3()) { S.g3 = true; save("wtd:state", S); MV.gb = 0; MV.gp = GPLIM[0]; PICK = null; render(); } gTurn(db, dp); } };   // straight down, tilting it is the tilt button
-  mapHands($("map"), CAMS.map); camButtons(() => CAMS.map, $("zIn"), $("zOut"), $("zNorth"));
+  CAMS.map = { move: panBy, zoom: zoomBy, turns: canTilt, north: () => 0, tap: pickAt, untap: () => { PICK = null; mapSoon(); }, home: () => $("zFit").click(),
+    turn: (db, dp) => { if (!dp) return; if (!g3()) { S.g3 = true; save("wtd:state", S); MV.gp = GPLIM[0]; PICK = null; render(); } gTurn(dp); } };   // tilts only: Ryan disliked it turning. Straight down, tilting it is the tilt button
+  mapHands($("map"), CAMS.map); camButtons(() => CAMS.map, $("zIn"), $("zOut"));
   // The flat map to the zoom z, about lon and lat: the middle travels as the scale does, so it zooms on one place.
   const share = (a, b, e) => { const z = a * (b / a) ** e; return [z, Math.abs(b / a - 1) < 0.01 ? e : (1 / z - 1 / a) / (1 / b - 1 / a)]; };
   const flatFly = (z1, lon, lat, done) => { const z0 = MV.z, x = MV.cLon, y = MV.cLat, dx = ((lon - x + 540) % 360 + 360) % 360 - 180; MV.follow = false;
     moFly(CAMS.map, e => { const [z, k] = share(z0, z1, e); MV.z = z; MV.lon = x + dx * k; MV.lat = y + (lat - y) * k; mapSoon(); }, () => { done(); mapSoon(); }); };
-  const gFly = (o, done) => {              // the globe to the view o (as gShow's), over the sphere
-    const a = { lat: MV.glat, lon: MV.glon, b: MV.gb || 0, p: MV.gp || 0, z: MV.gz || 1 }, V = q => [Math.cos(q.lat * rad) * Math.cos(q.lon * rad), Math.cos(q.lat * rad) * Math.sin(q.lon * rad), Math.sin(q.lat * rad)], A = V(a), B = V(o), w = Math.acos(Math.max(-1, Math.min(1, A[0] * B[0] + A[1] * B[1] + A[2] * B[2]))), db = Math.atan2(Math.sin(o.b - a.b), Math.cos(o.b - a.b));
-    MV.follow = false;
-    moFly(CAMS.map, e => { const [z, k] = share(a.z, o.z, e), s = Math.sin(w), [f, h] = s < 1e-4 ? [1 - k, k] : [Math.sin((1 - k) * w) / s, Math.sin(k * w) / s], q = A.map((v, i) => v * f + B[i] * h);
-      if (e >= 1) gShow(o); else gShow({ lat: Math.atan2(q[2], Math.hypot(q[0], q[1])) / rad, lon: Math.atan2(q[1], q[0]) / rad, b: a.b + db * e, p: a.p + (o.p - a.p) * e, z }); mapSoon(); }, () => { if (done) done(); mapSoon(); }); };
+  const gFly = (o, done) => {              // the globe to the view o (as gShow's), the shorter way round, north up all the way
+    const a = { lat: MV.glat, lon: MV.glon, p: MV.gp || 0, z: MV.gz || 1 }, dl = ((o.lon - a.lon + 540) % 360 + 360) % 360 - 180; MV.follow = false;
+    moFly(CAMS.map, e => { const [z, k] = share(a.z, o.z, e); if (e >= 1) gShow(o); else gShow({ lat: a.lat + (o.lat - a.lat) * k, lon: ((a.lon + dl * k + 540) % 360 + 360) % 360 - 180, p: a.p + (o.p - a.p) * e, z }); mapSoon(); }, () => { if (done) done(); mapSoon(); }); };
   $("pickX").addEventListener("click", () => { PICK = null; mapSoon(); });
   $("pickDel").addEventListener("click", () => { if (PICK && PICK.here != null) hereDel(PICK.here); });
   $("pickHere").addEventListener("click", () => { if (!PICK || !D) return; const p = PICK, back = hereBack(); PICK = null; setHere(p.lat, p.lon, "map tap"); updUndo("Position set.", back); });
   $("zFit").addEventListener("click", () => {
     if (g3()) { gFly(gFit3()); return; }
-    if (S.globe) { gFly(Object.assign(gFit(), { b: 0, p: 0 })); return; }
+    if (S.globe) { gFly(Object.assign(gFit(), { p: 0 })); return; }
     flatFly(1, MV.mLon, MV.mLat, () => { MV.z = 1; MV.lon = null; MV.lat = null; MV.follow = true; });
   });
   document.querySelectorAll("[data-view]").forEach(b => b.addEventListener("click", () => {
@@ -2131,18 +2136,18 @@ function panBy(dx, dy) {
     ovShow(false); render();
   }));
   $("status").addEventListener("click", e => { if ($("status").classList.contains("guess") && e.target.closest(".r")) $("flyBtn").click(); });
-  $("zWorld").addEventListener("click", () => { if (S.globe) { const w = g3() ? gWhole() : { z: 1, p: 0 }, f = MV.follow && !g3(); gFly({ lat: MV.glat, lon: MV.glon, b: MV.gb || 0, z: w.z, p: w.p }, () => { MV.follow = f; }); return; } flatFly(MV.zMin || 1, MV.mLon, 0, () => { MV.z = MV.zMin || 1; MV.lon = null; MV.lat = null; MV.follow = true; }); });
+  $("zWorld").addEventListener("click", () => { if (S.globe) { const w = g3() ? gWhole() : { z: 1, p: 0 }, f = MV.follow && !g3(); gFly({ lat: MV.glat, lon: MV.glon, z: w.z, p: w.p }, () => { MV.follow = f; }); return; } flatFly(MV.zMin || 1, MV.mLon, 0, () => { MV.z = MV.zMin || 1; MV.lon = null; MV.lat = null; MV.follow = true; }); });
   $("gTilt").addEventListener("click", () => { moStop();   // seen at an angle, or straight down; the same place either way
     S.g3 = S.g3 === false; save("wtd:state", S); PICK = null; ovShow(false);
-    if (g3() && MV.glat != null) { if ((MV.gz || 1) > 1.01) { const c = gFit3(); MV.gb = c.b; MV.gp = c.p; } else { const c = gFit3(); if (MV.follow) Object.assign(c, { lat: MV.glat, lon: MV.glon }); gShow(c); } }
+    if (g3() && MV.glat != null) { if ((MV.gz || 1) > 1.01) { MV.gp = gFit3().p; } else { const c = gFit3(); if (MV.follow) Object.assign(c, { lat: MV.glat, lon: MV.glon }); gShow(c); } }
     else MV.gz = Math.max(1, MV.gz || 1);
     render();
   });
   $("gNear").addEventListener("click", () => { S.g3near = !S.g3near; save("wtd:state", S); viewSync(); mapSoon(); });
   $("gTall").addEventListener("click", () => { S.v3h = ((S.v3h != null ? S.v3h : 1) + 1) % G3H.length; save("wtd:state", S); mapSoon(); });
   $("zMe").addEventListener("click", () => {
-    if (allTab()) { const st = current(), me = st.at || trackAt(st.tc); if (S.globe) gFly({ lat: me.lat, lon: me.lon, b: MV.gb || 0, p: MV.gp || 0, z: MV.gz || 1 }); else flatFly(MV.z, me.lon, me.lat, () => {}); return; }   // there once, without following
-    const m = S.globe ? MV.lastMe : MV.then, on = () => { MV.follow = true; MV.gAll = false; }; if (!m) { on(); mapSoon(); } else if (S.globe) gFly({ lat: m.lat, lon: m.lon, b: MV.gb || 0, p: MV.gp || 0, z: MV.gz || 1 }, on); else flatFly(MV.z, m.lon, m.lat, on); });
+    if (allTab()) { const st = current(), me = st.at || trackAt(st.tc); if (S.globe) gFly({ lat: me.lat, lon: me.lon, p: MV.gp || 0, z: MV.gz || 1 }); else flatFly(MV.z, me.lon, me.lat, () => {}); return; }   // there once, without following
+    const m = S.globe ? MV.lastMe : MV.then, on = () => { MV.follow = true; MV.gAll = false; }; if (!m) { on(); mapSoon(); } else if (S.globe) gFly({ lat: m.lat, lon: m.lon, p: MV.gp || 0, z: MV.gz || 1 }, on); else flatFly(MV.z, m.lon, m.lat, on); });
   $("layerMine").addEventListener("click", () => { xvShow(null, current().fl); S.layerFl = null; save("wtd:state", S); mapSoon(); });
   // the layers menu: icons that turn map overlays on and off (saved)
   // which views each layer reaches (data-v in index.html: f flat map, g globe, t the globe seen at an angle, d 3D view, c the altitude chart, which
@@ -4411,7 +4416,7 @@ function drawGlobe(g, W, H, st, o) {
   else if (MV.follow && live && tilt && o.ring) gKeep(o.then, MV.gR1 * (MV.gz || 1), W, H);
   else if (MV.follow && live && !(tilt && MV.gAll)) { MV.glon = o.then.lon; MV.glat = o.then.lat; }
   MV.lastMe = o.me;
-  const r = MV.gR1 * (MV.gz || 1), A = gAxes(MV.glat, MV.glon, tilt ? MV.gp : 0, tilt ? MV.gb : 0), [AR, AU, AV] = [A.R, A.U, A.V];
+  const r = MV.gR1 * (MV.gz || 1), A = gAxes(MV.glat, MV.glon, tilt ? MV.gp : 0), [AR, AU, AV] = [A.R, A.U, A.V];
   const cx = W / 2, cy = tilt ? gMid(r, MV.gp, H) + r * Math.sin(MV.gp) : H / 2 + MTOP, l0 = MV.glon * rad, sp0 = Math.sin(MV.glat * rad), cp0 = Math.cos(MV.glat * rad);
   MV.gR = r; MV.ginv = { cx, cy, r, l0, sp0, cp0, A };
   const pj = (la, lo) => {                 // [x, y, z]; z > 0 on the near side
@@ -4693,11 +4698,13 @@ function drawGlobe(g, W, H, st, o) {
     const ends = [P[0], P[P.length - 1]].map(p => pj(p.lat, p.lon)), far = (a, b) => gcKm(trackAt(a), trackAt(b)) / 6371 * r;
     const clear = (a, b, w, h) => Math.min(1, Math.max(0, (Math.max(Math.abs(a[0] - b[0]) / w, Math.abs(a[1] - b[1]) / h) - .4) / .6, -5 * b[2]));   // one gone round the back counts less and less
     g.save(); g.font = "10px B612,system-ui,sans-serif"; g.textBaseline = "middle";
-    for (let h = 1; h * 60 < st.dur; h++) {
-      const t = trackAt(h * 60), q = on(t.lat, t.lon, plan(h * 60)); if (q[2] <= 0) continue;
+    const Hs = []; for (let h = 1; h * 60 < st.dur; h++) { const t = trackAt(h * 60), q = on(t.lat, t.lon, plan(h * 60)), z = pj(t.lat, t.lon)[2]; Hs.push({ h, k: h & -h, q, fits: hourFits(h, st.dur, 28, far),
+      z: z < 0 && q[2] > 0 ? Math.max(z, Math.min(0, ((Math.hypot(q[0] - cx, q[1] - cy) - r) / 12 - 1) / 5)) : z }); }   // over the rim but high enough to be seen: it counts until it sinks behind the globe
+    for (const a of Hs) {
+      const { h, k, q } = a; if (q[2] <= 0) continue;
       g.beginPath(); g.arc(q[0], q[1], 2.5, 0, 7); g.fill();
-      if (!hourFits(h, st.dur, 28, far)) continue;
-      const k = h & -h, near = [h - k, h + k].filter(n => n > 0 && n * 60 < st.dur).map(n => { const t = trackAt(n * 60); const b = on(t.lat, t.lon, plan(n * 60)); return clear(q, [b[0], b[1], pj(t.lat, t.lon)[2]], 28, 12); });
+      if (!a.fits) continue;
+      const near = Hs.filter(b => b !== a && b.fits && b.k >= k).map(b => clear(q, [b.q[0], b.q[1], b.z], 28, 12));   // any hour, not only the next: seen along it the route folds over itself
       g.globalAlpha = Math.min(...near, ...ends.map(e => clear(q, e, 40, 24)));
       if (g.globalAlpha > 0) g.fillText(`+${h}h`, q[0] + 7, q[1] - 7); g.globalAlpha = 1;
     }
@@ -4718,8 +4725,8 @@ function drawGlobe(g, W, H, st, o) {
     } }
   g.restore();
   if (!tilt && gReach >= 1) { g.beginPath(); g.arc(cx, cy, r, 0, 2 * Math.PI); g.strokeStyle = css("--line"); g.lineWidth = 1; g.stroke(); }
-  const fit = tilt ? gFit3() : gFit(), z = MV.gz || 1; setProp($("zFit"), "hidden", (!tilt || Math.abs(MV.gb - fit.b) + Math.abs(MV.gp - fit.p) < 0.01) && Math.abs(z / fit.z - 1) < 0.01 && Math.abs(MV.glon - fit.lon) < 0.01 && Math.abs(MV.glat - fit.lat) < 0.01);
-  const gw = tilt && gWhole(); setProp($("zWorld"), "hidden", tilt ? Math.abs(z / gw.z - 1) < 0.02 && MV.gp < gw.p + 0.02 : z <= 1); if (tilt) { v3TopSync(); needle("zNorth", -(MV.gb || 0)); } setProp($("zMe"), "hidden", MV.follow && !(tilt && MV.gAll && MV.lastMe && st.t >= 0 && st.t <= st.dur));
+  const fit = tilt ? gFit3() : gFit(), z = MV.gz || 1; setProp($("zFit"), "hidden", (!tilt || Math.abs(MV.gp - fit.p) < 0.01) && Math.abs(z / fit.z - 1) < 0.01 && Math.abs(MV.glon - fit.lon) < 0.01 && Math.abs(MV.glat - fit.lat) < 0.01);
+  const gw = tilt && gWhole(); setProp($("zWorld"), "hidden", tilt ? Math.abs(z / gw.z - 1) < 0.02 && MV.gp < gw.p + 0.02 : z <= 1); if (tilt) v3TopSync(); setProp($("zMe"), "hidden", MV.follow && !(tilt && MV.gAll && MV.lastMe && st.t >= 0 && st.t <= st.dur));
 }
 // ---------- the globe's terrain and shading on the graphics chip (WebGL1): one quad, each pixel projected back to a
 // place and looked up, with linear blending, in the world's shading picture and a terrain picture of the area in view.
@@ -4849,7 +4856,7 @@ precision mediump float;
   }
   if (!doL && !T && !o.tilt) return null;
   // seen at an angle the ground is the same whatever the time or the heights: kept as a picture while a slider moves
-  const gk = o.tilt && !doL && [w, h, o.cx, o.cy, o.r, MV.glat, MV.glon, MV.gp, MV.gb, GG.tk].join("|"), again = gk && gk === GG.gk;
+  const gk = o.tilt && !doL && [w, h, o.cx, o.cy, o.r, MV.glat, MV.glon, MV.gp, GG.tk].join("|"), again = gk && gk === GG.gk;
   if (again && GG.kk === gk) return GG.kc; GG.gk = gk;
   gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
   gl.useProgram(GG.pr); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.bindBuffer(gl.ARRAY_BUFFER, GG.b); gl.enableVertexAttribArray(GG.ap); gl.vertexAttribPointer(GG.ap, 2, gl.FLOAT, false, 0, 0);
