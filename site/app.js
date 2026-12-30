@@ -8,6 +8,19 @@ const SAYS = ["Smooth", "Light bumps", "Moderate bumps possible", "Severe"], SAY
 const LAND_URL = "https://cdn.jsdelivr.net/npm/world-atlas@2/land-110m.json";
 const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+// The site's own address (WTD_HOME when it is published; tools/stamp.py). At first the site was on github.io: that copy hands over what was
+// saved there (moveAsk), in the part of the link after #, which goes to no server. Taken only when the link really comes from there.
+const HOME = "__HOME__", OLD = "https://ryanlleung.github.io", MOVES = ["state", "wf", "flights", "clocks", "here"];
+if (location.hash.startsWith("#moved=")) {
+  try {
+    if (new URL(document.referrer).origin === OLD) {
+      const j = JSON.parse(decodeURIComponent(location.hash.slice(7))), list = Array.isArray(j.flights) ? j.flights : [];
+      if (!load("wtd:wf")) { for (const k of MOVES) if (j[k] != null) save("wtd:" + k, j[k]); }
+      else { save("wtd:flights", [...load("wtd:flights") || [], ...list]); save("wtd:here", { ...j.here, ...load("wtd:here") }); }   // flights saved here already: added to them
+    }
+  } catch (e) {}
+  history.replaceState(null, "", location.pathname);
+}
 const S = Object.assign({ mode: "auto", alt: "auto", fl: 370, takeoff: null, manualT: 0, gps: false }, load("wtd:state") || {});
 let D = null, R = null, F = null, pos = null, watchId = null, land = load("wtd:land");
 
@@ -5939,6 +5952,16 @@ async function gh(path, opt = {}) {
   if (!r.ok) throw new Error(`GitHub answered HTTP ${r.status}.`);
   return r.status === 204 ? null : r.json();
 }
+// On the old address, once there is a new one and it answers: a notice whose button goes there with the flights saved here.
+// Not from half a day before takeoff until landing, because what is kept for offline stays behind.
+async function moveAsk() {
+  if (location.origin !== OLD || !HOME.startsWith("http") || !navigator.onLine || WF && Date.now() > WF.depMs - 12 * 3600e3 && Date.now() < WF.depMs + (WF.dur + 180) * 60000) return;
+  try { if (!(await fetch(HOME + "/manifest.webmanifest", { cache: "no-store", signal: AbortSignal.timeout(10000) })).ok) return; } catch (e) { return; }
+  const m = $("updMsg"), b = document.createElement("button"); b.type = "button"; b.className = "ib primary"; b.textContent = "Move"; b.title = "Open the new address with your flights";
+  b.addEventListener("click", () => { location.href = HOME + "/#moved=" + encodeURIComponent(JSON.stringify(Object.fromEntries(MOVES.map(k => [k, load("wtd:" + k)])))); });
+  clearTimeout(updHide); m.innerHTML = '<svg class="i" aria-hidden="true"><use href="#i-go"/></svg>WTD has moved'; m.append(b); closeX(m); m.hidden = false;
+}
+setTimeout(moveAsk, 5000);
 let updating = false, lastCheck = 0;
 // A newer forecast on the site? The site refreshes as soon as NOAA's run is out (watch.yml); the page looks every 10 minutes while open, and on coming back.
 async function checkNew() {

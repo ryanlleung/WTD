@@ -30,6 +30,7 @@ node tests/offline/globe_tilt.js http://127.0.0.1:8765 /tmp/wtd-out         # th
 node tests/offline/flight3d.js http://127.0.0.1:8765 /tmp/wtd-out           # the 3D view: long routes straight from above, the turbulence along them, also without a graphics chip
 node tests/offline/controls.js http://127.0.0.1:8765 /tmp/wtd-out           # drag, glide, wheel, taps, zoom buttons, compass and keys on every map
 node tests/offline/accuracy.js http://127.0.0.1:8765 /tmp/wtd-offline /tmp/wtd-out   # the accuracy score in Setup
+node tests/offline/move.js http://127.0.0.1:8765 http://127.0.0.1:8766 /tmp/wtd-a /tmp/wtd-b   # moving to a new address with the saved flights: two copies, two servers
 node tests/offline/weak_wifi.js http://127.0.0.1:8765                     # connected but nothing answers: the saved flight opens and is read again
 ```
 

@@ -19,6 +19,15 @@ The official turbulence forecast along your flight, with every altitude on one c
 3. Optional, for past routes: make a free [OpenSky Network](https://opensky-network.org/) API client and save it as the repository secrets `OPENSKY_CLIENT_ID` and `OPENSKY_CLIENT_SECRET`.
 4. Optional, for one-tap updates and past routes of new flights: a fine-grained GitHub token for this repository only (Actions: read and write), saved on the phone under **Setup → GitHub token**.
 
+### Its own address
+
+The site can be published on [Cloudflare](https://dash.cloudflare.com/sign-up) as well (`host/`), on its free plan: no limit on downloads, any use allowed, an address of its own, and a clock that asks for each new forecast on time. Until the secrets below exist nothing changes.
+
+1. In Cloudflare, buy a domain (**Domain registration**), or bring one.
+2. Make an API token there from the template **Edit Cloudflare Workers**. Save it in this repository under **Settings → Secrets and variables → Actions** as `CLOUDFLARE_API_TOKEN`, and the account's ID as `CLOUDFLARE_ACCOUNT_ID`.
+3. Add a fine-grained GitHub token (this repository only, Actions: read and write) as the secret `WATCH_TOKEN`. Cloudflare then asks for refreshes.
+4. Under **Variables**, set `WTD_HOME` to the address, such as `https://example.com`. The github.io page then offers to move, and takes the saved flights along.
+
 ## Before a flight
 
 The official forecast reaches about two days ahead, so open the page within two days of departure.
