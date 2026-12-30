@@ -22,7 +22,7 @@ const WF = { name: "", from: { code: "LAX", icao: "KLAX", name: "Los Angeles", l
     rows: document.querySelectorAll("#hereList .row").length, pick: !document.getElementById("pickBox").hidden, del: !document.getElementById("pickDel").hidden,
     hereBtn: !document.getElementById("pickHere").hidden, body: document.getElementById("pickBody").textContent }));
   const entries = s => Object.values(s.here)[0] || [];
-  const tap = async (fx, fy, dy = 0) => { const b = await page.locator("#map").boundingBox(); await page.mouse.click(b.x + b.width * fx, b.y + b.height * fy + dy); await sleep(300); };
+  const tap = async (fx, fy, dy = 0) => { const b = await page.locator("#map").boundingBox(); await page.mouse.click(b.x + b.width * fx, b.y + b.height * fy + dy); await sleep(400); await page.waitForSelector("#pickBox", { state: "visible", timeout: 5000 }).catch(() => {}); };   // the card waits 0.28 s for a second tap, then for a drawing
   await tap(0.3, 0.45); let s = await st();
   check(s.pick && s.hereBtn && !s.del, "a tap on the map offers I'm here", s);
   await page.click("#pickHere"); await sleep(500); s = await st();
