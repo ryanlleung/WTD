@@ -8,6 +8,7 @@ GitHub Pages (https://<user>.github.io/WTD/). serve.py switches which run is liv
 
     python tests/offline/make_fixture.py /tmp/wtd-offline
 """
+import gzip
 import json, os, shutil, sys
 from datetime import datetime, timedelta, timezone
 
@@ -75,9 +76,16 @@ def write_run(dst, made, run, shift, low_levels=False):
         t += timedelta(hours=3)
     lv = sorted([*g.WAFS_LEVELS, *g.BETWEEN])
     g.add_flow(times, dst, [k + (len(g.LOW_LEVELS) if low_levels else 0) for k, fl in enumerate(lv) if fl in g.WAFS_LEVELS])
+    planes = len(lv) + (len(g.LOW_LEVELS) if low_levels else 0)      # and a map half way between every two, as the page would fill it itself
+    for a, b in zip(times, times[1:]):
+        x, y = (g.decode_runs(gzip.decompress(open(os.path.join(dst, e["file"]), "rb").read()), planes * 540000)[:planes * 540000].astype("float32") for e in (a, b))
+        mid = np.where((x > 0) | (y > 0), g.middle_rule(np.where(x > 0, x, 12), np.where(y > 0, y, 12)), 0)
+        a["mid"] = f"{a['file'][:-3]}-{b['file'][:-3]}h.gz"
+        with open(os.path.join(dst, a["mid"]), "wb") as f:
+            f.write(gzip.compress(g.encode_runs(np.rint(mid).astype("uint8")), 9, mtime=0))
     index = {"version": 2, "generated_utc": made.strftime("%Y-%m-%dT%H:%M:%SZ"), "times": times, "coding": "runs",
              "planes": 2 * len(lv) + 1, "prev_planes": len(lv) + 1,
-             "levels_fl": lv, "size": list(g.WAFS_SIZE), "lat": g.WAFS_LAT, "lon": g.WAFS_LON,
+             "levels_fl": lv, "mid_planes": planes, "size": list(g.WAFS_SIZE), "lat": g.WAFS_LAT, "lon": g.WAFS_LON,
              "min_edr": g.WAFS_MIN, "no_data": g.MIRROR_NO_DATA, "thresholds": g.DEFAULT_THRESHOLDS,
              "note": "SYNTHETIC test forecast (tests/offline/make_fixture.py), not a real forecast."}
     if low_levels:

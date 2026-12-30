@@ -853,9 +853,9 @@ BETWEEN_GAIN, BETWEEN_SMOOTH = 0.75, 3           # the estimate averaged over 3 
 CALM = 0.12             # what a blank place on the official maps (below 0.14) counts as; CALM in site/app.js
 
 
-def fetch_between(run, fhr, want=None):
+def fetch_between(run, fhr, want=None, parts=True):
     """WTD's estimate and what it is made of at BETWEEN and BETWEEN_BY (or want) for one GFS file, on the maps' pixels:
-    ({FL: 600x900}, {FL: [BETWEEN_PARTS, 600, 900]})."""
+    ({FL: 600x900}, {FL: [BETWEEN_PARTS, 600, 900]}); parts False: the estimate only."""
     import numpy as np
     want = want or {**BETWEEN, **BETWEEN_BY}
     hpa = range(min(want.values()) - 25, max(want.values()) + 26, 25)
@@ -867,10 +867,10 @@ def fetch_between(run, fhr, want=None):
                 pairs = []
                 for t in GFS_FILES:
                     pairs += fetch_gfs_file(m.format(ymd=ymd, hh=hh) + t.format(hh=hh, fhr=fhr), Window(-90, 90, 0, 359.75), tmp, hpa)
-            edr, _, parts = gfs_hour_fields(pairs, want_predictors=True)
+            edr, _, made = gfs_hour_fields(pairs, want_predictors=True) if parts else (*gfs_hour_fields(pairs), None)
             on = lambda p, a: gfs_on_wafs(np.nan_to_num(a if edr[p].lats[0] > edr[p].lats[-1] else a[::-1])[:, :1440])
             return ({fl: on(p, edr[p].data) for fl, p in want.items()},
-                    {fl: np.stack([on(p, parts[p][k]) for k in pick]).astype("float32") for fl, p in want.items()})
+                    {fl: np.stack([on(p, made[p][k]) for k in pick]).astype("float32") for fl, p in want.items()} if parts else {})
         except Exception as e:
             err = e
     raise WafsMapError(f"GFS {run:%d %b %HZ} +{fhr} h: {err}")
@@ -1147,6 +1147,184 @@ def add_flow(times, out_dir, levels, old=()):
         times[-1].pop("flow", None)
 
 
+# ---------- half way between two maps
+# Rough air grows and dies between maps three hours apart, which moving it along (flow) can't show. NOAA's GFS has the wind
+# for every hour, so a model learned from the maps themselves (tools/learn_middle.py) works out one more map half way: in recent
+# runs a map is held back and learned from the two either side and GFS. It learns on gaps of 3 h either side, twice the site's
+# own, because NOAA has no maps in between to learn from; one learned on 6 h did nearly as well at 3 h, so that carries over.
+MIDDLE_LEVELS = (240, 270, 300, 320, 340, 363, 390, 414, 450)       # lower down the page's own rule stands, worked out here
+MIDDLE_INPUTS = ("rule", "less", "rule max 5", "rule mean 5", "rule mean 9", "rule and GFS", "before max", "after max", "below", "above", "est mean 3", "est mean 7",
+                 "est change", "est change mean 7", "latitude", "level", *("p " + n for n in BETWEEN_PARTS))
+MORE = 0.6                                       # MORE in site/app.js
+
+
+def flow_pixels(f):
+    """flow(...) in map pixels to the east and down for every pixel, read between its nodes as the page does (flowRead)."""
+    import numpy as np
+    la, lo = wafs_lats(), -WAFS_LON + (np.arange(WAFS_SIZE[0]) + 0.5) / WAFS_SIZE[0] * 2 * WAFS_LON
+    y, x = np.clip((la + FLOW_LAT) / FLOW_NODE - 0.5, 0, f.shape[0] - 1.001), ((lo + 180) / FLOW_NODE - 0.5) % f.shape[1]
+    y0, x0 = y.astype(int), x.astype(int)
+    b, a, x1 = (y - y0)[:, None, None], (x - x0)[None, :, None], (x0 + 1) % f.shape[1]
+    m = (f[y0][:, x0] * (1 - a) + f[y0][:, x1] * a) * (1 - b) + (f[y0 + 1][:, x0] * (1 - a) + f[y0 + 1][:, x1] * a) * b
+    top = math.log(math.tan(math.pi / 4 + math.radians(WAFS_LAT) / 2))
+    down = WAFS_SIZE[1] / (2 * top) * math.radians(1) / np.cos(np.radians(la))      # pixels a degree of latitude
+    return (m[..., 0] * WAFS_SIZE[0] / (2 * WAFS_LON)).astype("float32"), (-m[..., 1] * down[:, None]).astype("float32")
+
+
+def read_at(a, x, y):
+    """The map a between its pixels, round the world."""
+    import numpy as np
+    h, w = a.shape
+    y = np.clip(y, 0, h - 1.001)
+    x0, y0 = np.floor(x).astype("int32"), y.astype("int32")
+    p, q, x1, x0 = (x - x0).astype("float32"), (y - y0).astype("float32"), (x0 + 1) % w, x0 % w
+    return (a[y0, x0] * (1 - p) + a[y0, x1] * p) * (1 - q) + (a[y0 + 1, x0] * (1 - p) + a[y0 + 1, x1] * p) * q
+
+
+def half_way(a, b, way):
+    """Two maps (calm filled in) each moved half the way to the other (flow_pixels, or None where nothing moves)."""
+    import numpy as np
+    if way is None:
+        return a, b
+    y, x = np.meshgrid(np.arange(a.shape[0], dtype="float32"), np.arange(a.shape[1], dtype="float32"), indexing="ij")
+    return read_at(a, x - way[0] / 2, y - way[1] / 2), read_at(b, x + way[0] / 2, y + way[1] / 2)
+
+
+def middle_rule(x, y):
+    """betweenMaps in site/app.js, half way."""
+    import numpy as np
+    return ((x + y) / 2 + MORE / 4 * np.abs(x - y)).astype("float32")
+
+
+def middle_inputs(before, after, way, est, parts, fl):
+    """What the model sees for level fl, [pixels, MIDDLE_INPUTS]. before, after: {level: EDR, 0 calm}; est: the estimate at the first
+    map's time, half way and at the second's, fitted to the maps, each {level: 600x900}; parts: {level: BETWEEN_PARTS half way}."""
+    import numpy as np
+    full = lambda v: np.where(v > 0, v, CALM).astype("float32")
+    lev = sorted(WAFS_LEVELS)
+    x, y = half_way(full(before[fl]), full(after[fl]), way)
+    rule = middle_rule(x, y)
+    near = lambda k: middle_rule(*half_way(full(before[k]), full(after[k]), way))
+    now = spread(est[1][fl], 3)
+    change = now - sum(half_way(spread(est[0][fl], 3), spread(est[2][fl], 3), way)) / 2
+    shape = rule.shape
+    rows = [rule, np.minimum(x, y), spread(rule, 5, True), spread(rule, 5), spread(rule, 9), rule + change / 2, spread(x, 3, True), spread(y, 3, True),
+            near(max(k for k in lev if k < fl)), near(min((k for k in lev if k > fl), default=fl)), now, spread(est[1][fl], 7), change, spread(change, 7),
+            np.repeat(np.abs(wafs_lats())[:, None], shape[1], 1), np.full(shape, fl), *parts[fl]]
+    return np.stack([r.ravel() for r in rows], 1).astype("float32")
+
+
+def middle_level(model, X):
+    """A level half way as the maps would show it. model: (booster, cuts)."""
+    import numpy as np
+    out = np.zeros(len(X), "float32")
+    some = (X[:, MIDDLE_INPUTS.index("rule max 5")] > CALM + 0.003) | (X[:, MIDDLE_INPUTS.index("est mean 3")] > CALM)   # nothing near and none in GFS: blank
+    if some.any():
+        out[some] = between_values(model[0].predict(X[some], num_threads=1), model[1])
+    return out
+
+
+def fit_middle(est, before, after):
+    """est (as in middle_inputs) rescaled to the official maps either side."""
+    import numpy as np
+    lev = [fl for fl in MIDDLE_LEVELS if fl in WAFS_LEVELS and fl in est[0]]
+    pick = lambda *maps: np.stack([m[fl][::3, ::3] for m in maps for fl in lev]).astype("float32").ravel()
+    fit = fit_to_official(pick(est[0], est[2]), pick(before, after))
+    return [{fl: rescale_values(e.astype("float32"), fit).astype("float32") for fl, e in x.items()} for x in est]
+
+
+def middle_model(site):
+    """The published model of tools/learn_middle.py as (text, cuts), or None: then the page fills the three hours itself."""
+    import gzip
+    try:
+        import lightgbm  # noqa: F401
+        get = lambda name: http_get(f"{site.rstrip('/')}/data/middle/{name}", timeout=60, tries=2)
+        ix = json.loads(get("index.json"))
+        return (gzip.decompress(get("model.txt.gz")).decode(), ix["cuts"]) if ix["inputs"] == list(MIDDLE_INPUTS) else None
+    except Exception as e:
+        log(f"  no model for the hours between the maps: {e}")
+        return None
+
+
+def make_middle(job, kept=None):
+    """One map half way between two published files, written as levels only (no storm cover, no comparison, no weather). Runs in a process
+    of its own. The estimate comes from the later map's GFS run: at both maps' hours, and the mean of the two hours in between. kept: the estimates at the maps' own hours,
+    which the next pair needs again."""
+    import gzip
+    import numpy as np
+    out_dir, a, b, name, levels, run, fhr, model = job
+    import lightgbm
+    shape = (len(levels), WAFS_SIZE[1], WAFS_SIZE[0])
+
+    def tile(f):
+        with open(os.path.join(out_dir, f), "rb") as fh:
+            return decode_runs(gzip.decompress(fh.read()), int(np.prod(shape)))[:int(np.prod(shape))].reshape(shape)
+    try:
+        ta, tb = tile(a), tile(b)
+        kept, want = {} if kept is None else kept, {fl: LEVEL_HPA[fl] for fl in MIDDLE_LEVELS}
+        for k in [k for k in kept if k not in ((run, fhr - 3), (run, fhr))]:
+            del kept[k]
+        for h in (fhr - 3, fhr):
+            if (run, h) not in kept:
+                kept[run, h] = fetch_between(run, h, want, parts=False)[0]
+        x, y = fetch_between(run, fhr - 2, want), fetch_between(run, fhr - 1, want)
+        before, after = ({fl: t[k].astype("float32") / 100 for k, fl in enumerate(levels)} for t in (ta, tb))
+        est = fit_middle([kept[run, fhr - 3], {fl: (x[0][fl] + y[0][fl]) / 2 for fl in MIDDLE_LEVELS}, kept[run, fhr]], before, after)
+        parts = {fl: (x[1][fl] + y[1][fl]) / 2 for fl in MIDDLE_LEVELS}
+        del x, y
+        off = [k for k, fl in enumerate(levels) if fl in WAFS_LEVELS]
+        way = flow_pixels(np.rint(flow(flow_sum(ta, off), flow_sum(tb, off)) * 16) / 16)
+        model, out = (lightgbm.Booster(model_str=model[0]), model[1]), np.zeros(shape, "float32")
+        for k, fl in enumerate(levels):
+            if fl in MIDDLE_LEVELS:
+                out[k] = middle_level(model, middle_inputs(before, after, way, est, parts, fl)).reshape(shape[1:])
+            else:                                # as the page does it; near the ground nothing moves (flowShare)
+                full = lambda v: np.where(v > 0, v, CALM).astype("float32")
+                v = middle_rule(*half_way(full(before[fl]), full(after[fl]), way if fl >= 140 else None))
+                out[k] = np.where((v >= WAFS_MIN - 1e-6) if fl >= 140 else (before[fl] > 0) | (after[fl] > 0), v, 0)
+        with open(os.path.join(out_dir, name), "wb") as f:
+            f.write(gzip.compress(encode_runs(np.clip(np.rint(out * 100), 0, 200).astype("uint8")), 9, mtime=0))
+        return name
+    except Exception as e:                       # the page fills these three hours as it did before
+        print(f"  no map half way before {b}: {type(e).__name__} {e}", flush=True)
+        return None
+
+
+def make_middles(jobs):
+    kept = {}
+    return [make_middle(j, kept) for j in jobs]
+
+
+def add_middles(times, out_dir, levels, model, site=None, old=(), workers=None):
+    """Give each entry of times (3 h apart, in order) the file of the map half way to the next ("mid"). One made from the same two maps
+    is taken over from the site."""
+    import gzip
+    from concurrent.futures import ProcessPoolExecutor
+    stem = lambda f: re.sub(r"[sc]+(?=[a-z]*\.gz$)|\.gz$", "", f)        # the storm image and the comparison don't matter here
+    pub, jobs = {x["mid"] for x in old if x.get("mid")}, []
+    for a, b in zip(times, times[1:]):
+        a.pop("mid", None)
+        t, run = parse_utc(b["utc"]), parse_run(b["run"])
+        if t - parse_utc(a["utc"]) != timedelta(hours=3):
+            continue
+        name = f"{stem(a['file'])}-{stem(b['file'])}h.gz"
+        if name in pub and site_file(site, "wafs", name, out_dir, lambda body: bool(gzip.decompress(body))):
+            a["mid"] = name
+        elif model:
+            jobs.append((a, (out_dir, a["file"], b["file"], name, list(levels), run, int((t - run).total_seconds() // 3600), model)))
+    if jobs:
+        n = min(len(jobs), workers or min(4, os.cpu_count() or 1))
+        part = [jobs[len(jobs) * k // n:len(jobs) * (k + 1) // n] for k in range(n)]       # neighbours together: they share an estimate
+        with ProcessPoolExecutor(n) as ex:
+            for some, names in zip(part, ex.map(make_middles, [[j for _, j in p] for p in part])):
+                for (a, _), name in zip(some, names):
+                    if name:
+                        a["mid"] = name
+    if times:
+        times[-1].pop("mid", None)
+    log(f"  {sum('mid' in t for t in times)} maps half way between two, {len(jobs)} of them worked out now")
+
+
 def parse_utc(text):
     return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
@@ -1221,10 +1399,13 @@ def mirror(out_dir, hours=51, now=None, low=True, site=None):
         raise SystemExit("NOAA's WAFS maps had nothing for the next two days.")
     LV = (list(LOW_LEVELS) if has_low else []) + sorted([*WAFS_LEVELS, *(BETWEEN if low else ())])
     add_flow(times, out_dir, [k for k, fl in enumerate(LV) if fl in WAFS_LEVELS], ix["times"] if old else ())
+    if low and site:
+        add_middles(times, out_dir, LV, middle_model(site), site, ix["times"] if old else ())
     index = {
         "version": 2, "code": code_id(), "generated_utc": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "times": times, "coding": "runs",
         "format": "gzip of encode_runs: the 900x600 levels stacked top to bottom, then the storm cover, then the "
                   "previous run's category where it differs (mirror_tile), as runs of equal non-zero values",
+        "mid_planes": len(LV),               # in the files half way between two maps ("mid"): the levels only
         "planes": 2 * len(LV) + 1 + ((len(WX_LEVELS) + 1) if has_low else 0), "prev_planes": len(LV) + 1,
         "levels_fl": LV, "size": list(WAFS_SIZE), "lat": WAFS_LAT, "lon": WAFS_LON,
         "flow_node": FLOW_NODE, "flow_lat": FLOW_LAT, "min_edr": WAFS_MIN, "no_data": MIRROR_NO_DATA, "thresholds": DEFAULT_THRESHOLDS,
@@ -1235,6 +1416,8 @@ def mirror(out_dir, hours=51, now=None, low=True, site=None):
     }
     if low:
         index["note"] += " Between those levels, from 30,000 ft, NOAA's GFS wind forecast says how the turbulence changes with height."
+    if any(x.get("mid") for x in times):
+        index["note"] += " Half way between two maps WTD works out one more, from NOAA's hourly GFS winds."
     if any(x.get("bumps") for x in times):
         index["note"] += " From 24,000 ft up WTD moves the rough air to where flights were really shaken in air like it (flight data: adsb.lol, ODbL)."
     if has_low:
