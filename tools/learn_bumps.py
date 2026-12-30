@@ -149,7 +149,7 @@ def told(day, workers=3, reports=None):
     return {"said": np.array([r[4] for r in reports], "i1")[k], "said_X": X.astype("float16"), "said_off": off}
 
 
-def day_table(day, workers=3, late=False, rows=None):
+def day_table(day, workers=3, late=False, rows=None, reports=None):
     """One day as arrays: type, wobble, lat, lon, level, inputs, official EDR. late: from the run 24 h earlier."""
     rows = flown(day) if rows is None else rows
     run = day - timedelta(hours=24 if late else 0)
@@ -158,7 +158,7 @@ def day_table(day, workers=3, late=False, rows=None):
     k, X, off = (np.concatenate([x[i] for x in got]) for i in range(3))
     some = np.sort(np.random.default_rng(1).permutation(len(k))[:PLACES])
     whole = lambda a: np.round(a[k][some]).astype("i2")
-    return {**({} if late else told(day, workers)), "type": rows["type"][k][some], "rms": rows["rms"][k][some], "lat": whole(rows["lat"]), "lon": whole(rows["lon"]), "X": X[some].astype("float16"), "off": off[some]}
+    return {**({} if late else told(day, workers, reports)), "type": rows["type"][k][some], "rms": rows["rms"][k][some], "lat": whole(rows["lat"]), "lon": whole(rows["lon"]), "X": X[some].astype("float16"), "off": off[some]}
 
 
 # ---- learning ----
