@@ -468,32 +468,54 @@ def gone(tags):
 
 
 HALL = re.compile(r"terminal|terminál|concourse|\bpier\b|satellite|flugsteig|ターミナル|サテライト|航站|航廈|客运|客運|터미널|탑승|терминал", re.I)
-OTHER = re.compile(r"cargo|carga|freight|fracht|fedex|\bups\b|\bdhl\b|货|貨|\bbus|ferry|parking|car park|parkhaus|hotel|former|hangar|fire station", re.I)
+OTHER = re.compile(r"\bbus|ferry|parking|car park|parkhaus|hotel|former|hangar|fire station", re.I)
 NOT = {"parking", "hotel", "warehouse", "train_station", "roof", "bridge_structure", "industrial", "hangar", "service", "garage", "office"}
 
 
 def a_hall(tags, g, gates):
     """Is a building nobody tagged as a terminal one all the same: named like one with a gate at it, or with three gates at it?"""
-    if tags["class"] in NOT or OTHER.search(tags["name"] + tags["name:en"]) or g.area < 1000:
+    if tags["class"] in NOT or (FREIGHT.search(tags["name"] + tags["name:en"]) or OTHER.search(tags["name"] + tags["name:en"])) or g.area < 1000:
         return False
     n = sum(g.distance(p) < 35 for p in gates)
     return n > 2 or (n > 0 and bool(HALL.search(tags["name"] + tags["name:en"])))
 
 
+FREIGHT = re.compile(r"cargo|carga|kargo|freight|fracht|\bfr[eê]t\b|\bmerci\b|\bteca\b|fedex|\bfdx\b|\bups\b|\bdhl\b|atlas air|货|貨", re.I)      # not drawn at all
+# A name shows only when it says where passengers go ...
+PLACE = re.compile(r"terminal|terminál|concourse|\bpier\b|-pier|\bpir\b|\bpíer\b|satellit|flugsteig|a[ée]rogare|\bgates?\b|^airside|boarding area|preembarque|"
+                   r"\bhall [a-z0-9]\b|^t-?\d|^orly \d|espigón|mòdul|^modul|^domestic|^international|schengen|^arriv|^depart|embarque", re.I)
+# ... and isn't one of these: private jets, helicopters, governments and air forces, the ways between terminals, desks and halls inside them, what is gone
+OTHERS = re.compile(r"\bvv?ip\b|business|general aviation|aviation général|aviac|aviaç|aviazione|d.affaires?|aviation|corporat|private|\bfbo\b|\bgat?\b|gat-|jetex|"
+                    r"\bjets?\b|royal|executive|aero ?club|signature|hangar|tower|remote|helic|helik|heliport|bristow|\bchc\b|\bnhv\b|petrobras|aramco|ongc|hydro-qu|intel corp|"
+                    r"government|temrinal|presid|regierung|emiri|militar|\bamc\b|usaf|norfolk|squadron|autoridades|quân|tango|janet|cruise|contrôle|"
+                    r"bridge|\blink\b|liaison|connect|starwalk|flags|greeters|customs|ticket|baggage|luggage|check-in|rental|parking|\bbus|conexi|pasarela|passerelle|"
+                    r"\bold\b|former|original|vecchio|velho|moderni|extension|extention|\bterminal \d{3}|\bb420\b|airail|operations", re.I)
+
+
+WORDS = ("schengen", "non-schengen", "north", "south", "east", "west")
+
+
 def name_of(tags):
-    """A terminal's short name: "Changi Airport Terminal 2" is "Terminal 2"."""
+    """A terminal's short name: "Changi Airport Terminal 2" is "Terminal 2". Empty when it isn't where passengers board."""
     n = next((x for x in (tags.get("name:en"), tags.get("name")) if x), "")
     n = " ".join(re.sub(r"\(\s*\)", " ", re.sub(r"[^\u0000-\u024f’‘–]+", " ", n)).split()).strip(" -–/")       # "一號客運大樓 Terminal 1" is "Terminal 1"
+    n = re.sub(r"\b(Terminl|Termnial)\b", "Terminal", n)
+    n = re.sub(r"\b(Ariport|Aerpuerto|Settellite)\b", lambda m: {"Ariport": "Airport", "Aerpuerto": "Aeropuerto"}.get(m[0], "Satellite"), n)
+    n = re.sub(r"^\([A-Z]{3}\)[ -]*| \(check-in\)$", "", n, flags=re.I)
+    whole = n
+    n = re.sub(r"^(Terminal(?: \d)?) (?:del? |de l'|do )?(?:Aeropuerto|Aeroporto|Aeroport|Flughafen|Portu Lotniczego)\b.*", r"\1", n)
+    n = re.sub(r"^(Terminal \w{1,2}) .*Airport$", r"\1", n)
+    n = re.sub(r"^.* – (T\d[A-Z]?)$", r"\1", n)
     m = re.search(r"\b(Terminal|Concourse|Pier|Satellite|Aérogare) [A-Z0-9]", n)
     n = n[m.start():] if m else re.sub(r"^.*\bAirport (?=\S)", "", n)
-    n = re.sub(r" ?\(.*?\)$", "", n)
-    if re.search(r"\b(VIP|Business|General Aviation|Aviation Générale|Private|FBO|Royal|Executive|Aero ?Club|Signature|Jet|Hangar|Tower|Remote)\b", n, re.I):      # not where passengers go: no name
+    n = re.sub(r" ?\(.*?\)$", "", n).strip(" -–/")
+    if re.search(r"\bAirport$|^(Aéroport|Aeropuerto|Aeroporto|Flughafen|Flugplatz|Aerodrom)", n) or not PLACE.search(n) or OTHERS.search(whole):
         n = ""
-    if re.search(r"\bAirport$|^(Aéroport|Aeropuerto|Aeroporto|Flughafen|Flugplatz|Aerodrom)", n):       # the map says where it is already
-        n = ""
-    if not re.search(r"[A-Za-z]", n) and tags.get("ref"):
+    if not n and not OTHERS.search(whole) and (re.fullmatch(r"[A-Za-z]?\d?[A-Za-z]?", tags.get("ref") or "-") or (tags.get("ref") or "").lower() in WORDS):
         n = "Terminal " + tags["ref"]
-    return n if 1 < len(n) <= 40 and re.search(r"[A-Za-z]", n) else ""
+    n = "Terminal" if n in ("TERMINAL", "Terminal de") else n
+    n = n[:1].upper() + n[1:]
+    return n if 1 < len(n) <= 40 else ""
 
 
 def pack(points):
@@ -542,7 +564,7 @@ def build(o, ground, buildings):
         if g.area > 300 and area.contains(g.centroid) and not gone(tags or {}):
             if not tags:
                 maybe.append((name_of(seen) if HALL.search(seen["name"] + seen["name:en"]) else "", seen, g))
-            elif not re.search(r"cargo|carga|freight|fracht|fedex|\bups\b|\bdhl\b|货|貨", f'{tags.get("name:en")} {tags.get("name")}', re.I):
+            elif not FREIGHT.search(f'{tags.get("name:en")} {tags.get("name")}'):
                 halls.append((g.area, name_of(tags), g))
     known = shapely.union_all([g for _, _, g in halls]) if halls else None
     for name, seen, g in maybe:

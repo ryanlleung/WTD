@@ -2730,15 +2730,15 @@ function warmPool() {                     // made as early as possible, so they 
 }
 // The highest value in the 3x3 map pixels round a place (about 60 km either side), in
 // layer k of a tile. null outside the maps or where there is no storm image.
-function tileValue(t, k, lat, lon) {
+function tileValue(t, k, lat, lon, storm) {   // storm: the storm cover, turned the right way round (coverOf)
   if (Math.abs(lat) > WX.lat) return null;
   const [w, h] = WX.size, merc = la => Math.log(Math.tan(Math.PI / 4 + la * rad / 2)), top = merc(WX.lat);
   const lo = ((lon + 180) % 360 + 360) % 360 - 180;
   const c = Math.min(w - 1, Math.max(0, Math.floor((lo + WX.lon) / (2 * WX.lon) * w))), r = Math.floor((top - merc(lat)) / (2 * top) * h);
   let m = -1;
   for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
-    const v = t[(k * h + Math.min(h - 1, Math.max(0, r + dr))) * w + (c + dc + w) % w];
-    if (v !== WX.no_data && v > m) m = v;
+    let v = t[(k * h + Math.min(h - 1, Math.max(0, r + dr))) * w + (c + dc + w) % w]; if (v === WX.no_data) continue;
+    if (storm) v = coverOf(v); if (v > m) m = v;
   }
   return m < 0 ? null : m / 100;
 }
@@ -3177,7 +3177,9 @@ function jetAt(lay, ms, k, lat, lon) {
 }
 // ---------- storm tops from satellites and lightning, now (tools/satellite.py): a 0.5 degree picture of the world from
 // 90N and 180W, red = the coldest cloud top in kelvin - 150 where colder than about -48 C, green = GOES lightning flashes in
-// the last 30 min. Shown when the map's moment is within 90 min of the pictures, under the turbulence.
+// the last 30 min. The lightning shows when the map's moment is within 90 min of the pictures. The purple goes over to NOAA's
+// forecast storm cloud (the plane after the levels in each forecast file) from 30 to 90 min away, and is the forecast alone at
+// every other time and where these satellites don't see (Ryan, 30 Dec: "The purple only appears when the slider is ... near that area").
 let SAT = null, SGEN = 0;
 async function loadSat() {
   try {
@@ -3194,13 +3196,47 @@ async function loadSat() {
 }
 const satOn = ms => ov("storm") && SAT && Math.abs(ms - SAT.at) <= 90 * 60000;
 const satIx = (la, lo) => Math.min(SAT.h - 1, Math.max(0, Math.floor((90 - la) / SAT.step))) * SAT.w + (Math.floor((((lo + 180) % 360) + 360) % 360 / SAT.step) % SAT.w);
+const satShare = ms => satOn(ms) ? Math.min(1, (90 - Math.abs(ms - SAT.at) / 60000) / 60) : 0;   // how much of the purple is the satellites', the rest is the forecast
+// What each satellite sees: up to 75 degrees from straight above, as tools/satellite.py keeps it, which is 66.6 degrees along the ground from the place under it.
+const SATLON = { "Himawari-9": 140.7, "GOES-19": -75.2, "GOES-18": -137.2 }, satSees = (la, lo) => Object.keys(SAT.meta.images || SATLON).some(n => n in SATLON && Math.cos(la * rad) * Math.cos((lo - SATLON[n]) * rad) > .397);
+// How strongly storms are drawn, 0 to 170 (U.storm): by the coldness of the top, or by the forecast's cover. In NOAA's picture of
+// that cover the light greys are the most and the dark ones the least, the reverse of what the files say (20 to 100): on 30 Dec
+// the satellites saw a cold top in 66% of the cells marked 20 in the tropics, 46% of those marked 36 and 20% of those marked 60 to 100.
+const topInk = v => 50 + Math.round(Math.min(1, Math.max(0, (75 - v) / 30)) * 120), coverOf = v => v && v !== 255 ? 120 - v : 0, COVERINK = Uint8Array.from({ length: 256 }, (_, v) => { const c = coverOf(v); return c ? 40 + (c - 20) * .8 : 0; });
+// Round shapes instead of the 0.5 degree squares (Ryan, 30 Dec: "quite blocky"): each cell with the ones round it (1 2 1, twice).
+// A storm of one cell would be lost in that: once round is kept where it is more. U.storm then gives the shape its edge.
+function inkRound(v, nx, ny) {
+  let a = v, one = null; const b = new Uint16Array(nx * ny);
+  for (let q = 0; q < 2; q++) { const o = new Uint8Array(nx * ny); b.fill(0);
+    for (let y = 0, i = 0; y < ny; y++) for (let x = 0; x < nx; x++, i++) { const c = a[i]; if (!c) continue; b[i] += 2 * c; b[x ? i - 1 : i + nx - 1] += c; b[x < nx - 1 ? i + 1 : i - nx + 1] += c; }
+    for (let y = 0, i = 0; y < ny; y++) for (let x = 0; x < nx; x++, i++) { const t = (y ? b[i - nx] : b[i]) + 2 * b[i] + (y < ny - 1 ? b[i + nx] : b[i]); if (t) o[i] = t >> 4; }
+    one = a; a = o; }
+  for (let i = 0; i < a.length; i++) if (one[i] > a[i]) a[i] = one[i];
+  return a;
+}
+const FCINK = new WeakMap();
+function coverPlane(lay, T) {           // a forecast map's storms, per layer cell, rows from the south; worked out once a map
+  let c = FCINK.get(T); if (c && c.id === lay.id) return c.v;
+  const o = D.levels_fl.length * lay.plane; if (!T || T.length < o + lay.plane || T[o] === 255) return null;
+  const v = new Uint8Array(lay.nx * lay.ny); for (let y = 0, n = 0; y < lay.ny; y++) { const rb = o + lay.rowOff[y]; for (let x = 0; x < lay.nx; x++, n++) v[n] = COVERINK[T[rb + lay.cols[x]]]; }
+  c = { id: lay.id, v: inkRound(v, lay.nx, lay.ny) }; FCINK.set(T, c); return c.v;
+}
 let SATP = { key: "" };
-function satPlane(lay, ms) {            // cold tops per layer cell (kelvin - 150, 0 = none), rows from the south
+function satPlane(lay, ms) {            // per layer cell, rows from the south: 0 not seen, 1 seen and no storm, else topInk
   if (!satOn(ms)) return null;
   const key = lay.id + "|" + SGEN; if (SATP.key === key) return SATP.v;
-  const v = new Uint8Array(lay.nx * lay.ny);
-  for (let y = 0; y < lay.ny; y++) for (let x = 0; x < lay.nx; x++) v[y * lay.nx + x] = SAT.top[satIx(lay.la0 + (y + 0.5) * lay.step, lay.lo0 + (x + 0.5) * lay.step)];
+  const { nx, ny } = lay, u = new Uint8Array(nx * ny), at = (y, x) => [lay.la0 + (y + 0.5) * lay.step, lay.lo0 + (x + 0.5) * lay.step];
+  for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) { const t = SAT.top[satIx(...at(y, x))]; if (t) u[y * nx + x] = topInk(t); }
+  const v = inkRound(u, nx, ny); for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) if (!v[y * nx + x] && satSees(...at(y, x))) v[y * nx + x] = 1;
   SATP = { key, v }; return v;
+}
+// The storms of a moment, for layerImage and layerFine: a function of a layer cell (rows from the south), or null.
+// Q: layPair's. The forecast fades from one map to the next; a map without its storm picture yet (all 255) leaves it to the other.
+function stormInk(lay, Q, ms) {
+  if (!ov("storm")) return null;
+  const a = Q.a && coverPlane(lay, Q.a), b = Q.b && coverPlane(lay, Q.b), A = a || b, B = b || a, w = a && b ? Q.w : 0, S = satPlane(lay, ms), s = S ? satShare(ms) : 0, far = ms > lay.T[lay.T.length - 1] ? .5 : 1;   // past the last map it is held, so paler
+  if (!A && !S) return null;
+  return n => { const t = S ? S[n] : 0, x = A ? A[n] : 0, y = B ? B[n] : 0, f = (x + (y - x) * w) * far; return t ? f + ((t > 1 ? t : 0) - f) * s : f; };
 }
 function boltAt(g, x, y) {               // a small lightning bolt
   g.beginPath(); g.moveTo(x + 1.5, y - 5); g.lineTo(x - 2.5, y + 0.8); g.lineTo(x, y + 0.8); g.lineTo(x - 1.5, y + 5); g.lineTo(x + 2.5, y - 0.8); g.lineTo(x, y - 0.8); g.closePath(); g.fill(); g.stroke();
@@ -3231,7 +3267,7 @@ const rgbOf = c => { const n = (String(c).match(/-?\d*\.?\d+/g) || [0, 0, 0]).sl
 // win: [c0, c1, r0, r1], the cells wanted (columns, and rows from the north), or none for the whole
 // world (the globe needs it all). Only those cells, plus a quarter as much again round them so small
 // drags don't rebuild it, are worked out; the rest of the picture is left empty.
-const layerKey = (lay, k, when) => [lay.id, k, Math.round(when / 60000) * 60000, [1, 2, 3].map(c => catColor(c)).join(), layHas(lay), ov("maybe"), ov("cloud"), ov("jet") && k >= JET_FL ? "j" + JGEN : "", satOn(when) ? "s" + SGEN : ""].join("|");
+const layerKey = (lay, k, when) => [lay.id, k, Math.round(when / 60000) * 60000, [1, 2, 3].map(c => catColor(c)).join(), layHas(lay), ov("maybe"), ov("cloud"), ov("jet") && k >= JET_FL ? "j" + JGEN : "", ov("storm") ? "s" + SGEN : ""].join("|");
 // Colours by EDR x 100 (0-255), shaded within each category as Turbli shades its map, with the steps
 // between categories kept. Air the forecast before this one had smoother ("less sure") keeps its colour and gets
 // light stripes (paler, before 27 Dec, it looked like a hole in the patch). Paler: past the last map ("less"), WTD's own
@@ -3256,7 +3292,7 @@ function edrLut() {
   LUT = { key, rgb, sure: Uint32Array.from(rgb, a => pack(a, dk ? 205 : 170)), less: Uint32Array.from(rgb, a => pack(a, dk ? 72 : 56)), est: Uint32Array.from(rgb, a => pack(a, dk ? 150 : 125)),   // est: WTD's estimate below the official maps
           halo: Uint32Array.from([[0, 0, 0], ...c], (a, k) => k ? pack(a, dk ? 60 : 45) : 0),
           cloud: Uint32Array.from([0, dk ? [203, 213, 225] : [100, 116, 139], dk ? [186, 230, 253] : [71, 85, 105]], (a, k) => k ? pack(a, dk ? 95 : 120) : 0),   // 1 cloud, 2 icy cloud
-          storm: Uint32Array.from({ length: 256 }, (_, v) => v ? pack(dk ? [240, 171, 252] : [192, 38, 211], Math.round((dk ? 70 : 50) + Math.min(1, Math.max(0, (225 - 150 - v) / 30)) * (dk ? 120 : 120))) : 0),   // storm tops by coldness
+          storm: Uint32Array.from({ length: 256 }, (_, v) => v ? pack(dk ? [240, 171, 252] : [192, 38, 211], Math.round(Math.min(1, Math.max(0, (v - 28) / 10)) * (dk ? v + 20 : v))) : 0),   // by stormInk; nothing up to 28 and all of it from 38, a clean edge as the turbulence has
           /* faint, from nothing at its edge: it isn't turbulence */ jet: Uint32Array.from({ length: 256 }, (_, v) => v < JET_KT ? 0 : pack(dk ? [196, 181, 253] : [124, 58, 237], Math.round(6 + Math.min(1, (v - JET_KT) / 80) * (dk ? 80 : 66)))) };
   return LUT;
 }
@@ -3298,7 +3334,7 @@ function layerImage(lay, k, when, win) {
   // the forecast before this one, at the nearer time and level: 0 = same category (or none), else 1 + its category
   const Tn = Q.first ? Q.a : Q.b, pv = lay.pp && Tn.length >= (lay.pp + LL.length) * P ? (lay.pp + (wj < 0.5 ? j0 : j1)) * P : -1;
   const co2 = cloudOff(lay, k, Tn), cl = U.cloud;
-  const J = jetPlane(lay, minute, k), jl = U.jet, SP = satPlane(lay, minute), sl = U.storm;
+  const J = jetPlane(lay, minute, k), jl = U.jet, SI = stormInk(lay, Q, minute), sl = U.storm;
   const cv = LIMG.cv || document.createElement("canvas"), cx = cv.getContext("2d");
   if (cv.width !== nx || cv.height !== ny) { cv.width = nx; cv.height = ny; } else cx.clearRect(0, 0, nx, ny);
   const im = cx.createImageData(w, h), d = new Uint32Array(im.data.buffer), M = new Uint8Array(w * h), sure = U.sure, est = D.est_below_fl && k < D.est_below_fl; let N = null;
@@ -3315,7 +3351,7 @@ function layerImage(lay, k, when, win) {
       const a = A[o0 + ia], b = A[o1 + ia], c = B[o0 + ib], e = B[o1 + ib], q = pv >= 0 ? Tn[pv + (Q.first ? ia : ib)] : 0;
       const cw = co2 >= 0 ? Tn[co2 + i] : 0; if (cw && cw < 3) d[out + cc] = cl[cw];   // cloud, under any turbulence
       if (J) { const jv = J[(ny - 1 - r0 - rr) * nx + c0 + cc]; if (jv >= JET_KT) d[out + cc] = jl[jv]; }   // the jet stream, under it too
-      if (SP) { const sv = SP[(ny - 1 - r0 - rr) * nx + c0 + cc]; if (sv) d[out + cc] = sl[sv]; }   // storm tops from the satellites, over the jet
+      if (SI) { const sv = SI(yy * nx + c0 + cc) | 0; if (sv > 28) d[out + cc] = sl[sv]; }   // storms, over the jet
       if ((a | b | c | e | q) === 0) continue;   // most of the world: nothing at either level or time
       let mx = a > b ? a : b; if (c > mx) mx = c; if (e > mx) mx = e;
       if (mx < l0) { if (q > 1) M[out + cc] = q - 1; continue; }   // the forecast before had rough air here
@@ -3381,8 +3417,8 @@ function layerFine(lay, k, when, win, sub) {
   const C = co2 >= 0 ? new Uint8Array(w * h) : null, CF = C ? new Uint8Array(w * h) : null, cl = U.cloud, wA = Math.round(255 * (1 - Q.w)), wB = 255 - wA;
   const J0 = jetPlane(lay, minute, k), J = J0 ? new Uint8Array(w * h) : null, jl = U.jet;
   if (J) for (let rr = 0; rr < h; rr++) J.set(J0.subarray((ny - 1 - r0 - rr) * nx + c0, (ny - 1 - r0 - rr) * nx + c1), rr * w);
-  const SP0 = satPlane(lay, minute), SPw = SP0 ? new Uint8Array(w * h) : null, sl = U.storm;
-  if (SPw) for (let rr = 0; rr < h; rr++) SPw.set(SP0.subarray((ny - 1 - r0 - rr) * nx + c0, (ny - 1 - r0 - rr) * nx + c1), rr * w);
+  const SI = stormInk(lay, Q, minute), SPw = SI ? new Uint8Array(w * h) : null, sl = U.storm;
+  if (SPw) for (let rr = 0; rr < h; rr++) { const o = (ny - 1 - r0 - rr) * nx; for (let cc = c0; cc < c1; cc++) SPw[rr * w + cc - c0] = SI(o + cc); }
   for (let rr = 0; rr < h; rr++) {          // each cell: its value, whether less sure, and (for "maybe") the worst nearby
     const yy = ny - 1 - r0 - rr, rb = ro[yy], out = rr * w;
     for (let cc = 0; cc < w; cc++) {
@@ -3420,10 +3456,9 @@ function layerFine(lay, k, when, win, sub) {
         if ((ca | cb | cc2 | ce) && (ca + (cb - ca) * t) * (1 - ty) + (cc2 + (ce - cc2) * t) * ty >= 127.5) {
           d[out + px] = cl[C[n] || Math.max(C[ya + xa[px]], C[ya + xb[px]], C[yb + xa[px]], C[yb + xb[px]])]; continue; }
       }
-      if (SPw) {                           // storm tops: the nearest cell, its edge blended as the cloud's
+      if (SPw) {                           // storms, blended between the cells
         const sa = SPw[ya + xa[px]], sb = SPw[ya + xb[px]], sc = SPw[yb + xa[px]], se = SPw[yb + xb[px]];
-        if ((sa | sb | sc | se) && ((sa ? 1 : 0) + ((sb ? 1 : 0) - (sa ? 1 : 0)) * t) * (1 - ty) + ((sc ? 1 : 0) + ((se ? 1 : 0) - (sc ? 1 : 0)) * t) * ty >= 0.5) {
-          const sn = SPw[n] || Math.max(sa, sb, sc, se); d[out + px] = sl[sn]; continue; }
+        if (sa | sb | sc | se) { const sv = (sa + (sb - sa) * t) * (1 - ty) + (sc + (se - sc) * t) * ty; if (sv > 28) { d[out + px] = sl[sv | 0]; continue; } }
       }
       if (J) {                             // the jet stream, its speed blended
         const v = (J[ya + xa[px]] + (J[ya + xb[px]] - J[ya + xa[px]]) * t) * (1 - ty) + (J[yb + xa[px]] + (J[yb + xb[px]] - J[yb + xa[px]]) * t) * ty;
@@ -4417,7 +4452,7 @@ function showPick(st, when, H) {
       if (hc > 0) head += minute > lay.T[lay.T.length - 1] || est || (prevOk && qc < hc) ? ", less sure" : prevOk && hc !== 2 ? ", likely" : "";
       else if (maybe) head += `, maybe ${CATS[maybe].toLowerCase()}`;
       else if (hc === 0 && !rough.length) head += " at every height";
-      const S2 = wt < 0.5 ? A : B; if (S2 && S2.length >= (LL.length + 1) * lay.plane && px(S2, LL.length) > 0) lines.push("Storm cloud");
+      const S2 = wt < 0.5 ? A : B; if (S2 && S2.length >= (LL.length + 1) * lay.plane && px(S2, LL.length) > 0 && !(satShare(when) >= .5 && satSees(lat, lon))) lines.push("Storm cloud");
       const WL = WX && WX.wx_planes && WX.wx_levels_fl;   // cloud and icing at the nearest wx level, the weather at the ground
       if (WL && S2 && S2.length >= (WX.wx_planes + WL.length + 1) * lay.plane) {
         let jw = 0; for (let n = 1; n < WL.length; n++) if (Math.abs(WL[n] - k) < Math.abs(WL[jw] - k)) jw = n;
@@ -5187,8 +5222,9 @@ function unline(s) {                       // pairs of whole numbers from their 
 function waysOf(j, nm, from, to) {
   const P = (j || {})[from + to]; if (!P) return null;
   const rows = nm && P[nm] || [], tk = (r, other) => ({ day: Math.abs(r[0]) * 1000, src: "adsb.lol", ac: r[2], pts: unline(r[3]).map(([a, b]) => [a / 100, b / 100]), prof: unline(r[4]).map(([f, l]) => [f / 1000, l * 10]), ...(other ? { other: true } : {}) });
-  const own = rows.filter(r => r[3]).map(r => tk(r));
-  const rest = Object.keys(P).filter(n => n !== nm).flatMap(n => P[n].slice(0, n ? 1 : 4)).filter(r => r[3]).sort((a, b) => Math.abs(b[0]) - Math.abs(a[0])).slice(0, own.length ? 4 : 8).map(r => tk(r, true));
+  const own = rows.filter(r => r[3]).map(r => tk(r)), good = t => trackOk(t.pts.map(([lat, lon]) => ({ lat, lon }))), first = (a, b) => good(b) - good(a) || b.day - a.day;
+  // the others: of each number the newest path that can be followed, else its newest; those that can be followed first
+  const rest = Object.keys(P).filter(n => n !== nm).flatMap(n => P[n].filter(r => r[3]).map(r => tk(r, true)).sort(first).slice(0, n ? 1 : 4)).sort(first).slice(0, own.some(good) ? 4 : 8);
   if (!own.length && !rest.length) return null;
   return { flight: nm, from, to, fetched: 1, tracks: [...own, ...rest], levels: [], flown: rows.filter(r => r[0] > 0).map(r => [r[0], r[1] || null]), planes: rows.filter(r => r[2]).map(r => [Math.abs(r[0]) * 1000, r[2]]), pair: !own.length };
 }
@@ -5323,7 +5359,12 @@ async function buildWorld(lead = "") {
     if (nm) try { file = await (named || trackFile(nm)); if (file && (file.from !== WF.from.code || file.to !== WF.to.code)) file = null; } catch (e) { file = undefined; }
     const near = await ready; if (near && !near.pair && !(file && file.tracks.length)) file = near;
     if (file === null && byPair && byPair !== nm) try { pairFile = await recentTracks(byPair, WF.from.code, WF.to.code); if (pairFile) { file = pairFile; nm = byPair; } } catch (e) {}
-    if (near && !(file && file.tracks.length) && near.tracks.some(t => fitsEnds(t, WF.from, WF.to) && trackOk(whole(t)))) file = near;   // others on the route, better than waiting
+    const good = t => t.hand || fitsEnds(t, WF.from, WF.to) && trackOk(whole(t));
+    if (near && near.tracks.some(good) && !(file && file.tracks.some(good))) {   // nothing to follow in the file kept for it: what others on the route flew
+      const f = file && file.tracks.length ? { ...file, tracks: [...file.tracks, ...near.tracks] } : near;
+      if (file && file === pairFile && f !== near) pairFile = f;
+      file = f;
+    }
     if (run !== worldRun) return;
     if (file && file !== pairFile && Array.isArray(file.flown)) flown = file.flown;   // another number's paths, never its times
     const planes = file && file !== pairFile ? planesOf(file) : [];
@@ -5337,7 +5378,7 @@ async function buildWorld(lead = "") {
         if (file === undefined) throw new Error("no answer");
         const got = file;
         tracks = got ? got.tracks.filter(t => t && Array.isArray(t.pts) && t.pts.length && fitsEnds(t, WF.from, WF.to)) : [];
-        tracks = [...tracks.filter(t => t.hand), ...tracks.filter(t => !t.hand).map(t => [(t.other ? 0 : 8) + (trackOk(whole(t)) ? 4 : 0) + Math.round(trackCover(whole(t)) * 4), t]).sort((a, b) => b[0] - a[0] || b[1].day - a[1].day).map(x => x[1])];   // the fullest first, then the newest
+        tracks = [...tracks.filter(t => t.hand), ...tracks.filter(t => !t.hand).map(t => [(trackOk(whole(t)) ? 16 : 0) + (t.other ? 0 : 8) + Math.round(trackCover(whole(t)) * 4), t]).sort((a, b) => b[0] - a[0] || b[1].day - a[1].day).map(x => x[1])];   // those that can be followed first (another flight's too, when this one's can't), then its own, the fullest, the newest
         if (tracks.length) {
           const flown = whole(tracks[0]), cover = trackCover(flown);
           if (tracks[0].hand) { path = flown; kind = "track"; throw { sparse: "Route: entered by hand.", done: true }; }
@@ -5375,7 +5416,7 @@ async function buildWorld(lead = "") {
       const out = !want(i), t = out ? null : await loadTile(WX.times[i].file), hf = t && was && WX.times[i - 1].mid, th = hf ? await loadTile(hf).catch(() => null) : null;
       if (hf && !th) lost = true;
       edr.push(route.map(p => L.map((_, k) => out ? null : tileBumps(t, k, p.lat, p.lon))));
-      cb.push(route.map(p => out ? null : tileValue(t, L.length, p.lat, p.lon)));
+      cb.push(route.map(p => out ? null : tileValue(t, L.length, p.lat, p.lon, true)));
       hi.push(out ? null : route.map(p => L.map((_, k) => tileNear(t, k, p.lat, p.lon, 3))));
       pc.push(out || !WX.times[i].prev_run ? null : route.map(p => L.map((_, k) => tilePrev(t, k, p.lat, p.lon))));
       // below the official maps: cloud and icing at each wx level, then the weather at the ground (the worst in the 3x3 pixels)
@@ -5422,7 +5463,7 @@ function worldEdited(id) {
 }
 // What a built flight depends on: the forecast files and the flight. The same again means
 // the saved flight is still right and only the map layer needs reading.
-const BUILD = 16;                          // bump when buildWorld changes what it makes, so saved flights are built again
+const BUILD = 18;                          // bump when buildWorld changes what it makes, so saved flights are built again
 const worldSig = () => JSON.stringify([BUILD, WX && WX.generated_utc, WX && WX.times.map(x => x.file + (x.mid || "")).join(), WF, hereSig()]);
 let layerFor = null, loaded = false;
 function layerNow() {                      // the map layer for the saved flight, without building it again
