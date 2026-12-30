@@ -687,7 +687,7 @@ let rq = 0, mq = 0;                        // redraws asked for by things arrivi
 const renderSoon = () => { if (!rq) rq = requestAnimationFrame(() => { rq = 0; render(); }); };
 // Dragging, zooming, the map's sliders and taps change only the map: it alone is drawn
 // again, once per frame, without the chart and the text under it.
-const mapSoon = () => { if (!mq && !rq) mq = requestAnimationFrame(() => { mq = 0; if (D) drawMap(current(), true); }); };
+const mapSoon = () => { if (!mq && !rq) mq = requestAnimationFrame(t => { mq = 0; if (!D) return; drawMap(current(), true); slowWatch(t); }); };
 function dataSync() {                      // the forecast's age on the refresh button, and what Setup says about it
   const T = D.thresholds, runMs = Date.parse(D.source.run_utc.replace(/Z$/, ":00Z")), ageH = (Date.now() - runMs) / 3.6e6;
   { const ok = load("wtd:offok") === offKey(), known = isFinite(ageH) && ageH >= 0, f = $("fresh"), age = known ? `${Math.round(ageH)} h` : "—";   // the refresh button: the forecast's age, and a green tick once this flight is saved for offline
@@ -775,8 +775,22 @@ function render() {
   sectionIfSeen(st); drawMap(st); listPatches(st);
 }
 
-function sizeCanvas(cv) {                  // a fresh drawing surface; the memory behind it is only replaced when the size changes
-  const r = cv.parentElement.getBoundingClientRect(), dpr = window.devicePixelRatio || 1, w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
+// How many pixels a point the maps are drawn with. A computer with a 4K screen and slow graphics can't fill all of them many times a
+// second (30 Dec): there, where pictures keep coming late, they are drawn with fewer, a step at a time, and stay so for a day on that
+// screen. Never while they are quick, and never on a phone. The words keep at least one pixel a point; what the graphics chip draws can have fewer.
+const QL = { n: 0, gaps: [], last: 0, k: "wtd:slow", id: () => screen.width + "x" + screen.height + "x" + (devicePixelRatio || 1) }, QSTEP = [1, 2 / 3, 0.5, 0.35];
+try { const q = JSON.parse(localStorage.getItem(QL.k)); if (q && q.id === QL.id() && Date.now() - q.at < 864e5) QL.n = Math.max(0, Math.min(QSTEP.length - 1, q.n | 0)); } catch (e) { }
+const slowNow = () => WIDE.matches && QL.n > 0, manyPx = () => WIDE.matches && innerWidth * innerHeight * Math.pow(devicePixelRatio || 1, 2) > 4e6;   // the chip works out each point four times for smooth edges: too much at this size, and points this small hardly need it
+const dprNow = chip => { const d = devicePixelRatio || 1; return slowNow() ? Math.max(chip ? 0.5 : Math.min(1, d), d * QSTEP[QL.n]) : d; };
+function slowWatch(t) {                    // t: when this picture's turn came. Only pictures right after one another count, as in a drag
+  if (!WIDE.matches || t === QL.last || QL.n >= (viewNow() === "flat" || GG.failed ? 1 : QSTEP.length - 1)) return;   // the flat map has only the first step to give
+  const gap = t - QL.last; QL.last = t; if (QL.on) { if (gap < 1500) QL.gaps.push(gap); } QL.on = false; requestAnimationFrame(() => { QL.on = true; });
+  if (QL.gaps.length < 15) return;
+  const mid = QL.gaps.sort((a, b) => a - b)[7]; QL.gaps = []; if (mid <= 50) return;
+  QL.n++; try { localStorage.setItem(QL.k, JSON.stringify({ id: QL.id(), at: Date.now(), n: QL.n })); } catch (e) { } mapSoon(); v3Soon();
+}
+function sizeCanvas(cv, dpr = window.devicePixelRatio || 1) {   // a fresh drawing surface; the memory behind it is only replaced when the size changes
+  const r = cv.parentElement.getBoundingClientRect(), w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
   const g = cv.getContext("2d");
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; cv.style.height = r.height + "px"; }
   else if (g.reset) g.reset(); else { cv.width = w; }
@@ -1704,7 +1718,7 @@ function apView(cv, p, pts) {
   const box = [1 / ky, p.o[1] - ox / kx, p.o[1] + (W - ox) / kx, p.o[0] - (H - oy) / ky, p.o[0] + oy / ky], tf = shift => g.transform(kx, 0, 0, -ky, ox + (shift - p.o[1]) * kx, oy + p.o[0] * ky);
   g.fillStyle = css("--sea"); g.fillRect(0, 0, W, H); g.fillStyle = css("--land"); landFill(g, ...box, tf);
   if (ov("terrain")) {
-    terrFill(g, ...box, tf);
+    terrFill("air", g, ...box, tf);
     const t = apTerr(p.code);              // finer round the airport, over the map's own
     if (t) { g.imageSmoothingQuality = "high"; g.drawImage(terrShade(t), 1, 1, t.n, t.n, X(-t.m), Y(t.m), 2 * t.m * s, 2 * t.m * s); }
   }
@@ -2244,7 +2258,7 @@ gMove(dx, dy, MV.gR || 150); mapSoon(); return;
 // quick: a redraw for a gesture on the map, without the text under it. With the globe on,
 // only the globe is drawn; the flat map's parts are skipped.
 function drawMap(st, quick) {
-  const [gMap, W, H] = sizeCanvas($("map")), P = D.points, g = gMap, flat = viewNow() === "flat";
+  const [gMap, W, H] = sizeCanvas($("map"), dprNow()), P = D.points, g = gMap, flat = viewNow() === "flat";
   const lonsU = [P[0].lon]; for (let i = 1; i < P.length; i++) { const d = ((P[i].lon - lonsU[i - 1] + 540) % 360) - 180; lonsU.push(lonsU[i - 1] + d); }
   const lats = P.map(p => p.lat), m = 3;
   const la0 = Math.min(...lats) - m, la1 = Math.max(...lats) + m, lo0 = Math.min(...lonsU) - m, lo1 = Math.max(...lonsU) + m;
@@ -2298,8 +2312,9 @@ function drawMap(st, quick) {
   if (flat) {
   {                                        // one shape in degrees, drawn scaled for each copy of the world on screen; finer as it zooms in
     g.fillStyle = css("--land");
+    if (WIDE.matches) flatGround(g, W, H, s, k0, lo0 - ox / (k0 * s), la1 + oy / s, dprNow()); else {
     const area = [1 / s, lo0 - ox / (k0 * s), lo0 + (W - ox) / (k0 * s), la1 - (H - oy) / s, la1 + oy / s, shift => g.transform(k0 * s, 0, 0, -s, ox + (shift - lo0) * k0 * s, oy + la1 * s)];
-    landFill(g, ...area); if (ov("terrain")) terrFill(g, ...area); waterFill(g, ...area);
+    landFill(g, ...area); if (ov("terrain")) terrFill("map", g, ...area); waterFill(g, ...area); }
   }
   const snap = !lay && snapFits(st, when) ? SNAP : null, geo = lay || (snap && snap.meta.geo);
   if (geo) {
@@ -3387,7 +3402,7 @@ let STRIPES = null, STRIPET = null;
 function drawStripes(g, W, H, x0, y0, s, rects, put) {   // x0, y0: a place on the ground, on screen; s: points a degree; rects: where there are any; put(c) draws the mask
   let a = W, b = H, e = 0, f = 0; for (const r of rects) { a = Math.min(a, r[0]); b = Math.min(b, r[1]); e = Math.max(e, r[2]); f = Math.max(f, r[3]); }
   a = Math.max(0, Math.floor(a) - 1); b = Math.max(0, Math.floor(b) - 1); e = Math.min(W, Math.ceil(e) + 1); f = Math.min(H, Math.ceil(f) + 1); if (e <= a || f <= b) return;   // only that part of the screen is worked on
-  const dpr = Math.min(1.5, devicePixelRatio || 1), c = STRIPES || (STRIPES = document.createElement("canvas")), w = Math.ceil(W * dpr), h = Math.ceil(H * dpr), x = c.getContext("2d"), cw = Math.min(w, Math.ceil((e - a) * dpr)), ch = Math.min(h, Math.ceil((f - b) * dpr));
+  const dpr = Math.min(1.5, dprNow()), c = STRIPES || (STRIPES = document.createElement("canvas")), w = Math.ceil(W * dpr), h = Math.ceil(H * dpr), x = c.getContext("2d"), cw = Math.min(w, Math.ceil((e - a) * dpr)), ch = Math.min(h, Math.ceil((f - b) * dpr));
   if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
   x.save(); x.beginPath(); x.rect(0, 0, cw, ch); x.clip(); x.clearRect(0, 0, cw, ch);
   x.setTransform(dpr, 0, 0, dpr, -a * dpr, -b * dpr); x.imageSmoothingEnabled = true; put(x);
@@ -3625,7 +3640,7 @@ function hazIcon(g, kind, x, y, col) {
 const V3R = 1 / rad;                       // the Earth's radius in degrees, the view's unit of length
 const V3 = { az: null, el: 0.62, z: 1, px: 0, py: 0, stale: true, key: "" };   // turn (null: side-on to the route), tilt (radians; 0 side-on), zoom, offset
 let V3IMG = { key: "" }, V3FLAT = { key: "" }, v3q = 0;
-const v3Soon = () => { if (!v3q) v3q = requestAnimationFrame(() => { v3q = 0; if (D) draw3D(current(), true); }); };
+const v3Soon = () => { if (!v3q) v3q = requestAnimationFrame(t => { v3q = 0; if (D) { draw3D(current(), true); if (viewNow() === "3d") slowWatch(t); } }); };
 function v3Region(lay) {                  // the cells round the route, columns [x0, x1) and rows [y0, y1) from the south
   const P = D.points, lonsU = [P[0].lon]; for (let i = 1; i < P.length; i++) lonsU.push(lonsU[i - 1] + ((P[i].lon - lonsU[i - 1] + 540) % 360) - 180);
   // the layer's columns run 360° from lay.lo0: put the route on them (while a flight is turned round, the layer is still the other way's)
@@ -3808,7 +3823,7 @@ function v3Nets(F, T) {                   // triangles (grid units) and their no
 function v3glInit() {
   if (V3GL.gl || V3GL.failed) return V3GL.gl;
   try {
-    const cv = $("v3gl"), gl = cv.getContext("webgl", { antialias: true, premultipliedAlpha: true, alpha: true });
+    const cv = $("v3gl"), gl = cv.getContext("webgl", { antialias: !(slowNow() && manyPx()), premultipliedAlpha: true, alpha: true });
     if (!gl) throw new Error("no WebGL");
     const comp = (t, src) => { const x = gl.createShader(t); gl.shaderSource(x, src); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; };
     const link = (vs, fs) => { const pr = gl.createProgram(); gl.attachShader(pr, comp(gl.VERTEX_SHADER, vs)); gl.attachShader(pr, comp(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(pr); if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr)); return pr; };
@@ -3843,14 +3858,16 @@ function v3glInit() {
   } catch (e) { V3GL.failed = true; return null; }
 }
 // The land and sea round the flight as a picture, by longitude and latitude (v3Frame's box).
-const v3GroundKey = () => { const tOn = ov("terrain"); return [css("--sea"), css("--land"), !!land, LANDGEN, tOn, tOn && TGEN, tOn && texag(), darkNow()].join("|"); };
+const v3GroundDpp = () => { const { g, box } = v3Frame(); return box.lat / Math.round(Math.max(64, Math.min(1024, box.lat * 1100 / (g.a1 - g.a0)))); };
+const v3Terr = () => { const { box } = v3Frame(); return terrWant("v3", v3GroundDpp(), box.lon0, box.lon0 + box.lon, box.lat1 - box.lat, box.lat1); };
+const v3GroundKey = () => { const tOn = ov("terrain"); return [css("--sea"), css("--land"), !!land, LANDGEN, tOn, tOn && v3Terr().sig, tOn && texag(), darkNow()].join("|"); };
 function v3Ground() {
   const { g, box } = v3Frame(), ppd = 1100 / (g.a1 - g.a0), la = Math.max(0, box.lat1 - box.lat, -box.lat1);   // la: its nearest to the equator; as sharp as the screen, within 2,048 across
   const pw = Math.round(Math.max(256, Math.min(2048, box.lon * ppd * Math.cos(la * rad)))), ph = Math.round(Math.max(64, Math.min(1024, box.lat * ppd))), c2 = document.createElement("canvas"); c2.width = pw; c2.height = ph;
   const g2 = c2.getContext("2d"), sx = pw / box.lon, sy = ph / box.lat, tf = shift => g2.setTransform(sx, 0, 0, -sy, (shift - box.lon0) * sx, box.lat1 * sy);
   g2.fillStyle = css("--sea"); g2.fillRect(0, 0, pw, ph);   // the sea shows too: land alone was loose scraps
   g2.fillStyle = css("--land"); landFill(g2, 1 / sy, box.lon0, box.lon0 + box.lon, box.lat1 - box.lat, box.lat1, tf);
-  if (ov("terrain")) { g2.setTransform(1, 0, 0, 1, 0, 0); terrFill(g2, 1 / sy, box.lon0, box.lon0 + box.lon, box.lat1 - box.lat, box.lat1, tf); }
+  if (ov("terrain")) { g2.setTransform(1, 0, 0, 1, 0, 0); terrFill("v3", g2, 1 / sy, box.lon0, box.lon0 + box.lon, box.lat1 - box.lat, box.lat1, tf); }
   g2.setTransform(1, 0, 0, 1, 0, 0); waterFill(g2, 1 / sy, box.lon0, box.lon0 + box.lon, box.lat1 - box.lat, box.lat1, tf);
   return c2;
 }
@@ -3874,11 +3891,8 @@ function v3glDraw(o) {
     // the ground as a mesh: heights stretched so the highest ground reaches about 6,500 ft (at most 4 times, never less than real)
     const sA = gr.a1 - gr.a0, sB = gr.b1 - gr.b0, fit = x => Math.max(24, Math.min(160, Math.round(x / 0.1))), nx = tOn ? fit(sA) : 48, ny = tOn ? fit(sB) : 24;   // enough points to bend with the Earth
     const hg = new Float32Array(nx * ny); let hmax = 0;
-    if (tOn && TIX) for (const lv of box.lon < 30 && box.lat < 30 ? [1, 2] : [1]) {   // ask for the tiles under it (the fine ones for a short flight)
-      const L = TIX.by[lv]; if (!L) continue;
-      for (const sh of [0, -360, 360]) { const a = Math.max(-180, box.lon0 + sh), b = Math.min(180, box.lon0 + box.lon + sh); if (b > a) (terrKeys(L, a, b, box.lat1 - box.lat, box.lat1) || []).forEach(key => terrTile(L, key, true)); }
-    }
-    if (tOn) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const [la, lo] = Fr.geo(gr.a0 + i / (nx - 1) * sA, gr.b1 - j / (ny - 1) * sB), z = terrAt(la, lo, false) || 0; hg[j * nx + i] = z; if (z > hmax) hmax = z; }
+    const lvs = tOn && v3Terr().fine ? [2, 1] : [1];   // the heights from the same level as the picture
+    if (tOn) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const [la, lo] = Fr.geo(gr.a0 + i / (nx - 1) * sA, gr.b1 - j / (ny - 1) * sB), z = terrAt(la, lo, false, lvs) || 0; hg[j * nx + i] = z; if (z > hmax) hmax = z; }
     for (let n = 0; n < 2; n++) { const o = hg.slice(); for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) { const c = j * nx + i; hg[c] = (o[c] * 2 + o[c - 1] + o[c + 1] + o[c - nx] + o[c + nx]) / 6; } }   // hills, not spikes
     const gx = hmax > 0 ? Math.max(1, Math.min(4, 2000 / hmax)) : 1, zm = m => zOf(m * 3.28084 / 100 * gx);
     const vs = new Float32Array((nx - 1) * (ny - 1) * 18); let q = 0;
@@ -3926,7 +3940,7 @@ function draw3D(st, own) {
   V3.stale = false;
   const minute = Math.round(MV.when / 60000) * 60000;   // always every 2,000 ft: fewer layers while the time moved, then more, made the shapes jump
   const G = v3Region(lay), Fr = v3Frame(), N = Fr.n, stp = lay.step, LL = D.levels_fl, top = LL[LL.length - 1], gl3 = !!v3glInit();
-  const L0 = 44, R0 = WIDE.matches ? 108 : 64, [g, W, H] = sizeCanvas($("v3")), dpr = devicePixelRatio || 1;   // room for the height labels on the left and an airport code and the buttons on the right
+  const L0 = 44, R0 = WIDE.matches ? 108 : 64, dpr = dprNow(), [g, W, H] = sizeCanvas($("v3"), dpr);   // room for the height labels on the left and an airport code and the buttons on the right
   // a place on the sphere (n: ahead, left and up, from the Earth's middle) at a height, from the ground at the flight's middle. Heights stand
   // upright: straight out from the Earth, stretched this much, they opened a long flight into a fan. Without the graphics chip, flat
   const pos = gl3 ? (n, z) => [n[0] * V3R, n[1] * V3R, n[2] * V3R - V3R + z] : (n, z) => [Math.atan2(n[0], n[2]) * V3R, Math.asin(Math.max(-1, Math.min(1, n[1]))) * V3R, z];
@@ -3960,7 +3974,7 @@ function draw3D(st, own) {
   const on = (n, z) => { const p = pos(n, z), [x, y] = prj(p), c = p[2] + V3R, b = -(p[0] * sa + p[1] * ca) * ce + c * se; return [ox + sc * x, oy + sc * y, !gl3 || b > 0 || p[0] * p[0] + p[1] * p[1] + c * c - b * b > V3R * V3R]; };
   const at = (lat, lon, fl) => on(Fr.local(lat, lon), zOf(fl)), ab = (a, b, z) => on([Math.cos(b * rad) * Math.sin(a * rad), Math.sin(b * rad), Math.cos(b * rad) * Math.cos(a * rad)], z);
   const line = q => { g.beginPath(); let go = false; for (const [x, y, see] of q) { if (see) go ? g.lineTo(x, y) : g.moveTo(x, y); go = see; } g.stroke(); };
-  if (gl3) v3glDraw({ lay, G, minute, W, H, dpr, ca, sa, ce, se, sc, ox, oy, Hs, zOf, dep: 2 * V3R + Hs });
+  if (gl3) v3glDraw({ lay, G, minute, W, H, dpr: dprNow(true), ca, sa, ce, se, sc, ox, oy, Hs, zOf, dep: 2 * V3R + Hs });
   const sh = gl3 ? null : v3Sheet(lay, minute, G);   // without the chip, the stacked layers
   // a picture lying flat at height z: its top left corner at a, b, s degrees a pixel
   const lay2 = (cv, sy, w, h, a, b, s, z) => { g.setTransform(dpr * sc * ca * s, -dpr * sc * se * sa * s, dpr * sc * sa * s, dpr * sc * se * ca * s, dpr * (ox + sc * (ca * a - sa * b)), dpr * (oy - sc * (se * (sa * a + ca * b) + z * ce)));
@@ -4168,7 +4182,7 @@ function landPick(dpp, boxes) {
   let want = 0, asked = false; for (let l = 1; l < LDPP.length; l++) if (dpp < LDPP[l]) want = l;
   for (let l = want; l >= 1; l--) {
     const L = ix.by[l]; if (!L) continue;
-    const ids = landIds(L, boxes); if (!ids || ids.length > 80) continue;
+    const ids = landIds(L, boxes); if (!ids || ids.length > (WIDE.matches ? 160 : 80)) continue;
     let ready = true; for (const id of ids) if (!landTile(id, !asked)) ready = false;   // only the finest level that fits is fetched
     asked = true; if (ready) return ids;
   }
@@ -4203,12 +4217,10 @@ function landWorld() {
 // Fills the land in longitudes lonL..lonR (may run past ±180) and latitudes latB..latT at dpp degrees per screen
 // point; tf(shift) sets the canvas transform (degrees to pixels) for the copy of the world shifted by shift degrees.
 function landFill(g, dpp, lonL, lonR, latB, latT, tf) {
-  for (const shift of [-360, 0, 360]) {
-    const a = Math.max(-180, lonL - shift), b = Math.min(180, lonR - shift); if (b <= a) continue;
-    const ids = landPick(dpp, [[a, b, Math.max(-90, latB), Math.min(90, latT)]]);
-    const path = ids ? landPathOf(ids) : land ? landPath() : null; if (!path) continue;
-    g.save(); tf(shift); g.fill(path, "evenodd"); g.restore();
-  }
+  const box = [-360, 0, 360].map(sh => [sh, Math.max(-180, lonL - sh), Math.min(180, lonR - sh)]).filter(x => x[2] > x[1]);
+  const ids = landPick(dpp, box.map(x => [x[1], x[2], Math.max(-90, latB), Math.min(90, latT)]));   // one level for the whole view, also across the 180th meridian
+  const path = ids ? landPathOf(ids) : land ? landPath() : null; if (!path) return;
+  for (const [shift] of box) { g.save(); tf(shift); g.fill(path, "evenodd"); g.restore(); }
 }
 // ---------- lakes and rivers (geo/water.json, tools/geo.py), over the land and its terrain in the sea's colour: the biggest first,
 // smaller ones as it zooms in. Same arguments as landFill.
@@ -4252,6 +4264,7 @@ function waterFill(g, dpp, lonL, lonR, latB, latT, tf) {
 const TDPP = 0.05, TEX = [5, 10, 20, 40];  // stretch steps (S.texag), as at level 2; coarser cells are stretched more to look alike
 let TIX;                                   // the tile list (undefined: not asked, null: loading, false: none)
 const TT = new Map();                      // "level/lon_lat" -> { h, n, d, lo, la } once here, { at } while loading or after a failure
+const TMAX = () => WIDE.matches ? 110 : 40;   // fine tiles in one view: a 4K screen shows over twice as many as a phone just past TDPP
 const texag = () => TEX[S.texag != null ? S.texag : 1];
 function terrIx() {
   if (TIX !== undefined) return TIX;
@@ -4275,12 +4288,12 @@ function terrTile(L, key, ask) {
   const id = L.lv + "/" + key, t = TT.get(id); if (t && t.h) { TT.delete(id); TT.set(id, t); return t; }
   if (!ask || (t && Date.now() - t.at < 30000)) return null;
   TT.set(id, { at: Date.now() });
-  fetch(`geo/terrain/${id}.bin?v=${TIX.id}`).then(r => r.ok ? r.arrayBuffer() : Promise.reject()).then(buf => terrDecode(buf, L.n, L.q)).then(h => {
+  fetch(`geo/terrain/${id}.bin?v=${TIX.id}`, { signal: AbortSignal.timeout(20000) }).then(r => r.ok ? r.arrayBuffer() : Promise.reject()).then(buf => terrDecode(buf, L.n, L.q)).then(h => {
     const [lo, la] = key.split("_").map(Number);
     TT.set(id, { h, n: L.n, d: L.d, lo, la, lv: L.lv });
-    if (TT.size > 64) for (const [k, v] of TT) { if (TT.size <= 56) break; if (v.h) TT.delete(k); }
+    const most = TMAX() * 1.6; if (TT.size > most) for (const [k, v] of TT) { if (TT.size <= most - 8) break; if (v.h) TT.delete(k); }   // always more than one view asks for, or they push each other out and are fetched for ever
     TGEN++; mapSoon(); v3Soon(); xsSoon(); if (SHEET === "air") drawAirportsSoon();
-  }).catch(() => {});
+  }).catch(() => { TT.set(id, { at: Date.now(), bad: true }); mapSoon(); v3Soon(); if (!TBAD) TBAD = setTimeout(() => { TBAD = 0; mapSoon(); v3Soon(); if (SHEET === "air") drawAirportsSoon(); }, 31000); });
   return null;
 }
 // Finer ground round an airport, for the Airports sheet (tools/airport_terrain.py): a square of metres, geo/airports/<code>.bin
@@ -4296,7 +4309,7 @@ function apTerr(code) {
   }).catch(() => { setTimeout(() => AT.delete(code), 30000); });
   return null;
 }
-let TGEN = 0, XSQ = 0;                     // TGEN: bumped when a terrain tile arrives
+let TGEN = 0, XSQ = 0, TBAD = 0;                     // TGEN: bumped when a terrain tile arrives
 const xsSoon = () => { if (!XSQ && D) XSQ = requestAnimationFrame(() => { XSQ = 0; if (D) sectionIfSeen(current()); }); };
 // Ground height (m) from the tiles that are here, the fine level first; null if none is here yet. With ask, the
 // fine tile is fetched (and the coarse one, while nothing is here). A place in no listed tile is sea: 0.
@@ -4318,7 +4331,7 @@ function terrKeys(L, a, b, c, e) {         // the tiles of a level with land in 
   const d = L.d, out = [];
   for (let lo = Math.floor((a + 180) / d) * d - 180; lo < b; lo += d) for (let la = Math.floor((c + 90) / d) * d - 90; la < e; la += d) {
     const k = lo + "_" + la; if (L.set.has(k)) out.push(k);
-    if (out.length > 40) return null;
+    if (out.length > TMAX()) return null;
   }
   return out;
 }
@@ -4352,19 +4365,32 @@ function terrShade(t) {
   g.putImageData(im, 0, 0); t.img = cv; t.sig = sig; t.px = GG.failed ? px : null;   // the pixels too, for the globe without WebGL (it samples them)
   return cv;
 }
-// Draws the terrain in longitudes lonL..lonR (may run past ±180) and latitudes latB..latT at dpp degrees per
-// screen point; tf(shift) sets the canvas transform (degrees to pixels, y up) for the copy of the world shifted by shift.
-function terrFill(g, dpp, lonL, lonR, latB, latT, tf) {
-  const ix = terrIx(); if (!ix) return;
-  const L1 = ix.by[1], L2 = ix.by[2];
-  for (const shift of [-360, 0, 360]) {
-    const a = Math.max(-180, lonL - shift), b = Math.min(180, lonR - shift); if (b <= a) continue;
-    const c = Math.max(-90, latB), e = Math.min(90, latT);
-    // Zoomed in, each fine tile that is here is drawn, and the coarse level only where a fine tile is still on its
-    // way: switching the whole view between levels as tiles came and went made the terrain jump while panning.
-    let fine = [], want = 0;
-    if (L2 && dpp < TDPP) { const keys = terrKeys(L2, a, b, c, e); if (keys) { want = keys.length; fine = keys.map(k => terrTile(L2, k, true)).filter(Boolean); } }
-    const coarse = fine.length < want || !want ? (L1 ? (terrKeys(L1, a, b, c, e) || []).map(k => terrTile(L1, k, true)).filter(Boolean) : []) : [];
+// Which tiles draw the terrain in longitudes lonL..lonR (may run past ±180) and latitudes latB..latT at dpp degrees per screen point, for
+// one of the views (who). The whole view has one level: the fine tiles only once all of them are here, the coarse level until then. Each used
+// to be drawn as it came, and either side of the 180th meridian chose for itself, so on a big screen some squares stayed sharp and
+// others blurred (Ryan, 30 Dec). Once sharp, a view that is moved stays so, with the coarse level under the tiles still on their way: switching
+// the whole view back and forth made the terrain jump while panning. sig: changes when what is drawn does.
+const TVIEW = {};
+function terrWant(who, dpp, lonL, lonR, latB, latT) {
+  const ix = terrIx(); if (!ix) return { sig: "", by: [], fine: false };
+  const L1 = ix.by[1], L2 = ix.by[2], c = Math.max(-90, latB), e = Math.min(90, latT), v = TVIEW[who] || (TVIEW[who] = { on: false });
+  const box = [-360, 0, 360].map(sh => [sh, Math.max(-180, lonL - sh), Math.min(180, lonR - sh)]).filter(x => x[2] > x[1]);
+  let keys = L2 && dpp < TDPP ? box.map(x => terrKeys(L2, x[1], x[2], c, e)) : null, n = 0, got = 0, wait = 0;
+  if (keys && (keys.some(k => !k) || (n = keys.reduce((m, k) => m + k.length, 0)) > TMAX())) keys = null;
+  if (keys) for (const k of keys.flat()) if (terrTile(L2, k, true)) got++; else if (!(TT.get(L2.lv + "/" + k) || {}).bad) wait++;
+  const on = v.on = !!keys && (!wait || (v.on && got * 2 >= n)), ids = [];
+  const by = box.map(([shift, a, b], i) => {
+    const fine = on ? keys[i].map(k => terrTile(L2, k, true)).filter(Boolean) : [];
+    const coarse = L1 && (!on || fine.length < keys[i].length) ? (terrKeys(L1, a, b, c, e) || []).map(k => terrTile(L1, k, true)).filter(Boolean) : [];
+    for (const t of fine.concat(coarse)) ids.push(t.lv + "/" + t.lo + "_" + t.la);
+    return { shift, a, b, fine, coarse };
+  });
+  return { sig: ids.join(), by, fine: on };
+}
+// Draws it; tf(shift) sets the canvas transform (degrees to pixels, y up) for the copy of the world shifted by shift.
+function terrFill(who, g, dpp, lonL, lonR, latB, latT, tf) {
+  const c = Math.max(-90, latB), e = Math.min(90, latT);
+  for (const { shift, a, b, fine, coarse } of terrWant(who, dpp, lonL, lonR, latB, latT).by) {
     if (!fine.length && !coarse.length) continue;
     const put = t => {                     // rows run north first, so the picture is turned the right way up here
       const img = terrShade(t); g.save(); g.translate(t.lo, t.la + t.d); g.scale(1, -1);
@@ -4380,6 +4406,32 @@ function terrFill(g, dpp, lonL, lonR, latB, latT, tf) {
     g.restore();
   }
 }
+// Land, terrain and water of the flat map on a laptop or a big screen: a picture of the view and a fifth round it, moved with the map and drawn
+// again only when the view leaves it, the zoom has gone a third or come to rest, or what is on it changes. Drawing them for each picture
+// was two thirds of the time a drag took at 4K. lonW, latN: the place at the top left corner of the screen; s: points a degree.
+const FG = { b: null, cv: null, s: 0, at: 0, timer: 0 };
+function flatGround(g, W, H, s, k0, lonW, latN, dpr) {
+  const now = performance.now(), look = [css("--land"), css("--sea"), darkNow(), ov("terrain") && texag(), !!land, !!waterGet()].join("|");
+  const area = B => [1 / B.s, B.lon, B.lon + B.w / (B.k0 * B.s), B.lat - B.h / B.s, B.lat], seen = B => (ov("terrain") ? terrWant("map", ...area(B)).sig : "") + "|" + LANDGEN;
+  if (FG.s !== s) { FG.s = s; FG.at = now; }
+  let B = FG.b, f = 1, x = 0, y = 0, later = false;
+  const put = () => { f = s / B.s; x = (B.lon - lonW + 360 * Math.round((lonW - B.lon) / 360)) * k0 * s; y = (latN - B.lat) * s; };
+  if (B) {
+    put(); const e = 0.5, sig = seen(B);
+    if (B.k0 !== k0 || B.dpr !== dpr || B.look !== look || x > e || y > e || x + B.w * f < W - e || y + B.h * f < H - e || f < 0.75 || f > 1.33) B = null;
+    else if (f !== 1 || sig !== B.sig) { if (now - (f !== 1 ? FG.at : B.made) > 160) B = null; else later = true; }
+  }
+  if (!B) {
+    const w = Math.ceil(W * 1.4 * dpr), h = Math.ceil(H * 1.4 * dpr), cv = FG.cv || (FG.cv = document.createElement("canvas")); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    B = FG.b = { s, k0, dpr, look, w: w / dpr, h: h / dpr, lon: lonW - W * 0.2 / (k0 * s), lat: latN + H * 0.2 / s, made: now };
+    const c = cv.getContext("2d"), a = area(B), tf = shift => c.transform(k0 * s, 0, 0, -s, (shift - B.lon) * k0 * s, B.lat * s); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, w, h); c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.fillStyle = css("--land"); landFill(c, ...a, tf); if (ov("terrain")) terrFill("map", c, ...a, tf); waterFill(c, ...a, tf);
+    B.sig = seen(B); put();
+  }
+  if (f === 1) { x = Math.round(x * dpr) / dpr; y = Math.round(y * dpr) / dpr; }   // on whole pixels, or it would blur as it moves
+  g.imageSmoothingEnabled = true; g.drawImage(FG.cv, x, y, B.w * f, B.h * f);
+  if (later && !FG.timer) FG.timer = setTimeout(() => { FG.timer = 0; mapSoon(); }, 180);
+}
 // The tiles the globe samples terrain from, as a grid by tile (null where there is no land or it isn't here yet):
 // the fine level once zoomed in and every tile in view is here, else the coarse one. rho: radians the screen reaches.
 function terrGrid(dpp, glat, glon, rho) {
@@ -4387,10 +4439,11 @@ function terrGrid(dpp, glat, glon, rho) {
   const L1 = ix.by[1], L2 = ix.by[2], rd = rho / rad, c = Math.max(-90, glat - rd), e = Math.min(90, glat + rd);
   const wide = c <= -89 || e >= 89 || rd > 60, dl = wide ? 180 : Math.min(180, rd / Math.max(0.05, Math.cos(Math.max(Math.abs(c), Math.abs(e)) * rad)));
   const pick = (L, keys) => { const nx = 360 / L.d, g = new Array(nx * (180 / L.d)).fill(null); let any = false;
-    for (const k of keys) { const t = terrTile(L, k, true); if (!t) return null; const [lo, la] = k.split("_").map(Number); g[((la + 90) / L.d) * nx + (lo + 180) / L.d] = t; any = true; }
+    const T = keys.map(k => terrTile(L, k, true)); if (T.includes(null)) return null;   // asked for all at once
+    for (const t of T) { const { lo, la } = t; g[((la + 90) / L.d) * nx + (lo + 180) / L.d] = t; any = true; }
     return { L, nx, g, any }; };
   const keysIn = L => { if (dl >= 180) return terrKeys(L, -180, 180, c, e); const a = glon - dl, b = glon + dl, out = [];
-    for (const [x, y] of [[a, b], [a + 360, b + 360], [a - 360, b - 360]]) { const lo = Math.max(-180, x), hi = Math.min(180, y); if (hi <= lo) continue; const k = terrKeys(L, lo, hi, c, e); if (!k) return null; out.push(...k); if (out.length > 40) return null; }
+    for (const [x, y] of [[a, b], [a + 360, b + 360], [a - 360, b - 360]]) { const lo = Math.max(-180, x), hi = Math.min(180, y); if (hi <= lo) continue; const k = terrKeys(L, lo, hi, c, e); if (!k) return null; out.push(...k); if (out.length > TMAX()) return null; }
     return out; };
   if (L2 && dpp < TDPP) { const k = keysIn(L2); if (k) { const G = pick(L2, k); if (G) return G; } }
   if (!L1) return null;
@@ -4592,31 +4645,35 @@ function drawGlobe(g, W, H, st, o) {
     const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(Math.ceil(W), Math.ceil(cx + r)), y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(Math.ceil(H), Math.ceil(cy + r));
     const nw = x1 - x0, nh = y1 - y0;
     if (nw > 0 && nh > 0) {
-      const bw = nw, bh = nh;                // one sample per screen pixel, moving or not: a coarser picture while turning made the shading jump (the user saw "pixel shifts", 12 Dec)
-      const tw = Math.ceil(bw / 2), th = Math.ceil(bh / 2);
+      const tw = Math.ceil(nw / 2), th = Math.ceil(nh / 2);   // the same moving or not: a coarser picture only while turning made the shading jump (the user saw "pixel shifts", 12 Dec)
       const mk = (B, bw, bh) => { if (B && B.w === bw && B.h === bh) return B; const c = document.createElement("canvas"); c.width = bw; c.height = bh; const x = c.getContext("2d"), im = x.createImageData(bw, bh); return { w: bw, h: bh, c, x, im, d: new Uint32Array(im.data.buffer) }; };
       const doL = !!(geo && src && !src.getContext), doT = !!TG;
-      if (doL) { GBUF = mk(GBUF, bw, bh); GBUF.d.fill(0); }
+      if (doL) { GBUF = mk(GBUF, tw, th); GBUF.d.fill(0); }
       if (doT) { TBUF = mk(TBUF, tw, th); TBUF.d.fill(0); }
       const d = doL ? GBUF.d : null, td = doT ? TBUF.d : null;
       const nx = doL ? geo.nx : 0, ny = doL ? geo.ny : 0, stp = doL ? geo.step : 1, la0 = doL ? geo.la0 : 0, lo0 = doL ? geo.lo0 : 0;
       const tg = doT ? TG.g : null, tnx = doT ? TG.nx : 0, tdd = doT ? TG.L.d : 1;
       const ux = lay && src === LIMG.px ? LIMG.ux : null;
-      if (doL) for (let j = 0; j < bh; j++) {
-        const Y = -(y0 + j + 0.5 - cy) / r, Y2 = Y * Y; if (Y2 >= 1) continue;
-        const a1 = cp0 * Y, a2 = sp0 * Y;
-        for (let i = 0; i < bw; i++) {
-          const X = (x0 + i + 0.5 - cx) / r, q = X * X + Y2; if (q >= 1) continue;
-          const Z = Math.sqrt(1 - q), lat = Math.asin(a1 + sp0 * Z) / rad;
-          const lon = (l0 + Math.atan2(X, cp0 * Z - a2)) / rad;
-          {
-            const yy = Math.floor((lat - la0) / stp);
-            if (yy >= 0 && yy < ny) { let lo = lon - lo0; lo -= 360 * Math.floor(lo / 360); const n = (ny - 1 - yy) * nx + Math.min(nx - 1, (lo / stp) | 0); let v = src[n];
-              if (v && ux && ux[n]) {        // less sure: the stripes, as the chip draws them
-                const w = 2 * Math.PI * r * Math.cos(lat * rad) / Math.SQRT2, m = Math.pow(2, Math.floor(Math.log2(Math.max(1, w / 5.7)))), z = (lon * rad - Math.atanh(Math.sin(lat * rad))) / (2 * Math.PI) * m;
-                if (Math.abs(z - Math.floor(z) - .5) > .5 - STRIPE.w / 2) v = stripeOn(v); }
-              if (v) d[j * bw + i] = v; }
+      // one sample per two points each way, blended between the four nearest cells, as the chip does it: with the nearest cell alone it
+      // was all blocks on a big screen, and four times the work (30 Dec)
+      if (doL) for (let j = 0; j < th; j++) {
+        const Y = -(y0 + 2 * j + 1 - cy) / r, Y2 = Y * Y; if (Y2 >= 1) continue;
+        const a1 = cp0 * Y, a2 = sp0 * Y, la1 = la0 + ny * stp;
+        for (let i = 0; i < tw; i++) {
+          const X = (x0 + 2 * i + 1 - cx) / r, q = X * X + Y2; if (q >= 1) continue;
+          const Z = Math.sqrt(1 - q), lat = Math.asin(a1 + sp0 * Z) / rad, fy = (la1 - lat) / stp - 0.5; if (fy < -0.5 || fy > ny - 0.5) continue;
+          const lon = (l0 + Math.atan2(X, cp0 * Z - a2)) / rad; let fx = lon - lo0; fx = (fx - 360 * Math.floor(fx / 360)) / stp - 0.5;
+          const ya = Math.floor(fy), xa = Math.floor(fx), ty = fy - ya, tx = fx - xa, ra = Math.max(0, ya) * nx, rb = Math.min(ny - 1, ya + 1) * nx, ca = xa < 0 ? nx - 1 : Math.min(nx - 1, xa), cb = xa + 1 >= nx ? 0 : xa + 1;
+          const p00 = src[ra + ca], p01 = src[ra + cb], p10 = src[rb + ca], p11 = src[rb + cb]; if (!(p00 | p01 | p10 | p11)) continue;
+          let v = p00;
+          if (p00 !== p01 || p00 !== p10 || p00 !== p11) {
+            const A00 = (p00 >>> 24) * (1 - tx) * (1 - ty), A01 = (p01 >>> 24) * tx * (1 - ty), A10 = (p10 >>> 24) * (1 - tx) * ty, A11 = (p11 >>> 24) * tx * ty, A = A00 + A01 + A10 + A11; if (A < 1) continue;
+            v = ((A + 0.5) << 24) | (((p00 >>> 16 & 255) * A00 + (p01 >>> 16 & 255) * A01 + (p10 >>> 16 & 255) * A10 + (p11 >>> 16 & 255) * A11) / A) << 16 | (((p00 >>> 8 & 255) * A00 + (p01 >>> 8 & 255) * A01 + (p10 >>> 8 & 255) * A10 + (p11 >>> 8 & 255) * A11) / A) << 8 | ((p00 & 255) * A00 + (p01 & 255) * A01 + (p10 & 255) * A10 + (p11 & 255) * A11) / A;
           }
+          if (ux && ux[(ty < 0.5 ? ra : rb) + (tx < 0.5 ? ca : cb)]) {   // less sure: the stripes, as the chip draws them, twice as far apart
+            const w = 2 * Math.PI * r * Math.cos(lat * rad) / Math.SQRT2, m = Math.pow(2, Math.floor(Math.log2(Math.max(1, w / 11.4)))), z = (lon * rad - Math.atanh(Math.sin(lat * rad))) / (2 * Math.PI) * m;
+            if (Math.abs(z - Math.floor(z) - .5) > .5 - STRIPE.w / 2) v = stripeOn(v); }
+          d[j * tw + i] = v;
         }
       }
       if (doT) {                             // terrain at one sample per two screen points each way: soft shading, a quarter of the work
@@ -4650,7 +4707,7 @@ function drawGlobe(g, W, H, st, o) {
         }
       }
       if (doT) { TBUF.x.putImageData(TBUF.im, 0, 0); g.imageSmoothingEnabled = true; g.drawImage(TBUF.c, x0, y0, tw * 2, th * 2); }
-      if (doL) { GBUF.x.putImageData(GBUF.im, 0, 0); laid = [x0, y0, bw, bh]; }
+      if (doL) { GBUF.x.putImageData(GBUF.im, 0, 0); laid = [x0, y0, tw * 2, th * 2]; }
     }
   }
   if (glImg) g.drawImage(glImg, 0, 0, W, H);   // land, terrain and shading, worked out on the graphics chip
@@ -4672,7 +4729,7 @@ function drawGlobe(g, W, H, st, o) {
       if (k === "l") g.fill("evenodd"); else g.stroke(); }
     g.restore();
   }
-  if (laid) g.drawImage(GBUF.c, ...laid);    // smoothed up to the screen's finer pixels, so edges glide as it turns rather than step
+  if (laid) { g.imageSmoothingEnabled = true; g.drawImage(GBUF.c, ...laid); }    // smoothed up to the screen's finer pixels, so edges glide as it turns rather than step
   { // borders, and regions once zoomed in, cut where they go round the back (on the graphics chip they are in its picture)
     const c0 = Math.cos(l0), s0 = Math.sin(l0), gz = MV.gz || 1;
     for (const [name, on, alpha, width] of glImg ? [] : [["regions", ov("regions") && gz >= 3, 0.4, 0.7], ["borders", ov("borders"), 0.75, 1]]) {
@@ -4830,7 +4887,7 @@ function globeGL(W, H, o) {
   if (GG.failed) return null;
   let gl = GG.gl;
   if (!gl) try {
-    const cv = document.createElement("canvas"); gl = cv.getContext("webgl", { premultipliedAlpha: true, alpha: true, antialias: true });
+    const cv = document.createElement("canvas"); gl = cv.getContext("webgl", { premultipliedAlpha: true, alpha: true, antialias: !manyPx() });
     if (!gl) throw 0;
     const comp = (t, src) => { const x = gl.createShader(t); gl.shaderSource(x, src); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; };
     const pr = gl.createProgram();
@@ -4887,7 +4944,7 @@ precision mediump float;
       if (lost <= 8) setTimeout(() => { GG.failed = false; mapSoon(); }, 800);
     });
   } catch (e) { GG.failed = true; return null; }
-  const dpr = Math.min(2, devicePixelRatio || 1), w = Math.max(1, Math.round(W * dpr)), h = Math.max(1, Math.round(H * dpr)), cv = GG.cv, Uf = GG.U;
+  const dpr = Math.min(2, dprNow(true)), w = Math.max(1, Math.round(W * dpr)), h = Math.max(1, Math.round(H * dpr)), cv = GG.cv, Uf = GG.U;
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
   // the shading: uploaded only when its picture changes (a new time, level or colours), premultiplied, padded for the wrap
   const doL = !!(o.geo && o.src);
@@ -4906,14 +4963,15 @@ precision mediump float;
   if (tOn || lOn) {
     const ppd = o.r * rad * dpr, B = GG.tb, [n0, n1, nh, nc] = globeView(W, H, o), glon = MV.glon + nc;   // device pixels a degree; what the screen shows
     let box = B, off = B ? Math.abs(((glon - B[0] - B[2] / 2) % 360 + 540) % 360 - 180) : 0;
-    if (!B || n0 < B[1] - B[3] - 1e-6 || n1 > B[1] + 1e-6 || (B[2] < 360 && off + nh > B[2] / 2 + 1e-6) || ppd > B[6] * 1.2 || ppd < B[6] * 0.6 || B[7] !== dpr) {
+    if (!B || n0 < B[1] - B[3] - 1e-6 || n1 > B[1] + 1e-6 || (B[2] < 360 && off + nh > B[2] / 2 + 1e-6) || ppd > B[6] * (slowNow() ? 1.6 : 1.2) || ppd < B[6] * 0.6 || B[7] !== dpr) {
       const pd = (n1 - n0) * 0.2, la0 = Math.max(-90, n0 - pd), la1 = Math.min(90, n1 + pd), h = nh * 1.4 >= 180 ? 180 : nh * 1.4;
       const kx = Math.cos(la0 < 0 && la1 > 0 ? 0 : Math.min(Math.abs(la0), Math.abs(la1)) * rad), pw = 2 * h * ppd * kx, ph = (la1 - la0) * ppd, mx = Math.min(4096, gl.getParameter(gl.MAX_TEXTURE_SIZE));
-      const q = Math.min(1, Math.sqrt(6e6 / (pw * ph)), mx / pw, mx / ph);
+      const q = Math.min(1, Math.sqrt((slowNow() ? 2.5e6 : 6e6) / (pw * ph)), mx / pw, mx / ph);
       box = [h === 180 ? -180 : glon - h, la1, 2 * h, la1 - la0, Math.max(16, Math.round(pw * q)), Math.max(16, Math.round(ph * q)), ppd, dpr];
     }
     const lines = [["regions", ov("regions") && o.gz >= 3, 0.4, 0.7], ["borders", ov("borders"), 0.75, 1]].filter(x => x[1] && (geoGet(x[0]), geoPath(x[0])));
-    const tk = box.join() + "|" + (tOn && [TGEN, texag()]) + "|" + darkNow() + "|" + LANDGEN + "|" + !!land + "|" + css("--land") + css("--sea") + "|" + lines.map(x => x[0]) + css("--sub");
+    const dp = dpr / (box[5] / box[3]), area = [box[0], box[0] + box[2], box[1] - box[3], box[1]];
+    const tk = box.join() + "|" + (tOn && [terrWant("globe", dp, ...area).sig, texag()]) + "|" + darkNow() + "|" + LANDGEN + "|" + !!land + "|" + css("--land") + css("--sea") + "|" + lines.map(x => x[0]) + css("--sub");
     if (GG.tk !== tk) {
       const c2 = GG.tc || (GG.tc = document.createElement("canvas")); c2.width = box[4]; c2.height = box[5];
       const g2 = c2.getContext("2d"); g2.clearRect(0, 0, box[4], box[5]);
@@ -4921,7 +4979,7 @@ precision mediump float;
       g2.fillStyle = css("--land");      // the land, as the flat map draws it (finer tiles as the area shrinks), then the terrain over it
       landFill(g2, Math.min(0.24, dpr / sy), box[0], box[0] + box[2], box[1] - box[3], box[1], shift => g2.setTransform(sx, 0, 0, -sy, (shift - box[0]) * sx, box[1] * sy));
       g2.setTransform(1, 0, 0, 1, 0, 0);
-      if (tOn) terrFill(g2, dpr / sy, box[0], box[0] + box[2], box[1] - box[3], box[1], shift => g2.setTransform(sx, 0, 0, -sy, (shift - box[0]) * sx, box[1] * sy));
+      if (tOn) terrFill("globe", g2, dpr / sy, box[0], box[0] + box[2], box[1] - box[3], box[1], shift => g2.setTransform(sx, 0, 0, -sy, (shift - box[0]) * sx, box[1] * sy));
       g2.setTransform(1, 0, 0, 1, 0, 0);
       waterFill(g2, dpr / sy, box[0], box[0] + box[2], box[1] - box[3], box[1], shift => g2.setTransform(sx, 0, 0, -sy, (shift - box[0]) * sx, box[1] * sy));
       for (const [name, , alpha, width] of lines) {   // borders, and regions once zoomed in, as lines in the same picture
@@ -5073,7 +5131,7 @@ function globeWorld(g, o) {                // false: this chip can't (the shapes
   if (F && !WD.flow.has(t0)) WD.flow.set(t0, gTex(gFlowTex(F)));
   const mv = F && WD.flow.get(t0), half = t1 === t0 + 1 && a !== b && a === WD.tex.get(t0) && wt > 0 && WD.tex.get(t0 + .5);
   if (half) { far = .5; if (wt < .5) { b = half; wt *= 2; } else { a = half; wt = 2 * wt - 1; } }   // between a map and the one half way there is half the way
-  const sc = Math.min(2, devicePixelRatio || 1, Math.sqrt(WD.px / (W * H))), w = Math.min(GG.cv.width, Math.round(W * sc)), h = Math.min(GG.cv.height, Math.round(H * sc));   // as many lines of sight whether it moves or not
+  const sc = Math.min(2, dprNow(true), Math.sqrt(WD.px / (W * H))), w = Math.min(GG.cv.width, Math.round(W * sc)), h = Math.min(GG.cv.height, Math.round(H * sc));   // as many lines of sight whether it moves or not
   gl.useProgram(WD.pr); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
   gl.bindBuffer(gl.ARRAY_BUFFER, GG.b); gl.enableVertexAttribArray(WD.ap); gl.vertexAttribPointer(WD.ap, 2, gl.FLOAT, false, 0, 0);
   gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, a.t); gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, b.t); gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, WD.tl); gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, mv || WD.still); gl.uniform1i(U.ta, 2); gl.uniform1i(U.tb, 3); gl.uniform1i(U.tl, 4); gl.uniform1i(U.tm, 5); gl.uniform1f(U.fr, far); gl.uniform4f(U.M, FLOWW + 2, mv ? F.h : 1, WD.look, Math.max(1, Math.min(4, o.r / W * 1.4))); gl.uniform2f(U.O, (lay.lo0 + 180) / lay.step, (lay.la0 + FLOWLA) / lay.step);
@@ -5085,7 +5143,7 @@ function globeWorld(g, o) {                // false: this chip can't (the shapes
     gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); if (WD.n) WD.ms = Math.min(WD.ms, performance.now() - go);
     if (++WD.n === 5) WD.px = Math.max(1e5, Math.min(4e5, 2.5e5 * 10 / WD.ms)); else mapSoon();
   } else {                                 // and fewer if pictures still come late one after another (a warm phone)
-    const gap = go - WD.last; if (gap < 250) WD.gap.push(gap); if (WD.gap.length >= 12) { if (WD.gap.sort((x, y) => x - y)[6] > 34) { if (WD.px <= 1e5) WD.look = 0.7; WD.px = Math.max(1e5, WD.px * 0.7); } WD.gap = []; }
+    const gap = go - WD.last; if (gap < 250) WD.gap.push(gap); if (WD.gap.length >= 12) { if (WD.gap.sort((x, y) => x - y)[6] > 34) { const lo = WIDE.matches && QL.n > 1 ? 6e4 : 1e5; if (WD.px <= lo) WD.look = 0.7; WD.px = Math.max(lo, WD.px * 0.7); } WD.gap = []; }
   }
   WD.last = go;
   g.drawImage(GG.cv, 0, GG.cv.height - h, w, h, 0, 0, W, H); return true;
@@ -5093,7 +5151,7 @@ function globeWorld(g, o) {                // false: this chip can't (the shapes
 // The 3D view's shapes (v3Field, v3Nets) standing on the globe: the same grid of places and heights, bent round the sphere by the
 // shader, so turning, tilting, zooming and a new height only redraw; a new minute works them out again.
 function globeShapes(o) {
-  const gl = GG.gl, w = GG.cv.width, h = GG.cv.height, dpr = Math.min(2, devicePixelRatio || 1);
+  const gl = GG.gl, w = GG.cv.width, h = GG.cv.height, dpr = Math.min(2, dprNow(true));
   if (!GG.sf) {
     const comp = (t, src) => { const x = gl.createShader(t); gl.shaderSource(x, src); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; }, hp = "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n";
     const pr = gl.createProgram();

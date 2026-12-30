@@ -57,5 +57,9 @@ class H(SimpleHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
 
 
+class Server(ThreadingHTTPServer):
+    request_queue_size = 128   # Python's 5 overflows with every check running at once
+
+
 if __name__ == "__main__":
-    ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()
+    Server(("127.0.0.1", PORT), H).serve_forever()

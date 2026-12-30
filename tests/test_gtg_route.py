@@ -880,6 +880,18 @@ def test_routes_of_every_flight():
             assert r.returncode == 0 and "FAIL" not in r.stdout, r.stdout + r.stderr
 
 
+def test_terrain_one_sharpness():
+    """Which terrain tiles a view draws, also on a 4K screen (tests/terrain.mjs)."""
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        print("  skipped: no node")
+        return
+    here = os.path.dirname(os.path.abspath(__file__))
+    r = subprocess.run(["node", os.path.join(here, "terrain.mjs")], capture_output=True, text=True)
+    assert r.returncode == 0 and "FAIL" not in r.stdout, r.stdout + r.stderr
+
+
 def test_extrapolate_past_forecast():
     """A flight after the last forecast map: the last map carried forward along the route (tests/extrapolate.mjs)."""
     import shutil

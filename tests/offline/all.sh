@@ -18,5 +18,6 @@ one globe 8814 globe_warnings.js @ + & ( one gzoom 8815 globe_zoom.js @; one gti
 wait
 { cp -r "$W/site" "$W/new"; python3 serve.py "$W/new" 8824 >/dev/null 2>&1 & new=$!; one move 8823 move.js @ http://127.0.0.1:8824 % "$W/new"; kill $new; }   # two addresses
 one hands 8821 controls.js @ +   # by itself as well: many drawings of the globe and the 3D view
+one big 8825 big_screen.js @      # by itself: software graphics at 4K
 one weak 8807 weak_wifi.js @     # by itself: it times how fast a saved flight opens, and a crowded machine is slow for its own reasons
 if grep -qv '^0$' "$W"/out/*.rc; then for f in "$W"/out/*.rc; do [ "$(cat "$f")" = 0 ] || { echo "--- $(basename "$f" .rc)"; cut -c1-600 "${f%.rc}.txt"; }; done; exit 1; fi
