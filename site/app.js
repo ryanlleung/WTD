@@ -629,6 +629,31 @@ function worstSpell(at, dur) {
   }
   return [c, a, b];
 }
+// How far off a time ahead may be: right to within this many minutes four times in five, and more the further ahead it is. Two things
+// grow, each like a random walk, so their squares add: where the maps have a patch, with the hours since their run was made (one run's
+// map against a later run's, on 377 long routes over 27 December days: 10 min after 6 h more, 25 after 18, 35 after 42), and how far
+// along the flight is, with the hours since its place was last known (one flight number's time in the air from day to day).
+const OFFBY = { map: 29, way: 49 };         // minutes squared, per hour
+const offMin = (run, way) => Math.max(5, 5 * Math.round(Math.sqrt(OFFBY.map * Math.max(0, run) + OFFBY.way * Math.max(0, way)) / 5));
+function offBy(st, m) {                     // at minute m of the plan; null when the maps' runs aren't known
+  if (!R || !R.world || !R.runs) return null;
+  const at = tOf(st, m), T = R.times_utc.map(t => Date.parse(t)), [i, j, w] = bracket(T, at - st.sh), run = Date.parse(R.runs[w > .5 ? j : i].replace(/Z$/, ":00Z"));
+  return offMin((at - run) / 3.6e6, (m - knownAt(st)) / 60);
+}
+function knownAt(st) {                      // the minute of the plan at which the flight's place was last known: takeoff, a GPS fix, a position entered
+  if (st.t <= 0) return 0; if (S.mode === "manual") return st.tc;
+  const E = S.takeoff && S.hereTk === S.takeoff ? hereList() : [], ts = Math.max(S.takeoff && S.gpsLast ? S.gpsLast.ts : 0, E.length ? E[E.length - 1].ts : 0);
+  return ts ? Math.max(0, Math.min(st.tc, mOf(st, ts))) : 0;
+}
+// A time from now or from takeoff with its give or take, from an hour on: "3 h 10 ±20", "3 h ±20 min". m: the minute of the plan it stands for.
+const aheadBy = (st, d, m, say) => { const e = d >= 60 ? offBy(st, m) : null, r = 5 * Math.round(d / 5); return e ? `${hm(r)}\u00a0±${e}${r % 60 ? "" : "\u00a0min"}` : say(d); };
+// The spells the chart marks with it: moderate or worse, or light ones on a flight with no worse; gaps up to 10 min are not a new spell.
+function roughSpells(at, dur) {
+  const c = []; for (let t = 0; t <= dur; t += 5) c.push(at(t));
+  const lo = Math.max(...c) >= 2 ? 2 : 1, out = [];
+  c.forEach((q, i) => { if (q < lo) return; const l = out[out.length - 1], t = i * 5; if (l && t - l[1] <= 10) l[1] = Math.min(dur, t + 5); else out.push([t, Math.min(dur, t + 5)]); });
+  return out;
+}
 // Whether hour h of a flight has room for its label: every hour, else every 2nd, 4th, 8th, each kept clear of the rounder hours
 // either side (takeoff and landing count), whether or not those show. So zooming in only adds labels. far(a, b): points between two minutes.
 const hourFits = (h, dur, gap, far) => { const k = h & -h; return far((h - k) * 60, h * 60) >= gap && far(h * 60, Math.min(dur, (h + k) * 60)) >= gap; };
@@ -675,16 +700,16 @@ function render() {
     // An official warning of severe turbulence at your height counts too, said as "possible" beside what the forecast has:
     // the bar saying "Severe turbulence now" over a big "Smooth" was two answers at once (25 Dec)
     const at = t => cat(edrAt(t, futureFl(st, t))), lc = c => c < 0 ? "no data" : SAYS2[c]; let c, line;
-    const W = warnsAhead(st).filter(w => (w.s.hazard === "TURB" || w.s.hazard === "MTW") && w.level), w = W[0], big = (a, b, q) => `${a < 3 ? "at takeoff" : "after " + hm(a)}, ${q === 2 ? "~" : "for "}${hm(b - a)}`;
+    const W = warnsAhead(st).filter(w => (w.s.hazard === "TURB" || w.s.hazard === "MTW") && w.level), w = W[0], big = (a, b, q) => `${a < 3 ? "at takeoff" : "after " + aheadBy(st, a, a, hm)}, ${q === 2 ? "~" : "for "}${hm(b - a)}`;
     if (flying) {
       c = cat(edrAt(st.tc, st.fl)); let t = st.t + 5; while (t < st.dur && at(t) === c) t += 5;
       if (w && w.t0 <= st.tc && c < 3) { warned = true; line = `forecast ${lc(c)}${w.t1 > st.tc ? ` · ${hm(w.t1 - st.t)}` : ""}`; }
       else if (c === 3 && w && w.t0 <= st.tc && w.t1 > t) line = `${hm(t - st.t)} · warn ${hm(w.t1 - st.t)}`;
       else {
-        line = w && w.t0 > st.tc && w.t0 < t && c < 3 ? `${span(w.t0 - st.t)}, then a warning` : t >= st.dur ? "to landing" : `${c > 1 ? "~" : ""}${span(t - st.t)}, then ${lc(at(t))}`;
+        line = w && w.t0 > st.tc && w.t0 < t && c < 3 ? `${span(w.t0 - st.t)}, then a warning` : t >= st.dur ? "to landing" : `${c > 1 && t - st.t < 60 ? "~" : ""}${at(t) < 0 ? span(t - st.t) : aheadBy(st, t - st.t, t, span)}, then ${lc(at(t))}`;
         if (c < 2 && t < st.dur && at(t) < 2 && !(w && w.t0 > st.tc && w.t0 < t)) {
           let tw = null, wc = 0; for (let u = t + 5; u <= st.dur; u += 5) { const q = at(u); if (q >= 2) { tw = u; wc = q; break; } }
-          if (tw != null) line = `${lc(wc)} in ${hm(tw - st.t)}`;   // only what matters next: with the lighter spell before it, the line was cut off before the time
+          if (tw != null) line = `${lc(wc)} in ${aheadBy(st, tw - st.t, tw, hm)}`;   // only what matters next: with the lighter spell before it, the line was cut off before the time
         }
       }
     } else {
@@ -1091,6 +1116,17 @@ function drawSection(st) {
   flyPts().forEach((p, i) => { const y = Y(Math.max(f0, altFl(p.t))); i ? g.lineTo(X(p.t), y) : g.moveTo(X(p.t), y); });
   g.strokeStyle = css("--bg"); g.globalAlpha = .55; g.lineWidth = 4.5; g.stroke(); g.globalAlpha = 1;   // clear of the colours under it
   g.setLineDash([6, 4]); g.strokeStyle = ink; g.lineWidth = 2; g.stroke(); g.setLineDash([]);
+  // where each rough spell in the cruise may really be: a bar on the path past both its ends by the give or take there (offBy), so longer the further ahead
+  if (R && R.world && R.runs && st.t < dur) {
+    let c0 = R.climb_min || 25, c1 = dur - (R.descent_min || 30); const h = m => futureFl(st, m); while (c0 < 60 && h(c0 + 5) - h(c0) > 10) c0 += 5; while (c1 > dur - 60 && h(c1 - 5) - h(c1) > 10) c1 -= 5;
+    const from = Math.max(c0, st.t), Q = roughSpells(m => m < from - 5 || m > c1 ? 0 : cat(edrAt(m, futureFl(st, m))), dur).map(([a, b]) => [Math.max(c0, a - offBy(st, a)), Math.min(c1, b + offBy(st, b)), offBy(st, (a + b) / 2)]);
+    const J = []; for (const q of Q) { const l = J[J.length - 1]; if (l && q[0] <= l[1]) { l[1] = Math.max(l[1], q[1]); l[2] = Math.max(l[2], q[2]); } else J.push(q); }   // two that may touch are one bar
+    const y = m => Y(Math.max(f0, futureFl(st, m))), bar = () => { g.beginPath(); for (const [a, b] of J) { const n = Math.max(1, Math.ceil((b - a) / 5)); for (let i = 0; i <= n; i++) { const m = a + (b - a) * i / n; i ? g.lineTo(X(m), y(m)) : g.moveTo(X(m), y(m)); } for (const m of [a, b]) { g.moveTo(X(m), y(m) - 6); g.lineTo(X(m), y(m) + 6); } } g.stroke(); };
+    g.save(); g.lineCap = "round"; g.strokeStyle = css("--bg"); g.globalAlpha = .55; g.lineWidth = 5; bar(); g.globalAlpha = 1; g.strokeStyle = ink; g.lineWidth = 2; bar();
+    g.font = "11px B612,system-ui,sans-serif"; g.textAlign = "center"; g.textBaseline = "bottom"; g.lineWidth = 3.5; g.strokeStyle = css("--bg"); g.fillStyle = ink;
+    let last = -1e9; for (const [a, b, e] of J) { const m = (a + b) / 2, x = X(m); if (x - last < 56) continue; last = x; const s = `±${e} min`; g.strokeText(s, x, y(m) - 8); g.fillText(s, x, y(m) - 8); }
+    g.restore();
+  }
   // altitudes, on top of the shading at the left edge
   g.save(); g.font = "12px B612,system-ui,sans-serif"; g.textAlign = "left"; g.textBaseline = "middle"; g.lineWidth = 3.5; g.lineJoin = "round"; g.strokeStyle = css("--bg"); g.fillStyle = ink;
   for (let f = fs; f <= f1 - 10; f += fs) if (f > f0 && (f % 200 === 0 || Y(0) - Y(100) > 13)) { g.strokeText(f / 10 + "k", l, Y(f)); g.fillText(f / 10 + "k", l, Y(f)); }
@@ -5255,7 +5291,7 @@ async function buildWorld(lead = "") {
     const d = {
       version: 2, world: true, from: WF.from, to: WF.to,
       default_flight: { flight: WF.name, from: WF.from.code, dep_utc: new Date(WF.depMs).toISOString(), duration_min: WF.dur, cruise_fl: WF.cruise, guess: !!WF.guess },
-      corridor_km: 60, thresholds: WX.thresholds, levels_fl: L, times_utc: WX.times.map(x => x.utc),
+      corridor_km: 60, thresholds: WX.thresholds, levels_fl: L, times_utc: WX.times.map(x => x.utc), runs: WX.times.map(x => x.run),
       route: r3(route), edr, mv, cb, hi, pc, wx: WL ? wxs : null, wx_levels_fl: WL, est_below_fl: WX.est_below_fl || null, wind: null, sky: [], wind_levels_fl: null, wind_run: null, tracks, flown, planes, route_kind: kind, base: base && r3(base), bend: bent || hand, here,
       alts: alts.map(a => ({ day: a.day, hand: a.hand, route: r3(a.route), edr: a.edr })), profile: WF.own ? null : prof,
       source: { kind: "wafs-maps", note: WX.note + " " + how, official_from_utc: WX.times[0].utc, official_to_utc: WX.times[WX.times.length - 1].utc,
@@ -5288,7 +5324,7 @@ function worldEdited(id) {
 }
 // What a built flight depends on: the forecast files and the flight. The same again means
 // the saved flight is still right and only the map layer needs reading.
-const BUILD = 14;                          // bump when buildWorld changes what it makes, so saved flights are built again
+const BUILD = 15;                          // bump when buildWorld changes what it makes, so saved flights are built again
 const worldSig = () => JSON.stringify([BUILD, WX && WX.generated_utc, WX && WX.times.map(x => x.file + (x.mid || "")).join(), WF, hereSig()]);
 let layerFor = null, loaded = false;
 function layerNow() {                      // the map layer for the saved flight, without building it again

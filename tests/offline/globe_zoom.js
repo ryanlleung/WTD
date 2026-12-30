@@ -23,7 +23,7 @@ const spy = () => { const C = CanvasRenderingContext2D.prototype, S = window.SPY
   const wheel = async (p, at, n, d) => { await p.mouse.move(p.box.x + at[0], p.box.y + at[1]); for (let i = 0; i < n; i++) { await p.mouse.wheel(0, d); await sleep(20); } await sleep(200); };
   const long = async () => {                 // before takeoff, so nothing is followed
     const p = await open("LAX", "NRT", -2, 640); let s = await dots(p); const i = 4, at = s[i], k = gap(s[4], s[5]);
-    await wheel(p, at, 6, -100); s = await dots(p); check(gap(s[i], at) < 3 /* the browser reports whole pixels, times the zoom */ && gap(s[4], s[5]) > 3 * k, "zooming in keeps the place under the pointer there", [at, s[i]]);
+    await wheel(p, at, 6, -100); s = await dots(p); check(gap(s[i], at) < gap(s[4], s[5]) / k /* the browser reports whole pixels, times the zoom */ && gap(s[4], s[5]) > 3 * k, "zooming in keeps the place under the pointer there", [at, s[i]]);
     const s1 = s; await wheel(p, at, 30, -100); s = await dots(p); const km = p.box.width / gap(s[i], s[i + 1]) * 880, m = gap(s[i], s[i + 1]) / gap(s1[i], s1[i + 1]);
     const still = [0, 1].map(j => (m * s1[i][j] - s[i][j]) / (m - 1));   // the point that stayed: the pointer, to the whole pixel the browser reports
     check(gap(still, at) < 1.5 && km > 25 && km < 60, `it goes in to about ${Math.round(km)} km across`, [km, at, still]);
