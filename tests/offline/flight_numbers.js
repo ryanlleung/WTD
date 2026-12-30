@@ -19,7 +19,7 @@ let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "F
   const browser = await chromium.launch(), ctx = await browser.newContext({ viewport: { width: 360, height: 780 }, deviceScaleFactor: 2, serviceWorkers: "block" });
   await ctx.clock.setFixedTime(NOW);
   const page = await ctx.newPage(), errors = []; page.on("pageerror", e => errors.push(String(e)));
-  await page.goto(BASE + "/WTD/"); await sleep(1500);
+  await page.goto(BASE + "/WTD/"); await sleep(1500); await page.click("#findGo");   // the world map comes first
   const fly = () => page.evaluate(() => [...document.querySelectorAll("#qFly .sub, #qFly .fb")].filter(b => b.offsetParent).map(b => b.textContent));
   const rows = () => page.evaluate(() => [...document.querySelectorAll("#qOut .q1")].map(b => [...b.querySelectorAll("b,small,em")].map(x => x.textContent).join(" ")));
   const shot = n => OUT ? page.screenshot({ path: `${OUT}/${n}.png` }) : null, wide = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
