@@ -1,0 +1,10 @@
+{
+  "name": "wtd",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "assets": { "directory": "../_site", "binding": "ASSETS", "html_handling": "none" },
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "vars": { "REPO": "ryanlleung/WTD" },
+  "observability": { "enabled": true }
+}

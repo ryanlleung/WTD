@@ -672,6 +672,14 @@ def test_site_files_are_whole():
         va, vb = stamp(a, "2030-01-15T00:00:00Z"), stamp(b, "2030-01-15T00:00:00Z")
         text = lambda n: open(os.path.join(a, n), encoding="utf-8").read()
         assert va != vb and f'const V = "{va}"' in text("sw.js") and f'src="app.js?v={va}"' in text("index.html") and "2030-01-15T00:00:00Z" in text("app.js")
+        for typed, home in (("", ""), ("https://example.com/", "https://example.com"), ("example.com", "https://example.com"), ('x"; y', "")):   # the site's own address
+            c = os.path.join(d, "c"); shutil.copytree(site, c); os.environ["WTD_HOME"] = typed
+            try:
+                vc = stamp(c, "2030-01-15T00:00:00Z")
+            finally:
+                del os.environ["WTD_HOME"]
+            assert f'const HOME = "{home}", OLD' in open(os.path.join(c, "app.js"), encoding="utf-8").read() and (vc == va) == (not home)
+            shutil.rmtree(c)
 
 
 def test_coastline_tiles():

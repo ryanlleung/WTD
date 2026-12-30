@@ -1,0 +1,14 @@
+# Everything else is asked for again each time (Cloudflare's default), and answered with "not changed" when it isn't.
+/*
+  Strict-Transport-Security: max-age=31536000
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), payment=()
+# Named by run, so they never change.
+/data/wafs/*.gz
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+# The old address looks here whether the new one answers (moveAsk in site/app.js).
+/manifest.webmanifest
+  Access-Control-Allow-Origin: *
