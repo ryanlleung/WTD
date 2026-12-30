@@ -3,11 +3,11 @@
 import vm from "node:vm";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { extractFunction, readApp } from "../replay/lib/extract.mjs";
+import { extractConst, extractFunction, readApp } from "../replay/lib/extract.mjs";
 
 const src = readApp(fileURLToPath(new URL("../site/app.js", import.meta.url))), ctx = {};
 vm.createContext(ctx);
-vm.runInContext(["waysUrl", "unline", "waysOf"].map(n => extractFunction(src, n)).join("\n") + "; this.f = { waysUrl, waysOf };", ctx);
+vm.runInContext(["const rad = Math.PI / 180;", ...["xyz", "angle", "gcKm", "UNHEARD", "trackOk"].map(n => extractConst(src, n)), ...["gcPoint", "windOcean", "trackGap", "waysUrl", "unline", "waysOf"].map(n => extractFunction(src, n))].join("\n") + "; this.f = { waysUrl, waysOf };", ctx);
 const { waysUrl, waysOf } = ctx.f, get = (no, a, b) => waysOf(JSON.parse(readFileSync(process.argv[2] + "/" + waysUrl(a, b).split("/").pop())), no, a, b);
 let bad = 0;
 const check = (ok, what, x) => { console.log((ok ? "PASS " : "FAIL ") + what + (ok ? "" : " " + JSON.stringify(x))); if (!ok) bad++; };
@@ -24,4 +24,11 @@ w = get("", "LHR", "JFK"); check(w && w.pair, "no number: the others on the rout
 w = get("ZZ55", "LAX", "NRT");
 check(w && w.flown[0][1] === null && w.tracks[0].pts.some(p => p[1] > 150) && w.tracks[0].pts.every(p => Math.abs(p[1]) <= 180), "over the date line, landing not seen", w);
 check(get("ZZ55", "NRT", "LAX") === null, "nothing the other way round");
+// a pair where the number's own path is mostly unheard, and another number's newest too: the ones that can be followed come first
+const line = rows => { let s = "", last = [0, 0]; for (const r of rows) { for (let k = 0; k < 2; k++) { let d = r[k] - last[k]; d = d < 0 ? -2 * d - 1 : 2 * d; while (d >= 32) { s += String.fromCharCode((32 | d & 31) + 63); d >>= 5; } s += String.fromCharCode(d + 63); } last = r; } return s; };
+const way = (at, gappy) => [at, at + 30000, "", line(Array.from({ length: 21 }, (_, i) => [2200 - 280 * i, 11400 + 185 * i]).filter((_, i) => !gappy || i < 2 || i > 18)), ""];
+const many = Object.fromEntries(Array.from({ length: 9 }, (_, i) => ["ZZ" + (20 + i), [way(5000 + i, true)]]));
+w = waysOf({ HKGSYD: { ZZ1: [way(9000, true)], ZZ2: [way(8000, true), way(7000, false)], ...many } }, "ZZ1", "HKG", "SYD");
+check(w && !w.pair && !w.tracks[0].other && w.flown.length === 1, "its own flight, though hardly heard, still gives the times", w);
+check(w && w.tracks[1].other && w.tracks[1].day === 7000e3 && w.tracks[1].pts.length === 21, "of the others the one heard well enough to follow comes first, though older", w && w.tracks.map(t => [t.day, t.pts.length]));
 process.exit(bad ? 1 : 0);
