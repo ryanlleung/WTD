@@ -112,7 +112,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python tools/learn_middle.py --due _site/data && gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/forecast.yml/dispatches" -f ref=main -F 'inputs[extra]=true' || true
+        run: python tools/learn_middle.py --due _site/data && gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/forecast.yml/dispatches" -f ref=main -f 'inputs[extra]=true' || true
 
       # GitHub drops most scheduled starts, so each refresh looks whether yesterday's flights are in yet.
       - name: Ask for the routes flown yesterday
