@@ -1,0 +1,49 @@
+// Where no receiver hears a flight over the North Pacific or North Atlantic, the page takes the quickest way for the winds, marked
+// as a guess (windOcean, windWay, windField, windFill, dashOf). Made-up winds only. Run: node tests/wind_route.mjs (prints PASS lines)
+import { fileURLToPath } from "node:url";
+import { extractFunction, extractConst, readApp } from "../replay/lib/extract.mjs";
+
+const src = readApp(fileURLToPath(new URL("../site/app.js", import.meta.url)));
+const o = new Function(["const rad = Math.PI / 180; let WN = null;", ...["xyz", "angle", "gcKm", "UNHEARD", "guessed", "trackOk"].map(n => extractConst(src, n)),
+  ...["bracket", "gcPoint", "densify", "trackGap", "windOcean", "windWay", "windField", "windFill", "dashOf"].map(n => extractFunction(src, n)),
+  "return { gcKm, gcPoint, densify, trackOk, windOcean, windWay, windFill, dashOf, winds: w => { WN = w; } };"].join("\n"))();
+let bad = 0; const check = (ok, what, x) => { console.log((ok ? "PASS " : "FAIL ") + what + (ok ? "" : "  " + JSON.stringify(x))); if (!ok) bad++; };
+const HND = { lat: 35.55, lon: 139.78 }, LAX = { lat: 33.94, lon: -118.4 }, JFK = { lat: 40.64, lon: -73.78 }, LHR = { lat: 51.47, lon: -0.46 }, SIN = { lat: 1.36, lon: 103.99 }, SYD = { lat: -33.95, lon: 151.18 }, FRA = { lat: 50.03, lon: 8.57 };
+const near = (p, a, b) => Math.min(...Array.from({ length: 401 }, (_, i) => o.gcKm(p, o.gcPoint(a, b, i / 400)))), off = (P, a, b) => Math.max(...P.map(p => near(p, a, b)));
+
+check(o.windOcean(HND, LAX) && o.windOcean(LAX, HND) && o.windOcean(JFK, LHR), "used over the North Pacific and North Atlantic");
+check(!o.windOcean(SIN, SYD) && !o.windOcean(LHR, SIN) && !o.windOcean(LHR, FRA) && !o.windOcean(JFK, LAX) && !o.windOcean(LHR, HND), "and nowhere else");
+
+const calm = (la, lo, s, w) => { w[0] = w[1] = 0; }, jet = (la, lo, s, w) => { w[0] = 75 * Math.exp(-(((la - 38) / 5) ** 2)); w[1] = 0; };
+check(off(o.windWay(HND, LAX, calm), HND, LAX) < 30, "no wind: the shortest path", off(o.windWay(HND, LAX, calm), HND, LAX));
+const east = o.windWay(HND, LAX, jet), west = o.windWay(LAX, HND, jet), top = P => Math.max(...P.map(p => p.lat)), G = Math.max(...Array.from({ length: 101 }, (_, i) => o.gcPoint(HND, LAX, i / 100).lat));
+check(top(east) < G - 3 && top(west) > G - 1, "with a jet stream: eastbound in it, westbound north of it", { east: top(east), west: top(west), shortest: G });
+// how long a way takes, by small steps: nothing near it may be quicker by more than half a minute
+const mins = (P, wind) => { const Q = o.densify(P, 25), w = [0, 0]; let s = 0; for (let i = 1; i < Q.length; i++) { const a = Q[i - 1], b = Q[i], d = o.gcKm(a, b), m = o.gcPoint(a, b, .5), dn = (b.lat - a.lat) * 111.2 / d, de = Math.sqrt(Math.max(0, 1 - dn * dn)) * Math.sign(((b.lon - a.lon + 540) % 360) - 180);
+  wind(m.lat, m.lon, s, w); const al = w[0] * de + w[1] * dn, cr = w[0] * dn - w[1] * de; s += d * 1000 / (Math.sqrt(62500 - cr * cr) + al); } return s / 60; };
+const best = mins([HND, ...east, LAX], jet), bent = [];
+for (const k of [1, 2, 3]) for (const h of [-3, -1.5, -.7, .7, 1.5, 3]) bent.push(mins([HND, ...east.map((p, i) => ({ lat: p.lat + h * Math.sin(Math.PI * k * (i + 1) / (east.length + 1)), lon: p.lon })), LAX], jet));
+check(best < mins([HND, LAX], jet) - 5 && Math.min(...bent) > best - .5, "quicker than the shortest path, and no bend of it is quicker", { best, straight: mins([HND, LAX], jet), bent: Math.min(...bent) });
+let turn = 0; const E = [HND, ...east, LAX]; for (let i = 2; i < E.length; i++) { const a = o.gcKm(E[i - 2], E[i - 1]), b = o.gcKm(E[i - 1], E[i]), c = o.gcKm(E[i - 2], E[i]); turn = Math.max(turn, 180 - Math.acos(Math.max(-1, (a * a + b * b - c * c) / (2 * a * b))) * 180 / Math.PI); }
+check(turn < 12, "no sharp turns", turn);
+
+// the images: 3 levels of 360 x 181, 2 kt a step from 128; twice as strong 6 h later
+const img = kt => { const P = new Uint8ClampedArray(360 * 181 * 3 * 4).fill(128); for (let k = 0; k < 3; k++) for (let r = 0; r < 181; r++) for (let c = 0; c < 360; c++) if (90 - r > 33 && 90 - r < 43) P[((k * 181 + r) * 360 + c) * 4] = 128 + kt / 2; return P; };
+o.winds({ size: [360, 181], levels_fl: [300, 340, 390], knots_per_step: 2, zero: 128 });
+const T0 = Date.UTC(2030, 0, 15), wd = { T: [T0, T0 + 216e5], px: [img(80), img(160)] };
+const a = { lat: 41, lon: 143 }, b = { lat: 40, lon: -125 }, path = [HND, { lat: 38, lon: 141.5 }, a, b, { lat: 37.6, lon: -122.8 }, { lat: 35.6, lon: -120.6 }, LAX], f = o.windFill(path, wd, T0, T0 + 36e6, 370);
+const i0 = f.path.findIndex(p => p.lat === a.lat && p.lon === a.lon), i1 = f.path.findIndex(p => p.lat === b.lat && p.lon === b.lon);
+check(f.used && i0 === 2 && i1 > i0 + 20 && f.path.length - i1 === 4, "only the unheard stretch is filled", [i0, i1, f.path.length]);
+check(f.path.every((p, i) => !!p.gs === (i >= i0 && i < i1)), "and only it is marked as a guess");
+const d = o.densify(f.path), gs = d.map(p => p.gs ? 1 : 0).join("");
+check(/^0+1+0+$/.test(gs), "the mark stays on it along the route", gs);
+check(o.trackOk(path), "a path heard only near land is followed over that ocean"); check(!o.trackOk([SIN, { lat: -3, lon: 107 }, { lat: -31, lon: 148 }, SYD]), "but not elsewhere");
+const g = o.windFill(path, null, T0, T0 + 36e6, 370); check(!g.used && g.path.length === path.length && g.path[2].gs === 1, "without the winds: the shortest path between, still a guess");
+const h = o.windFill([LHR, FRA], wd, T0, T0 + 36e6, 370); check(!h.used && h.path.length === 2 && h.path[0].gs === 1, "a route nobody was heard on is a guess all the way");
+
+// the dashes: whole where heard, fixed to the minutes, and zooming in only doubles or halves them
+const P = d.map((p, i) => ({ ...p, t: i * 5 })), at = km => { const q = o.dashOf(P, km); return P.slice(1).flatMap((_, i) => q(i).map(([x, y]) => [(i + x) * 5, (i + y) * 5])); };
+const starts = km => new Set(at(km).filter(([x]) => P[Math.floor(x / 5 + 1e-9)].gs).map(([x]) => x.toFixed(3)));
+check(o.dashOf(P, 20)(0).join() === "0,1", "solid where it was heard"); const A = [...starts(20)].filter(x => +x % 5), B = starts(20 / 1.02);
+check(at(20).length > 5 && A.every(x => B.has(x)), "a little zoom moves no dash", [A.length, B.size]);
+process.exit(bad ? 1 : 0);

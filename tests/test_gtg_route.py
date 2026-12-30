@@ -1001,6 +1001,18 @@ def test_altitudes_and_positions_kept():
     assert r.returncode == 0 and "FAIL" not in r.stdout, r.stdout + r.stderr
 
 
+def test_quickest_way_for_the_winds():
+    """An unheard stretch over the North Pacific or North Atlantic goes by the winds, marked as a guess (tests/wind_route.mjs)."""
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        print("  skipped: no node")
+        return
+    here = os.path.dirname(os.path.abspath(__file__))
+    r = subprocess.run(["node", os.path.join(here, "wind_route.mjs")], capture_output=True, text=True)
+    assert r.returncode == 0 and "FAIL" not in r.stdout, r.stdout + r.stderr
+
+
 def test_land_over_the_date_line():
     """A coast over the 180th meridian leaves no band without land across the flat map (tests/land.mjs)."""
     import shutil

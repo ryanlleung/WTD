@@ -202,6 +202,7 @@ function buildFlight() {
       const [k0, k1, wk] = bracket(T, when), xv = past ? R.levels_fl.map((_, j) => xp(j, x, (when - tEnd) / 3.6e6)) : null;
       const [e0, e1, we] = frames(edr, mv, k0, k1, wk), E = [e0, e1];
       pts.push({ ...(past ? { xt: 1 } : {}),
+        ...(a.gs ? { gs: 1 } : {}),   // nobody heard the flight here: drawn as a guess
         t, lat: a.lat + (b.lat - a.lat) * wi, lon: a.lon + dl * wi,
         fl: t <= 0 || t >= dur ? 0 : Math.round(ownRamp ? level(f) : Math.min(level(f), level(0) * t / climb, level(1) * (dur - t) / descent)),
         edr: R.levels_fl.map((_, j) => { const v = xv ? xv[j][0] : inside ? mix((k, i) => orCalm(E[k][i][j]), i0, i1, wi, 0, 1, we) : null; return v == null ? null : Math.round(v * 1000) / 1000; }),
@@ -467,7 +468,7 @@ let bend = null;
 // The route moved through a fix: b.f (share of the way along) by dlat, dlon, closing again by the destination. f0: where the
 // move starts, the departure airport or the last position entered before it.
 function bendBy(route, b, f0) {
-  return route.map((p, i) => { const x = i / (route.length - 1), w = x <= f0 ? 0 : x <= b.f ? (x - f0) / (b.f - f0) : (1 - x) / (1 - b.f); return { lat: Math.max(-89, Math.min(89, p.lat + b.dlat * w)), lon: p.lon + b.dlon * w }; });
+  return route.map((p, i) => { const x = i / (route.length - 1), w = x <= f0 ? 0 : x <= b.f ? (x - f0) / (b.f - f0) : (1 - x) / (1 - b.f); return { ...p, lat: Math.max(-89, Math.min(89, p.lat + b.dlat * w)), lon: p.lon + b.dlon * w }; });
 }
 // The route through every position entered by hand (E, oldest first), however old: between two of them the move goes evenly from
 // one to the other. A later one wins over an earlier one it can't follow (further along, or too far away for the time between).
@@ -481,7 +482,7 @@ function hereBend(route, E) {
   }
   if (!A.length) return { route, at: A };
   const K = [{ f: 0, dlat: 0, dlon: 0 }, ...A, { f: 1, dlat: 0, dlon: 0 }];
-  return { at: A, route: route.map((p, i) => { const [a, b, w] = bracket(K, i / (n - 1), "f"), m = k => K[a][k] * (1 - w) + K[b][k] * w; return { lat: Math.max(-89, Math.min(89, p.lat + m("dlat"))), lon: p.lon + m("dlon") }; }) };
+  return { at: A, route: route.map((p, i) => { const [a, b, w] = bracket(K, i / (n - 1), "f"), m = k => K[a][k] * (1 - w) + K[b][k] * w; return { ...p, lat: Math.max(-89, Math.min(89, p.lat + m("dlat"))), lon: p.lon + m("dlon") }; }) };
 }
 function follow() {
   if (!R || !R.world || !WF || !WX || !F || F.rev || pos && pos.ife || fixNow() !== "air") return;   // a position you entered: hereUse
@@ -696,7 +697,7 @@ function render() {
     setProp(xi, "hidden", !xs);
     if (xs) xi.title = (sh ? `Beyond the forecast: the turbulence is the forecast's last, ${span(sh)} before you leave. ` : "") + `From +${span(xs.t)} extrapolated, less sure.`; }
   { const guess = !!(R && F && F.guess && !S.takeoff), u = (i, t, tl, q) => `<span${q ? ' class="guess"' : ""} title="${tl}" aria-label="${tl}"><svg class="i" aria-hidden="true"><use href="#i-${i}"/></svg>${t}${q ? "?" : ""}</span>`;   // short tokens, each kept on one line; words in the titles
-    const k = R && R.world ? (R.route_kind === "track" ? u("track", "", "Flown route") : u("line", "", "Straight line")) : "";
+    const k = R && R.world ? (R.route_kind === "track" ? u("track", "", "Flown route") : R.route_kind === "wind" ? u("wind", "", "Guess from the winds") : u("line", "", "Straight line")) : "";
     const name = (ex && ex.name) || D.flight, depShow = S.takeoff && !ex ? S.takeoff : st.depMs, off = Math.abs(depShow - Date.now()) / 36e5;
     const h = (name ? `<span title="Flight">${String(name).replace(/[<&]/g, "")}</span>` : "") + u("takeoff", (off < 12 ? clock : off < 144 ? wkClock : dayOnly)(depShow), (ex ? "Example leaving" : S.takeoff ? "Took off" : D.sched_utc ? "Takeoff" : "Departs") + ", phone time" + (guess ? ". A guess: tap to set yours" : ""), guess) + u("time", hm(D.duration_min), "Flight time") + k;
     const r = $("route"); r.classList.toggle("far", off >= 12); if (r.dataset.h !== h) { r.dataset.h = h; r.innerHTML = h; } }
@@ -2341,10 +2342,11 @@ function drawMap(st, quick) {
   g.lineCap = "round"; g.lineJoin = "round"; g.lineWidth = 6; g.strokeStyle = css("--card");   // a pale edge, so the line stands out from the shading
   g.beginPath(); P.forEach((q, i) => i ? g.lineTo(Xraw(lonsU[i]), Y(q.lat)) : g.moveTo(Xraw(lonsU[i]), Y(q.lat))); g.stroke();
   g.lineWidth = 3.5;
+  const dash = dashOf(P, 111.2 / s);
   for (let i = 0; i < P.length - 1; i++) {
-    const tm = (P[i].t + P[i + 1].t) / 2;
-    g.strokeStyle = catColor(Math.max(0, cat(edrAt(tm, altFl(tm)))));
-    g.beginPath(); g.moveTo(Xraw(lonsU[i]), Y(P[i].lat)); g.lineTo(Xraw(lonsU[i + 1]), Y(P[i + 1].lat)); g.stroke();
+    const tm = (P[i].t + P[i + 1].t) / 2, x = Xraw(lonsU[i]), y = Y(P[i].lat), dx = Xraw(lonsU[i + 1]) - x, dy = Y(P[i + 1].lat) - y;
+    g.strokeStyle = catColor(Math.max(0, cat(edrAt(tm, altFl(tm))))); g.lineCap = guessed(P[i]) ? "butt" : "round";
+    g.beginPath(); for (const [a, b] of dash(i)) { g.moveTo(x + dx * a, y + dy * a); g.lineTo(x + dx * b, y + dy * b); } g.stroke();
   }
   { // hour marks: a tick across the line each hour after takeoff, with the hours gone and, where there is room, the clock time
     const at = m => { const [i0, i1, w] = bracket(P, m, "t"); return [Xraw(lonsU[i0] + (lonsU[i1] - lonsU[i0]) * w), Y(P[i0].lat + (P[i1].lat - P[i0].lat) * w)]; };
@@ -2433,6 +2435,16 @@ function drawMap(st, quick) {
   MV.when = when; MV.tv = tv; draw3D(st);
 }
 
+// Where no receiver heard the flight, its route is a guess: dashed on the maps, as on the airports' map. The dashes are fixed to the
+// flight's minutes and only halve or double with the zoom (km: ground a screen point covers), so none slides while the map moves.
+// dash(P, km, i): the parts of the way from P[i] to the next to draw, as shares of it.
+const guessed = p => p.rw ? !!p.gap : !!p.gs;
+function dashOf(P, km) {
+  const n = P.length - 1, d = P[n].t || 1; let len = 0; for (let i = 0; i < n; i += 4) len += gcKm(P[i], P[Math.min(n, i + 4)]);
+  let u = 0.625; while (u * len / d / km < 11 && u < 640) u *= 2;
+  return i => { const a = P[i].t, b = P[i + 1].t, w = b - a; if (!guessed(P[i]) || !(w > 0)) return [[0, 1]];
+    const out = []; for (let k = Math.floor(a / u); k * u < b; k++) { const x = Math.max(0, (k * u - a) / w), y = Math.min(1, ((k + 0.6) * u - a) / w); if (y > x) out.push([x, y]); } return out; };
+}
 function listPatches(st) {
   const P = D.points, out = [];
   let cur = null;
@@ -2525,7 +2537,7 @@ function densify(pts, stepKm = 60) {
   const total = d[d.length - 1], n = Math.max(2, Math.ceil(total / stepKm) + 1), out = [];
   for (let q = 0, j = 1; q < n; q++) {
     const s = total * q / (n - 1); while (j < pts.length - 1 && d[j] < s) j++;
-    const seg = d[j] - d[j - 1]; out.push(gcPoint(pts[j - 1], pts[j], seg > 0 ? (s - d[j - 1]) / seg : 0));
+    const seg = d[j] - d[j - 1], p = gcPoint(pts[j - 1], pts[j], seg > 0 ? (s - d[j - 1]) / seg : 0); if (pts[j - 1].gs) p.gs = 1; out.push(p);
   }
   return out;
 }
@@ -2733,7 +2745,7 @@ function tilePrev(t, k, lat, lon) {
 // red and green hold the eastward and northward wind.
 let WN = null; const windTiles = new Map();
 async function loadWinds() {
-  try { const r = await fetch("data/wind/index.json", { cache: "no-store" }); if (!r.ok) return; const j = await r.json(); if (j && Array.isArray(j.times) && j.times.length) { WN = j; if (R && R.world && !R.wind) addWinds(R, worldRun); } } catch (e) {}
+  try { const r = await fetch("data/wind/index.json", { cache: "no-store", signal: live(10000) }); if (!r.ok) return; const j = await r.json(); if (j && Array.isArray(j.times) && j.times.length) { WN = j; if (R && R.world && !R.wind) addWinds(R, worldRun); } } catch (e) {}
 }
 // Winds along the route, added to a built flight once their images are in: the flight is
 // shown without them, so the turbulence never waits for the winds.
@@ -2759,7 +2771,7 @@ function loadWind(file) {
   windTiles.set(file, p); return p;
 }
 async function readWind(file) {
-  const r = await fetch("data/wind/" + file); if (!r.ok) throw new Error("no wind image");
+  const r = await fetch("data/wind/" + file, { signal: live(20000) }); if (!r.ok) throw new Error("no wind image");
   const bmp = await createImageBitmap(await r.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
   const cv = document.createElement("canvas"); cv.width = bmp.width; cv.height = bmp.height;
   const g = cv.getContext("2d", { willReadFrequently: true }); g.drawImage(bmp, 0, 0);
@@ -2774,6 +2786,81 @@ function windPx(px, k, lat, lon) {
 function windMix(levels, fl) {
   const L = WN.levels_fl, [j0, j1, w] = bracket(L, fl);
   return [levels[j0][0] * (1 - w) + levels[j1][0] * w, levels[j0][1] * (1 - w) + levels[j1][1] * w];
+}
+// ---------- the quickest way for the winds, where no receiver heard a flight
+// Over the North Pacific and North Atlantic flights go by the winds, some days 1,000 km from the shortest path. Against 294 flights
+// there whose heard ocean part was hidden (23-29 Dec), the quickest way lay a median 124 km off, the shortest 254. Elsewhere it was
+// no better, so it is used only for a stretch (a to b) whose middle and most of its length are there.
+function windOcean(a, b) {
+  let n = 0, mid = false;
+  for (let i = 0; i <= 20; i++) { const p = gcPoint(a, b, i / 20), lo = ((p.lon + 540) % 360) - 180, y = p.lat > 25 && p.lat < 75 && (lo > 145 || lo < -120 || (lo > -75 && lo < -5)); if (y) n++; if (i === 10) mid = y; }
+  return mid && n >= 13;
+}
+// The quickest way from a to b at 250 m/s through the air. wind(lat, lon, s, out) gives the wind in m/s, east and north, s seconds after
+// a. Steps of about 150 km along the shortest path; at each, places every 10 km up to 1,800 km to its sides, and the best way to each
+// from up to 150 km across at the step before. The steps across must stay small against those along, or gentle bends are lost.
+function windWay(a, b, wind) {
+  const RE = 6371, L = gcKm(a, b), S = Math.max(8, Math.round(L / 150)), ds = L / S, dc = 10, m = Math.floor(Math.min(1800, 0.4 * L) / dc / 5) * 5, n = 2 * m + 1, J = 15, TAS = 250;
+  const A = xyz(a), B = xyz(b), N = [A[1] * B[2] - A[2] * B[1], A[2] * B[0] - A[0] * B[2], A[0] * B[1] - A[1] * B[0]], q = Math.hypot(...N); if (q < 1e-6) return [];
+  for (let i = 0; i < 3; i++) N[i] /= q;
+  const E = [N[1] * A[2] - N[2] * A[1], N[2] * A[0] - N[0] * A[2], N[0] * A[1] - N[1] * A[0]], w = [0, 0];   // A, E, N: ahead at a, along, to the left
+  const on = (s, c) => { const x = Math.cos(s / RE), y = Math.sin(s / RE), k = Math.cos(c / RE), l = Math.sin(c / RE); return [0, 1, 2].map(i => (A[i] * x + E[i] * y) * k + N[i] * l); };
+  let cost = new Float64Array(n).fill(1e18), U = new Float64Array(n), V = new Float64Array(n), next = new Float64Array(n), U1 = new Float64Array(n), V1 = new Float64Array(n);
+  const from = new Int16Array((S + 1) * n), cs = Float64Array.from({ length: n }, (_, l) => Math.cos((l - m) * dc / RE));
+  const winds = (i, u, v) => { const s = i * ds, x = Math.cos(s / RE), y = Math.sin(s / RE), H = [0, 1, 2].map(k => E[k] * x - A[k] * y);   // along and across at step i: read every 50 km, a line between
+    for (let l = 0; l < n; l += 5) {
+      const P = on(s, (l - m) * dc), h = Math.hypot(P[0], P[1]) || 1e-9, ex = -P[1] / h, ey = P[0] / h;
+      wind(Math.asin(Math.max(-1, Math.min(1, P[2]))) / rad, Math.atan2(P[1], P[0]) / rad, s * 1000 / TAS, w);
+      const X = w[0] * ex - w[1] * P[2] * P[0] / h, Y = w[0] * ey - w[1] * P[2] * P[1] / h, Z = w[1] * h;
+      u[l] = X * H[0] + Y * H[1] + Z * H[2]; v[l] = X * N[0] + Y * N[1] + Z * N[2];
+      if (l) for (let k = 1; k < 5; k++) { u[l - k] = u[l] + (u[l - 5] - u[l]) * k / 5; v[l - k] = v[l] + (v[l - 5] - v[l]) * k / 5; }
+    } };
+  cost[m] = 0; winds(0, U, V);
+  for (let i = 1; i <= S; i++) {
+    winds(i, U1, V1); next.fill(1e18);
+    for (let l = i === S ? m : 0; l < (i === S ? m + 1 : n); l++) for (let j = Math.max(0, l - J); j <= Math.min(n - 1, l + J); j++) {
+      if (cost[j] > 1e17) continue;
+      const dx = ds * (cs[l] + cs[j]) / 2, dy = (l - j) * dc, d = Math.sqrt(dx * dx + dy * dy), ex = dx / d, ey = dy / d, u = (U1[l] + U[j]) / 2, v = (V1[l] + V[j]) / 2, x = v * ex - u * ey;
+      const c = cost[j] + d * 1000 / (Math.sqrt(Math.max(1, TAS * TAS - x * x)) + u * ex + v * ey);
+      if (c < next[l]) { next[l] = c; from[i * n + l] = j; }
+    }
+    [cost, next] = [next, cost]; [U, U1] = [U1, U]; [V, V1] = [V1, V];
+  }
+  const o = new Array(S + 1); for (let i = S, l = m; i >= 0; i--) { o[i] = (l - m) * dc; l = from[i * n + l]; }
+  for (let k = 0; k < 2; k++) { const p = o.slice(); for (let i = 1; i < S; i++) o[i] = (p[i - 1] + 2 * p[i] + p[i + 1]) / 4; }
+  return o.slice(1, -1).map((c, i) => { const P = on((i + 1) * ds, c); return { lat: Math.asin(P[2]) / rad, lon: Math.atan2(P[1], P[0]) / rad }; });
+}
+// The wind at a flight level from the images, for windWay: between their pixels, levels and times (the last one's past its end).
+function windField(T, px, fl, t0) {        // T: the images' times; px: their pixels; t0: when the stretch begins
+  const [w, h] = WN.size, [k0, k1, wk] = bracket(WN.levels_fl, fl), f = WN.knots_per_step * 0.514444, z0 = WN.zero;
+  return (lat, lon, s, out) => {
+    const [i0, i1, wt] = bracket(T, t0 + s * 1000), y = Math.min(h - 1.001, Math.max(0, 90 - lat)), x = (lon + 360) % 360, r = Math.floor(y), c = Math.floor(x), fy = y - r, fx = x - c, c1 = (c + 1) % 360; let u = 0, v = 0;
+    for (let q = 0; q < 4; q++) { const g = (q & 1 ? wt : 1 - wt) * (q & 2 ? wk : 1 - wk); if (!g) continue;
+      const P = px[q & 1 ? i1 : i0], o = ((q & 2 ? k1 : k0) * h + r) * w, a = (o + c) * 4, b = (o + c1) * 4, d = w * 4;
+      const p00 = g * (1 - fy) * (1 - fx), p01 = g * (1 - fy) * fx, p10 = g * fy * (1 - fx), p11 = g * fy * fx;
+      u += p00 * P[a] + p01 * P[b] + p10 * P[a + d] + p11 * P[b + d]; v += p00 * P[a + 1] + p01 * P[b + 1] + p10 * P[a + d + 1] + p11 * P[b + d + 1]; }
+    out[0] = (u - z0) * f; out[1] = (v - z0) * f;
+  };
+}
+// A path's unheard stretches: over those two oceans filled with the quickest way for the winds. gs marks a guess, from a point to the
+// next. off, on: takeoff and landing. Without the winds (wd null) they stay the shortest path.
+const UNHEARD = 400;                       // km between two points of a flown path that count as not heard
+function windFill(path, wd, off, on, fl) {
+  const d = path.map((p, i) => i ? gcKm(path[i - 1], p) : 0), all = d.reduce((a, b) => a + b, 0) || 1, out = []; let s = 0, used = false;
+  path.forEach((p, i) => {
+    const q = path[i + 1], far = q && d[i + 1] >= UNHEARD; s += d[i]; out.push(far || path.length === 2 ? { ...p, gs: 1 } : p);
+    if (far && wd && windOcean(p, q)) { used = true; windWay(p, q, windField(wd.T, wd.px, fl, off + (on - off) * s / all)).forEach(x => out.push({ ...x, gs: 1 })); }
+  });
+  return { path: out, used };
+}
+// The wind images for a flight, or null when they aren't all here in time.
+let windsIn = null;                        // the list of images, while it is being fetched
+async function windsFor(dep, arr) {
+  try {
+    if (!WN && windsIn) await windsIn; if (!WN) return null;
+    const T = WN.times.map(x => Date.parse(x.utc)), a = bracket(T, dep)[0], b = bracket(T, arr)[1];   // the ones either side of it all
+    return { T: T.slice(a, b + 1), px: await Promise.all(WN.times.slice(a, b + 1).map(x => loadWind(x.file))) };
+  } catch (e) { return null; }
 }
 // [tropopause flight level, storm-cloud top flight level or 0] from the same image's fourth block.
 function skyPx(px, lat, lon) {
@@ -3832,10 +3919,11 @@ function draw3D(st, own) {
   g.strokeStyle = css("--sub"); g.globalAlpha = 0.35; g.lineWidth = 1;
   for (let h = 0; h * 60 <= st.dur; h++) { const t = Math.min(st.dur, h * 60), q = trackAt(t); line([at(q.lat, q.lon, 0), at(q.lat, q.lon, plan(t))]); }
   g.globalAlpha = 1; g.lineCap = "round"; g.lineJoin = "round"; g.lineWidth = 5; g.strokeStyle = css("--card"); const up = L.map((n, i) => on(n, zOf(plan(P[i].t)))); line(up);
-  g.lineWidth = 3;
+  g.lineWidth = 3; const dash = dashOf(P, 111.2 / sc);
   for (let i = 0; i < P.length - 1; i++) {
     const tm = (P[i].t + P[i + 1].t) / 2, a = up[i], b = up[i + 1]; if (!a[2] || !b[2]) continue;
-    g.strokeStyle = catColor(Math.max(0, cat(edrAt(tm, plan(tm))))); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+    g.strokeStyle = catColor(Math.max(0, cat(edrAt(tm, plan(tm))))); g.lineCap = guessed(P[i]) ? "butt" : "round";
+    g.beginPath(); for (const [x, y] of dash(i)) { g.moveTo(a[0] + (b[0] - a[0]) * x, a[1] + (b[1] - a[1]) * x); g.lineTo(a[0] + (b[0] - a[0]) * y, a[1] + (b[1] - a[1]) * y); } g.stroke();
   }
   layers(cruise + 5, 1e9);
   // airports and you, always on top
@@ -4593,10 +4681,11 @@ function drawGlobe(g, W, H, st, o) {
   const lineUp = () => { g.beginPath(); let go = false; for (const p of P) { const q = pu(p.lat, p.lon, plan(p.t)); if (q[2] > 0) { go ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); go = true; } else go = false; } g.stroke(); };
   g.lineCap = "round"; g.lineJoin = "round"; g.lineWidth = 6; g.strokeStyle = css("--card"); if (tilt) lineUp(); else line(P.map(p => [p.lat, p.lon]));
   g.lineWidth = 3.5;
+  const dash = dashOf(P, 6371 / r);
   for (let i = 0; i < P.length - 1; i++) {
     const a = on(P[i].lat, P[i].lon, plan(P[i].t)), b = on(P[i + 1].lat, P[i + 1].lon, plan(P[i + 1].t)); if (a[2] <= 0 || b[2] <= 0) continue;
-    const tm = (P[i].t + P[i + 1].t) / 2; g.strokeStyle = catColor(Math.max(0, cat(edrAt(tm, plan(tm)))));
-    g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+    const tm = (P[i].t + P[i + 1].t) / 2; g.strokeStyle = catColor(Math.max(0, cat(edrAt(tm, plan(tm))))); g.lineCap = guessed(P[i]) ? "butt" : "round";
+    g.beginPath(); for (const [x, y] of dash(i)) { g.moveTo(a[0] + (b[0] - a[0]) * x, a[1] + (b[1] - a[1]) * x); g.lineTo(a[0] + (b[0] - a[0]) * y, a[1] + (b[1] - a[1]) * y); } g.stroke();
   }
   g.fillStyle = css("--ink");
   { // a dot each hour, labelled +Nh where there is room on the ground at this zoom, so turning the globe swaps none; seen so much
@@ -5067,16 +5156,16 @@ function fitsEnds(t, from, to, km = 150) {
 // How much of a flown path receivers actually saw: legs shorter than 400 km, as a share of the whole.
 // Can a flown path be followed? Receivers miss long stretches (over China and Central Asia nothing may be seen for
 // 6,000 km), but the points either side still place the corridor far better than the shortest path, so a path is
-// followed, joined across its gaps, unless one gap is most of the way.
+// followed, joined across its gaps, unless one gap is most of the way. The oceans where the winds place it well don't count (windOcean).
 function trackGap(path) {
   let big = 0, all = 0;
-  for (let i = 1; i < path.length; i++) { const d = gcKm(path[i - 1], path[i]); all += d; if (d >= 400) big = Math.max(big, d); }
+  for (let i = 1; i < path.length; i++) { const d = gcKm(path[i - 1], path[i]); all += d; if (d >= UNHEARD && !windOcean(path[i - 1], path[i])) big = Math.max(big, d); }
   return all ? big / all : 1;
 }
 const trackOk = path => trackGap(path) <= 0.65;
 function trackCover(path) {
   let seen = 0, all = 0;
-  for (let i = 1; i < path.length; i++) { const d = gcKm(path[i - 1], path[i]); all += d; if (d < 400) seen += d; }
+  for (let i = 1; i < path.length; i++) { const d = gcKm(path[i - 1], path[i]); all += d; if (d < UNHEARD) seen += d; }
   return all ? seen / all : 0;
 }
 // Recent flights (wtd:flights): one per flight number (or pair without one), newest first, none that landed
@@ -5206,6 +5295,14 @@ async function buildWorld(lead = "") {
         }
       } catch (e) { how = e.done ? e.sparse : (e.sparse || `Couldn't load flown paths (${e.message || "no answer"}). `) + how; }
     }
+    const prof = !follow ? null : file && Array.isArray(file.levels) && file.levels.length ? file.levels
+      : ((tracks.find(t => Array.isArray(t.prof) && t.prof.length > 3 && trackCover(whole(t)) >= 0.6) || {}).prof || null);
+    // over the North Pacific and North Atlantic what no receiver heard goes by the winds
+    const byHand = !!(tracks[0] && tracks[0].hand), later = tracks.filter(t => t.hand || trackOk(whole(t))).slice(0, 10), ocean = P => P.some((p, i) => i && gcKm(P[i - 1], p) >= UNHEARD && windOcean(P[i - 1], p));
+    const windy = !byHand && ocean(path) || later.some(t => !t.hand && ocean(whole(t))), wd = windy ? await windsFor(dep, arr) : null, cr = prof && !WF.own ? median(prof.filter(q => q[0] > 0.25 && q[0] < 0.75).map(q => q[1])) || WF.cruise : WF.cruise;
+    if (run !== worldRun) return;
+    const fill = P => windFill(P, wd, dep + TAXI_OUT * 60000, arr - TAXI_IN * 60000, cr);
+    if (!byHand) { const w = fill(path); path = w.path; if (w.used) { if (kind === "track") how += " Dashed: a guess from the winds."; else { kind = "wind"; how = how.replace(/(No flight number: s|S)hortest path\.$/, "A guess from the winds."); } } }
     let route = densify(path), base = null, bent = null;
     const mv = {}; let was = null, lost = false;         // was: the map before, if wanted
     const L = WX.levels_fl, edr = [], cb = [], hi = [], pc = [], wxs = [], WL = WX.wx_planes ? WX.wx_levels_fl : null;
@@ -5218,9 +5315,7 @@ async function buildWorld(lead = "") {
       how += ` Your position is ${Math.round(bend.d)} km from that, so the forecast is read along a path through where you are.`;
     }
     // every route this flight is known to have flown, for the spread between them
-    const alts = tracks.filter(t => t.hand || trackOk(whole(t))).slice(0, 10).map(t => ({ day: t.day, hand: !!t.hand, route: densify(whole(t)), edr: [] }));
-    const prof = !follow ? null : file && Array.isArray(file.levels) && file.levels.length ? file.levels
-      : ((tracks.find(t => Array.isArray(t.prof) && t.prof.length > 3 && trackCover(whole(t)) >= 0.6) || {}).prof || null);
+    const alts = later.map(t => ({ day: t.day, hand: !!t.hand, route: densify(t.hand ? whole(t) : fill(whole(t)).path), edr: [] }));
     say("Loading the forecast…");
     for (let i = 0; i < T.length; i++) {
       const out = !want(i), t = out ? null : await loadTile(WX.times[i].file), hf = t && was && WX.times[i - 1].mid, th = hf ? await loadTile(hf).catch(() => null) : null;
@@ -5236,7 +5331,7 @@ async function buildWorld(lead = "") {
       was = t;
     }
     if (run !== worldRun) return;
-    const r3 = pts => pts.map(p => ({ lat: +p.lat.toFixed(3), lon: +p.lon.toFixed(3) }));
+    const r3 = pts => pts.map(p => ({ lat: +p.lat.toFixed(3), lon: +p.lon.toFixed(3), ...(p.gs ? { gs: 1 } : {}) }));
     const d = {
       version: 2, world: true, from: WF.from, to: WF.to,
       default_flight: { flight: WF.name, from: WF.from.code, dep_utc: new Date(WF.depMs).toISOString(), duration_min: WF.dur, cruise_fl: WF.cruise, guess: !!WF.guess },
@@ -5245,7 +5340,7 @@ async function buildWorld(lead = "") {
       alts: alts.map(a => ({ day: a.day, hand: a.hand, route: r3(a.route), edr: a.edr })), profile: WF.own ? null : prof,
       source: { kind: "wafs-maps", note: WX.note + " " + how, official_from_utc: WX.times[0].utc, official_to_utc: WX.times[WX.times.length - 1].utc,
                 wafs_runs: [...new Set(WX.times.map(x => x.run))], run_utc: WX.times[WX.times.length - 1].run },
-      generated_utc: WX.generated_utc, how, win: [dep, arr], sig: inside && !bent && file !== undefined && !lost ? worldSig() : null   // paths that failed to load: build again next time
+      generated_utc: WX.generated_utc, how, win: [dep, arr], sig: inside && !bent && file !== undefined && !lost && !(windy && !wd) ? worldSig() : null   // paths that failed to load: build again next time
     };
     try { localStorage.removeItem("wtd:flight:" + [d.from.code, d.to.code].sort().join("-")); } catch (e) {}
     setData(d); say(how); worldBusy = false;
@@ -5273,7 +5368,7 @@ function worldEdited(id) {
 }
 // What a built flight depends on: the forecast files and the flight. The same again means
 // the saved flight is still right and only the map layer needs reading.
-const BUILD = 15;                          // bump when buildWorld changes what it makes, so saved flights are built again
+const BUILD = 16;                          // bump when buildWorld changes what it makes, so saved flights are built again
 const worldSig = () => JSON.stringify([BUILD, WX && WX.generated_utc, WX && WX.times.map(x => x.file + (x.mid || "")).join(), WF, hereSig()]);
 let layerFor = null, loaded = false;
 function layerNow() {                      // the map layer for the saved flight, without building it again
@@ -5341,7 +5436,7 @@ async function startWorld() {
     }
     if (stageFailed) { WX = old; tiles.clear(); } else { WX = j; save("wtd:wx", j); }
   } catch (e) { return !!WX; } finally { starting = false; }
-  $("findCard").hidden = false; fillFind(); showSaved(); loadWinds(); if (loaded) { loadAirportWx(); loadSigmets(); loadReports(); loadSat(); }   // a check for a new forecast: the small lists again too
+  $("findCard").hidden = false; fillFind(); showSaved(); windsIn = loadWinds(); if (loaded) { loadAirportWx(); loadSigmets(); loadReports(); loadSat(); }   // a check for a new forecast: the small lists again too
   $("dataMsg").textContent = `Forecast to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}.` +
     (stageFailed ? ` A newer forecast didn't finish downloading; using the saved one, copied ${fromNow(Date.parse(WX.generated_utc))}.` : "");
   if (WF && WF.from && WF.to) {

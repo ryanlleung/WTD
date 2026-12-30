@@ -40,7 +40,8 @@ let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "F
   const typed = async (t, ok) => { await page.fill("#qNo", t); for (let i = 0; i < 20 && (await sleep(250), r = await rows(), i < 1 || !ok(r)); i++); return r; };
   await typed("QQ117", r => !r.length); check(!r.length && /Nothing found\. Try its two airports/.test(await page.textContent("#qOut")), "a number nobody has says so", await page.textContent("#qOut"));
   await typed("zz61", r => r.length > 1); check(r.join("|") === "ZZ61 LAX → HND · Test Air|ZZ61 LAX → NRT · Test Air", "the way a number really flew comes before the list's", r);
-  await typed("TSA500", r => r.length); check(r.join() === "ZZ500 FRA → LGW · Test Air", "a number not on the list is found if it flew, by its callsign too", r);
+  await typed("TSA500", r => r.length && !r[0].startsWith("ZZ61"));   // on a busy machine the rows before are still there
+   check(r.join() === "ZZ500 FRA → LGW · Test Air", "a number not on the list is found if it flew, by its callsign too", r);
   await page.fill("#qNo", "zz"); for (let i = 0; i < 20 && (await sleep(250), r = await rows(), i < 1 || r.length < 2); i++); check((await rows()).length === 7, "an airline code alone lists its flights", await rows());
   await page.click("#qX"); await page.locator("#sh-fly .sh").click(); await sleep(200);
   for (const [q, first, not] of [["singapore", /SIN/, /QPG|TGA/], ["okinawa", /OKA/, /DNA/], ["bali", /DPS/, null], ["QPG", /QPG/, null]]) {   // where airlines fly, the main airport first; an air base only by its code
