@@ -3373,7 +3373,7 @@ function layerImage(lay, k, when, win) {
       const qc = q ? q - 1 : 0, mc = mx >= l2 ? 3 : mx >= l1 ? 2 : 1;
       M[out + cc] = mc > qc ? mc : qc;        // the worst at either time or level, or in the forecast before
       const a1 = a || calm, b1 = b || calm, c1 = c || calm, e1 = e || calm, v = (a1 + (c1 - a1) * wt + more * Math.abs(a1 - c1)) * uj + (b1 + (e1 - b1) * wt + more * Math.abs(b1 - e1)) * wj;   // betweenMaps at either level
-      if (v >= l0) { const ls = q && qc < (v >= l2 ? 3 : v >= l1 ? 2 : 1); d[out + cc] = (xt ? est ? U.est : U.less : ls && est ? U.est : sure)[v | 0]; if (ls && !xt && !est) (N || (N = new Uint32Array(w * h)))[out + cc] = 0xffffffff; }
+      if (v >= l0) { const ls = q && qc < (v >= l2 ? 3 : v >= l1 ? 2 : 1); d[out + cc] = (est ? U.est : xt ? U.less : sure)[v | 0]; if (ls && !xt && !est) (N || (N = new Uint32Array(w * h)))[out + cc] = 0xffffffff; }
     }
   }
   if (ov("maybe")) {                       // "could be bumpy": within 2 cells (about 100 km) of any of that; off unless chosen
@@ -3414,6 +3414,24 @@ function drawStripes(g, W, H, x0, y0, s, rects, put) {   // x0, y0: a place on t
   x.globalCompositeOperation = "source-in"; x.fillStyle = T.p; x.fillRect(a, b, e - a, f - b);
   x.restore(); g.save(); g.globalAlpha = STRIPE.a; g.drawImage(c, 0, 0, cw, ch, a, b, cw / dpr, ch / dpr); g.restore();
 }
+// Each cell's value with the ones round it (1 2 1 across and up, twice), in place, for a window of w by h cells.
+let RND = [];
+function cellRound(v, w, h) {
+  const n = w * h, b = RND.length >= n ? RND : (RND = new Float32Array(n));
+  for (let q = 0; q < 2; q++) {
+    for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) b[i] = v[x ? i - 1 : i] + 2 * v[i] + v[x < w - 1 ? i + 1 : i];
+    for (let y = 0, i = 0; y < h; y++) { const u = y ? -w : 0, o = y < h - 1 ? w : 0; for (let x = 0; x < w; x++, i++) v[i] = (b[i + u] + 2 * b[i] + b[i + o]) / 16; }
+  }
+  return v;
+}
+// WTD's own estimate changes from cell to cell (coasts, hills), so its patches came out square: rounded with the cells round
+// them, never under a cell's own value, so nothing the estimate has is lost. Half a step of the 0.02 off so the area
+// drawn grows little (7 to 17% on one map). share: all of it from FL100 down, less up to the official maps, so the altitude slider doesn't jump.
+function estRound(V, w, h, share) {
+  const S = cellRound(V.slice(), w, h);
+  for (let i = 0; i < V.length; i++) { const x = S[i] - .5 - V[i]; if (x > 0) V[i] += x * share; }
+  return V;
+}
 function layerFine(lay, k, when, win, sub) {
   const key = layerKey(lay, k, when) + "|" + sub, F = LFINE;
   if (F.key === key && win[0] >= F.c0 && win[1] <= F.c1 && win[2] >= F.r0 && win[3] <= F.r1) return F;
@@ -3426,10 +3444,10 @@ function layerFine(lay, k, when, win, sub) {
   const calm = CALM * 100, l0 = T.light * 100, l1 = T.moderate * 100, l2 = T.severe * 100;
   const P = lay.plane, o0 = j0 * P, o1 = j1 * P, ro = lay.rowOff, co = lay.cols;
   const Tn = Q.first ? Q.a : Q.b, pv = lay.pp && Tn.length >= (lay.pp + LL.length) * P ? (lay.pp + (wj < 0.5 ? j0 : j1)) * P : -1, maybe = ov("maybe");
-  const V = new Float32Array(w * h).fill(calm), LS = new Uint8Array(w * h), M = maybe ? new Uint8Array(w * h) : null, xt = minute > lay.T[lay.T.length - 1];
+  const V = new Float32Array(w * h).fill(calm), LS = new Uint8Array(w * h), M = maybe ? new Uint8Array(w * h) : null, xt = minute > lay.T[lay.T.length - 1], est = D.est_below_fl && k < D.est_below_fl;
   // cloud blended in time too: how much of it is there (0-255) between the two maps, and its kind at the nearer one
   const co2 = cloudOff(lay, k, Tn), coA = cloudOff(lay, k, Q.a), coB = cloudOff(lay, k, Q.b), tb = coA >= 0 && coB >= 0 && Q.a !== Q.b;
-  const C = co2 >= 0 ? new Uint8Array(w * h) : null, CF = C ? new Uint8Array(w * h) : null, cl = U.cloud, wA = Math.round(255 * (1 - Q.w)), wB = 255 - wA;
+  const C = co2 >= 0 ? new Uint8Array(w * h) : null, CF = C ? new Float32Array(w * h) : null, cl = U.cloud, wA = Math.round(255 * (1 - Q.w)), wB = 255 - wA;
   const J0 = jetPlane(lay, minute, k), J = J0 ? new Uint8Array(w * h) : null, jl = U.jet;
   if (J) for (let rr = 0; rr < h; rr++) J.set(J0.subarray((ny - 1 - r0 - rr) * nx + c0, (ny - 1 - r0 - rr) * nx + c1), rr * w);
   const SI = stormInk(lay, Q, minute), SPw = SI ? new Uint8Array(w * h) : null, sl = U.storm;
@@ -3449,9 +3467,11 @@ function layerFine(lay, k, when, win, sub) {
       V[out + cc] = v; if (xt || q && qc < (v >= l2 ? 3 : v >= l1 ? 2 : v >= l0 ? 1 : 0)) LS[out + cc] = 1;
     }
   }
+  if (CF && CF.some(x => x)) cellRound(CF, w, h);
+  if (est) estRound(V, w, h, Math.min(1, (D.est_below_fl - k) / 40));
   const Z = M ? spread2(M, w, h, 2) : null, W2 = w * sub, H2 = h * sub;
   const cv = F.cv || document.createElement("canvas"); if (cv.width !== W2 || cv.height !== H2) { cv.width = W2; cv.height = H2; }
-  const cx = cv.getContext("2d"), im = cx.createImageData(W2, H2), d = new Uint32Array(im.data.buffer), est = D.est_below_fl && k < D.est_below_fl, sure = U.sure, less = est ? U.est : U.less, pale = xt || est, halo = U.halo; let N = null;
+  const cx = cv.getContext("2d"), im = cx.createImageData(W2, H2), d = new Uint32Array(im.data.buffer), sure = U.sure, less = est ? U.est : U.less, pale = xt || est, halo = U.halo; let N = null;
   const xa = new Int32Array(W2), xb = new Int32Array(W2), tx = new Float32Array(W2);
   for (let px = 0; px < W2; px++) { const f = (px + 0.5) / sub - 0.5, x0 = Math.floor(f); tx[px] = f - x0; xa[px] = Math.max(0, x0); xb[px] = Math.min(w - 1, x0 + 1); }
   for (let py = 0; py < H2; py++) {
@@ -3461,7 +3481,7 @@ function layerFine(lay, k, when, win, sub) {
       if (a > calm || b > calm || c > calm || e > calm) {
         const v = (a + (b - a) * t) * (1 - ty) + (c + (e - c) * t) * ty;
         if (v >= l0) {
-          if (pale) { d[out + px] = (LS[n] ? less : sure)[v | 0]; continue; }
+          if (pale) { d[out + px] = less[v | 0]; continue; }
           d[out + px] = sure[v | 0]; const la = LS[ya + xa[px]], lb = LS[ya + xb[px]], lc = LS[yb + xa[px]], le = LS[yb + xb[px]];   // the edge of the stripes blended, so it is round
           if ((la | lb | lc | le) && (la + (lb - la) * t) * (1 - ty) + (lc + (le - lc) * t) * ty >= 0.5) (N || (N = new Uint32Array(W2 * H2)))[out + px] = 0xffffffff;
           continue; }
@@ -3469,7 +3489,7 @@ function layerFine(lay, k, when, win, sub) {
       if (C) {                             // cloud, its edge blended so it is round
         const ca = CF[ya + xa[px]], cb = CF[ya + xb[px]], cc2 = CF[yb + xa[px]], ce = CF[yb + xb[px]];   // edges blended in place and time
         if ((ca | cb | cc2 | ce) && (ca + (cb - ca) * t) * (1 - ty) + (cc2 + (ce - cc2) * t) * ty >= 127.5) {
-          d[out + px] = cl[C[n] || Math.max(C[ya + xa[px]], C[ya + xb[px]], C[yb + xa[px]], C[yb + xb[px]])]; continue; }
+          d[out + px] = cl[C[n] || Math.max(C[ya + xa[px]], C[ya + xb[px]], C[yb + xa[px]], C[yb + xb[px]], 1)]; continue; }
       }
       if (SPw) {                           // storms, blended between the cells
         const sa = SPw[ya + xa[px]], sb = SPw[ya + xb[px]], sc = SPw[yb + xa[px]], se = SPw[yb + xb[px]];
