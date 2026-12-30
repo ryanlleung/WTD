@@ -1323,6 +1323,15 @@ def middles_wait():
     return os.environ.get("WTD_EXTRA") == "0"
 
 
+def free_memory():
+    """GB a new process could take."""
+    try:
+        with open("/proc/meminfo") as f:
+            return next(int(x.split()[1]) for x in f if x.startswith("MemAvailable")) / 1e6
+    except (OSError, StopIteration):
+        return 99.0
+
+
 def add_middles(times, out_dir, levels, model, site=None, old=(), workers=None):
     """Give each entry of times (3 h apart, in order) the file of the map half way to the next ("mid"). One made from the same two maps
     is taken over from the site."""
@@ -1342,7 +1351,7 @@ def add_middles(times, out_dir, levels, model, site=None, old=(), workers=None):
         elif model:
             jobs.append((a, (out_dir, a["file"], b["file"], name, list(levels), run, int((t - run).total_seconds() // 3600), model)))
     if jobs:
-        n = min(len(jobs), workers or min(4, os.cpu_count() or 1))
+        n = min(len(jobs), workers or max(1, min(4, os.cpu_count() or 1, int(free_memory() / 3.3))))        # each takes up to 3 GB
         part = [jobs[len(jobs) * k // n:len(jobs) * (k + 1) // n] for k in range(n)]       # neighbours together: they share an estimate
         # new processes, not copies of this one: LightGBM has used threads here (learned_level), and a copy then waits for them for ever
         ex = ProcessPoolExecutor(n, mp_context=multiprocessing.get_context("spawn"))
