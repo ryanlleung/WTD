@@ -16,7 +16,7 @@ seen when it wasn't heard, then negative), landing (0: not heard), "B77W X-TEST"
 are the newest OTHERS flights whose callsign isn't the number on the ticket (BAW31B): only good as others on the route. path is
 encoded as Google's polylines are, in hundredths of a degree, and levels too, as pairs of (thousandths of the flight, flight level / 10).
 """
-import glob
+import calendar
 import gzip
 import io
 import itertools
@@ -40,7 +40,7 @@ except ImportError:
     loads = json.loads
 
 CODE = 2                # raise it when what is kept changes: everything is read again
-BUCKETS = 2048
+BUCKETS = tr.BUCKETS
 DAYS = 7                # how long a flight is kept
 KEEP = 3                # paths kept per number on a pair
 OTHERS = 4              # and of flights whose number isn't known
@@ -76,14 +76,6 @@ def share(*tables):
     """Give a worker process the tables load() filled: newer Pythons start workers without them."""
     for mine, given in zip((AIRPORTS, GRID, NAMES, LISTED), tables):
         mine.update(given)
-
-
-def bucket(pair):
-    """Which file a pair of airports is in; waysOf in site/app.js does the same."""
-    h = 0
-    for c in pair:
-        h = (h * 31 + ord(c)) % 1000003
-    return h % BUCKETS
 
 
 def polyline(rows):
@@ -238,7 +230,7 @@ def files_of(day):
 
 def read_day(day, before, source=files_of):
     """(flights, tails) of one UTC day. before: {aircraft: piece} from the day before."""
-    midnight, flights, tails, it = tr.calendar.timegm(time.strptime(day, "%Y.%m.%d")) + 86400, [], {}, iter(source(day))
+    midnight, flights, tails, it = calendar.timegm(time.strptime(day, "%Y.%m.%d")) + 86400, [], {}, iter(source(day))
     with Pool(initializer=share, initargs=(AIRPORTS, GRID, NAMES, LISTED)) as pool:                   # in batches: the download is quicker than the reading
         while batch := list(itertools.islice(it, 4000)):
             for got, tail in pool.imap_unordered(aircraft, [(raw, before.get(h), midnight) for h, raw in batch], chunksize=40):
@@ -300,7 +292,7 @@ def read(work, now=None, source=files_of, minutes=60, numbers=None, least=10000)
         if time.time() - t0 > minutes * 60:
             print(f"  {day}: left for the next run")
             break
-        t1, yesterday = time.time(), tr.utc_day(tr.calendar.timegm(time.strptime(day, "%Y.%m.%d")) - 86400)
+        t1, yesterday = time.time(), tr.utc_day(calendar.timegm(time.strptime(day, "%Y.%m.%d")) - 86400)
         try:
             flights, tails = read_day(day, d["tails"] if d["tails_of"] == yesterday else {}, source)
             if len(flights) < least:
@@ -332,7 +324,7 @@ def publish(out, work):
     os.makedirs(out, exist_ok=True)
     parts = [{} for _ in range(BUCKETS)]
     for pair, nos in d["ways"].items():
-        parts[bucket(pair)][pair] = {no: [[r[0] or -r[5], *r[1:5]] for r in rows] for no, rows in nos.items()}
+        parts[tr.bucket(pair)][pair] = {no: [[r[0] or -r[5], *r[1:5]] for r in rows] for no, rows in nos.items()}
     size = big = 0
     for i, p in enumerate(parts):
         text = json.dumps(p, separators=(",", ":"))

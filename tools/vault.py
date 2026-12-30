@@ -94,13 +94,17 @@ def push(files, old, repo=".", remote="origin"):
 
 
 class Vault:
-    """The followed flights and their past routes: `flights` is [{flight, from, to, callsign, auto}], in the order added."""
+    """The followed flights and their past routes: `flights` is [{flight, from, to, auto}], in the order added."""
 
-    def __init__(self, secret, files=None):
-        self.key = derive(secret)[1]
+    def __init__(self, secret, files=None, old=None):
+        """old: the secret used before; a list it opens is sealed with the new one when it is saved."""
+        self.key, self.old = derive(secret)[1], False
         self.files = dict(files or {})
         got = unseal(self.key, self.files["list"]) if "list" in self.files else []
-        self.lost = got is None               # the secret has changed: the list starts again, the routes stay
+        if got is None and old and old != secret:
+            got = unseal(derive(old)[1], self.files["list"])
+            self.old = got is not None
+        self.lost = got is None               # neither opens it: don't save over it
         self.flights = got or []
 
     def get(self, name):
