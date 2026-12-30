@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The second half of opensky.py on its own: how much of a flight's path OpenSky and adsb.lol each heard. Fewer airports and
-flights, as OpenSky allows few paths a day and WTD's own collection needs them too. Only counts are printed."""
+flights, as OpenSky allows few paths a day and WTD's own collection needs them too. Only counts are printed.
+Run again on 30 Dec, once the daily allowance was back."""
 import calendar
 import collections
 import json
