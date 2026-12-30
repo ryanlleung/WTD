@@ -1,8 +1,8 @@
 name: Live aircraft near an airport
 
-# Started by the page's Live button (with the token from Settings), only when tapped: the free
-# ADS-B feeds can't be read from a phone's browser, so this fetches them once and prints the
-# low aircraft near the airport as a notice that the page reads back. Nothing is committed or deployed.
+# Started by the page's Live button (with the token from Settings), only when tapped: adsb.lol's live feed can't be read from a
+# phone's browser, so this fetches it once and prints the low aircraft near the airport as a notice that the page reads back.
+# Nothing is committed or deployed.
 run-name: live ${{ inputs.req || github.event.client_payload.req }}
 on:
   workflow_dispatch:

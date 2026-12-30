@@ -38,15 +38,8 @@ const cors = { "access-control-allow-origin": "*" };
   o = await open("TST888"); await o.until(async () => (await o.d()).route_kind === "track", 15); d = await o.d();
   check(d.route_kind === "track" && /others on this route/.test(d.how) && !d.flown.length && !o.asks.some(u => /track\.yml/.test(u)), "a number not seen lately follows the others on the route", { k: d.route_kind, how: d.how }); await o.ctx.close();
 
-  fs.unlinkSync(wfile);                    // from here on: a flight that has to be collected
-  let dead = false, there = false;         // dead: asking how the run is doing gets no answer, as when Android cuts a connection
-  const git = (r, u) => { if (dead && /\/runs\?/.test(u)) return; if (/\/contents\/tracks\//.test(u)) return there ? r.fulfill({ body: sealed, contentType: "application/octet-stream", headers: cors }) : r.fulfill({ status: 404, json: {}, headers: cors });
-    if (/\/runs\?/.test(u)) return r.fulfill({ json: { workflow_runs: [] }, headers: cors }); return r.fulfill({ status: 204, headers: cors }); };
-  o = await open("TST555", git); await o.until(async () => /Fetching/.test(await o.msg()), 15);
-  dead = true; await sleep(9000); dead = false; there = true; await o.away(5);   // long enough for that to be waited for
-  check(await o.until(async () => (await o.d()).route_kind === "track", 5), "back after 5 min: the routes show within 5 s", await o.msg()); await o.ctx.close();
-  there = false; o = await open("TST555", git); await o.until(async () => /Fetching/.test(await o.msg()), 15); there = true; await o.away(40);
-  check(await o.until(async () => (await o.d()).route_kind === "track", 5), "back after 40 min: too", await o.msg()); await o.ctx.close();
+  fs.unlinkSync(wfile);                    // from here on the path is only on the branch
+  const git = (r, u) => /\/contents\/tracks\//.test(u) ? r.fulfill({ body: sealed, contentType: "application/octet-stream", headers: cors }) : r.fulfill({ status: 204, headers: cors });
   let hang = true; o = await open("TST555", git, ctx => ctx.route("**/data/wafs/*.gz", r => hang ? undefined : r.continue())); await sleep(4000); hang = false; const was = (await o.d()).route_kind; await o.away(1);
   check(!was && await o.until(async () => (await o.d()).route_kind === "track", 12), "left while the forecast was loading: it loads on coming back", { was, msg: await o.msg() }); await o.ctx.close();
   await browser.close(); console.log(bad ? `${bad} FAILED` : "all passed"); process.exit(bad ? 1 : 0);

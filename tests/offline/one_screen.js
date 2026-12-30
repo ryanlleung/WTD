@@ -36,7 +36,7 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
     await page.click('nav [data-go=""]'); await sleep(300);
     const spot = {}; for (const [k, b] of [["map", 'nav [data-go=""]'], ["prof", 'nav [data-go="prof"]'], ["air", 'nav [data-go="air"]'], ["wx", 'nav [data-go="wx"]'], ["set", 'nav [data-go="set"]'], ["fly", "#flyBtn"], ["pos", "#posBtn"]]) {
       await page.click(b); await sleep(150);
-      const o = await page.evaluate(() => { const e = ["updMsg", "trkProg"].map(i => document.getElementById(i)), h = e.map(x => x.hidden), box = x => { const r = x.getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom].map(Math.round); };
+      const o = await page.evaluate(() => { const e = ["updMsg"].map(i => document.getElementById(i)), h = e.map(x => x.hidden), box = x => { const r = x.getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom].map(Math.round); };
         e.forEach(x => { x.hidden = false; }); const at = e.map(box).join(); e.forEach((x, i) => { x.hidden = h[i]; }); return at; });
       (spot[o] = spot[o] || []).push(k); }
     check(Object.keys(spot).length === 1, `${w}×${h}: the notices are in one place and one size on every tab`, spot);
@@ -108,7 +108,7 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
     console.log("  status in flight: " + w); check(!/\d h/.test(w) || /±\d+/.test(w), "a change an hour or more ahead has its give or take", w); check(!p.errs.length, "and the profile with it", p.errs); await p.context().close(); }
   { const o = await page.evaluate(() => { const r = i => document.getElementById(i).getBoundingClientRect(), w = r("warnTop"); return [w.top - r("status").bottom, r("sliders").top - w.bottom, r("mapCtl").left - w.right]; });
     check(o[0] > 100 && o[1] >= 0 && o[1] < 20 && o[2] >= 0, "it stands at the foot of the map, clear of the status, the sliders and the map's buttons", o);
-    const at = () => page.evaluate(() => { const e = ["updMsg", "trkProg"].map(i => document.getElementById(i)), h = e.map(x => x.hidden), w = document.getElementById("warnTop").getBoundingClientRect(), c = [...document.querySelectorAll("#stage .ctl")].filter(x => x.getClientRects().length).map(x => x.getBoundingClientRect());
+    const at = () => page.evaluate(() => { const e = ["updMsg"].map(i => document.getElementById(i)), h = e.map(x => x.hidden), w = document.getElementById("warnTop").getBoundingClientRect(), c = [...document.querySelectorAll("#stage .ctl")].filter(x => x.getClientRects().length).map(x => x.getBoundingClientRect());
       e.forEach(x => { x.hidden = false; }); const hs = [document.getElementById("warnTop"), ...e].map(x => x.offsetHeight); e.forEach((x, k) => { x.hidden = h[k]; });
       return { y: Math.round(w.bottom), hs, clash: c.some(b => b.left < w.right && b.right > w.left && b.top < w.bottom && b.bottom > w.top) }; });
     const all = []; for (const v of ["globe", "3d", "flat"]) { await page.click(`[data-view="${v}"]`); await sleep(300); all.push(await at()); }

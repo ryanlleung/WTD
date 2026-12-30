@@ -131,7 +131,6 @@ def add_avoid(files, airports, now, log=print, forecast=forecast_before):
     airports is {code: (lat, lon)}."""
     for name, d in files.items():
         a, b = airports.get(d.get("from")), airports.get(d.get("to"))
-        last = {s["first"]: s.get("last") for s in d.get("seen") or []}
         for t in d.get("tracks", []):
             if "avoid" in t or not t.get("day") or now - t["day"] / 1000 > MAX_AGE_DAYS * 86400 or not a or not b:
                 continue
@@ -141,7 +140,7 @@ def add_avoid(files, airports, now, log=print, forecast=forecast_before):
             flown, length = resample(path)
             direct, straight = resample([list(a), list(b)])
             t0 = t["day"] // 1000
-            t1 = t.get("end") or last.get(t0) or t0 + length / 830 * 3600 + 1200
+            t1 = t.get("end") or t0 + length / 830 * 3600 + 1200
             prof = t.get("prof") or (cruise_profile(d["levels"]) if t.get("hand") and d.get("levels") else cruise_profile([[0, 360]]))
             try:
                 value, run = forecast(t0, t1)

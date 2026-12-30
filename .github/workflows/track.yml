@@ -1,18 +1,17 @@
-name: Collect past routes
+name: Keep past routes
 
-# Collects the paths that followed flights flew on recent days (tools/tracks.py): for all of them a few times a day, and
-# for one flight when the page asks (with the token from Settings) because the site has no routes for it yet. The flights
-# and their routes are kept sealed on the branch "state" (tools/vault.py), and this log is public: the flight asked for is
-# read from the event file, never put in a step's environment, a run name or a message.
+# Keeps the paths that followed flights flew (tools/tracks.py), out of the site's own files of every airline flight: twice a
+# day for all of them, and for one flight when a route is given by hand. The flights and their routes are kept sealed on the
+# branch "state" (tools/vault.py), and this log is public: the flight asked for is read from the event file, never put in a
+# step's environment, a run name or a message.
 on:
   schedule:
-    - cron: "37 2,8,14,20 * * *"
+    - cron: "37 8,20 * * *"
   workflow_dispatch:
     inputs:
       flight: { description: "Flight number", required: true }
       from: { description: "From (airport code)", required: true }
       to: { description: "To (airport code)", required: true }
-      callsign: { description: "Radio callsign, if known", required: false }
   repository_dispatch:
     types: [track]
   push:
@@ -22,7 +21,7 @@ on:
 permissions:
   contents: write      # the state branch, and starting the forecast workflow
 
-# A look-up never waits for another one: each saves on top of the newest state.
+# A request never waits for another one: each saves on top of the newest state.
 concurrency:
   group: track-${{ github.event_name == 'schedule' && 'all' || github.run_id }}
 
@@ -32,7 +31,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      # A look-up, with someone waiting, uses the machine's own Python and only what sealing needs (12 s less).
+      # A request uses the machine's own Python and only what sealing needs (12 s less).
       - if: endsWith(github.event_name, '_dispatch')
         run: python3 -c "import cryptography" 2>/dev/null || python3 -m pip install -q --break-system-packages "$(grep ^cryptography requirements.txt)"
       - if: ${{ !endsWith(github.event_name, '_dispatch') }}
@@ -42,15 +41,16 @@ jobs:
           cache: pip
       - if: ${{ !endsWith(github.event_name, '_dispatch') }}
         run: pip install -r requirements.txt
-      - name: Collect the routes and save them
+      - name: Bring the routes up to date and save them
         id: collect
         env:
-          FLIGHTS_KEY: ${{ secrets.FLIGHTS_KEY || secrets.OPENSKY_CLIENT_SECRET }}
-          OPENSKY_CLIENT_ID: ${{ secrets.OPENSKY_CLIENT_ID }}
-          OPENSKY_CLIENT_SECRET: ${{ secrets.OPENSKY_CLIENT_SECRET }}
-          GITHUB_TOKEN: ${{ github.token }}
+          FLIGHTS_KEY: ${{ secrets.FLIGHTS_KEY }}
+          # Only a key here, as the list was locked with it before 30 Dec 2026; OpenSky itself isn't used. Once FLIGHTS_KEY is
+          # set, one run locks the list with that, and this line and the secret can go.
+          OLD_FLIGHTS_KEY: ${{ secrets.OPENSKY_CLIENT_SECRET }}
+          WTD_SITE: https://ryanlleung.github.io/WTD
         run: python3 tools/tracks.py
-      # The page doesn't wait for this: it reads a looked-up flight's file from the branch.
+      # The page doesn't wait for this: it reads a flight's file from the branch.
       - name: Put them on the site
         if: steps.collect.outputs.changed == 'true'
         env:
