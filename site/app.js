@@ -654,6 +654,12 @@ function roughSpells(at, dur) {
   c.forEach((q, i) => { if (q < lo) return; const l = out[out.length - 1], t = i * 5; if (l && t - l[1] <= 10) l[1] = Math.min(dur, t + 5); else out.push([t, Math.min(dur, t + 5)]); });
   return out;
 }
+// The category for one stretch of the time slider's track, a to b: the middle's, or the worst from moderate up at any of the 5-minute
+// steps the status goes by, so that nothing it names is missing from the track. at(t): the category at a minute, -1 without a forecast.
+function trackCat(at, a, b) {
+  const mid = at((a + b) / 2); if (mid < 0) return mid;
+  let c = mid; for (let t = Math.ceil(a / 5) * 5; t < b; t += 5) { const q = at(t); if (q >= 2 && q > c) c = q; } return c;
+}
 // Whether hour h of a flight has room for its label: every hour, else every 2nd, 4th, 8th, each kept clear of the rounder hours
 // either side (takeoff and landing count), whether or not those show. So zooming in only adds labels. far(a, b): points between two minutes.
 const hourFits = (h, dur, gap, far) => { const k = h & -h; return far((h - k) * 60, h * 60) >= gap && far(h * 60, Math.min(dur, (h + k) * 60)) >= gap; };
@@ -804,8 +810,9 @@ function tracks(st, mm) {
   const LL = D.levels_fl, lo = LL[0], hi = LL[LL.length - 1], set = S.layerFl, key = [R && R.sig, D.generated_utc, D.dep_utc, D.points.length, D.from.code, altKey(), set, S.v3top, cut3(), warnsAhead(st).map(w => w.s.hazard + w.t0 + "-" + w.t1).join("/"), Math.round(st.t), Math.round(mm.tv), mm.ring, mm.all, viewNow(), darkNow(), $("xs").clientWidth, $("xs").clientHeight].join();
   xsLines(mm); if (TRACKS === key) return; TRACKS = key;
   const grad = (n, f) => { const out = []; let was = null, i0 = 0; for (let i = 0; i <= n; i++) { const c = i < n ? f((i + .5) / n) : null; if (c !== was) { if (was) out.push(`${was} ${i0 / n * 100}% ${i / n * 100}%`); was = c; i0 = i; } } return `linear-gradient(90deg,${out.join()})`; };
-  const col = (t, fl) => { const c = t < 0 || t > st.dur ? -1 : cat(edrAt(t, fl)); return c < 0 ? css("--na") : catColor(c); };
-  $("mapTG").style.background = grad(90, f => { const t = mm.all ? mOf(st, mm.T0 + f * (mm.T1 - mm.T0)) : tsMin(f * TS_N, st.dur); return col(t, set != null ? set : mm.all ? layerLevel(st) : futureFl(st, Math.max(0, Math.min(st.dur, t)))); });
+  const catOf = (t, fl) => t < 0 || t > st.dur ? -1 : cat(edrAt(t, fl)), paint = c => c < 0 ? css("--na") : catColor(c), col = (t, fl) => paint(catOf(t, fl)), all = set != null ? set : mm.all ? layerLevel(st) : null;
+  const minOf = f => mm.all ? mOf(st, mm.T0 + f * (mm.T1 - mm.T0)) : tsMin(f * TS_N, st.dur), at = t => catOf(t, all != null ? all : futureFl(st, Math.max(0, Math.min(st.dur, t))));
+  $("mapTG").style.background = grad(90, f => paint(trackCat(at, minOf(f - .5 / 90), minOf(f + .5 / 90))));
   { const at = t => (mm.all ? (tOf(st, t) - mm.T0) / (mm.T1 - mm.T0) : tsFrac(t, st.dur)) * 100;   // warnings: a dashed line over the time they cover
     $("mapTW").innerHTML = warnsAhead(st).map(w => { const a = Math.max(0, at(w.t0)), b = Math.min(100, at(w.t1)); return b < 0 || a > 100 ? "" : `<i style="left:${a}%;width:${Math.max(1.5, b - a)}%;--h:${HAZ[w.s.hazard][1]}"></i>`; }).join(""); }
   $("layerFlG").style.background = $("v3TopG").style.background = grad(48, f => col(mm.all && !mm.ring ? -1 : mm.tv, lo + f * (hi - lo)));
