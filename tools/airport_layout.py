@@ -230,6 +230,8 @@ SIZE, INDEX = [0], []                      # INDEX: [((kind, id) a block starts 
 
 def landmark(at):
     b = block_at(at, False)
+    if b and b[1] == (0, 0) and b[0]:      # its list of words is longer than the piece looked at
+        b = block_at(at, True)
     return b and (b[1], b[0])
 
 
