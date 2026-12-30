@@ -20,6 +20,7 @@ import collections
 import concurrent.futures as cf
 import gc
 import gzip
+import http.client
 import json
 import math
 import os
@@ -55,7 +56,7 @@ def ask(url, start=None, end=None):
                 b = r.read()
             if start is None or len(b) == end - start:
                 return b
-        except OSError:
+        except (OSError, http.client.HTTPException):     # refused, or cut off part way
             if i == 4:
                 raise
         time.sleep(1 + i)

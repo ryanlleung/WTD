@@ -26,4 +26,23 @@ for (const f of list) {
 check(list.length > 1000 && !bad.length, `${list.length} airports' files read, all inside their square`, bad.slice(0, 9));
 check(big < 90000 && total < 45e6, `largest ${Math.round(big / 1000)} KB, together ${(total / 1e6).toFixed(1)} MB`, [big, total]);
 check(!touch && !moved && shown[1] > shown[0], `no two names touch, more of them zoomed in (${(shown[0] / list.length).toFixed(0)} an airport, then ${(shown[1] / list.length).toFixed(0)})`, [touch, moved, shown]);
+// how the airports are laid out (site/layout/, tools/airport_layout.py): the same for terminals, taxiways and gates, close up
+{
+  const at = fileURLToPath(new URL("../site/layout/", import.meta.url)), files = fs.readdirSync(at), wrong = [], n = { halls: 0, gates: 0, some: 0 }; let most = 0, sum = 0, hit = 0; shown = [0, 0];
+  vm.runInContext("const AP_LAY = " + src.match(/AP_LAY = ([\d.]+)/)[1] + ";" + extractFunction(src, "apLabels") + "; this.labels = apLabels;", ctx);
+  for (const f of files) {
+    const raw = fs.readFileSync(at + f), j = JSON.parse(zlib.gunzipSync(raw)), lim = 9000 / j.q; most = Math.max(most, raw.length); sum += raw.length;
+    const run = (a, i) => { let x = 0, y = 0; for (; i < a.length; i += 2) { x += a[i]; y += a[i + 1]; if (!(Math.abs(x) <= lim && Math.abs(y) <= lim)) return false; } return i === a.length; };
+    if (!["b", "a", "x", "t", "g"].every(k => Array.isArray(j[k])) || ![...j.b, ...j.a].every(a => a.every(h => run(h, 0))) || !j.x.every(a => run(a, 0)) || !j.t.every(a => typeof a[0] === "string" && a.length > 3 && a.slice(3).every(h => run(h, 0))) || !j.g.every(a => a[0] && Math.abs(a[1]) <= lim && Math.abs(a[2]) <= lim)) wrong.push(f);
+    n.halls += j.t.length; n.gates += j.g.length; if (j.t.length) n.some++;
+    const ly = { names: [...j.t.filter(a => a[0]).map(([n, x, y]) => ({ k: "h", n, x: x * j.q, y: y * j.q })), ...j.g.map(([n, x, y]) => ({ k: "g", n, x: x * j.q, y: y * j.q }))] };
+    for (const s of [0.06, 0.5]) {
+      const sel = [...ctx.names(ctx.labels(null, ly, s), g, s, [])], b = sel.map(a => { const w = 7 * a.n.length / 2; return [a.x * s - w, -a.y * s - 8, a.x * s + w, -a.y * s + 8]; }); shown[s > 0.1 ? 1 : 0] += sel.length;
+      b.forEach((p, i) => b.forEach((q, k) => { if (k > i && p[0] < q[2] && p[2] > q[0] && p[1] < q[3] && p[3] > q[1]) hit++; }));
+    }
+  }
+  check(files.length > 1000 && !wrong.length && n.some > 900, `${files.length} airports' layouts read: ${n.halls} terminals at ${n.some} of them, ${n.gates} gates`, [wrong.slice(0, 9), n]);
+  check(most < 60000 && sum < 12e6, `largest ${Math.round(most / 1000)} KB, together ${(sum / 1e6).toFixed(1)} MB`, [most, sum]);
+  check(!hit && shown[1] > 2 * shown[0], "no two of their names touch, gates only close up", [hit, shown]);
+}
 process.exit(fail ? 1 : 0);
