@@ -1,0 +1,63 @@
+name: Learn from old days
+
+# Reads what the model of tools/learn_bumps.py would have seen on the back tester's old days (tools/learn_old.py), once per CODE,
+# into the release "backtest-inputs". Runs only when the tool changes, or when asked.
+on:
+  pull_request:
+    paths: ["tools/learn_old.py", ".github/workflows/learnold.yml"]
+  repository_dispatch:
+    types: [learnold]
+
+permissions:
+  contents: write      # the release with the days' inputs
+
+concurrency:
+  group: learnold
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  days:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      groups: ${{ steps.days.outputs.groups }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt orjson
+      - id: days
+        run: echo "groups=$(python tools/back_test.py jobs)" >> "$GITHUB_OUTPUT"
+      - run: |
+          gh release view backtest-inputs > /dev/null || gh release create backtest-inputs --prerelease --latest=false --title "Back test: the learned model's inputs" \
+            --notes "Numbers read by tools/learn_old.py from old days. Flights: adsb.lol's archive (ODbL 1.0; so are these files). Forecasts: NOAA. Pilots' reports: Iowa Environmental Mesonet, Iowa State University."
+
+  read:
+    needs: days
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        days: ${{ fromJSON(needs.days.outputs.groups) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt orjson
+      - name: Read the days not read yet
+        env:
+          DAYS: ${{ matrix.days }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          code=$(python -c "import sys; sys.path.insert(0, 'tools'); import learn_old; print(learn_old.CODE)")
+          have=$(gh release view backtest-inputs --json assets -q '.assets[].name')
+          bad=0
+          for d in $DAYS; do
+            grep -qx "x$code-$d.npz" <<< "$have" && continue
+            { python tools/learn_old.py day "$d" out || python tools/learn_old.py day "$d" out; } && gh release upload backtest-inputs "out/x$code-$d.npz" --clobber || bad=1
+          done
+          exit $bad

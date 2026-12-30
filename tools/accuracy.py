@@ -14,7 +14,8 @@ are kept, a line a day, on the branch "accuracy": no flight numbers, no reports.
 "straight"  the same on the shortest path, as apps without past routes draw it.
 
 The forecast is read as the page reads it: moderate or worse from any of 3x3 map pixels, else their average (reading); a straight line between levels, two maps blended in time
-(betweenMaps in site/app.js), but from the official levels alone and without moving patches between maps.
+(betweenMaps in site/app.js), but from the official levels alone and without moving patches between maps. Days after the learned model came
+into use are scored on the maps with it (Maps.shown_on), earlier ones on NOAA's own, as they were shown.
 Limits: nearly all reports are from North America, and pilots say little when it is smooth.
 """
 import collections
@@ -37,6 +38,7 @@ import gtg_route as g  # noqa: E402
 from avoid import gc  # noqa: E402
 from pireps import category  # noqa: E402
 
+SITE = os.environ.get("WTD_SITE", "https://ryanlleung.github.io/WTD")
 CODE = 2                # raise it when the way of scoring changes: every day NOAA still has is scored again
 DAYS = 27               # reports are served 30 days back, maps about as long
 MINUTES = 60            # per run of the tool; the rest of the days wait for the next
@@ -112,6 +114,22 @@ class Maps:
     """The official maps, by the moment they are for and the last moment they could have come out."""
     def __init__(self, fetch=None):
         self.fetch, self.kept = fetch or g.fetch_wafs_levels, {}
+
+    @staticmethod
+    def shown_on(day):
+        """The maps as WTD showed them on that day: with the model of tools/learn_bumps.py laid on them since it is in use, else as NOAA made them."""
+        try:
+            ix = json.loads(g.http_get(f"{SITE}/data/bumps/index.json", timeout=30))
+            model = g.bump_model(SITE) if ix.get("better") and ix.get("since", "9") < f"{day:%Y-%m-%d}" else None
+        except Exception:
+            model = None                   # not published
+        if model is None:
+            return Maps()
+
+        def fetch(run, h):
+            edr = g.fetch_wafs_levels(run, h)
+            return edr and {**edr, **g.bump_levels(edr, *g.fetch_between(run, h, g.LEVEL_HPA), model)}
+        return Maps(fetch)
 
     def get(self, valid, known):
         """8 levels x 600 x 900 of EDR (0 calm) from the newest run out at `known`; None if NOAA has none."""
@@ -273,7 +291,7 @@ def table():
 
 def score(day, ways=None, reps=None, maps=None):
     """One day's counts. ways: the flights of that day and the days before, or None for "point" alone."""
-    reps, maps = reports(day) if reps is None else reps, maps or Maps()
+    reps, maps = reports(day) if reps is None else reps, maps or Maps.shown_on(day)
     out = {"day": day.strftime("%Y-%m-%d"), "reports": 0, "point": table()}
     for r in reps:
         v = maps.read(*r[:4], r[3])

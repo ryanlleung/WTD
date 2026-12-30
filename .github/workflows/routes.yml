@@ -12,7 +12,7 @@ on:
     types: [routes]
   push:
     branches: [main]
-    paths: ["tools/all_routes.py", "tools/accuracy.py", "tools/learn_bumps.py", "tools/save_maps.py", ".github/workflows/routes.yml"]
+    paths: ["tools/all_routes.py", "tools/accuracy.py", "tools/learn_bumps.py", "tools/bumps_model.txt.gz", "tools/save_maps.py", ".github/workflows/routes.yml"]
 
 permissions:
   contents: write      # asking for a refresh, the branches accuracy and bumps, and the releases with the maps
@@ -63,7 +63,7 @@ jobs:
           restore-keys: ways-
       - name: Score the days not scored yet
         run: |
-          python3 -m pip install -q --break-system-packages numpy pillow
+          python3 -m pip install -q --break-system-packages -r requirements.txt
           rc=0; git ls-remote -q --exit-code origin refs/heads/accuracy || rc=$?      # 2: no such branch yet; anything else stops here, so no day is lost
           if [ $rc != 2 ]; then git fetch -q origin accuracy; git show FETCH_HEAD:accuracy.json > accuracy.json; fi
           python3 tools/accuracy.py score accuracy.json .ways
@@ -89,7 +89,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 tools/save_maps.py .maps
 
-  # Where airliners were really shaken, and the model learned from it (tools/learn_bumps.py). Kept on the branch "bumps", one commit
+  # Where airliners were really shaken, and whether the model learned from it beats NOAA's maps there (tools/learn_bumps.py). Kept on the branch "bumps", one commit
   # replaced each time: WTD's own copy, should the flight archive stop one day.
   bumps:
     needs: read
@@ -101,7 +101,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12", cache: pip }
       - run: pip install -r requirements.txt orjson
-      - name: Read the days not in yet, and learn
+      - name: Read the days not in yet, and test the model
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |

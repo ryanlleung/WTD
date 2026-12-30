@@ -1649,7 +1649,7 @@ def test_bump_model_gate():
     assert not lb.better(a, {**a, "everywhere": [10000, 300, 4000, 180, 2000, 105]}, ok)   # more found only by showing more
     get = g.http_get
     try:
-        for ix in ({"better": False, "inputs": list(g.BUMP_INPUTS), "cuts": []}, {"better": True, "inputs": ["other"], "cuts": []}):
+        for ix in ({"better": False, "inputs": list(g.BUMP_ALL), "map": g.BUMP_MAP, "cuts": []}, {"better": True, "inputs": ["other"], "map": g.BUMP_MAP, "cuts": []}, {"better": True, "inputs": list(g.BUMP_ALL), "cuts": []}):
             g.http_get = lambda url, **k: json.dumps(ix).encode() if url.endswith("index.json") else gzip.compress(b"")
             assert g.bump_model("https://example.invalid") is None
         def gone(url, **k):
@@ -1660,6 +1660,24 @@ def test_bump_model_gate():
         g.http_get = get
 
 
+def test_accuracy_scores_what_was_shown():
+    """A day is scored on the maps with the learned model from the day after it came into use, and on NOAA's own before that."""
+    import accuracy as ac
+    old = g.http_get, g.bump_model, g.fetch_wafs_levels, g.fetch_between, g.bump_levels
+    day = lambda d: datetime(2026, 12, d, tzinfo=timezone.utc)
+    try:
+        ix = {"better": True, "since": "2026-12-30"}
+        g.http_get, g.bump_model = lambda url, **k: json.dumps(ix).encode(), lambda site: "model"
+        g.fetch_wafs_levels, g.fetch_between, g.bump_levels = lambda r, h: {140: 1, 340: 1}, lambda *a: ("est", "parts"), lambda e, *a: {340: 2, 363: 2}
+        assert ac.Maps.shown_on(day(30)).fetch(0, 0) == {140: 1, 340: 1} and ac.Maps.shown_on(day(31)).fetch(0, 0) == {140: 1, 340: 2, 363: 2}
+        ix["better"] = False
+        assert ac.Maps.shown_on(day(31)).fetch(0, 0) == {140: 1, 340: 1}
+        g.http_get = lambda url, **k: 1 / 0
+        assert ac.Maps.shown_on(day(31)).fetch(0, 0) == {140: 1, 340: 1}
+    finally:
+        g.http_get, g.bump_model, g.fetch_wafs_levels, g.fetch_between, g.bump_levels = old
+
+
 def test_bumps_learned_and_laid_on_the_maps():
     """Learned from made-up stretches that are bumpy where the wind shear is: the maps then show it there, as much of it as NOAA has."""
     try:
@@ -1668,23 +1686,29 @@ def test_bumps_learned_and_laid_on_the_maps():
         return
     import numpy as np
     import learn_bumps as lb
-    rng, n, days, i = np.random.default_rng(3), 3000, {}, g.BUMP_INPUTS.index("est")
-    for d in range(1, 13):                                                              # synthetic
-        X = rng.random((n, len(g.BUMP_INPUTS))).astype("float32")
-        off = np.where(rng.random(n) < .1, .21, np.where(rng.random(n) < .3, .15, 0)).astype("float32")
+    import learn_old as lo
+    rng, n, days, i = np.random.default_rng(3), 3000, {}, g.BUMP_ALL.index("est")
+    for d in range(1, 25):                                                              # synthetic
+        X = rng.random((n, len(g.BUMP_ALL))).astype("float32")
+        off = np.where(rng.random(n) < .1, .21, np.where(rng.random(n) < .3, .15, g.CALM)).astype("float32")
         X[:, 0] = off
         days[f"202601{d:02d}"] = {"type": np.zeros(n, "u1"), "rms": X[:, i] + .2 * rng.random(n), "lat": rng.integers(-10, 60, n), "lon": rng.integers(-130, 140, n), "X": X, "off": off,
                                "said": (X[:900, i] * 3).astype("i1"), "said_X": X[:900], "said_off": off[:900]}
-    a, b, p = lb.compare(days)
-    assert lb.better(a, b, p) and p["reports"] == 12 * 900 and b["everywhere"][5] > 3 * a["everywhere"][5]
+    old, days = [{k: np.concatenate([days[d][k] for d in sorted(days)[part]]) for k in ("type", "rms", "X", "off", "said", "said_X")} for part in (slice(0, 12),)][0], {d: days[d] for d in sorted(days)[12:]}
+    m = lo.teach(old["X"], lb.bumpiness(old["type"], old["rms"]), old["said_X"], old["said"], trees=40, least=200)
+    a, b, p = lb.compare(days, m)
+    assert lb.better(a, b, p) and p["reports"] == 12 * 900 and b["everywhere"][5] > 2 * a["everywhere"][5], (a, b, p)
     assert abs(b["everywhere"][4] / a["everywhere"][4] - 1) < .25                       # no more rough air than NOAA's
-    z = {k: np.concatenate([x[k] for x in days.values()]) for k in ("type", "rms", "X", "off")}
-    model, cuts = lb.teach(z["X"], lb.bumpiness(z["type"], z["rms"]), z["off"], trees=5)
-    assert [c[0] for c in cuts] == [.15, .21] and cuts[0][1] < cuts[1][1]
+    mix, cuts = lb.fit(m.predict(old["X"], raw_score=True), old["off"])
+    assert [c[0] for c in cuts] == [.15, .17, .19, .21] and cuts[0][1] < cuts[3][1] and mix["official"][0] == [.12, .15, .21]
+    assert np.allclose(lo.drawn(np.array([0, .139, .14, .159, .2, .47])), [0, 0, .15, .15, .21, .47])       # old forecasts as the map pictures show them
+    with tempfile.TemporaryDirectory() as tmp:
+        assert lb.stale(tmp)                                                            # nothing there yet: test the model at once
+    assert lb.model().num_feature() == len(g.BUMP_ALL)                                  # the one in the repository fits the inputs
 
     class Est:                                                                         # stands in for the model, which is slow on whole maps
         def predict(self, x, raw_score):
-            return x[:, g.BUMP_INPUTS.index("est")]
+            return x[:, g.BUMP_ALL.index("est")]
     shape = (g.WAFS_SIZE[1], g.WAFS_SIZE[0]); edr = {fl: np.zeros(shape, "float32") for fl in g.WAFS_LEVELS}
     edr[340][100:140, 100:140] = .21
     est = {fl: np.full(shape, .1, "float32") for fl in g.LEVEL_HPA}
@@ -1696,6 +1720,9 @@ def test_bumps_learned_and_laid_on_the_maps():
     half = g.bump_levels(edr, est, parts, (Est(), [[.15, .5], [.21, .9]]), 2)[340]
     assert half.shape == shape and np.mean(half != out[340]) < .001
     assert out[340][320, 320] >= .2 and out[340][120, 120] < .2 and out[450][320, 320] < .2
+    edr[340][100:110, 100:110], cuts = .47, [[.15, .5], [.51, .9]]                       # severe only where NOAA has it
+    out = g.bump_levels(edr, est, parts, (Est(), cuts))[340]
+    assert np.isclose(out[105, 105], .47) and np.isclose(out[320, 320], .43) and out[130, 130] < .2
 
 
 def test_airport_labels():

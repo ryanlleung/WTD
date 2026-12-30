@@ -1000,14 +1000,13 @@ def add_between(edr, est=None, parts=None, model=None):
 
 
 # ---------- where airliners were really shaken
-# A model learned from how much airliners' vertical rate wobbled in cruise (tools/learn_bumps.py) says where the rough air is
-# from FL240 up, from the official maps and WTD's GFS estimate together. It is never told the place, and sees only what stands for
-# turbulence itself. Wind speed, stability, vorticity and mountain waves are left out on purpose: they helped it find aircraft whose
-# vertical rate wobbles (0.78 against 0.71 in North America), but matched what pilots reported worse, perhaps because aircraft ride smooth waves too.
+# A model learned from 11 months of flights and pilots' reports (tools/learn_old.py, tools/learn_bumps.py) says where the rough air is
+# from FL240 up, from the official maps and WTD's GFS estimate together, and is mixed with the official maps. It is never told the place.
 BUMP_LEVELS = (240, 270, 300, 320, 340, 363, 390, 414, 450)
 BUMP_ALL = ("official", "official max 3", "official mean 7", "official below", "official above", "official worst", "est", "est mean 5", "est below", "est above",
             *("p " + n for n in BETWEEN_PARTS), *("mean " + n for n in ("ellrod1", "brown2", "frontRi", "deformation", "mountain_wave", "storm")))     # what is kept of each day
-BUMP_INPUTS = tuple(n for n in BUMP_ALL if not any(x in n for x in ("speed", "stability", "vorticity", "divergence", "theta", "mountain", "storm")))    # what the model sees
+SEVERE = 0.45
+BUMP_MAP = 0.45         # the official maps' own say in the mix (BumpMix)
 
 
 def official_at(edr, fl):
@@ -1020,7 +1019,7 @@ def official_at(edr, fl):
     return (full(a) + (full(b) - full(a)) * (fl - a) / (b - a)).astype("float32")
 
 
-def bump_inputs(edr, est, parts, fl, names=BUMP_INPUTS):
+def bump_inputs(edr, est, parts, fl, names=BUMP_ALL):
     """What the model sees for level fl, [pixels, names]. edr: the official levels; est, parts: from fetch_between(..., LEVEL_HPA)."""
     import numpy as np
     k, own, p = BUMP_LEVELS.index(fl), official_at(edr, fl), dict(zip(BETWEEN_PARTS, parts[fl]))
@@ -1032,6 +1031,20 @@ def bump_inputs(edr, est, parts, fl, names=BUMP_INPUTS):
     return np.stack([get(n).ravel() for n in names], 1).astype("float32")
 
 
+class BumpMix:
+    """The learned model and the official maps mixed: how rough each says a place is among all places flown, as log odds, BUMP_MAP to the maps.
+    Without a say of their own the maps' Met Office half would be lost where the model, learned on NOAA's half, says little (East Asia)."""
+    def __init__(self, booster, mix):
+        self.booster, self.mix = booster, mix        # mix: {"official", "learned": [the values, their log odds]}
+
+    def predict(self, x, raw_score=True):
+        return self.of(x[:, 0], self.booster.predict(x, raw_score=True))
+
+    def of(self, official, learned):
+        import numpy as np
+        return BUMP_MAP * np.interp(official, *self.mix["official"]) + (1 - BUMP_MAP) * np.interp(learned, *self.mix["learned"])
+
+
 def bump_model(site):
     """The published model of tools/learn_bumps.py, or None: then the official maps stand as they are."""
     import gzip
@@ -1039,9 +1052,9 @@ def bump_model(site):
         import lightgbm
         get = lambda name: http_get(f"{site.rstrip('/')}/data/bumps/{name}", timeout=60, tries=2)
         ix = json.loads(get("index.json"))
-        if not ix.get("better") or ix["inputs"] != list(BUMP_INPUTS):
+        if not ix.get("better") or ix["inputs"] != list(BUMP_ALL) or ix.get("map") != BUMP_MAP:
             return None
-        return lightgbm.Booster(model_str=gzip.decompress(get("model.txt.gz")).decode()), ix["cuts"]
+        return BumpMix(lightgbm.Booster(model_str=gzip.decompress(get("model.txt.gz")).decode()), ix["mix"]), ix["cuts"]
     except Exception as e:
         log(f"  no model from flights, so the official maps as they are: {e}")
         return None
@@ -1049,13 +1062,20 @@ def bump_model(site):
 
 def bump_levels(edr, est, parts, model, step=1):
     """The levels from FL240 up as the model has them, in the official maps' steps. edr: the official levels; est, parts: fetch_between(..., LEVEL_HPA).
+    Severe stays exactly where the official maps have it: too few flights and reports to learn it from.
     step 2 asks for every other pixel only, four times as fast: enough for the run before, which is compared within two pixels anyway (grow)."""
     import numpy as np
     shape, out = edr[340].shape, {}
-    for fl in BUMP_LEVELS:
-        x = bump_inputs(edr, est, parts, fl).reshape(*shape, -1)[::step, ::step]
-        v = between_values(model[0].predict(x.reshape(-1, x.shape[-1]), raw_score=True), model[1]).reshape(x.shape[:2])
-        out[fl] = np.repeat(np.repeat(v, step, 0), step, 1)[:shape[0], :shape[1]]
+    calm = np.max([edr[x] for x in WAFS_LEVELS if x >= 240], 0) <= 0
+    for k, fl in enumerate(BUMP_LEVELS):
+        near = np.max([est[x] for x in BUMP_LEVELS[max(k - 1, 0):k + 2]], 0)
+        ask = (~calm | (near >= 0.10))[::step, ::step]           # elsewhere it says smooth all but 1 time in 10,000; saves half the time
+        x = bump_inputs(edr, est, parts, fl).reshape(*shape, -1)[::step, ::step][ask]
+        v = np.zeros(ask.shape, "float32")
+        if len(x):
+            v[ask] = between_values(model[0].predict(x, raw_score=True), model[1])
+        own, v = official_at(edr, fl), np.repeat(np.repeat(v, step, 0), step, 1)[:shape[0], :shape[1]]
+        out[fl] = np.where(own >= SEVERE, own, np.minimum(v, SEVERE - 0.02)).astype("float32")
     return out
 
 
@@ -1303,6 +1323,15 @@ def middles_wait():
     return os.environ.get("WTD_EXTRA") == "0"
 
 
+def free_memory():
+    """GB a new process could take."""
+    try:
+        with open("/proc/meminfo") as f:
+            return next(int(x.split()[1]) for x in f if x.startswith("MemAvailable")) / 1e6
+    except (OSError, StopIteration):
+        return 99.0
+
+
 def add_middles(times, out_dir, levels, model, site=None, old=(), workers=None):
     """Give each entry of times (3 h apart, in order) the file of the map half way to the next ("mid"). One made from the same two maps
     is taken over from the site."""
@@ -1322,7 +1351,7 @@ def add_middles(times, out_dir, levels, model, site=None, old=(), workers=None):
         elif model:
             jobs.append((a, (out_dir, a["file"], b["file"], name, list(levels), run, int((t - run).total_seconds() // 3600), model)))
     if jobs:
-        n = min(len(jobs), workers or min(4, os.cpu_count() or 1))
+        n = min(len(jobs), workers or max(1, min(4, os.cpu_count() or 1, int(free_memory() / 3.3))))        # each takes up to 3 GB
         part = [jobs[len(jobs) * k // n:len(jobs) * (k + 1) // n] for k in range(n)]       # neighbours together: they share an estimate
         # new processes, not copies of this one: LightGBM has used threads here (learned_level), and a copy then waits for them for ever
         ex = ProcessPoolExecutor(n, mp_context=multiprocessing.get_context("spawn"))
