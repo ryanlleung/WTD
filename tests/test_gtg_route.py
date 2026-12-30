@@ -930,7 +930,7 @@ def test_ils_approaches():
 
 
 def test_airport_places():
-    """The airport map's files are whole and its names don't touch (tests/places.mjs)."""
+    """The airport map's files, layouts too, are whole and its names don't touch (tests/places.mjs)."""
     import shutil
     import subprocess
     if not shutil.which("node"):

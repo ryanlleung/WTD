@@ -9,6 +9,7 @@ These keep their own licences. WTD's [LICENSE](LICENSE) doesn't cover them.
 | `site/rwgeo.json`, `site/apinfo.json` | [OurAirports](https://ourairports.com/data/) | Public domain |
 | `site/flown/` | Derived from [adsb.lol](https://www.adsb.lol/) | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
 | `site/places/` | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, through [Overture Maps](https://overturemaps.org/) | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
+| `site/layout/` | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, from its planet file and through [Overture Maps](https://overturemaps.org/) | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
 | Built-up areas in `site/places/` | © ESA WorldCover 2021, contains modified Copernicus Sentinel data | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | Past routes (`data/ways/`, `data/tracks/`, branch `state`), live aircraft | [adsb.lol](https://www.adsb.lol/) | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
 | `data/flights/` | [Virtual Radar Server standing data](https://github.com/vradarserver/standing-data) | CC0 |

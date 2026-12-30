@@ -1508,7 +1508,7 @@ const APM = { k: "", z: 1, x: 0, y: 0, at: null, draw: null, raf: 0 };
 const apMoved = () => APM.z !== 1 || APM.x !== 0 || APM.y !== 0;
 function apMove(dx, dy, f, px, py) {       // by dx, dy pixels, then f times closer about the point px, py
   const a = APM.at; if (!a) return;
-  const z = Math.max(a.z0 / a.s0, Math.min(Math.max(1, 0.12 / a.s0), APM.z * f)), s = a.s0 * APM.z, k = 1 / s - 1 / (a.s0 * z);
+  const z = Math.max(a.z0 / a.s0, Math.min(Math.max(1, AP_NEAR / a.s0), APM.z * f)), s = a.s0 * APM.z, k = 1 / s - 1 / (a.s0 * z);
   APM.x = Math.max(-AP_REACH, Math.min(AP_REACH, a.lim(APM.x, a.W / 2) - dx / s + (px - a.W / 2) * k)); APM.y = Math.max(-AP_REACH, Math.min(AP_REACH, a.lim(APM.y, a.H / 2) + dy / s - (py - a.H / 2) * k)); APM.z = z;
   if (!APM.raf) APM.raf = requestAnimationFrame(() => { APM.raf = 0; if (APM.draw) APM.draw(); });
 }
@@ -1634,14 +1634,31 @@ function apGestures(cv, move) {                  // the profile: a finger or the
 // to show the points given (not those far off, or the airport would be a speck).
 // What is on the ground round an airport (tools/airport_places.py, from OpenStreetMap): places/<code>.gz, or null until it is here.
 // { r: roads, w: lakes and wide rivers, v: rivers, u: built-up areas: drawn shapes; t, p, i: towns, peaks and islands }, in metres.
-const PLC = new Map();
+const PLC = new Map(), LAY = new Map();
+const apFile = (dir, code) => fetch(`${dir}/${code}.gz`).then(r => r.ok ? r.arrayBuffer() : r.status === 404 ? null : Promise.reject()).then(async b => b && JSON.parse(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).text()));
+const apRun = q => (P, a, from) => { let x = 0, y = 0; for (let i = from; i < a.length; i += 2) { x += a[i]; y += a[i + 1]; if (i === from) P.moveTo(x * q, y * q); else P.lineTo(x * q, y * q); } };   // a line kept as steps of q metres
+// How the airport is laid out (tools/airport_layout.py): layout/<code>.gz, { b: its ground, a: aprons, x: taxiways, h: terminals, as shapes; names: terminals, then gates }
+function apLayout(code) {
+  const t = LAY.get(code); if (t) return t.paths ? t : null;
+  LAY.set(code, {});
+  apFile("layout", code).then(j => {
+    if (!j) return;
+    const q = j.q, run = apRun(q), paths = { b: new Path2D(), a: new Path2D(), x: new Path2D(), h: new Path2D() }, area = (P, hs) => { for (const h of hs) { run(P, h, 0); P.closePath(); } };
+    for (const k of ["b", "a"]) for (const a of j[k]) area(paths[k], a);
+    for (const a of j.x) run(paths.x, a, 0);
+    for (const a of j.t) area(paths.h, a.slice(3));
+    const names = [...j.t.filter(a => a[0]).map(([n, x, y]) => ({ k: "h", n, x: x * q, y: y * q })), ...j.g.map(([n, x, y]) => ({ k: "g", n, x: x * q, y: y * q }))];
+    for (const k of LAY.keys()) if (LAY.size > 4 && k !== code) LAY.delete(k);
+    LAY.set(code, { paths, names }); drawAirportsSoon();
+  }).catch(() => { setTimeout(() => LAY.delete(code), 30000); });
+  return null;
+}
 function apPlaces(code) {
   const t = PLC.get(code); if (t) return t.paths ? t : null;
   PLC.set(code, {});
-  fetch(`places/${code}.gz`).then(r => r.ok ? r.arrayBuffer() : r.status === 404 ? null : Promise.reject()).then(async b => {
-    if (!b) return;
-    const j = JSON.parse(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).text()), q = j.q;
-    const run = (P, a, from) => { let x = 0, y = 0; for (let i = from; i < a.length; i += 2) { x += a[i]; y += a[i + 1]; if (i === from) P.moveTo(x * q, y * q); else P.lineTo(x * q, y * q); } };
+  apFile("places", code).then(j => {
+    if (!j) return;
+    const q = j.q, run = apRun(q);
     const paths = { r: [new Path2D(), new Path2D(), new Path2D()], w: new Path2D(), v: new Path2D(), u: new Path2D() }, names = [];
     for (const a of j.r) run(paths.r[a[0]], a, 1);
     for (const a of j.u) for (const h of a) { run(paths.u, h, 0); paths.u.closePath(); }
@@ -1661,7 +1678,7 @@ function apPlaces(code) {
 }
 // The names that fit at a scale (px a metre), chosen on the ground, so none comes or goes while the map is dragged; more as it is zoomed in.
 function apNames(t, g, sc, busy) {
-  const key = sc.toFixed(7); if (t.sel && t.sel.key === key) return t.sel;
+  const key = sc.toFixed(7) + t.names.length; if (t.sel && t.sel.key === key) return t.sel;
   const put = busy.map(b => [b[0] * sc - b[2], b[1] * sc - b[2], b[0] * sc + b[2], b[1] * sc + b[2]]), sel = [], air = Math.max(4, Math.min(26, 0.07 / sc)); g.font = "12px B612,system-ui,sans-serif";
   for (const a of t.names) {
     const w = g.measureText(a.n).width, x = a.x * sc, y = -a.y * sc, dot = a.k === "t" || a.k === "p", b = dot ? [x - 4, y - 8, x + w + 8, y + 8] : [x - w / 2, y - 8, x + w / 2, y + 8];
@@ -1670,6 +1687,13 @@ function apNames(t, g, sc, busy) {
   }
   sel.key = key; return t.sel = sel;
 }
+// What can have a name at a scale: closer in the terminals come before towns, then the gates.
+function apLabels(pl, ly, sc) {
+  const step = !ly || sc <= 2 * AP_LAY ? 0 : sc < 0.12 ? 1 : 2, o = ly || pl, key = step + (pl ? "p" : "");
+  if (!o.lists || o.of !== pl) { o.lists = {}; o.of = pl; }
+  return o.lists[key] || (o.lists[key] = { names: [...(step ? ly.names.filter(a => a.k === "h") : []), ...(pl ? pl.names : []), ...(step > 1 ? ly.names.filter(a => a.k === "g") : [])] });
+}
+const AP_NEAR = 0.5, AP_LAY = 0.012;       // px a metre: closest in, where gates can be told apart; and from where the airport's layout comes in
 const AP_REACH = 88000;                    // metres each way with roads, towns and fine terrain (90 km in the files): the view stays inside
 function apView(cv, p, pts) {
   const [g, W, H] = sizeCanvas(cv); if (!(W > 0 && H > 0)) return null;
@@ -1684,25 +1708,34 @@ function apView(cv, p, pts) {
     const t = apTerr(p.code);              // finer round the airport, over the map's own
     if (t) { g.imageSmoothingQuality = "high"; g.drawImage(terrShade(t), 1, 1, t.n, t.n, X(-t.m), Y(t.m), 2 * t.m * s, 2 * t.m * s); }
   }
-  const pl = apPlaces(p.code); if (!pl) waterFill(g, ...box, tf);
+  const pl = apPlaces(p.code), ly = apLayout(p.code), seen = ly ? Math.max(0, Math.min(1, (s - AP_LAY) / AP_LAY)) : 0; if (!pl) waterFill(g, ...box, tf);
+  const laid = f => { if (!seen) return; g.save(); g.transform(s, 0, 0, -s, ox, oy); g.lineCap = "round"; g.lineJoin = "round"; g.globalAlpha = seen; f(ly.paths); g.restore(); };
+  laid(q => { g.fillStyle = css("--land"); g.fill(q.b, "evenodd"); });
   if (pl) {
     const q = pl.paths, near = Math.min(2.2, Math.max(1, Math.sqrt(s / 0.0025))); g.save(); g.transform(s, 0, 0, -s, ox, oy); g.lineCap = "round"; g.lineJoin = "round";
-    g.fillStyle = css("--town"); g.fill(q.u, "evenodd"); g.fillStyle = css("--sea"); g.fill(q.w, "evenodd");
+    g.globalAlpha = 1 - seen; g.fillStyle = css("--town"); g.fill(q.u, "evenodd"); g.globalAlpha = 1; g.fillStyle = css("--sea"); g.fill(q.w, "evenodd");
     g.strokeStyle = css("--sea"); g.lineWidth = 1.6 * near / s; g.stroke(q.w); g.stroke(q.v);   // one colour for all water; the edge keeps a wide river at least as wide as its line
     g.strokeStyle = css("--road"); [1.5, 0.9, 0.7].forEach((w, i) => { g.globalAlpha = i ? 0.7 : 1; g.lineWidth = w * near / s; g.stroke(q.r[i]); }); g.restore();
   }
+  laid(q => { g.fillStyle = css("--apron"); g.fill(q.a, "evenodd"); g.strokeStyle = css("--taxi"); g.lineWidth = Math.max(1 / s, 20); g.stroke(q.x); g.fillStyle = css("--hall"); g.fill(q.h, "evenodd"); });
   g.lineCap = "round"; g.lineJoin = "round"; g.textBaseline = "middle";
   const line = (P, col, w, dash) => { g.strokeStyle = col; g.lineWidth = w; g.setLineDash(dash || []); g.beginPath(); P.forEach((q, i) => i ? g.lineTo(X(q[0]), Y(q[1])) : g.moveTo(X(q[0]), Y(q[1]))); g.stroke(); g.setLineDash([]); };
   const words = (t, x, y, col, font) => { g.font = font || "12px B612,system-ui,sans-serif"; g.lineWidth = 4; g.strokeStyle = css("--land"); g.strokeText(t, x, y); g.fillStyle = col; g.fillText(t, x, y); };
   const planes = c => { for (const v of LIVE[c] ? LIVE[c].seen.values() : []) { if (Date.now() - v.t > 30 * 60000) continue;   // seen by Live
     g.save(); g.translate(X(v.x), Y(v.y)); g.rotate(v.trk * rad); g.fillStyle = css("--good"); g.strokeStyle = css("--land"); g.lineWidth = 2; g.beginPath(); g.moveTo(0, -8); g.lineTo(6, 7); g.lineTo(0, 4); g.lineTo(-6, 7); g.closePath(); g.stroke(); g.fill(); g.restore(); } };
-  return { g, W, H, X, Y, m, line, words, planes, fit: (x, y) => [W / 2 + x * s0, H / 2 - y * s0], sc: s0 * 2 ** (Math.floor(Math.log2(APM.z) * 4 + 1e-6) / 4) };   // fit: where a place is when fitted; sc: the scale in steps
+  return { g, W, H, X, Y, m, line, words, planes, s, fit: (x, y) => [W / 2 + x * s0, H / 2 - y * s0], sc: s0 * 2 ** (Math.floor(Math.log2(APM.z) * 4 + 1e-6) / 4) };   // fit: where a place is when fitted; sc: the scale in steps
 }
 // The ILS beam: from the threshold out along the approach, len metres, the wedge pilots know from charts
 function apBeam(v, p, len, half) {
   const e = [p.ax - p.ux * len, p.ay - p.uy * len], { g, X, Y } = v, a = css("--acc");
   for (const [k, al] of [[1, 0.28], [-1, 0.14]]) { g.fillStyle = a; g.globalAlpha = al; g.beginPath(); g.moveTo(X(p.ax), Y(p.ay)); g.lineTo(X(e[0]), Y(e[1])); g.lineTo(X(e[0] - p.ux * half + k * p.uy * half), Y(e[1] - p.uy * half - k * p.ux * half)); g.closePath(); g.fill(); }
   g.globalAlpha = 1;
+}
+function apClose() {                        // fly in until the runways and terminals fill the map
+  const a = APM.at, code = (apPage(current()) ? D.to : D.from).code, rw = a && D.ils && RWG[code]; if (!rw) return;
+  const h = ((LAY.get(code) || {}).names || []).filter(q => q.k === "h"), xs = [...rw.flatMap(q => [q[2], q[4]]), ...h.flatMap(q => [q.x - 300, q.x + 300])], ys = [...rw.flatMap(q => [q[3], q[5]]), ...h.map(q => q.y)], mid = v => (Math.min(...v) + Math.max(...v)) / 2, wide = v => Math.max(...v) - Math.min(...v) + 600;
+  const s1 = Math.min(AP_NEAR, Math.max(2.5 * AP_LAY, Math.min((a.W - 24) / wide(xs), (a.H - 120) / wide(ys)))), z1 = Math.max(1, s1 / a.s0), x0 = APM.x, y0 = APM.y, z0 = APM.z, x1 = mid(xs), y1 = mid(ys);
+  moFly(CAMS.air, e => { APM.z = z0 * (z1 / z0) ** e; const k = z1 > z0 ? (1 / z0 - 1 / APM.z) / (1 / z0 - 1 / z1) : e; APM.x = x0 + (x1 - x0) * k; APM.y = y0 + (y1 - y0) * k; APM.draw(); });
 }
 function apRoutes(cv, st, n, p) {          // the route near the airport, and faintly the one or two others it could well be (all the ways flown made a tangle)
   const nm = 1852, v = apView(cv, p, endPath(p, !!n)); if (!v) return;
@@ -1719,13 +1752,13 @@ function apRoutes(cv, st, n, p) {          // the route near the airport, and fa
     const b = [[x + 11, y], [x - 11 - tw, y], [x - tw / 2, y - 17], [x - tw / 2, y + 17]].map(([a, c]) => [a, c - 8, a + tw, c + 8]).filter(b => !hit(b)).sort((a, c) => over(a) - over(c))[0];
     if (b) put.push(b); tags.push([x, y, text, b]);
   }
-  const pl = apPlaces(p.code);
-  if (pl && ov("cities")) {
-    const sel = apNames(pl, g, v.sc, [[(p.ax + p.bx) / 2, -(p.ay + p.by) / 2, 22]]); g.save(); g.font = "12px B612,system-ui,sans-serif"; g.lineWidth = 3; g.lineJoin = "round"; g.strokeStyle = css("--card"); g.textBaseline = "middle";
+  const pl = apPlaces(p.code), ly = apLayout(p.code);
+  if ((pl && ov("cities")) || (ly && v.sc > 2 * AP_LAY)) {
+    const list = apLabels(pl && ov("cities") ? pl : null, ly, v.sc), sel = apNames(list, g, v.sc, v.sc > 2 * AP_LAY ? [] : [[(p.ax + p.bx) / 2, -(p.ay + p.by) / 2, 22]]); g.save(); g.font = "12px B612,system-ui,sans-serif"; g.lineWidth = 3; g.lineJoin = "round"; g.strokeStyle = css("--card"); g.textBaseline = "middle";
     for (const a of sel) {
       const x = X(a.x), y = Y(a.y); if (x < -200 || x > W + 100 || y < -12 || y > H + 12) continue;
       const w = g.measureText(a.n).width, l = a.k === "t" || a.k === "p" ? x - 4 : x - w / 2; if (tags.some(t => (t[3] && l < t[3][2] + 4 && l + w + 11 > t[3][0] - 4 && y - 8 < t[3][3] && y + 8 > t[3][1]) || (l < t[0] + 8 && l + w + 11 > t[0] - 8 && Math.abs(y - t[1]) < 15))) continue;   // the route's own heights come first
-      g.fillStyle = css(a.k === "t" ? "--ink" : a.k === "w" ? "--water" : "--sub"); g.globalAlpha = a.k === "t" && a.v < 5 ? 0.8 : 1;
+      g.fillStyle = css(a.k === "t" || a.k === "h" ? "--ink" : a.k === "w" ? "--water" : "--sub"); g.globalAlpha = a.k === "t" && a.v < 5 ? 0.8 : 1;
       if (a.k === "t") { g.beginPath(); g.arc(x, y, 2, 0, 7); g.fill(); } else if (a.k === "p") { g.beginPath(); g.moveTo(x, y - 4); g.lineTo(x + 4, y + 3); g.lineTo(x - 4, y + 3); g.closePath(); g.fill(); }
       g.textAlign = a.k === "t" || a.k === "p" ? "left" : "center"; const tx = g.textAlign === "left" ? x + 7 : x; g.strokeText(a.n, tx, y); g.fillText(a.n, tx, y);
     }
@@ -1737,7 +1770,7 @@ function apRoutes(cv, st, n, p) {          // the route near the airport, and fa
   const drawn = (w, gap, col, wide) => { for (let i = 1, a = 0; i < w.length; i++) if (i === w.length - 1 || gap(w[i + 1]) !== gap(w[i])) { v.line(w.slice(a, i + 1), col, wide, gap(w[i]) ? [wide * 2.5, wide * 2.5] : null); a = i; } };
   g.globalAlpha = 0.6; for (const w of wayOdds(p, !!n).others) drawn(w[1], q => !!q[3], css("--sub"), 1.5); g.globalAlpha = 1;
   if (n) apBeam(v, p, ILS.faf * nm, 700);
-  for (const q of RWG[p.code]) v.line([[q[2], q[3]], [q[4], q[5]]], ink, 3);
+  for (const q of RWG[p.code]) v.line([[q[2], q[3]], [q[4], q[5]]], ink, Math.max(3, 45 * v.s));
   v.line(all, css("--card"), 6); drawn(all.map((q, i) => [q[0], q[1], D.points[i]]), q => !!q[2].gap || (!!q[2].rw && !p.way), acc, 3);
   for (const [x, y, text, b] of tags) {
     g.fillStyle = css("--card"); g.strokeStyle = acc; g.lineWidth = 2.5; g.beginPath(); g.arc(x, y, 5, 0, 7); g.fill(); g.stroke();
@@ -1754,13 +1787,13 @@ function drawAirports(st) {
   wxMore(); cityGet(); card.hidden = false; if (!AP) airports().then(renderSoon).catch(() => {});
   rwGeo(D.from.code); rwGeo(D.to.code); if (!box.clientWidth) return;   // drawn only while open
   if (!box.firstChild) {
-    box.innerHTML = '<div class="apt" role="group" aria-label="Takeoff or landing"></div><div class="apm"><canvas role="img"></canvas><div class="aph"></div><div class="apl"></div><div class="apsrc"></div><a class="apo" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" hidden>© OpenStreetMap</a><div class="ctl"><button type="button" class="zb" data-zout aria-label="Zoom out" title="Zoom out"><svg class="i" aria-hidden="true"><use href="#i-minus"/></svg></button><button type="button" class="zb" data-zin aria-label="Zoom in" title="Zoom in"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button><button type="button" data-fit="1" aria-label="Back to the airport" title="Back to the airport" hidden><svg class="i" aria-hidden="true"><use href="#i-gps"/></svg></button></div></div><div class="rwc" role="group" aria-label="Runway"></div><div class="apf"></div>';
+    box.innerHTML = '<div class="apt" role="group" aria-label="Takeoff or landing"></div><div class="apm"><canvas role="img"></canvas><div class="aph"></div><div class="apl"></div><div class="apsrc"></div><a class="apo" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" hidden>© OpenStreetMap</a><div class="ctl"><button type="button" class="zb" data-zout aria-label="Zoom out" title="Zoom out"><svg class="i" aria-hidden="true"><use href="#i-minus"/></svg></button><button type="button" class="zb" data-zin aria-label="Zoom in" title="Zoom in"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button><button type="button" data-in="1" aria-label="Airport close up" title="Airport close up" hidden><svg class="i" aria-hidden="true"><use href="#i-tower"/></svg></button><button type="button" data-fit="1" aria-label="Back to the routes" title="Back to the routes" hidden><svg class="i" aria-hidden="true"><use href="#i-gps"/></svg></button></div></div><div class="rwc" role="group" aria-label="Runway"></div><div class="apf"></div>';
     { const cv = box.querySelector(".apm canvas"), mid = (x, d) => x == null ? d / 2 : x;
       CAMS.air = { cv, move: (dx, dy) => apMove(dx, dy, 1, 0, 0), zoom: (f, x, y) => { const a = APM.at; if (a) apMove(0, 0, f, mid(x, a.W), mid(y, a.H)); }, home: () => box.querySelector("[data-fit]").click() };
       mapHands(cv, CAMS.air); camButtons(() => CAMS.air, box.querySelector("[data-zin]"), box.querySelector("[data-zout]")); }
     box.addEventListener("click", e => {
       const b = e.target.closest("button"), n = apPage(current());
-      if (b && b.dataset.fit) { moStop(); APM.z = 1; APM.x = APM.y = 0; APM.draw(); } else if (b && b.dataset.live) liveRunway(b.dataset.live); else if (b && b.dataset.end) { APV = { k: rwyKey(), n: +b.dataset.end }; drawAirports(current()); } else if (b && b.dataset.rw) rwySet(n, b.dataset.rw);
+      if (b && b.dataset.fit) { moStop(); APM.z = 1; APM.x = APM.y = 0; APM.draw(); } else if (b && b.dataset.in) apClose(); else if (b && b.dataset.live) liveRunway(b.dataset.live); else if (b && b.dataset.end) { APV = { k: rwyKey(), n: +b.dataset.end }; drawAirports(current()); } else if (b && b.dataset.rw) rwySet(n, b.dataset.rw);
     });
   }
   const set = (k, html) => { const el = box.querySelector(k); if (el.dataset.h === html) return; const f = el.contains(document.activeElement) && document.activeElement, sel = f && ["live", "end", "rw"].filter(x => f.dataset[x]).map(x => `[data-${x}="${f.dataset[x]}"]`)[0], x = el.scrollLeft; el.dataset.h = html; el.innerHTML = html; el.scrollLeft = x; if (sel && el.querySelector(sel)) el.querySelector(sel).focus({ preventScroll: true }); };
@@ -1787,12 +1820,12 @@ function drawAirports(st) {
     (bump >= 0 ? fact(`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${bump ? "M2 14c2-6 4-6 6 0s4 6 6 0 4-6 6 0" : "M2 12h20"}" fill="none" stroke="var(--c${bump})" stroke-width="2.400" stroke-linecap="round"/></svg>`, CATS[bump], bump ? bump === 2 ? "bumps possible" : "bumps" : n ? "descent" : "climb", bump > 1 ? `var(--c${bump})` : "") : ""));
   const real = pk && pk.way, guess = pk && (!real || real[1].some(q => q[3])), odds = real && wayOdds(pk, !!n), key = (t, how = "") => `<span><svg viewBox="0 0 24 8" aria-hidden="true"><path d="M1 4h22"${how}/></svg>${t}</span>`;
   set(".apsrc", (real ? key(odds.tenths ? `Usual, ~${odds.tenths}0%` : "Usual") + (odds.others.length ? key("Also flown", ' style="stroke:var(--sub);stroke-width:1.5"') : "") : "") + (guess ? key("Guess", ' stroke-dasharray="6 5"') : ""));   // real or made up, and how likely
-  setProp(box.querySelector(".apo"), "hidden", !apPlaces(a.code));
+  setProp(box.querySelector(".apo"), "hidden", ![apPlaces(a.code), apLayout(a.code)].some(Boolean));
   const m = box.querySelector("canvas");
   m.setAttribute("aria-label", pk ? `${n ? "ILS approach to" : "Takeoff from"} runway ${pk.end}, from above` : `${name}, from above`);
   const k = [rwyKey(), n, a.code, pk && pk.end].join(); if (APM.k !== k) Object.assign(APM, { k, z: 1, x: 0, y: 0 });
   APM.draw = () => {
-    setProp(box.querySelector("[data-fit]"), "hidden", !apMoved()); if (pk) { apRoutes(m, st, n, pk); return; }
+    setProp(box.querySelector("[data-fit]"), "hidden", !apMoved()); setProp(box.querySelector("[data-in]"), "hidden", apMoved() || !pk || !apLayout(a.code)); if (pk) { apRoutes(m, st, n, pk); return; }
     const kx = Math.cos(a.lat * rad) * 111320, v = apView(m, { o: [a.lat, a.lon], kx, ky: 110574 }, [[46000, 46000]]);   // no runways known: the area and the route
     if (v) v.line(D.points.map(q => v.m(q.lat, q.lon)), css("--acc"), 3);
   };
@@ -6268,6 +6301,7 @@ async function keepOffline() {
     if (SAT) want.add("data/sat/now.png?" + encodeURIComponent(SAT.meta.made));
     if (D && !D.none) for (const e of [D.from, D.to]) if (FLW[e.code.slice(0, 2)]) want.add("flown/" + e.code.slice(0, 2) + ".json");
     if (D && !D.none) for (const e of [D.from, D.to]) if ((PLC.get(e.code) || {}).paths) want.add(`places/${e.code}.gz`);
+    if (D && !D.none) for (const e of [D.from, D.to]) if ((LAY.get(e.code) || {}).paths) want.add(`layout/${e.code}.gz`);
     if (D && !D.none && await apTerrIx()) for (const e of [D.from, D.to]) { want.add("geo/airports/index.json"); if (ATX.set.has(e.code)) want.add(`geo/airports/${e.code}.bin?v=${ATX.id}`); }
     if (D && !D.none) for (const e of [D.from, D.to]) if (CITY[e.code[0]]) want.add("data/city/" + e.code[0] + ".json");
     if (D && !D.none && AP) for (const e of [D.from, D.to]) { const ap = AP.get(e.code); if (ap && ap.icao && WXR.has(ap.icao[0])) want.add("data/wx/r/" + ap.icao[0] + ".json"); }   // airport weather beyond the main list
