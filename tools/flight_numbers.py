@@ -7,7 +7,8 @@ From Virtual Radar Server's standing data (CC0, github.com/vradarserver/standing
 numbers fly between, kept up by its users. Writes one file per first letter of the departure airport, <letter>.json:
 {"airlines": {"CPA": ["CX", "Cathay Pacific"]}, "from": {"HKG": {"HND": "CPA542,548|ANA814"}}}, the airline with the most
 numbers first; one per first character of the airline's two-letter code, no<character>.json, to search by number:
-{"CPA": ["CX", "Cathay Pacific", "542HKGHND,543HNDHKG"]}, one entry per number and leg; and index.json. The routes change slowly, so the published files (WTD_SITE) are taken over for a week.
+{"CPA": ["CX", "Cathay Pacific", "542HKGHND,543HNDHKG"]}, one entry per number and leg; and index.json, with "codes": {"CPA": "CX"} for
+numbers typed as callsigns. The routes change slowly, so the published files (WTD_SITE) are taken over for a week.
 """
 import csv
 import io
@@ -22,7 +23,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 import gtg_route as g  # noqa: E402
 
 SOURCE = "https://codeload.github.com/vradarserver/standing-data/tar.gz/refs/heads/main"
-CODE = 2                # raise it when the files' contents change, so the published ones aren't taken over
+CODE = 3                # raise it when the files' contents change, so the published ones aren't taken over
 KEEP_S = 7 * 86400
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 # freight airlines: nobody looks these up as passengers
@@ -114,7 +115,8 @@ def main(argv):
         if n < 10000:
             raise SystemExit(f"only {n} pairs of airports: the source has changed")
         files.update(by_number(files))
-        index = {"fetched": now, "code": CODE, "source": "Virtual Radar Server standing data (CC0)", "pairs": n, "letters": sorted(files)}
+        index = {"fetched": now, "code": CODE, "source": "Virtual Radar Server standing data (CC0)", "pairs": n, "letters": sorted(files),
+                 "codes": {al: v[0] for f in files.values() if "from" in f for al, v in sorted(f["airlines"].items())}}
     os.makedirs(argv[1], exist_ok=True)
     size = 0
     for name, doc in [*files.items(), ("index", index)]:

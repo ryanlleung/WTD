@@ -234,12 +234,12 @@ function buildFlight() {
   $("manualT").max = String(Math.ceil(dur));
   const arr = F.depMs + F.dur * 60000, t0 = T[0], t1 = T[T.length - 1];
   const offTo = R.source && R.source.official_to_utc ? Date.parse(R.source.official_to_utc) : null;
-  const stops = offTo != null && offTo >= t1;   // the file ends where the official forecast does
-  const official = stops ? (arr <= offTo ? "" : "It ends where the official forecast does, about two days ahead. ")
-    : offTo == null ? "None of it is the official forecast: NOAA's maps couldn't be read, so it is all WTD's estimate. "
+  const stops = offTo != null && offTo >= t1;   // the file ends where the NOAA forecast does
+  const official = stops ? (arr <= offTo ? "" : "It ends where the NOAA forecast does, about two days ahead. ")
+    : offTo == null ? "None of it is NOAA's forecast: its maps couldn't be read, so it is all WTD's estimate. "
     : arr <= offTo ? ""
-    : F.depMs >= offTo ? `The official forecast ends ${day(offTo)}, before this flight, so this is WTD's estimate. Run the workflow again within two days of departure. `
-    : `The official forecast ends ${day(offTo)}, part-way through this flight. The rest is WTD's estimate. `;
+    : F.depMs >= offTo ? `The NOAA forecast ends ${day(offTo)}, before this flight, so this is WTD's estimate. Run the workflow again within two days of departure. `
+    : `The NOAA forecast ends ${day(offTo)}, part-way through this flight. The rest is WTD's estimate. `;
   const again = R.world ? "Open this page again within two days of departure." : "Run the workflow again within two days of departure.";
   const later = swapped ? `${swapped.name || "Your flight"} on ${day(swapped.depMs)} is still beyond the forecast, so this shows a flight leaving now instead. ${again} ` : "";
   $("fMore").textContent = tm.note + levelNote + ` Forecast covers ${day(t0)} to ${day(t1)}.`;
@@ -1407,17 +1407,8 @@ function ilsSync(st) {
   return true;
 }
 // ---------- which runway is in use now, from live aircraft positions, only when asked (a tap; never in the background)
-// Free feeds without keys, tried in order. OpenSky's anonymous API answers browsers from any site; adsb.lol and
-// airplanes.live send no CORS header (Dec 2026), so a browser usually refuses them, but they cost nothing to try.
+// From adsb.lol (ODbL), whose live feed sends no CORS header, so a browser can't read it: GitHub does (liveViaGitHub).
 const LIVE = {};                           // IATA code: { busy, t, err, src, seen: Map(id -> {end, ph, t, x, y, trk}) }
-const LIVE_SRC = [
-  ["OpenSky", (la, lo) => `https://opensky-network.org/api/states/all?lamin=${(la - 0.11).toFixed(3)}&lamax=${(la + 0.11).toFixed(3)}&lomin=${(lo - 0.14).toFixed(3)}&lomax=${(lo + 0.14).toFixed(3)}`,
-    j => (j.states || []).map(v => ({ id: v[0], lat: v[6], lon: v[5], ft: v[8] ? null : v[7] != null ? v[7] / 0.3048 : v[13] != null ? v[13] / 0.3048 : null, gnd: !!v[8], kt: v[9] != null ? v[9] * 1.944 : null, trk: v[10], fpm: v[11] != null ? v[11] * 196.85 : null, age: j.time && v[3] ? j.time - v[3] : 0 }))],
-  ["adsb.lol", (la, lo) => `https://api.adsb.lol/v2/point/${la.toFixed(3)}/${lo.toFixed(3)}/7`, adsbxAc],
-  ["airplanes.live", (la, lo) => `https://api.airplanes.live/v2/point/${la.toFixed(3)}/${lo.toFixed(3)}/7`, adsbxAc]];
-function adsbxAc(j) {
-  return (j.ac || j.aircraft || []).map(a => ({ id: a.hex, lat: a.lat, lon: a.lon, gnd: a.alt_baro === "ground", ft: typeof a.alt_baro === "number" ? a.alt_baro : null, kt: a.gs, trk: a.track ?? a.true_heading, fpm: a.baro_rate ?? a.geom_rate, age: a.seen_pos || 0 }));
-}
 // Each aircraft lined up with a runway end, near the ground: on approach to it, rolling on it, or climbing out from it.
 function liveMatch(code, list) {
   const g = RWG && RWG[code], o = RWO[code], info = apInfo(code), elev = info && info[0] != null ? info[0] : 0, hits = [];
@@ -1449,22 +1440,12 @@ async function liveRunway(code) {
   try {
     for (let i = 0; i < 40 && !(RWG && API); i++) await new Promise(r => setTimeout(r, 100));
     const o = RWO[code]; if (!o) throw new Error("no runway positions for " + code);
-    let list = null, why = [];
-    for (const [nm, url, parse] of LIVE_SRC) {
-      try {
-        const c = new AbortController(), tm = setTimeout(() => c.abort(), 9000);
-        const r = await fetch(url(o[0], o[1]), { signal: c.signal, cache: "no-store" }); clearTimeout(tm);
-        if (!r.ok) { why.push(nm + " " + r.status); continue; }
-        list = parse(await r.json()); L.src = nm; break;
-      } catch (e) { why.push(nm + (e.name === "AbortError" ? " timed out" : " blocked")); }
-    }
-    if (!list && navigator.onLine && ghTok()) {   // the browser can't read them: GitHub fetches them for us (about 30 s)
-      L.wait = Date.now(); drawAirportsSoon();
-      const got = await liveViaGitHub(o[0], o[1], () => drawAirportsSoon());
-      if (got.err) why.push(got.err); else { list = got.ac.map(a => ({ id: a[0], lat: a[1], lon: a[2], ft: a[3], gnd: !!a[4], kt: a[5], trk: a[6], fpm: a[7], age: a[8] })); L.src = got.src + " via GitHub"; }
-      L.wait = 0;
-    }
-    if (!list) throw new Error(!navigator.onLine ? "Offline" : ghTok() ? "Live aircraft unavailable (" + why.join(", ") + ")" : "Live needs the GitHub token (Setup)");
+    if (!navigator.onLine) throw new Error("Offline");
+    if (!ghTok()) throw new Error("Live needs the GitHub token (Setup)");
+    L.wait = Date.now(); drawAirportsSoon();   // about 30 s
+    const got = await liveViaGitHub(o[0], o[1], () => drawAirportsSoon()); L.wait = 0;
+    if (got.err) throw new Error("Live aircraft unavailable (" + got.err + ")");
+    const list = got.ac.map(a => ({ id: a[0], lat: a[1], lon: a[2], ft: a[3], gnd: !!a[4], kt: a[5], trk: a[6], fpm: a[7], age: a[8] })); L.src = got.src;
     const now = Date.now();
     for (const [id, v] of L.seen) if (now - v.t > 30 * 60000) L.seen.delete(id);   // keep the last 30 min of taps
     for (const h of liveMatch(code, list)) L.seen.set(h.id + h.end, { ...h, t: now });
@@ -5069,8 +5050,7 @@ const layerLevel = st => {                 // which flight level the layer shows
   const L = D.levels_fl, clip = v => Math.max(L[0], Math.min(L[L.length - 1], Math.round(v / 2) * 2));   // 200 ft steps, read between the levels
   return clip(S.layerFl != null ? S.layerFl : layerYou(st));
 };
-// Paths this flight flew on recent days, collected by the site's workflow (tools/tracks.py) from the OpenSky Network and
-// adsb.lol, for the flights someone looked up. The site and its repository are public, so the files don't say which flights
+// Paths a followed flight flew, kept by the site's workflow (tools/tracks.py) from adsb.lol's archive. The site and its repository are public, so the files don't say which flights
 // they are: the name and the key are both worked out from the flight number typed here (tools/vault.py does the same).
 // A pair of airports ("LHR-JFK") has a file too, with the number of the flight followed on it.
 const flightNo = n => String(n || "").replace(/\s+/g, "").toUpperCase();
@@ -5159,54 +5139,9 @@ function waysOf(j, nm, from, to) {
   return { flight: nm, from, to, fetched: 1, tracks: [...own, ...rest], levels: [], flown: rows.filter(r => r[0] > 0).map(r => [r[0], r[1] || null]), planes: rows.filter(r => r[2]).map(r => [Math.abs(r[0]) * 1000, r[2]]), pair: !own.length };
 }
 async function readyTracks(nm, from, to) { try { return waysOf(await waysGet(from, to), nm, from, to); } catch (e) { return null; } }
-// A flight with no paths on the site: GitHub adds it to the sealed list and collects them (.github/workflows/track.yml, about
-// 20 s), and the page reads the file from the branch the run saves to (stateFile), without waiting for the site to be built.
-// Needs the token from Settings. Asked at most once in 6 h per flight. "asked" | "none" | "empty": the run ended and found nothing.
-const TRK = load("wtd:trkask") || {}, TRKW = new Set(), TRKE = new Set();
-async function askTracks(nm, from, to) {
-  const k = nm + " " + from + " " + to; if (TRKE.has(k)) return "empty";
-  if (!(TRK[k] && Date.now() - TRK[k] < 6 * 3600e3)) {
-    if (!ghTok() || !navigator.onLine) return "none";
-    try { await gh("/workflows/track.yml/dispatches", { method: "POST", body: JSON.stringify({ ref: "main", inputs: { flight: nm, from, to, callsign: (WF && flightNo(WF.name) === nm && WF.callsign) || "" } }) }); }
-    catch (e) { return "none"; }
-    TRK[k] = Date.now(); save("wtd:trkask", TRK);
-  }
-  if (!TRKW.has(k)) { TRKW.add(k); trkPoll(k, nm, from, to).finally(() => TRKW.delete(k)); }
-  return "asked";
-}
-// The bar under the header while past routes are fetched: the GitHub runs' progress, then the file.
-// p: 0..1, null hides it; bad: a run failed.
-let trkShut = false;                     // closed with its ×: stays closed until this fetch ends
-function trkShow(p, bad) {
-  const e = $("trkProg"); if (p == null) trkShut = false; e.hidden = p == null || (trkShut && !bad); if (p == null) return;
-  if (!e.querySelector(".nx")) closeX(e, () => { trkShut = true; });
-  e.querySelector("b").textContent = bad ? "Past routes: fetch failed" : `Fetching past routes ${Math.round(p * 100)}%`;
-  e.classList.toggle("bad", !!bad); e.querySelector("i").style.width = Math.round(p * 100) + "%"; e.setAttribute("aria-valuenow", Math.round(p * 100));
-}
-async function trkPoll(k, nm, from, to) {
-  const t0 = TRK[k], mine = () => WF && flightNo(WF.name) === nm && WF.from.code === from && WF.to.code === to;
-  let bad = false, done = false;
-  for (let i = 0; mine(); i++) {
-    const age = Date.now() - t0;
-    if (i % 3 === 2 && !done) try {        // how the run is doing, now and then
-      const j = await gh(`/runs?per_page=10&created=${encodeURIComponent(">=" + new Date(t0 - 60000).toISOString())}`);
-      const tr = (j.workflow_runs || []).find(r => /track\.yml$/.test(r.path || "") && r.event !== "schedule");
-      if (tr && tr.status === "completed") { done = tr.conclusion === "success"; bad = !done; }
-    } catch (e) {}
-    trkShow(done ? 0.97 : 0.05 + 0.9 * (1 - Math.exp(-age / 15000)), bad); if (bad) break;
-    let f, was = done; try { f = trackSet(await stateFile(nm)); } catch (e) {}
-    if (f && f.from === from && f.to === to && hasTracks(f) || (was && f !== undefined)) {
-      if (!hasTracks(f)) TRKE.add(k);
-      trkShow(1); await new Promise(r => setTimeout(r, 300)); if (mine()) buildWorld(); break;
-    }
-    if (age > 25 * 60000) { TRKE.add(k); if (mine()) buildWorld(); break; }   // looked once more, however long the page was away
-    await nap(age < 120000 ? 2000 : 15000);
-  }
-  if (!bad) trkShow(null);
-}
 // Which airports a flight number means. One number can be listed for several routes (the
-// public route list can be out of date), so a flight whose flown paths the site keeps wins over the public list.
-// listed: the site's track file or null; looked: the public list's {from, to} or null (codes).
+// list can be out of date), so a flight whose flown paths the site keeps wins over the list.
+// listed: the site's track file or null; looked: the list's {from, to} or null (codes).
 function chooseEnds(listed, looked) {
   if (listed && listed.from && listed.to) return { from: listed.from, to: listed.to, src: "listed", other: looked && (looked.from !== listed.from || looked.to !== listed.to) ? looked : null };
   return looked ? { from: looked.from, to: looked.to, src: "public", other: null } : null;
@@ -5218,7 +5153,7 @@ function fitsEnds(t, from, to, km = 150) {
   const a = { lat: p[0][0], lon: p[0][1] }, b = { lat: p[p.length - 1][0], lon: p[p.length - 1][1] };
   return gcKm(a, from) <= km && gcKm(b, to) <= km;
 }
-// How much of a flown path OpenSky actually saw: legs shorter than 400 km, as a share of the whole.
+// How much of a flown path receivers actually saw: legs shorter than 400 km, as a share of the whole.
 // Can a flown path be followed? Receivers miss long stretches (over China and Central Asia nothing may be seen for
 // 6,000 km), but the points either side still place the corridor far better than the shortest path, so a path is
 // followed, joined across its gaps, unless one gap is most of the way. The oceans where the winds place it well don't count (windOcean).
@@ -5276,18 +5211,13 @@ async function lookUp(text) {
   if (!/^[A-Z0-9]{3,8}$/.test(no)) { qSay("Type a flight number such as BA117.", true); return; }
   qSay("Looking up " + no + "…"); const my = ++PICKN;
   try {
-    // the public list can be slow or never answer: with the site's own routes it is only waited for a moment
-    const pubP = fetch("https://api.adsbdb.com/v0/callsign/" + no).then(r => r.json()).then(j => j && j.response && j.response.flightroute || null).catch(() => null), pub10 = within(pubP, 10000);
-    const listed = await within(trackFile(no).catch(() => null), 10000), fr = await (listed ? within(pub10, 1500) : pub10);
-    const ap = await airports(), end = o => ap.get(o.iata_code) || ap.get(o.icao_code) ||
-      { code: o.iata_code || o.icao_code, icao: o.icao_code, name: o.municipality || o.name, lat: o.latitude, lon: o.longitude, tz: null };
-    const pub = fr && { from: end(fr.origin), to: end(fr.destination) };
-    const ch = chooseEnds(listed, pub && { from: pub.from.code, to: pub.to.code });
+    const [listed, hits] = await Promise.all([within(trackFile(no).catch(() => null), 10000), within(numHits(no).catch(() => []), 10000)]), pub = (hits || []).find(h => h.exact);
+    const ch = chooseEnds(listed, pub && { from: pub.a.code, to: pub.b.code });
     if (!ch) throw new Error(navigator.onLine ? `I couldn't find ${no}. Pick its two airports instead.` : "You're offline, so I can't look that up.");
-    const from = ch.src === "public" ? pub.from : await place(ch.from), to = ch.src === "public" ? pub.to : await place(ch.to);
+    const from = await place(ch.from), to = await place(ch.to);
     if (my !== PICKN) return;
-    const name = (fr && fr.callsign_iata) || no, same = WF && WF.name === name && WF.from.code === from.code && WF.to.code === to.code;
-    WF = { name, callsign: (fr && fr.callsign_icao) || (listed && listed.callsign) || null, from, to, depMs: same ? WF.depMs : soon(), dur: same ? WF.dur : guessDur(from, to),
+    const name = no, same = WF && WF.name === name && WF.from.code === from.code && WF.to.code === to.code;
+    WF = { name, callsign: (pub && pub.f.cs) || null, from, to, depMs: same ? WF.depMs : soon(), dur: same ? WF.dur : guessDur(from, to),
            cruise: same ? WF.cruise : 370, follow: $("qTrack").checked, guess: same ? !!WF.guess : true, src: ch.src };
     jumpTop = true; fillFind(true); saveWF();
     await buildWorld(`${name}: ${from.code} → ${to.code}` + (ch.other ? ` (as flown; also listed ${ch.other.from} → ${ch.other.to}). ` : ". "));
@@ -5325,7 +5255,7 @@ async function buildWorld(lead = "") {
     // only the airports typed: follow the listed flight that flies this pair, if there is one (tools/tracks.py's index)
     // (also when the number typed has no paths on this pair: a typo, or a number the public list knows another way)
     const follow = WF.follow !== false;
-    let byPair = null, pairFile = null, waitTr = false;
+    let byPair = null, pairFile = null;
     const ready = follow ? readyTracks(flightNo(WF.name), WF.from.code, WF.to.code) : null;
     const named = follow && WF.name ? trackFile(WF.name, ready) : null; if (named) named.catch(() => {});   // all files at once
     if (follow) try { byPair = ((await sealed(WF.from.code + "-" + WF.to.code)) || {}).flight || null; } catch (e) {}
@@ -5361,8 +5291,7 @@ async function buildWorld(lead = "") {
           path = flown; kind = "track";
           how = `Route: as ${file && file.pair || tracks[0].other ? "others on this route" : nm} flew on ${new Date(tracks[0].day).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}.`;
         } else {
-          const ask = got && got.fetched ? "empty" : await askTracks(nm, WF.from.code, WF.to.code); waitTr = ask === "asked";
-          how = ({ empty: "No recent path seen yet. ", asked: "Fetching past routes. " }[ask] || "No past routes: add the GitHub token in Setup to fetch them. ") + how;
+          how = "No recent path seen. " + how;
         }
       } catch (e) { how = e.done ? e.sparse : (e.sparse || `Couldn't load flown paths (${e.message || "no answer"}). `) + how; }
     }
@@ -5411,7 +5340,7 @@ async function buildWorld(lead = "") {
       alts: alts.map(a => ({ day: a.day, hand: a.hand, route: r3(a.route), edr: a.edr })), profile: WF.own ? null : prof,
       source: { kind: "wafs-maps", note: WX.note + " " + how, official_from_utc: WX.times[0].utc, official_to_utc: WX.times[WX.times.length - 1].utc,
                 wafs_runs: [...new Set(WX.times.map(x => x.run))], run_utc: WX.times[WX.times.length - 1].run },
-      generated_utc: WX.generated_utc, how, win: [dep, arr], sig: inside && !bent && file !== undefined && !waitTr && !lost && !(windy && !wd) ? worldSig() : null   // paths that failed to load or are being fetched: build again next time
+      generated_utc: WX.generated_utc, how, win: [dep, arr], sig: inside && !bent && file !== undefined && !lost && !(windy && !wd) ? worldSig() : null   // paths that failed to load: build again next time
     };
     try { localStorage.removeItem("wtd:flight:" + [d.from.code, d.to.code].sort().join("-")); } catch (e) {}
     setData(d); say(how); worldBusy = false;
@@ -5534,15 +5463,16 @@ function prefetchPair(a, b) {
 // every flight between them as buttons by airline, and Any flight for the route alone. While the airports are those of the
 // flight on screen only its number shows, with Other flights beside it. A number box at the foot finds a flight by its number
 // or the start of one. The numbers come from the site's lists (tools/flight_numbers.py; public, without a schedule, so some no
-// longer fly); the flight the site keeps past routes for comes first. Without the lists, Any flight and a full number still work.
+// longer fly); the flight the site keeps past routes for comes first. Without the lists, Any flight still works.
 const FNO = new Map(), Q_MAX = 60, Q_CAP = 9, QE = { qFrom: null, qTo: null }, QALL = new Set();
 let QN = 0, QHIT = [], QGO = null, QP = Promise.resolve(), QPICK = false, QMODE = "", QFN = 0;
-function numFile(name) {
-  if (!FNO.has(name)) {
-    const p = fetch(`data/flights/${name}.json`, { signal: live(15000) }).then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); });
-    p.catch(() => FNO.delete(name)); FNO.set(name, p);
+function numFile(name, dir = "flights") {
+  const u = `data/${dir}/${name}.json`;
+  if (!FNO.has(u)) {
+    const p = fetch(u, { signal: live(15000) }).then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); });
+    p.catch(() => FNO.delete(u)); FNO.set(u, p);
   }
-  return FNO.get(name);
+  return FNO.get(u);
 }
 // The flights between two airports in a letter's file, by airline: [{name, list: [{no: "BA117", cs: "BAW117"}]}], the one with
 // most first, four-figure numbers (mostly freight and extra flights) after the rest.
@@ -5660,18 +5590,26 @@ async function endFind(id, text, put) {
   const [info] = await Promise.all([text ? apInfoLoad() : API, ...(o ? members(o).map(add) : [])]);
   return endRows(id, ap, text, n, info);
 }
-async function numFind(text) {              // flights whose number starts as typed; the full number first, else a row to look it up
-  const no = flightNo(text), m = /^([A-Z0-9]{2})(\d{0,4})$/.exec(no), full = /^(?=.*\d)[A-Z0-9]{3,8}$/.test(no), ap = await airports(), hit = [];
-  const [j, kept] = await Promise.all([m ? numFile("no" + m[1][0]).catch(() => null) : null, full ? keptNo(no) : null]), q = m ? m[2].replace(/^0+/, "") : "";
-  if (m) for (const [icao, [al, name, s]] of Object.entries(j || {})) if (al === m[1]) for (const x of s.split(",")) {
-    const n = x.slice(0, -6), a = ap.get(x.slice(-6, -3)), b = ap.get(x.slice(-3));
-    if (n.startsWith(q) && a && b && !(kept && n === q && kept.a === a && kept.b === b)) hit.push({ a, b, n: +n, exact: n === q, f: { no: al + n, cs: icao + n, name } });
-  }
-  hit.sort((x, y) => y.exact - x.exact || (x.n > 999) - (y.n > 999) || x.n - y.n);
-  const rows = hit.slice(0, Q_MAX).map(h => flyRow(h.a, h.b, h.f)), exact = hit.some(h => h.exact), look = { icon: "search", main: no, sub: "Look it up", go: () => lookUp(no) };
+// The flights whose number starts as typed (BA11, or BAW11): the ones really flown in the last week (data/ways/no<character>.json,
+// tools/all_routes.py), then the others on the list, which has some that no longer fly. exact: that very number.
+async function numHits(text) {
+  const m = /^([A-Z0-9]{2}|[A-Z]{3})(\d{0,4})$/.exec(flightNo(text)); if (!m) return [];
+  const two = m[1].length < 3 ? m[1] : ((await numFile("index").catch(() => ({}))).codes || {})[m[1]] || m[1];
+  const [ap, lists, flown] = await Promise.all([airports(), numFile("no" + two[0]).catch(() => ({})), numFile("no" + two[0], "ways").catch(() => ({}))]), q = m[2].replace(/^0+/, ""), hit = new Map();
+  const add = (al, icao, name, s, was) => { for (const x of s ? s.split(",") : []) {
+    const n = x.slice(0, -6), a = ap.get(x.slice(-6, -3)), b = ap.get(x.slice(-3)), k = al + x; if (!n.startsWith(q) || !a || !b) continue;
+    const h = hit.get(k); if (h) h.flown = h.flown || was; else hit.set(k, { a, b, n: +n, exact: n === q, flown: was, f: { no: al + n, cs: icao ? icao + n : null, name } }); } };
+  const mine = Object.entries(lists).filter(([icao, [al]]) => m[1] === (m[1].length > 2 ? icao : al));
+  for (const [icao, [al, name, s]] of mine) add(al, icao, name, s, false);
+  add(two, mine.length === 1 ? mine[0][0] : "", mine.length === 1 ? mine[0][1][1] : "", flown[two], true);
+  return [...hit.values()].sort((x, y) => y.exact - x.exact || (x.n > 999) - (y.n > 999) || x.n - y.n || y.flown - x.flown);
+}
+async function numFind(text) {              // those, after the one the site keeps past routes of
+  const no = flightNo(text), full = /^(?=.*\d)[A-Z0-9]{3,8}$/.test(no);
+  const [all, kept] = await Promise.all([numHits(no), full ? keptNo(no) : null]), hit = all.filter(h => !(kept && h.exact && kept.a === h.a && kept.b === h.b));
+  const rows = hit.slice(0, Q_MAX).map(h => flyRow(h.a, h.b, h.f)), exact = hit.some(h => h.exact);
   if (kept) rows.unshift({ ...flyRow(kept.a, kept.b, { ...kept, kept: true }), go: () => lookUp(no) });
-  else if (full && !exact) rows.push(look);
-  return { rows, enter: kept || exact ? rows[0] : full ? look : null };
+  return { rows, enter: kept || exact ? rows[0] : null };
 }
 function qRow({ icon, main, sub, side, on }) {
   const b = document.createElement("button"), t = document.createElement("span"), m = document.createElement("b"); b.type = "button"; b.className = "q1" + (on ? " cur" : "");
@@ -5687,7 +5625,7 @@ function qRun(el, fresh) {              // fresh: the box was only tapped, so wh
     if (my !== QN || !got) return;
     QHIT = got.rows; QGO = got.enter; const box = $("qOut"); box.textContent = "";
     for (const h of QHIT) { const b = qRow(h); b.addEventListener("click", () => qPick(h)); box.append(b); }
-    if (!QHIT.length && text) box.innerHTML = '<div class="sub">Nothing found.</div>';
+    if (!QHIT.length && text) box.innerHTML = `<div class="sub">Nothing found.${id === "qNo" ? " Try its two airports." : ""}</div>`;
   };
   QP = new Promise(r => setTimeout(r, id === "qNo" ? 120 : 0)).then(() => my === QN ? (id === "qNo" ? numFind(text) : endFind(id, text, put)) : null).catch(() => ({ rows: [] })).then(put);
 }

@@ -1,9 +1,9 @@
-// End to end: a flight number the public route list gives one route for while the site flies it
+// End to end: a flight number the list gives one route for while the site flies it
 // on another. Synthetic only: flight TST123, listed by the site as LAX-NRT with a made-up flown
-// path bowed north; the public list (mocked) says LAX-HNL. Needs make_fixture.py's copy and serve.py.
+// path bowed north; the list says LAX-HNL. Needs make_fixture.py's copy and serve.py.
 //   node tests/offline/route_pick.js [http://127.0.0.1:8765] [fixture dir]   (prints PASS/FAIL lines)
 const { chromium } = require("playwright");
-const path = require("path"), seal = require("./seal.js");
+const fs = require("fs"), path = require("path"), seal = require("./seal.js");
 const BASE = process.argv[2] || "http://127.0.0.1:8765", DIR = process.argv[3] || "/tmp/wtd-offline";
 const NOW = new Date("2030-01-15T07:00:00Z");
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -18,9 +18,8 @@ seal(tdir, "LAX-NRT", { flight: "TST123" });
 const gappy = [[37.7, -122.6], [38.3, -124], [39, -126], [55.5, -172], [56, -175], [56.2, -178], [36, 141.5], [35.9, 140.9], [35.8, 140.5]];
 seal(tdir, "TST456", { flight: "TST456", from: "SFO", to: "NRT", levels: [], flown: [[Date.parse("2030-01-14T10:00:00Z") / 1000, null]], pair: true, fetched: 1, tracks: [{ day, src: "adsb.lol", pts: gappy }] });
 seal(tdir, "SFO-NRT", { flight: "TST456" });
-const pub = { response: { flightroute: { callsign: "TST123", callsign_iata: "TST123", callsign_icao: "TST123",
-  origin: { iata_code: "LAX", icao_code: "KLAX", latitude: 33.94, longitude: -118.41, name: "Los Angeles" },
-  destination: { iata_code: "HNL", icao_code: "PHNL", latitude: 21.32, longitude: -157.92, name: "Honolulu" } } } };
+const fdir = path.join(DIR, "WTD", "data", "flights"); fs.mkdirSync(fdir, { recursive: true });
+fs.writeFileSync(path.join(fdir, "noT.json"), JSON.stringify({ TST: ["TS", "Test Air", "123LAXHNL"] }));   // what the list says of it
 let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "FAIL ") + what + (ok ? "" : "  " + JSON.stringify(extra))); if (!ok) bad++; };
 const built = page => page.evaluate(() => { const d = JSON.parse(localStorage.getItem("wtd:data") || "null"), wf = JSON.parse(localStorage.getItem("wtd:wf") || "null");
   return d && { sub: [...document.querySelectorAll("#route [title]")].map(e => e.title).join(" · "), from: d.from.code, to: d.to.code, kind: d.route_kind, maxLat: Math.max(...d.route.map(p => p.lat)), how: d.how, alts: d.alts.length, flown: d.flown.length, wf: wf && wf.to.code, msg: document.getElementById("qMsg").textContent }; });
@@ -30,7 +29,6 @@ const built = page => page.evaluate(() => { const d = JSON.parse(localStorage.ge
   const run = async (prep, act) => {
     const ctx = await browser.newContext({ viewport: { width: 412, height: 915 }, serviceWorkers: "block" });
     await ctx.clock.setFixedTime(NOW);
-    await ctx.route("https://api.adsbdb.com/**", r => r.fulfill({ json: pub, headers: { "access-control-allow-origin": "*" } }));
     const page = await ctx.newPage(), errors = [];
     page.on("pageerror", e => errors.push(String(e)));
     if (prep) await page.addInitScript(prep);
@@ -41,7 +39,7 @@ const built = page => page.evaluate(() => { const d = JSON.parse(localStorage.ge
     const b = await built(page) || {}; b.errors = errors; await ctx.close(); return b;
   };
   let b = await run(null, async p => { await p.fill("#qNo", "TST123"); await p.press("#qNo", "Enter"); });
-  check(b && b.to === "NRT" && b.wf === "NRT", "Look up follows the site's listed route, not the public list's", b);
+  check(b && b.to === "NRT" && b.wf === "NRT", "Look up follows the site's listed route, not the list's", b);
   check(b && b.kind === "track" && b.maxLat > 50, "the route is the flown path, not a straight line", b);
   check(b && b.alts === 1, "the day the number flew elsewhere is left out", b);
   check(b && /also listed LAX → HNL/.test(b.msg), "the page says the number is also listed for another route", b);
@@ -49,7 +47,7 @@ const built = page => page.evaluate(() => { const d = JSON.parse(localStorage.ge
   // a flight saved before this fix, looked up as LAX-HNL
   b = await run(`localStorage.setItem("wtd:wf", JSON.stringify({ name: "TST123", callsign: "TST123", from: { code: "LAX", icao: "KLAX", name: "Los Angeles", lat: 33.943, lon: -118.408, tz: 2 },
     to: { code: "HNL", icao: "PHNL", name: "Honolulu", lat: 21.319, lon: -157.922, tz: 219 }, depMs: ${Date.parse("2030-01-15T09:00:00Z")}, dur: 365, cruise: 370, follow: true, guess: true }))`);
-  check(b && b.to === "NRT" && b.kind === "track", "a saved flight from the wrong public route is corrected on opening", b);
+  check(b && b.to === "NRT" && b.kind === "track", "a saved flight from the wrong listed route is corrected on opening", b);
   check(b && /Flown route/.test(b.sub), "the heading says the route is the flown one", b);
   const base = { name: "TST123", from: { code: "LAX", icao: "KLAX", name: "Los Angeles", lat: 33.943, lon: -118.408, tz: 2 },
     to: { code: "NRT", icao: "RJAA", name: "Tokyo", lat: 35.765, lon: 140.386, tz: 230 }, depMs: Date.parse("2030-01-15T09:00:00Z"), dur: 640, cruise: 370, follow: true, guess: true };
