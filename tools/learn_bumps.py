@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Teaches the forecast where airliners really were shaken (--mirror in gtg_route.py uses it from FL240 up).
 
-    python tools/learn_bumps.py read WORK          (days not read yet, newest first, for up to MINUTES; then learns)
+    python tools/learn_bumps.py read WORK          (days not read yet, newest first, for up to MINUTES; then tests the model on all of them)
     python tools/learn_bumps.py publish OUT        (model.txt.gz and index.json, from the branch "bumps")
-    python tools/learn_bumps.py score WORK         learns on some weeks' days, scores on the others
+    python tools/learn_bumps.py score WORK         the model against NOAA's maps on the days in WORK
 
 A bump here is how much the vertical rate wobbles over ten minutes of level cruise (stretches), from adsb.lol's daily archive of
 every aircraft its receivers saw (ODbL 1.0), ranked among aircraft of its type. On 22, 27 and 28 Dec 2026 it rose step by step
 with what 1,938 pilots nearby reported (US only: there are hardly any reports elsewhere). For each stretch near a forecast map's
 time and height the model sees NOAA's official maps and WTD's own GFS estimate there (bump_inputs in gtg_route.py), never the
-place itself, or it would learn where the receivers are. Its answers are then spread over the official maps' own steps, so that
+place itself, or it would learn where the receivers are. The model itself comes from the old days of 2023 (tools/learn_old.py);
+the days read here test it. Its answers are mixed with the official maps (BumpMix in gtg_route.py), then spread over the official maps' own steps, so that
 over the air really flown as much is light, moderate and severe as on NOAA's maps: it moves the rough air, it doesn't add any.
 The learned maps are only used while they beat NOAA's own on days the model never saw, at finding shaken flights and by pilots' reports (better); without them the site shows NOAA's as
 before. WORK holds numbers only (no aircraft, no flight, places to a degree) and is the branch "bumps", so WTD keeps what it learned from
@@ -36,10 +37,11 @@ try:
 except ImportError:
     loads = json.loads
 
+MODEL = os.path.join(HERE, "bumps_model.txt.gz")        # written by tools/learn_old.py
 CODE = 1                # raise it when what is kept changes: every day NOAA still has is read again
 DAYS, MINUTES = 27, 60  # NOAA keeps its maps about four weeks; the days that don't fit in a run wait for the next
-KEEP, PLACES = 45, 40000        # days learned from, the newest; stretches kept of each
-LEAST = 8               # days before anything is learned
+KEEP, PLACES = 45, 40000        # days it is tested on, the newest; stretches kept of each
+LEAST = 8               # days before it is tested
 MIN_FT = 24000
 HOURS = range(6, 25, 3) # of the 00Z run
 NEAR_S = 45 * 60        # a stretch counts for a map this close in time
@@ -172,16 +174,27 @@ def bumpiness(kind, rms):
     return out
 
 
-def teach(X, rank, off, trees=100):
-    """(booster, cuts): cuts are [EDR step of the official maps, the answer from which it is shown]."""
+def odds(x):
+    """[values, how high each stands among all of x, as log odds]: at most 400 values."""
+    v, n = np.unique(np.round(np.asarray(x, "float64"), 4), return_counts=True)
+    p = (np.cumsum(n) - n / 2) / n.sum()
+    if len(v) > 400:
+        k = np.unique(np.searchsorted(p, np.linspace(p[0], p[-1], 400)).clip(0, len(v) - 1)); v, p = v[k], p[k]
+    return [v.round(4).tolist(), np.log((p + .002) / (1.002 - p)).round(4).tolist()]
+
+
+def fit(p, off):
+    """What turns the model's answers p into a map: (mix for BumpMix, cuts). cuts are [EDR step of the official maps, the answer from which it is shown]."""
+    mix = {"official": odds(off), "learned": odds(p)}
+    v = g.BumpMix(None, mix).of(off, p)
+    steps = [x for x in np.arange(g.WAFS_MIN + .01, off.max() + .01, .02) if np.sum(off >= x - .011) >= 30]     # the maps' own; finer ones only make the files larger
+    return mix, [[round(float(x), 2), float(np.quantile(v, 1 - np.mean(off >= x - .011)))] for x in steps]
+
+
+def model():
     import lightgbm as lgb
-    opt = dict(objective="binary", learning_rate=.1, num_leaves=6, monotone_constraints=[1] * X.shape[1], min_data_in_leaf=1000, feature_fraction=.5, bagging_fraction=.7, bagging_freq=1, lambda_l2=20,
-               max_bin=127, verbose=-1, seed=1)
-    held = np.arange(len(rank)) * 25 // len(rank) % 5 == 0       # its answers there are as spread as on a new day
-    m = lgb.train(opt, lgb.Dataset(X[~held], (rank[~held] >= BUMPY).astype(int)), trees)
-    p = m.predict(X[held], raw_score=True)
-    steps = [v for v in np.unique(np.round(off, 2)) if v > 0 and np.sum(off[held] >= v - .001) >= 30]
-    return m, [[round(float(v), 2), float(np.quantile(p, 1 - np.mean(off[held] >= v - .001)))] for v in steps]
+    with open(MODEL, "rb") as f:
+        return lgb.Booster(model_str=gzip.decompress(f.read()).decode())
 
 
 def tables(work):
@@ -189,8 +202,6 @@ def tables(work):
     for f in sorted(glob.glob(os.path.join(work, f"day-{CODE}-*.npz"))):
         with np.load(f) as z:
             d = out[os.path.basename(f)[6:14]] = dict(z)
-        for k in {"X", "said_X"} & set(d):          # everything is kept, so the choice can change without reading the days again
-            d[k] = d[k][:, [g.BUMP_ALL.index(n) for n in g.BUMP_INPUTS]].astype("float32")
     return out
 
 
@@ -223,21 +234,25 @@ def line(t):
     return f"light+ covers {100 * s1 / n:4.1f}%, finds {100 * f1 / max(b, 1):4.1f}% ({f1 / max(b, 1) / max(s1 / n, 1e-9):.2f}x luck) | moderate+ covers {100 * s2 / n:4.1f}%, finds {100 * f2 / max(b, 1):4.1f}% ({f2 / max(b, 1) / max(s2 / n, 1e-9):.2f}x)"
 
 
-def compare(days, folds=3):
-    """Learned on the other days, scored on these: ({region: official}, {region: learned}, what pilots say of both). Days next to a scored block aren't learned from."""
-    names, a, b, said = sorted(days), {}, {}, []
+def compare(days, m=None, folds=3):
+    """The learned maps against the official ones on DAYS, none of which the model saw: ({region: official}, {region: learned}, what pilots say of both).
+    How its answers become a map (fit) is worked out on the other days, never on the ones scored or those next to them."""
+    names, a, b, said, m = sorted(days), {}, {}, [], m or model()
     rank = dict(zip(names, np.split(bumpiness(np.concatenate([days[d]["type"] for d in names]), np.concatenate([days[d]["rms"] for d in names])),
                                     np.cumsum([len(days[d]["rms"]) for d in names])[:-1])))
+    ask = lambda x: m.predict(x.astype("float32"), raw_score=True) if len(x) else np.zeros(0)
+    ans = {d: (ask(z["X"]), ask(z["said_X"]) if "said" in z else None) for d, z in days.items()}
     for block in np.array_split(names, folds):
         ts = [datetime.strptime(d, "%Y%m%d") for d in block]
         old = [d for d in names if not ts[0] - timedelta(days=2) < datetime.strptime(d, "%Y%m%d") < ts[-1] + timedelta(days=2)]
-        m, cuts = teach(np.concatenate([days[d]["X"] for d in old]).astype("float32"), np.concatenate([rank[d] for d in old]), np.concatenate([days[d]["off"] for d in old]))
+        mix, cuts = fit(np.concatenate([ans[d][0] for d in old]), np.concatenate([days[d]["off"] for d in old]))
+        shown = lambda off, p: g.between_values(g.BumpMix(None, mix).of(off, p), cuts)
         for d in block:
             z = days[d]
             a = add(a, tally(z["off"], rank[d], z["lat"], z["lon"]))
-            b = add(b, tally(g.between_values(m.predict(z["X"].astype("float32"), raw_score=True), cuts), rank[d], z["lat"], z["lon"]))
+            b = add(b, tally(shown(z["off"], ans[d][0]), rank[d], z["lat"], z["lon"]))
             if "said" in z:
-                said.append((z["said"], z["said_off"], g.between_values(m.predict(z["said_X"].astype("float32"), raw_score=True), cuts)))
+                said.append((z["said"], z["said_off"], shown(z["said_off"], ans[d][1])))
     if not said:
         return a, b, None
     s, n, l = (np.concatenate([x[i] for x in said]) for i in range(3))
@@ -298,24 +313,40 @@ def read(work, now=None, day=day_table, minutes=MINUTES):
 
 
 def learn(work):
-    """The model from every day in WORK, and whether it beats the official maps on days it didn't learn from."""
+    """Whether the model (tools/learn_old.py, from days of 2023) beats the official maps on every day in WORK, and what turns its answers into maps."""
     days = tables(work)
     if len(days) < LEAST:
-        return print(f"  {len(days)} days so far; {LEAST} are needed to learn")
-    a, b, p = compare(days)
+        return print(f"  {len(days)} days so far; {LEAST} are needed")
+    m = model()
+    a, b, p = compare(days, m)
     for r in a:
         print(f"{r:14} NOAA    {line(a[r])}\n{'':14} learned {line(b[r])}", flush=True)
-    z = {k: np.concatenate([d[k] for d in days.values()]) for k in ("type", "rms", "X", "off")}
-    m, cuts = teach(z["X"].astype("float32"), bumpiness(z["type"], z["rms"]), z["off"])
-    with open(os.path.join(work, "model.txt.gz"), "wb") as f:
-        f.write(gzip.compress(m.model_to_string().encode(), mtime=0))
-    doc = {"code": CODE, "made": int(time.time()), "better": better(a, b, p), "inputs": list(g.BUMP_INPUTS), "cuts": cuts, "days": sorted(days),
-           "score": {"noaa": a, "learned": b, "pilots": p}, "source": "flights: adsb.lol daily archive (ODbL 1.0); forecasts: NOAA"}
+    mix, cuts = fit(np.concatenate([m.predict(d["X"].astype("float32"), raw_score=True) for d in days.values()]), np.concatenate([d["off"] for d in days.values()]))
+    with open(MODEL, "rb") as f, open(os.path.join(work, "model.txt.gz"), "wb") as out:
+        out.write(f.read())
+    doc = {"code": CODE, "made": int(time.time()), "better": better(a, b, p), "inputs": list(g.BUMP_ALL), "map": g.BUMP_MAP, "mix": mix, "cuts": cuts, "days": sorted(days),
+           "score": {"noaa": a, "learned": b, "pilots": p}, "source": "flights: adsb.lol daily archive (ODbL 1.0); pilots' reports: Iowa Environmental Mesonet and NOAA; forecasts: NOAA"}
+    try:                                   # the first day it was shown, for the public score (tools/accuracy.py)
+        with open(os.path.join(work, "index.json")) as f:
+            was = json.load(f)
+    except (OSError, ValueError):
+        was = {}
+    if doc["better"]:
+        doc["since"] = was.get("since") if was.get("better") and was.get("since") else f"{datetime.now(timezone.utc):%Y-%m-%d}"
     with open(os.path.join(work, "index.json"), "w") as f:
         json.dump(doc, f, separators=(",", ":"))
     print(f"::notice title=Learned from flights::{len(days)} days to {max(days)}; {'better than' if doc['better'] else 'NOT better than, so not used instead of'} NOAA's maps. "
           f"NOAA: {line(a['everywhere'])}. Learned: {line(b['everywhere'])}. {word(p)}")
     return doc
+
+
+def stale(work):
+    """Is what WORK holds from another model, or from none?"""
+    try:
+        with open(MODEL, "rb") as f, open(os.path.join(work, "model.txt.gz"), "rb") as had, open(os.path.join(work, "index.json")) as ix:
+            return f.read() != had.read() or json.load(ix).get("map") != g.BUMP_MAP
+    except OSError:
+        return True
 
 
 def publish(out, get=None):
@@ -331,7 +362,7 @@ def publish(out, get=None):
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["read"]:
-        if read(sys.argv[2]) or not os.path.exists(os.path.join(sys.argv[2], "index.json")):
+        if read(sys.argv[2]) or stale(sys.argv[2]):
             learn(sys.argv[2])
     elif sys.argv[1:2] == ["score"]:
         x, y, p = compare(tables(sys.argv[2]))
