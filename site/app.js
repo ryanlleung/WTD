@@ -5517,7 +5517,7 @@ function qRun(el, fresh) {              // fresh: the box was only tapped, so wh
     if (my !== QN || !got) return;
     QHIT = got.rows; QGO = got.enter; const box = $("qOut"); box.textContent = "";
     for (const h of QHIT) { const b = qRow(h); b.addEventListener("click", () => qPick(h)); box.append(b); }
-    if (!QHIT.length && text) box.innerHTML = `<div class="sub">Nothing found.${id === "qNo" ? " Pick its two airports above." : ""}</div>`;
+    if (!QHIT.length && text) box.innerHTML = `<div class="sub">Nothing found.${id === "qNo" ? " Try its two airports." : ""}</div>`;
   };
   QP = new Promise(r => setTimeout(r, id === "qNo" ? 120 : 0)).then(() => my === QN ? (id === "qNo" ? numFind(text) : endFind(id, text, put)) : null).catch(() => ({ rows: [] })).then(put);
 }
