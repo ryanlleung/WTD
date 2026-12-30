@@ -2,6 +2,7 @@
 """Teaches the site what NOAA's maps look like between two forecast times (--mirror in gtg_route.py uses it for the maps half way).
 
     python tools/learn_middle.py OUT_DIR          writes model.txt.gz and index.json, learned from recent runs
+    python tools/learn_middle.py --due DATA_DIR   exit 0 if a refresh with WTD_EXTRA=1 would have something to do (forecast.yml)
     python tools/learn_middle.py --score [runs]   learns from the older half of the runs, scores on the newer half
 
 In recent runs of NOAA's maps one is held back and learned from the ones three hours either side, WTD's GFS estimate at all three
@@ -99,17 +100,34 @@ def score():
         print(n.ljust(40), "  |  ".join(f"finds {100 * h / (h + m):5.1f} right {100 * h / (h + f):5.1f} overlap {100 * h / (h + f + m):5.1f} area {100 * (h + f) / (h + m):4.0f}%" for h, f, m in s), flush=True)
 
 
+def due(data):
+    """Whether the model is missing or old, or NOAA's newest run is all there and has maps with none half way after them."""
+    def read(name):
+        try:
+            with open(os.path.join(data, name)) as f:
+                return json.load(f)
+        except OSError:
+            return {}
+    ix, t = read("middle/index.json"), read("wafs/index.json").get("times") or []
+    if ix.get("code") != CODE or time.time() - ix["made"] >= lb.KEEP_S:
+        return True
+    whole = bool(t) and t[-1]["run"] == max(x["run"] for x in t) and all(x.get("storms") for x in t)
+    return whole and any("mid" not in a and g.parse_utc(b["utc"]) - g.parse_utc(a["utc"]) == timedelta(hours=3) for a, b in zip(t, t[1:]))
+
+
 def main(out):
     os.makedirs(out, exist_ok=True)
     site, now = os.environ.get("WTD_SITE", "").rstrip("/"), time.time()
     try:
         ix = json.loads(g.http_get(f"{site}/data/middle/index.json", timeout=30, tries=2)) if site else {}
-        if ix.get("code") == CODE and now - ix["made"] < lb.KEEP_S and g.site_file(site, "middle", "model.txt.gz", out, lambda b: bool(gzip.decompress(b))):
+        if ix.get("code") == CODE and (now - ix["made"] < lb.KEEP_S or g.middles_wait()) and g.site_file(site, "middle", "model.txt.gz", out, lambda b: bool(gzip.decompress(b))):
             with open(os.path.join(out, "index.json"), "w") as f:
                 json.dump(ix, f)
             return say(f"the published model, learned {(now - ix['made']) / 86400:.1f} days ago")
     except Exception as e:
         say(f"no published model: {e}")
+    if g.middles_wait():
+        return say("left to the next refresh")
     runs = gather(8, 18, ROWS)
     if len(runs) < 4:
         raise SystemExit("not enough runs to learn from")
@@ -125,4 +143,6 @@ def main(out):
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         raise SystemExit(__doc__)
+    if sys.argv[1] == "--due":
+        sys.exit(0 if due(sys.argv[2]) else 1)
     score() if sys.argv[1] == "--score" else main(sys.argv[1])

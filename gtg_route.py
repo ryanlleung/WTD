@@ -1295,10 +1295,19 @@ def make_middles(jobs):
     return [make_middle(j, kept) for j in jobs]
 
 
+MIDDLE_WAIT = 900       # seconds the maps half way may take
+
+
+def middles_wait():
+    """Whether this refresh leaves the slow work of the maps half way to the one after it (WTD_EXTRA in forecast.yml)."""
+    return os.environ.get("WTD_EXTRA") == "0"
+
+
 def add_middles(times, out_dir, levels, model, site=None, old=(), workers=None):
     """Give each entry of times (3 h apart, in order) the file of the map half way to the next ("mid"). One made from the same two maps
     is taken over from the site."""
     import gzip
+    import multiprocessing
     from concurrent.futures import ProcessPoolExecutor
     stem = lambda f: re.sub(r"[sc]+(?=[a-z]*\.gz$)|\.gz$", "", f)        # the storm image and the comparison don't matter here
     pub, jobs = {x["mid"] for x in old if x.get("mid")}, []
@@ -1315,11 +1324,19 @@ def add_middles(times, out_dir, levels, model, site=None, old=(), workers=None):
     if jobs:
         n = min(len(jobs), workers or min(4, os.cpu_count() or 1))
         part = [jobs[len(jobs) * k // n:len(jobs) * (k + 1) // n] for k in range(n)]       # neighbours together: they share an estimate
-        with ProcessPoolExecutor(n) as ex:
-            for some, names in zip(part, ex.map(make_middles, [[j for _, j in p] for p in part])):
-                for (a, _), name in zip(some, names):
+        # new processes, not copies of this one: LightGBM has used threads here (learned_level), and a copy then waits for them for ever
+        ex = ProcessPoolExecutor(n, mp_context=multiprocessing.get_context("spawn"))
+        try:
+            end = time.time() + MIDDLE_WAIT
+            for some, f in [(p, ex.submit(make_middles, [j for _, j in p])) for p in part]:
+                for (a, _), name in zip(some, f.result(max(end - time.time(), 0.1))):
                     if name:
                         a["mid"] = name
+        except Exception as e:                   # never hold up NOAA's own maps
+            log(f"  maps half way given up: {type(e).__name__} {e}")
+            for p in list((ex._processes or {}).values()):
+                p.kill()
+        ex.shutdown(wait=False, cancel_futures=True)
     if times:
         times[-1].pop("mid", None)
     log(f"  {sum('mid' in t for t in times)} maps half way between two, {len(jobs)} of them worked out now")
@@ -1400,7 +1417,7 @@ def mirror(out_dir, hours=51, now=None, low=True, site=None):
     LV = (list(LOW_LEVELS) if has_low else []) + sorted([*WAFS_LEVELS, *(BETWEEN if low else ())])
     add_flow(times, out_dir, [k for k, fl in enumerate(LV) if fl in WAFS_LEVELS], ix["times"] if old else ())
     if low and site:
-        add_middles(times, out_dir, LV, middle_model(site), site, ix["times"] if old else ())
+        add_middles(times, out_dir, LV, None if middles_wait() else middle_model(site), site, ix["times"] if old else ())
     index = {
         "version": 2, "code": code_id(), "generated_utc": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "times": times, "coding": "runs",
         "format": "gzip of encode_runs: the 900x600 levels stacked top to bottom, then the storm cover, then the "

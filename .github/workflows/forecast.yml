@@ -8,6 +8,10 @@ on:
   schedule:
     - cron: "17 1-23/3 * * *"
   workflow_dispatch:
+    inputs:
+      extra:     # the slow part (maps half way between NOAA's), asked for by the refresh before, which published without it
+        type: boolean
+        default: false
   repository_dispatch:
     types: [refresh]
   push:
@@ -26,6 +30,7 @@ concurrency:
 
 env:
   WTD_SITE: https://ryanlleung.github.io/WTD
+  WTD_EXTRA: ${{ inputs.extra && '1' || '0' }}
 
 jobs:
   forecast:
@@ -100,6 +105,14 @@ jobs:
       - id: deploy_again
         if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v4
+
+      # The maps half way between NOAA's take minutes to work out, so they come in a refresh of their own after this one.
+      - name: Ask for the maps half way
+        if: env.WTD_EXTRA == '0'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/learn_middle.py --due _site/data && gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/forecast.yml/dispatches" -f ref=main -f 'inputs[extra]=true' || true
 
       # GitHub drops most scheduled starts, so each refresh looks whether yesterday's flights are in yet.
       - name: Ask for the routes flown yesterday
