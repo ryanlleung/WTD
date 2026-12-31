@@ -4,7 +4,7 @@
     python tools/usual.py teach MAPS        the model, from zips of official maps in MAPS (tools/save_maps.py) -> tools/usual_model.txt.gz (commit it; about 10 min)
     python tools/usual.py jobs              the groups for .github/workflows/usual.yml, which reads all 25 years in about 15 min
     python tools/usual.py read GROUP OUT    that group's moments -> OUT/<CODE>-<GROUP>.npz
-    python tools/usual.py score DIR DAYS    the test against flights and pilots of 2023 (DAYS: the files of the release "backtest")
+    python tools/usual.py score DIR DAYS    the test against the flights and pilots of 2023, whose year is left out (DIR: the release "usual", DAYS: "backtest")
     python tools/usual.py write DIR         site/usual/ (commit it)
 
 The weather: ERA5, the European weather centre's record of the whole world by the hour since 1940 (CC BY 4.0), from Google's public copy,
@@ -32,16 +32,17 @@ import numpy as np  # noqa: E402
 
 import gtg_route as g  # noqa: E402
 
-CODE = 1                # raise it when what is read changes
+CODE = 2                # raise it when what is read changes
 MODEL = os.path.join(HERE, "usual_model.txt.gz")
 YEARS, STEP_H, GROUPS = (2001, 2025), 78, 16
 ERA5 = "https://storage.googleapis.com/gcp-public-data-arco-era5/ar/full_37-1h-0p25deg-chunk-1.zarr-v3"
 HPA = (1, 2, 3, 5, 7, 10, 20, 30, 50, 70, 100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500, 550, 600, 650, 700, 750, 775, 800, 825, 850, 875, 900, 925, 950, 975, 1000)
 WANT = (100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500, 550, 700)
 FLS = {180: 500, 240: 400, 270: 350, 300: 300, 340: 250, 363: 225, 390: 200, 414: 175, 450: 150}       # flight level -> hPa
-KEEP = (240, 270, 300, 340, 390, 450)                   # kept of each moment
+KEEP = (180, 240, 270, 300, 340, 390, 450)                   # kept of each moment
 LAT, LON = 90 - np.arange(721) * .25, np.arange(1440) * .25
 ROWS, COLS = np.arange(75, -76, -1), np.arange(-180, 180)               # what is kept: whole degrees
+PARTS_YEAR, STEP_DEG, SMOOTH_DEG = 24, 1.5, 1.         # the files of site/usual/: one for each half month, a value every 1.5 degrees
 LIMITS = (("light", .139), ("moderate", .199))
 PARTS = ("ellrod1", "brown2", "frontRi", "shear", "deformation", "stability", "speed", "theta_gradient", "divergence", "vorticity")
 NAMES = ("est", "est mean 5", "est mean 13", "est below", "est above", "est max 3", *PARTS, "ri", "mountain_wave", "cold", "cape", "rain", "rain mean 9",
@@ -210,6 +211,91 @@ def read(group, out):
     print(f"::notice title=Usual, group {group}::{len(want)} moments in {time.time() - t0:.0f} s, {os.path.getsize(path) / 1e6:.0f} MB")
 
 
+# ---- what is usual ----
+
+def archive(folder):
+    got = [np.load(f) for f in sorted(glob.glob(os.path.join(folder, f"{CODE}-*.npz")))]
+    t = np.concatenate([z["t"] for z in got])
+    if len(t) != len(moments()):
+        raise SystemExit(f"{len(t)} of {len(moments())} moments are there")
+    k = np.argsort(t)
+    return t[k], np.concatenate([z["p"] for z in got])[k]
+
+
+def year_share(t):
+    """How far into its year each moment is, 0 to 1."""
+    a = np.asarray(t, "i8").astype("datetime64[s]")
+    y = a.astype("datetime64[Y]")
+    return (a - y.astype("datetime64[s]")).astype(float) / ((y + 1).astype("datetime64[s]") - y.astype("datetime64[s]")).astype(float)
+
+
+def usual(t, p, keep=None, parts=PARTS_YEAR, days=20):
+    """[parts of the year, light and moderate, KEEP, ROWS, COLS]: the mean chance in per cent round the middle of each part, the days near it counting most."""
+    at, out = year_share(t), []
+    for k in range(parts):
+        d = np.abs(at - (k + .5) / parts)
+        w = np.exp(-.5 * (np.minimum(d, 1 - d) * 365.25 / days) ** 2) * (1 if keep is None else keep)
+        j = np.flatnonzero(w > .01)
+        out.append(np.tensordot((w[j] / w[j].sum()).astype("float32"), p[j].astype("float32"), 1))
+    return np.stack(out)
+
+
+def place(C, t, lat, lon, fl, parts=PARTS_YEAR):
+    """The chance of moderate at places (the part of the year each is in; place and height read between)."""
+    n, F = np.minimum(parts - 1, (year_share(t) * parts).astype(int)), np.array(KEEP)
+    y, x = np.clip(75 - lat, 0, 149.999), np.mod(lon + 180, 360)
+    r, c, k = y.astype(int), x.astype(int) % 360, np.clip(np.searchsorted(F, fl, side="right") - 1, 0, len(F) - 2)
+    a, b, w = y - r, x - np.floor(x), np.clip((fl - F[k]) / (F[k + 1] - F[k]), 0, 1)
+    at = lambda i, j, q: C[n, 1, k + i, r + j, (c + q) % 360]
+    return sum((w if i else 1 - w) * (a if j else 1 - a) * (b if q else 1 - b) * at(i, j, q) for i in (0, 1) for j in (0, 1) for q in (0, 1))
+
+
+def score(folder, days):
+    import learn_bumps as lb
+    t, p = archive(folder)
+    a, b = (datetime(*d, tzinfo=timezone.utc).timestamp() for d in ((2023, 1, 15), (2024, 2, 15)))
+    C = {"usual, this place and time of year": usual(t, p, (t < a) | (t > b))}
+    own = C["usual, this place and time of year"]
+    C["usual, height, latitude and time of year only"] = np.broadcast_to(own.mean(-1, keepdims=True), own.shape)
+    C["usual, this place, whole year"] = np.broadcast_to(own.mean(0, keepdims=True), own.shape)
+    F, S = [], []
+    for f in sorted(glob.glob(os.path.join(days, "*.npz"))):
+        z = np.load(f)
+        d = datetime.strptime(f[-12:-4], "%Y%m%d").replace(tzinfo=timezone.utc).timestamp()
+        F.append([z[k].astype(float) for k in ("type", "rms", "lat", "lon", "fl")] + [z["t"] + d, z["noaa"][1].astype(float)])
+    ty, rms, la, lo, fl, when, noaa = (np.concatenate(x) for x in zip(*F))
+    hit, ok = lb.bumpiness(ty, rms) >= .97, (np.abs(la) < 74) & (fl >= 240) & np.isfinite(noaa)
+    rows = {**{n: place(c, when, la, lo, fl) for n, c in C.items()}, "NOAA's forecast of the day before": noaa}
+    print(f"{ok.sum()} stretches of cruise in 2023: how often one of the 3% that shook most stood in worse air than one that didn't (0.5: chance)")
+    for n, v in rows.items():
+        print(f"  {n:48}", {k: round(lb.agrees(hit[m & ok].astype(int), v[m & ok], 1), 3) for k, r in lb.REGIONS.items() for m in [r(la, lo)]}, flush=True)
+    v = rows["usual, this place and time of year"][ok]
+    q = np.quantile(v, np.linspace(0, 1, 11))
+    g_ = np.clip(np.searchsorted(q, v, side="right") - 1, 0, 9)
+    print("  tenths of the air flown, by the usual chance of moderate: chance %, share that shook %", [(round(v[g_ == k].mean(), 1), round(100 * hit[ok][g_ == k].mean(), 1)) for k in range(10)])
+
+
+def write(folder):
+    """site/usual/<part of the year>.gz: whole per cent, [light, moderate] x KEEP x rows from 75 N x columns from 180 W, every STEP_DEG degrees."""
+    C, out = usual(*archive(folder)), os.path.join(HERE, "..", "site", "usual")
+    ker = np.exp(-.5 * (np.arange(-3, 4) / SMOOTH_DEG) ** 2)
+    ker /= ker.sum()
+    C = sum(k * np.roll(C, i - 3, -1) for i, k in enumerate(ker))
+    e = np.pad(C, [(0, 0)] * 3 + [(3, 3), (0, 0)], mode="edge")
+    C = sum(k * e[..., i:i + len(ROWS), :] for i, k in enumerate(ker))
+    os.makedirs(out, exist_ok=True)
+    y, x = np.arange(0, 150 + 1e-6, STEP_DEG), np.arange(0, 360, STEP_DEG)
+    r, c = np.minimum(y.astype(int), 149), x.astype(int)
+    a, b = (y - r)[:, None], x - c
+    n = 0
+    for k, m in enumerate(C):
+        g_ = lambda i, j: m[..., r + i, :][..., (c + j) % 360]
+        v = np.round((g_(0, 0) * (1 - b) + g_(0, 1) * b) * (1 - a) + (g_(1, 0) * (1 - b) + g_(1, 1) * b) * a).astype("u1")
+        with open(os.path.join(out, f"{k:02d}.gz"), "wb") as f:
+            n += f.write(gzip.compress(v.tobytes(), 9, mtime=0))
+    print(f"{len(C)} files, {n / 1e6:.1f} MB; each {v.shape}")
+
+
 if __name__ == "__main__":
     a = sys.argv[1:]
     if a[:1] == ["teach"] and len(a) == 2:
@@ -218,5 +304,9 @@ if __name__ == "__main__":
         print(json.dumps(list(range(GROUPS))))
     elif a[:1] == ["read"] and len(a) == 3:
         read(int(a[1]), a[2])
+    elif a[:1] == ["score"] and len(a) == 3:
+        score(a[1], a[2])
+    elif a[:1] == ["write"] and len(a) == 2:
+        write(a[1])
     else:
         raise SystemExit(__doc__)
