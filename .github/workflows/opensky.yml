@@ -18,5 +18,6 @@ jobs:
       - env:
           OPENSKY_CLIENT_ID: ${{ secrets.OPENSKY_CLIENT_ID }}
           OPENSKY_CLIENT_SECRET: ${{ secrets.OPENSKY_CLIENT_SECRET }}
+          GITHUB_TOKEN: ${{ github.token }}
           WTD_SITE: https://ryanlleung.github.io/WTD
         run: python3 tools/opensky_compare.py

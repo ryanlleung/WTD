@@ -106,7 +106,7 @@ def main():
     o = sky.OpenSky(tr.http)
     if not o.auth:
         raise SystemExit("OpenSky doesn't let us in.")
-    n, pairs, sample, x = Counter(), {}, {"both": [], "only OpenSky": []}, []
+    n, pairs, sample, far_off = Counter(), {}, {"both": [], "only OpenSky": []}, []
     for a in FROM:
         for back in range(6 if a in WEEK else 1):
             t0 = midnight - back * 86400
