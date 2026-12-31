@@ -29,6 +29,7 @@ import flight_numbers as fn  # noqa: E402
 import tracks as tr  # noqa: E402
 
 GOAL = 0.99
+BARE = {"PXH", "WTK"}   # nothing round them on the world map to draw
 MOST = 2900             # airports in detail: more would pass the 20,000 files Cloudflare's free plan allows (host/)
 SEATS = {t: n for n, ts in {500: "A388", 370: "B744 B748", 350: "B77W B773 A35K", 300: "B772 B77L A359 B78X A343 A346", 285: "A333 A339 B789", 245: "A332 A338 B788 B764 MD11",
                             230: "B763 B762 A306 A310 B753", 200: "A21N A321 B39M B752", 178: "B738 B38M B739 A20N A320 C919", 145: "A319 A19N B737 B37M B734 B733 BCS3 MD82 MD83 MD88 MD90",
@@ -189,7 +190,7 @@ def pick(work):
     path = os.path.join(HERE, "airport_list.txt")
     with open(path) as f:
         want = set(f.read().split())
-    want |= set([c for c, _ in use.most_common() if c in placed and c not in want][:max(0, MOST - len(want))])
+    want |= set([c for c, _ in use.most_common() if c in placed and c not in want | BARE][:max(0, MOST - len(want))])
     want = sorted(want)
     with open(path, "w") as f:
         f.write("\n".join(" ".join(want[i:i + 30]) for i in range(0, len(want), 30)) + "\n")

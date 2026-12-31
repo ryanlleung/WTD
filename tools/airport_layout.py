@@ -490,7 +490,8 @@ OTHERS = re.compile(r"\bvv?ip\b|business|general aviation|aviation général|avi
                     r"\bjets?\b|royal|executive|aero ?club|signature|hangar|tower|remote|helic|helik|heliport|bristow|\bchc\b|\bnhv\b|petrobras|aramco|ongc|hydro-qu|intel corp|"
                     r"government|temrinal|presid|regierung|emiri|militar|\bamc\b|usaf|norfolk|squadron|autoridades|quân|tango|janet|cruise|contrôle|"
                     r"bridge|\blink\b|liaison|connect|starwalk|flags|greeters|customs|ticket|baggage|luggage|check-in|rental|parking|\bbus|conexi|pasarela|passerelle|"
-                    r"\bold\b|former|original|vecchio|velho|moderni|extension|extention|\bterminal \d{3}|\bb420\b|airail|operations|^t3ib$", re.I)
+                    r"\bold\b|former|original|vecchio|velho|moderni|extension|extention|\bterminal \d{3}|\bb420\b|airail|operations|^t3ib$|"
+                    r"\bcip\b|havacılık|\bun terminal|freeport|rampa|^gate \w$|\bancien\b|\beski\b|\blama\b", re.I)
 
 
 WORDS = ("schengen", "non-schengen", "north", "south", "east", "west")
@@ -502,6 +503,7 @@ def name_of(tags):
     n = " ".join(re.sub(r"\(\s*\)", " ", re.sub(r"[^\u0000-\u024f’‘–]+", " ", n)).split()).strip(" -–/")       # "一號客運大樓 Terminal 1" is "Terminal 1"
     n = re.sub(r"\b(Terminl|Termnial)\b", "Terminal", n)
     n = re.sub(r"\b(Ariport|Aerpuerto|Settellite)\b", lambda m: {"Ariport": "Airport", "Aerpuerto": "Aeropuerto"}.get(m[0], "Satellite"), n)
+    n = re.sub(r"\bAiport\b", "Airport", re.sub(r"\bİnt", "Int", re.sub(r"\bTerminal ?(?:- ?|#|No\. ?)(?=\d)", "Terminal ", n)))
     n = re.sub(r"^\([A-Z]{3}\)[ -]*| \(check-in\)$", "", n, flags=re.I)
     whole = n
     n = re.sub(r"^(Terminal(?: \d)?) (?:del? |de l'|do )?(?:Aeropuerto|Aeroporto|Aeroport|Flughafen|Portu Lotniczego)\b.*", r"\1", n)
@@ -514,6 +516,8 @@ def name_of(tags):
         n = ""
     if not n and not OTHERS.search(whole) and (re.fullmatch(r"[A-Za-z]?\d?[A-Za-z]?", tags.get("ref") or "-") or (tags.get("ref") or "").lower() in WORDS):
         n = "Terminal " + tags["ref"]
+    n = re.sub(r"^(Terminal \w)\)$", r"\1", n)
+    n = re.sub(r"\b(De|Do|Da|Del)\b", lambda m: m[0].lower(), n.title()) if n.isupper() and len(n) > 12 else n
     n = "Terminal" if n in ("TERMINAL", "Terminal de") else n
     n = n[:1].upper() + n[1:]
     return n if 1 < len(n) <= 40 else ""

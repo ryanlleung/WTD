@@ -1826,6 +1826,8 @@ def test_airport_labels():
         assert say(n) == "", n
     assert say("Terminl 8") == "Terminal 8" and say("- Domestic Terminal") == "Domestic Terminal" and say("El Prat Barcelona – T2A") == "T2A"
     assert say("Terminal 3 Copenhagen Airport") == "Terminal 3" and say("Terminal 3 (check-in)", ref="115") == "Terminal 3" and say("", ref="5") == "Terminal 5"
+    assert say("Terminal -2") == say("Terminal #2") == say("Terminal No.2") == "Terminal 2" and say("TERMINAL DE PASSAGEIROS") == "Terminal de Passageiros"
+    assert not any(map(say, ("CIP Terminal", "UN Terminal", "Gate C", "Ancien terminal"))) and say("Gates 5-8") == "Gates 5-8"
     assert all(al.FREIGHT.search(n) for n in ("None FDX", "None UPS", "Terminal Kargo", "Terminal de Frêt")) and not al.FREIGHT.search("Terminal 1")
     root = os.path.dirname(al.HERE) if al.HERE.endswith("tools") else al.HERE
     for f in glob.glob(os.path.join(root, "site", "layout", "*.gz")):

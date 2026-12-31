@@ -108,6 +108,11 @@ check(ctx.run(d, obs(270, 15)) === true && d.ils.arr.end === "27", "new wind: re
   d = flight(); ctx.run(d, obs(270, 4)); check(d.ils.dep.end === "09", "a light tailwind doesn't move takeoffs off the runway really used");
   d = flight(); ctx.run(d, obs(270, 15)); check(d.ils.dep.end === "27" && !d.ils.dep.way, "a strong one does; no way flown from it: the standard path"); ctx.fly({}); }
 
+// a runway much shorter than the longest, where nobody was heard: only for a strong wind along it
+ctx.set({ AAA: [["09", "27", -1500, 0, 1500, 0, 148], ["18", "36", 0, 900, 0, -900, 148]], BBB: rw.BBB }, { AAA: [0, 100], BBB: [0, 110] }, { AAA: [100], BBB: [100] });
+d = flight(); ctx.run(d, obs(0, 8)); check(d.ils.dep.end === "09", "8 kt across the long runway: not the short one");
+d = flight(); ctx.run(d, obs(0, 20)); check(d.ils.dep.end === "36", "20 kt: the short one into the wind");
+
 // no runway data: plain route
 ctx.set({}, {}, {}); d = flight();
 check(ctx.run(d, null) === false && d.points === d.base, "no runways known: the plain route");

@@ -1278,13 +1278,15 @@ function rwyPick(code, when, toward, land, want, other) {
   const lv = typeof liveSum === "function" ? liveSum(code) : null, live = lv && lv.L.t && Date.now() - lv.L.t < 30 * 60000 && Math.abs(when - Date.now()) < 3.6e6 ? new Map(lv.ends) : null;
   const all = [], fw = (flownGet(code) || {})[land ? "in" : "out"] || {}, brg = other ? bearingTo({ lat: o[0], lon: o[1] }, other) : 0, used = {}, way = {};
   for (const e in fw) { let m = 0; used[e] = 0; for (const w of fw[e]) { const u = flownUse(w, brg); used[e] += u; if (u > m && flownTo(w, brg)) { m = u; way[e] = w; } } }
-  const top = Math.max(1e-9, ...Object.values(used));
+  const top = Math.max(1e-9, ...Object.values(used)), most = Math.max(...g.map(r => Math.hypot(r[4] - r[2], r[5] - r[3])));
+  // nobody heard here: a runway under 3/4 of the longest needs 10 kt more headwind (at 366 of 453 airports with one it has under a tenth of the flights)
+  const small = L => top < 1e-6 && L < 0.75 * most ? 200 : 0;
   for (const r of g) for (const [end, ax, ay, bx, by] of [[r[0], r[2], r[3], r[4], r[5]], [r[1], r[4], r[5], r[2], r[3]]]) {
     const L = Math.hypot(bx - ax, by - ay) || 1, ux = (bx - ax) / L, uy = (by - ay) / L, hd = (Math.atan2(ux, uy) / rad + 360) % 360;
     // in line: landing, the route comes from behind the threshold; taking off, it goes on past the far end
     const dx = ex - (ax + bx) / 2, dy = ey - (ay + by) / 2, line = (land ? -1 : 1) * (dx * ux + dy * uy) / (Math.hypot(dx, dy) || 1);
     const head = wind ? wind.wspd * Math.cos((wind.wdir - hd) * rad) : 0, c = live && live.get(end), seen = c ? (land ? c.arr : c.dep) + c.roll : 0;
-    const score = seen * 1e4 + head * 20 + line * 3 + L / 1000 + 200 * (used[end] || 0) / top;
+    const score = seen * 1e4 + head * 20 + line * 3 + L / 1000 + 200 * (used[end] || 0) / top - small(L);
     all.push({ code, end, why: seen ? "live" : wind ? "wind" : "route", score, hd, head, ax, ay, bx, by, ux, uy, L, o, kx, ky, ex, ey, wind: !!wind, brg, way: way[end] || null });
   }
   all.sort((a, b) => b.score - a.score);

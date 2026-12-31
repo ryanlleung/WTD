@@ -12,7 +12,7 @@ on:
     types: [routes]
   push:
     branches: [main]
-    paths: ["tools/all_routes.py", "tools/accuracy.py", "tools/learn_bumps.py", "tools/bumps_model.txt.gz", "tools/save_maps.py", ".github/workflows/routes.yml"]
+    paths: ["tools/all_routes.py", "tools/coverage.py", "tools/airport_list.txt", "tools/accuracy.py", "tools/learn_bumps.py", "tools/bumps_model.txt.gz", "tools/save_maps.py", ".github/workflows/routes.yml"]
 
 permissions:
   contents: write      # asking for a refresh, the branches accuracy and bumps, and the releases with the maps
@@ -49,6 +49,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X POST "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=refresh
+
+  # Do 99% of passengers get both airports drawn and a real route? Fails when not (tools/coverage.py).
+  coverage:
+    needs: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: .ways
+          key: ways-none
+          restore-keys: ways-
+      - run: |
+          python3 -m pip install -q --break-system-packages -r requirements.txt
+          python3 tools/coverage.py check .ways
 
   score:
     needs: read
