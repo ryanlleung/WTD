@@ -1,0 +1,53 @@
+name: Read takeoffs and landings
+
+# Reads the days tools/flown_routes.py names from adsb.lol's archive, a machine a day, and keeps them in the release "flown", for
+# "flown_routes.py write" by hand. Runs only when that file changes; days read before with the same CODE are not read again.
+on:
+  pull_request:
+    paths: ["tools/flown_routes.py", ".github/workflows/flown.yml"]
+
+permissions:
+  contents: write      # the release with the days
+
+concurrency:
+  group: flown
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  days:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      days: ${{ steps.days.outputs.days }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -q --break-system-packages -r requirements.txt
+      - id: days
+        run: |
+          gh release view flown > /dev/null || gh release create flown --prerelease --latest=false --title "Takeoffs and landings" \
+            --notes "Read by tools/flown_routes.py. Source: adsb.lol's archive (ODbL 1.0; so are these files). No flight numbers or aircraft."
+          have=$(gh release view flown --json assets -q '.assets[].name')
+          echo "days=$(HAVE="$have" python3 -c "import json, os, sys; sys.path.insert(0, 'tools'); import flown_routes as f; print(json.dumps([d for d in f.DAYS.split() if f'{f.CODE}-{d}.pkl' not in os.environ['HAVE'].split()]))")" >> "$GITHUB_OUTPUT"
+
+  read:
+    needs: days
+    if: needs.days.outputs.days != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        day: ${{ fromJSON(needs.days.outputs.days) }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install -q --break-system-packages -r requirements.txt orjson
+      - env:
+          DAY: ${{ matrix.day }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          code=$(python3 -c "import sys; sys.path.insert(0, 'tools'); import flown_routes; print(flown_routes.CODE)")
+          python3 tools/flown_routes.py read "$DAY" "$code-$DAY.pkl" || python3 tools/flown_routes.py read "$DAY" "$code-$DAY.pkl"
+          gh release upload flown "$code-$DAY.pkl" --clobber

@@ -872,6 +872,33 @@ def test_best_heard_path_is_kept():
     assert not ar.merge(ways, [], now + ar.LAST * day)
 
 
+def test_coverage_counts_passengers():
+    """tools/coverage.py: who gets both airports and a real route, by seats, freight left out."""
+    sys.path.insert(0, TOOLS)
+    import all_routes as ar
+    import coverage as co
+    day, t = 86400, 1893456000 + 80000
+    def way(a, b, gaps=()):          # a path heard every tenth of the way, but for the steps named
+        return ar.polyline([[round(100 * x) for x in co.along(co.AT[a], co.AT[b], i / 10)] for i in range(11) if i not in gaps])
+    row = lambda ago, plane, path: [t - ago * day, 0, plane + " X-TEST", path, "??", t - ago * day]
+    silent = range(1, 10)
+    ways = {"LHRFCO": {"ZZ1": [row(0, "A320", ""), row(3, "A320", way("LHR", "FCO"))]},              # heard some days before
+            "DXBCPT": {"ZZ2": [row(0, "B77W", way("DXB", "CPT", silent)), row(2, "B77W", way("DXB", "CPT", silent))]},   # never heard on the way
+            "JFKLHR": {"ZZ3": [row(0, "B77W", way("JFK", "LHR", silent))]},                          # the winds give it
+            "EWRHKG": {"ZZ4": [row(0, "A359", "")]}, "JFKHKG": {"ZZ5": [row(1, "A359", way("JFK", "HKG"))]},             # from airports nearby
+            "LHRJFK": {"FX6": [row(0, "B77L", "")], "ZZ7": [row(0, "B77F", "")]}}                    # freight
+    seats, have = co.routes(ways)
+    assert seats == {("LHR", "FCO"): 178, ("DXB", "CPT"): 350, ("JFK", "LHR"): 350, ("EWR", "HKG"): 300}, seats
+    assert have == set(seats) - {("DXB", "CPT")}, have
+    assert abs(co.share(seats, lambda a, b: (a, b) in have) - 828 / 1178) < 1e-9
+    assert co.heard(ways)["LHR", "FCO"] == 356 and ("LHR", "JFK") not in co.heard(ways)
+    assert co.listed({"l": {"from": {"LHR": {"JFK": "BA1,2|VS3"}}}}) == {("LHR", "JFK"): 3}
+    drawn = {c for p in glob.glob(os.path.join(co.SITE, "ground", "*.gz")) for c in [os.path.basename(p)[:3]]}
+    with open(os.path.join(TOOLS, "airport_list.txt")) as f:
+        want = set(f.read().split())
+    assert drawn == want, sorted(drawn ^ want)[:20]
+
+
 def test_routes_of_every_flight():
     """tools/all_routes.py on a made-up day and a half, and the page reading what it writes (tests/ways.mjs)."""
     import gzip
