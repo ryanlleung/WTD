@@ -115,4 +115,6 @@ def main(out):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] and sys.argv[1].startswith("-"):        # --help once became a folder of 2,061 files
+        sys.exit("python make_fixture.py [folder]        (default /tmp/wtd-offline)")
     main(sys.argv[1] if len(sys.argv) > 1 else "/tmp/wtd-offline")
