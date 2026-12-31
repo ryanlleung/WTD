@@ -35,8 +35,8 @@ JOBS = [
     ("airport weather", ["tools/airport_wx.py", "{}"], "data/wx", 5, ["airports.json"] + LETTERS),
     ("outlines", ["tools/geo.py", "{}", ".geo"], "geo", 10, []),
     ("terrain", ["tools/terrain.py", "{}", ".terrain"], "geo/terrain", 15, []),
-    ("airport terrain", ["tools/airport_terrain.py", "{}", ".apterrain"], "geo/airports", 15, []),
-    ("flight numbers", ["tools/flight_numbers.py", "{}"], "data/flights", 3, ["index.json"] + [f"{c}.json" for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"] + [f"no{c}.json" for c in "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"]),
+    ("airport terrain", ["tools/airport_terrain.py", "{}", ".apterrain"], "geo/airports", 25, []),
+    ("flight numbers", ["tools/flight_numbers.py", "{}", ".ways/ways.json.gz"], "data/flights", 3, ["index.json"] + [f"{c}.json" for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"] + [f"no{c}.json" for c in "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"]),
     ("weather in town", ["tools/city_wx.py", "{}"], "data/city", 5, ["index.json"] + [f"{c}.json" for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"]),
     ("routes flown", ["tools/all_routes.py", "publish", "{}", ".ways"], "data/ways", 3, []),   # read once a day by routes.yml
     ("accuracy", ["tools/accuracy.py", "publish", "{}"], "data/accuracy", 2, ["index.json"]),   # scored once a day by routes.yml

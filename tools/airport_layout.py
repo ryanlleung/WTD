@@ -8,7 +8,8 @@ Source: OpenStreetMap (ODbL 1.0, and so is the result; the map shows the credit)
 planet file on AWS, because Overture Maps leaves that tag out; the shapes, taxiways, aprons and gates from Overture's monthly
 release, which is much quicker to search by place. Airports as in tools/airport_terrain.py.
 
-site/layout/<code>.gz is gzipped JSON. Places are in steps of q metres east and north of the airport's middle (rwgeo's origin);
+site/layout/<first two letters>.gz is gzipped JSON, {code: layout} (a file per airport would bring the site near the 20,000 files
+Cloudflare's free plan takes). Places are in steps of q metres east and north of the airport's middle (rwgeo's origin);
 a line is its first place, then steps from one place to the next:
   b [[ring, hole, ...]]                 the airport's ground (coastlines elsewhere miss new islands such as Hong Kong's)
   a [[ring, hole, ...]]                 aprons, and taxiways drawn as areas
@@ -16,7 +17,7 @@ a line is its first place, then steps from one place to the next:
   t [[name, x, y, ring, hole, ...]]     terminals, largest first, with where the name goes
   g [[number, x, y]]                    gates
 Left out: what is closed, being built or only planned, and cargo terminals. Names are in English where the map has one, else as in
-tools/airport_places.py. An airport without any of these has no file.
+tools/airport_places.py. An airport without any of these is in no file.
 """
 import concurrent.futures as cf
 import gzip
@@ -590,17 +591,32 @@ WORLD, AIRPORTS = {}, {}
 SHUT = {("LHR", "Terminal 1")}             # closed to passengers, still named on the map
 
 
-def write_one(a):
-    code, folder = a
+def write_one(code):
     j = build(AIRPORTS[code], WORLD["ground"], WORLD["buildings"])
-    if not j:
-        return 0
-    for t in j["t"]:
+    for t in j["t"] if j else ():
         t[0] = "" if (code, t[0]) in SHUT else t[0]
-    b = gzip.compress(json.dumps(j, ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0)
-    with open(os.path.join(folder, code + ".gz"), "wb") as f:
-        f.write(b)
-    return len(b)
+    return code, j
+
+
+def save(folder, new):
+    """Put airports' layouts (None: it has none) into the files, each with those of the same first two letters."""
+    files = {}
+    for code, j in new:
+        files.setdefault(code[:2], {})[code] = j
+    sizes = []
+    for two, some in files.items():
+        path, doc = os.path.join(folder, two + ".gz"), {}
+        if os.path.exists(path):
+            with gzip.open(path, "rt", encoding="utf-8") as f:
+                doc = json.load(f)
+        doc = {c: j for c, j in sorted({**doc, **some}.items()) if j}
+        if doc:
+            with open(path, "wb") as f:
+                f.write(gzip.compress(json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0))
+            sizes.append(os.path.getsize(path))
+        elif os.path.exists(path):
+            os.remove(path)
+    print(f"{sum(j is not None for _, j in new)} of {len(new)} airports, {sum(sizes) / 1e6:.1f} MB in {len(sizes)} files, largest {max(sizes, default=0) / 1000:.0f} KB")
 
 
 def write(work, folder, only=None):
@@ -616,8 +632,7 @@ def write(work, folder, only=None):
         WORLD[name] = rows, g, shapely.STRtree(g)
     AIRPORTS.update({c: o for c, o in airport_terrain.airports().items() if not only or c in only})
     with Pool(4) as pool:
-        sizes = pool.map(write_one, [(c, folder) for c in AIRPORTS], chunksize=4)
-    print(f"{sum(n > 0 for n in sizes)} of {len(sizes)} airports, {sum(sizes) / 1e6:.1f} MB, largest {max(sizes) / 1000:.0f} KB")
+        save(folder, pool.map(write_one, list(AIRPORTS), chunksize=4))
 
 
 if __name__ == "__main__":

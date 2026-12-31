@@ -70,7 +70,7 @@ The terminals, taxiways, aprons and gates in `site/layout/` are © [OpenStreetMa
 
 The sea, water, roads, railways and districts in `site/ground/` (`tools/airport_ground.py`) and the streets and buildings in `site/streets/` (`tools/airport_streets.py`) are © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors too, under the same licence; the built-up areas in `site/ground/` are ESA WorldCover's, as in `site/places/`.
 
-The runway list in `site/rwgeo.json` comes from [OurAirports](https://ourairports.com/data/) (public domain). The airport list in `site/airports.json` comes from [mwgg/Airports](https://github.com/mwgg/Airports) (MIT licence).
+The runway list in `site/rwgeo.json` comes from [OurAirports](https://ourairports.com/data/) (public domain) and, for the airports in its `osm` list, from OpenStreetMap (ODbL, as above). The airport list in `site/airports.json` comes from [mwgg/Airports](https://github.com/mwgg/Airports) (MIT licence), corrected and added to from OurAirports.
 
 Run `python tests/test_gtg_route.py` for the offline tests (`pip install -r requirements.txt`), and `tests/offline/all.sh` for the checks of the page in a browser. `python gtg_route.py --calibrate` and `python tools/fit_to_gtg.py` redo the scaling against current data.
 

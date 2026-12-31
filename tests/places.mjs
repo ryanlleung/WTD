@@ -25,12 +25,14 @@ for (const f of list) {
 check(list.length > 1000 && !bad.length, `${list.length} airports' files read, all inside their square`, bad.slice(0, 9));
 check(big < 150000 && total < 60e6, `largest ${Math.round(big / 1000)} KB, together ${(total / 1e6).toFixed(1)} MB`, [big, total]);
 check(!touch && shown[1] > shown[0], `no two names touch, more of them zoomed in (${(shown[0] / list.length).toFixed(0)} an airport, then ${(shown[1] / list.length).toFixed(0)})`, [touch, shown]);
+const laid = [];
 // how the airports are laid out (site/layout/, tools/airport_layout.py): the same for terminals, taxiways and gates, close up
 {
-  const at = fileURLToPath(new URL("../site/layout/", import.meta.url)), files = fs.readdirSync(at), wrong = [], n = { halls: 0, gates: 0, some: 0 }; let most = 0, sum = 0, hit = 0; shown = [0, 0];
+  let most = 0, sum = 0;
+  const at = fileURLToPath(new URL("../site/layout/", import.meta.url)), files = fs.readdirSync(at).flatMap(f => { const raw = fs.readFileSync(at + f); most = Math.max(most, raw.length); sum += raw.length; return Object.entries(JSON.parse(zlib.gunzipSync(raw))).map(([c, j]) => [c, j, c.slice(0, 2) + ".gz" === f]); }), wrong = [], n = { halls: 0, gates: 0, some: 0 }; let hit = 0; shown = [0, 0];
   vm.runInContext(src.match(/const apSets = .*;/)[0] + " this.sets = apSets;", ctx);
-  for (const f of files) {
-    const raw = fs.readFileSync(at + f), j = JSON.parse(zlib.gunzipSync(raw)), lim = 9000 / j.q; most = Math.max(most, raw.length); sum += raw.length;
+  for (const [f, j, home] of files) {
+    laid.push(f + ".gz"); if (!home) wrong.push(f); const lim = 9000 / j.q;
     const run = (a, i) => { let x = 0, y = 0; for (; i < a.length; i += 2) { x += a[i]; y += a[i + 1]; if (!(Math.abs(x) <= lim && Math.abs(y) <= lim)) return false; } return i === a.length; };
     if (!["b", "a", "x", "t", "g"].every(k => Array.isArray(j[k])) || ![...j.b, ...j.a].every(a => a.every(h => run(h, 0))) || !j.x.every(a => run(a, 0)) || !j.t.every(a => typeof a[0] === "string" && a.length > 3 && a.slice(3).every(h => run(h, 0))) || !j.g.every(a => a[0] && Math.abs(a[1]) <= lim && Math.abs(a[2]) <= lim)) wrong.push(f);
     n.halls += j.t.length; n.gates += j.g.length; if (j.t.length) n.some++;
@@ -43,13 +45,13 @@ check(!touch && shown[1] > shown[0], `no two names touch, more of them zoomed in
 }
 // the small streets and buildings round them (site/streets/, tools/airport_streets.py)
 {
-  const at = fileURLToPath(new URL("../site/streets/", import.meta.url)), files = fs.readdirSync(at), laid = new Set(fs.readdirSync(fileURLToPath(new URL("../site/layout/", import.meta.url)))), wrong = [], n = { s: 0, b: 0 }; let most = 0, sum = 0;
+  const at = fileURLToPath(new URL("../site/streets/", import.meta.url)), files = fs.readdirSync(at), wrong = [], n = { s: 0, b: 0 }; let most = 0, sum = 0;
   for (const f of files) {
     const raw = fs.readFileSync(at + f), j = JSON.parse(zlib.gunzipSync(raw)), run = (a, i, lim) => { let x = 0, y = 0; for (; i < a.length; i += 2) { x += a[i]; y += a[i + 1]; if (!(Math.abs(x) <= lim && Math.abs(y) <= lim)) return false; } return i === a.length; };
     most = Math.max(most, raw.length); sum += raw.length; n.s += j.s.length; n.b += j.b.length;
     if (!(j.s.length || j.b.length) || !j.s.every(a => a[0] === 3 && a.length > 4 && run(a, 1, 7504 / j.q)) || !j.b.every(a => a.length > 5 && run(a, 0, 10504 / j.q))) wrong.push(f);   // a building across the edge is kept whole
   }
-  const none = [...laid].filter(f => !files.includes(f)); check(files.length > 1300 && !wrong.length && !none.length, `${files.length} airports' streets read, for every airport with a layout: ${n.s} streets, ${n.b} buildings`, [wrong.slice(0, 9), none.slice(0, 20)]);
+  const none = laid.filter(f => !files.includes(f)); check(files.length > 1300 && !wrong.length && !none.length, `${files.length} airports' streets read, for every airport with a layout: ${n.s} streets, ${n.b} buildings`, [wrong.slice(0, 9), none.slice(0, 20)]);
   check(most < 400000 && sum < 90e6, `largest ${Math.round(most / 1000)} KB, together ${(sum / 1e6).toFixed(1)} MB`, [most, sum]);
 }
 // the ground between the two (site/ground/, tools/airport_ground.py): sea, water, roads, built-up areas and districts
@@ -61,7 +63,7 @@ check(!touch && shown[1] > shown[0], `no two names touch, more of them zoomed in
     n.r += j.r.length; n.s += j.s.length > 0; n.n += j.n.length;
     const sel = [...ctx.names(g, ctx.sets(null, { names: j.n.map(([n, v, x, y]) => ({ k: v >= 4 ? "t" : "d", n, x: x * j.q, y: y * j.q, v })) }, null))]; for (const s of [0.01, 0.03, 0.2]) hit += touching(sel, s);
   }
-  const none = fs.readdirSync(fileURLToPath(new URL("../site/layout/", import.meta.url))).filter(f => !files.includes(f)); check(files.length > 1300 && !wrong.length && !none.length && !hit, `${files.length} airports' ground read: ${n.r} roads, the sea at ${n.s}, ${n.n} districts whose names don't touch`, [wrong.slice(0, 9), none.slice(0, 20), hit]);
+  const none = laid.filter(f => !files.includes(f)); check(files.length > 1300 && !wrong.length && !none.length && !hit, `${files.length} airports' ground read: ${n.r} roads, the sea at ${n.s}, ${n.n} districts whose names don't touch`, [wrong.slice(0, 9), none.slice(0, 20), hit]);
   check(most < 700000 && sum < 160e6, `largest ${Math.round(most / 1000)} KB, together ${(sum / 1e6).toFixed(1)} MB`, [most, sum]);
 }
 process.exit(fail ? 1 : 0);

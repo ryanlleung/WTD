@@ -1658,12 +1658,12 @@ function apGestures(cv, move) {                  // the profile: a finger or the
 const PLC = new Map(), LAY = new Map();
 const apFile = (dir, code) => fetch(`${dir}/${code}.gz`).then(r => r.ok ? r.arrayBuffer() : r.status === 404 ? null : Promise.reject()).then(async b => b && JSON.parse(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).text()));
 const apRun = q => (P, a, from) => { let x = 0, y = 0; for (let i = from; i < a.length; i += 2) { x += a[i]; y += a[i + 1]; if (i === from) P.moveTo(x * q, y * q); else P.lineTo(x * q, y * q); } };   // a line kept as steps of q metres
-// How the airport is laid out (tools/airport_layout.py): layout/<code>.gz, { b: its ground, a: aprons, x: taxiways, h: terminals, as shapes; names: terminals, then gates }
+// How the airport is laid out (tools/airport_layout.py): layout/<first two letters>.gz has by code { b: its ground, a: aprons, x: taxiways, h: terminals, as shapes; names: terminals, then gates }
 function apLayout(code) {
   const t = LAY.get(code); if (t) return t.paths ? t : null;
   LAY.set(code, {});
-  apFile("layout", code).then(j => {
-    if (!j) return;
+  apFile("layout", code.slice(0, 2)).then(all => {
+    const j = all && all[code]; if (!j) return;
     const q = j.q, run = apRun(q), area = hs => { const P = new Path2D(); for (const h of hs) { run(P, h, 0); P.closePath(); } return P; };
     const paths = { b: j.b.map(area), a: j.a.map(area), x: new Path2D(), h: j.t.map(a => area(a.slice(3))) };   // each a shape of its own: where two overlapped in one, both vanished (Heathrow 5)
     for (const a of j.x) run(paths.x, a, 0);
@@ -6624,7 +6624,7 @@ async function keepOffline() {
     if (SAT) want.add("data/sat/now.png?" + encodeURIComponent(SAT.meta.made));
     if (D && !D.none) for (const e of [D.from, D.to]) if (FLW[e.code.slice(0, 2)]) want.add("flown/" + e.code.slice(0, 2) + ".json");
     if (D && !D.none) for (const e of [D.from, D.to]) if ((PLC.get(e.code) || {}).paths) { want.add(`places/${e.code}.gz`); want.add(`ground/${e.code}.gz`); }
-    if (D && !D.none) for (const e of [D.from, D.to]) if ((LAY.get(e.code) || {}).paths) { want.add(`layout/${e.code}.gz`); want.add(`streets/${e.code}.gz`); }
+    if (D && !D.none) for (const e of [D.from, D.to]) if ((LAY.get(e.code) || {}).paths) { want.add(`layout/${e.code.slice(0, 2)}.gz`); want.add(`streets/${e.code}.gz`); }
     if (D && !D.none && await apTerrIx()) for (const e of [D.from, D.to]) { want.add("geo/airports/index.json"); if (ATX.set.has(e.code)) want.add(`geo/airports/${e.code}.bin?v=${ATX.id}`); }
     if (D && !D.none) for (const e of [D.from, D.to]) if (CITY[e.code[0]]) want.add("data/city/" + e.code[0] + ".json");
     if (D && !D.none && AP) for (const e of [D.from, D.to]) { const ap = AP.get(e.code); if (ap && ap.icao && WXR.has(ap.icao[0])) want.add("data/wx/r/" + ap.icao[0] + ".json"); }   // airport weather beyond the main list

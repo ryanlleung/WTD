@@ -862,6 +862,41 @@ def test_best_heard_path_is_kept():
     assert sorted(kept(ways)) == [1, 2, 3]                   # all heard: the newest alone
     ways = ar.merge({}, [("LHRJFK", "", row(k / 10, whole if k == 9 else hardly)[2]) for k in range(1, 10)], now)
     assert [r[3] for r in ways["LHRJFK"][""]] == [hardly] * 4 + [whole]      # numbers not known: the same
+    # flown once a month: the last path that can be followed stays, for want of a newer one, but not for ever
+    ways = ar.merge({}, [row(20, whole), row(25, whole), row(15, hardly)], now)
+    assert kept(ways) == {20: whole}, kept(ways)
+    assert kept(ar.merge(ways, [row(1, hardly)], now)) == {20: whole, 1: hardly}
+    ways = ar.merge(ways, [row(1, whole)], now)
+    assert kept(ways) == {1: whole}
+    assert kept(ar.merge(ways, [], now + 30 * day)) == {1 + 30 - 30: whole}
+    assert not ar.merge(ways, [], now + ar.LAST * day)
+
+
+def test_coverage_counts_passengers():
+    """tools/coverage.py: who gets both airports and a real route, by seats, freight left out."""
+    sys.path.insert(0, TOOLS)
+    import all_routes as ar
+    import coverage as co
+    day, t = 86400, 1893456000 + 80000
+    def way(a, b, gaps=()):          # a path heard every tenth of the way, but for the steps named
+        return ar.polyline([[round(100 * x) for x in co.along(co.AT[a], co.AT[b], i / 10)] for i in range(11) if i not in gaps])
+    row = lambda ago, plane, path: [t - ago * day, 0, plane + " X-TEST", path, "??", t - ago * day]
+    silent = range(1, 10)
+    ways = {"LHRFCO": {"ZZ1": [row(0, "A320", ""), row(3, "A320", way("LHR", "FCO"))]},              # heard some days before
+            "DXBCPT": {"ZZ2": [row(0, "B77W", way("DXB", "CPT", silent)), row(2, "B77W", way("DXB", "CPT", silent))]},   # never heard on the way
+            "JFKLHR": {"ZZ3": [row(0, "B77W", way("JFK", "LHR", silent))]},                          # the winds give it
+            "EWRHKG": {"ZZ4": [row(0, "A359", "")]}, "JFKHKG": {"ZZ5": [row(1, "A359", way("JFK", "HKG"))]},             # from airports nearby
+            "LHRJFK": {"FX6": [row(0, "B77L", "")], "ZZ7": [row(0, "B77F", "")]}}                    # freight
+    seats, have = co.routes(ways)
+    assert seats == {("LHR", "FCO"): 178, ("DXB", "CPT"): 350, ("JFK", "LHR"): 350, ("EWR", "HKG"): 300}, seats
+    assert have == set(seats) - {("DXB", "CPT")}, have
+    assert abs(co.share(seats, lambda a, b: (a, b) in have) - 828 / 1178) < 1e-9
+    assert co.heard(ways)["LHR", "FCO"] == 356 and ("LHR", "JFK") not in co.heard(ways)
+    assert co.listed({"l": {"from": {"LHR": {"JFK": "BA1,2|VS3"}}}}) == {("LHR", "JFK"): 3}
+    drawn = {c for p in glob.glob(os.path.join(co.SITE, "ground", "*.gz")) for c in [os.path.basename(p)[:3]]}
+    with open(os.path.join(TOOLS, "airport_list.txt")) as f:
+        want = set(f.read().split())
+    assert drawn == want, sorted(drawn ^ want)[:20]
 
 
 def test_routes_of_every_flight():
@@ -919,6 +954,8 @@ def test_routes_of_every_flight():
         ar.publish(o, w)
         assert len(os.listdir(o)) == ar.BUCKETS + 3 and re.fullmatch("([A-Z]{6}[0-9])*", json.load(open(os.path.join(o, "pairs.json"))))
         assert json.load(open(os.path.join(o, "noZ.json"))) == {"ZZ": "55LAXNRT,56LAXNRT,123LHRJFK,124JFKLHR"}      # which way each number flew
+        assert ar.near(44.86, 20.2, 2500) == "BEG" and ar.near(*ap["BEG"], 400) == "BEG"      # not the air base 15 km from it
+        assert ar.near(*ap["LGW"], 200, {"LHR"}) == "LGW" and ar.near(0, 0, 200) is None
         if shutil.which("node"):
             r = subprocess.run(["node", os.path.join(os.path.dirname(os.path.abspath(__file__)), "ways.mjs"), o], capture_output=True, text=True)
             assert r.returncode == 0 and "FAIL" not in r.stdout, r.stdout + r.stderr
@@ -1487,6 +1524,17 @@ def test_flight_numbers():
             m = tarfile.TarInfo("standing-data-main/" + name); m.size = len(text.encode()); tar.addfile(m, io.BytesIO(text.encode()))
     files = fn.by_pair(*fn.read_tar(buf.getvalue()), {"EGLL": "LHR", "EDDF": "FRA", "KJFK": "JFK"})
     assert files == {"L": {"airlines": {"TST": ["ZZ", "Test Air"]}, "from": {"LHR": {"FRA": "TST3,20"}}}, "F": {"airlines": {"TST": ["ZZ", "Test Air"]}, "from": {"FRA": {"JFK": "TST20"}}}}, files
+    assert all(fn.freight_airline(c, n) for c, n in (("FDX", "FedEx Express"), ("LCO", "LAN Cargo"), ("ESF", "Estafeta Carga Aérea"), ("VLO", "Varig Logística"), ("CSB", "21 Air")))
+    assert not any(fn.freight_airline(c, n) for c, n in (("BAW", "British Airways"), ("TVF", "Transavia France"), ("HXA", "China Express Airlines"), ("CAG", "Cargarian")))
+    assert fn.freight_number("CX2071", {"B748"}) and fn.freight_number("KE258", {"B77L"}) and fn.freight_number("LH8160", {"B77L"})      # a passenger airline's freighters
+    assert not any(fn.freight_number(*x) for x in (("LH430", {"B748"}), ("ZZ2071", {"B748", "B77W"}), ("ZZ2071", {"?"}), ("ZZ2071", set())))
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "ways.json.gz")
+        with gzip.open(path, "wt") as f:
+            json.dump({"ways": {"LHRFRA": {"ZZ3": [[0, 0, "MD11 X-TEST", "", "", 1]], "ZZ20": [[0, 0, "B77W X-TEST", "", "", 1]], "": [[0, 0, "MD11 X-TEST", "", "", 1]]}}}, f)
+        assert fn.flown_as_freight(path) == {"ZZ3"} and fn.flown_as_freight(path + "x") == set()
+    left = fn.without(json.loads(json.dumps(files)), {"ZZ3"})
+    assert left["L"]["from"]["LHR"] == {"FRA": "TST20"} and fn.without(left, {"ZZ20"})["F"]["from"]["FRA"] == {}
     assert fn.by_number(files) == {"noZ": {"TST": ["ZZ", "Test Air", "3LHRFRA,20FRAJFK,20LHRFRA"]}}, fn.by_number(files)
     index, get = {"fetched": 1000, "code": fn.CODE, "letters": ["L"]}, fn.g.http_get
     fn.g.http_get = lambda url, **k: json.dumps(index if url.endswith("index.json") else files["L"]).encode()
@@ -1781,7 +1829,7 @@ def test_airport_labels():
     assert all(al.FREIGHT.search(n) for n in ("None FDX", "None UPS", "Terminal Kargo", "Terminal de Frêt")) and not al.FREIGHT.search("Terminal 1")
     root = os.path.dirname(al.HERE) if al.HERE.endswith("tools") else al.HERE
     for f in glob.glob(os.path.join(root, "site", "layout", "*.gz")):
-        for x in json.loads(gzip.open(f).read()).get("t", []):
+        for x in [t for j in json.loads(gzip.open(f).read()).values() for t in j["t"]]:
             assert not x[0] or al.PLACE.search(x[0]) or re.fullmatch("Terminal .+", x[0]), (f, x[0])
             assert not al.FREIGHT.search(x[0]) and not al.OTHERS.search(x[0]), (f, x[0])
     names = {a[0]: a[2] for a in json.load(open(os.path.join(root, "site", "airports.json"), encoding="utf-8"))["airports"]}

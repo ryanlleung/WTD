@@ -3,8 +3,10 @@
     python tools/flown_routes.py read DAY WORK/DAY.pkl      (DAY like 2026.12.22; about 2 min and 2.5 GB of download)
     python tools/flown_routes.py write WORK site/flown      (all days read so far, together)
 
-Read by hand, not by a workflow: routes change a few times a year. Read days from different seasons, so that both
-runway directions are seen. Source: adsb.lol's daily archive of every aircraft its receivers saw (ODbL 1.0; so is
+Routes change a few times a year, so nothing here runs by the clock. .github/workflows/flown.yml reads DAYS on many machines at
+once (10 minutes) when a pull request changes this file and CODE or DAYS with it, and keeps them in the release "flown"; then
+    gh release download flown -p "CODE-*.pkl" -D WORK      and write, by hand.
+DAYS are from all seasons, so that both runway directions are seen. Source: adsb.lol's daily archive of every aircraft its receivers saw (ODbL 1.0; so is
 the result). Nothing in it says who flew: no flight numbers, aircraft or dates are kept.
 
 Only airlines' passenger flights count (kind): private, freight and military aircraft fly other ways. An airport with
@@ -45,6 +47,9 @@ except ImportError:
     loads = json.loads
 
 SITE = os.path.join(HERE, "..", "site")
+CODE = 1                # raise it when what is read from a day changes
+DAYS = """2026.01.07 2026.01.24 2026.02.05 2026.02.21 2026.03.15 2026.03.29 2026.04.03 2026.04.20 2026.05.02 2026.05.19 2026.06.08 2026.06.23 2026.07.12
+2026.07.29 2026.08.09 2026.08.27 2026.09.04 2026.09.19 2026.10.05 2026.10.14 2026.10.24 2026.11.13 2026.11.26 2026.12.02 2026.12.16 2026.12.24"""
 RADIUS = 83000          # metres from the airport's middle where a leg is cut
 KEEP = 300              # legs kept per runway end, direction and day
 GAP_S, GAP_M = 90, 15000   # silent for longer, or further, than this: a gap
@@ -52,9 +57,6 @@ WAYS = 12               # groups kept per runway end and direction
 LEAST = 3               # flights a group needs
 FEW = 40                # with fewer airline flights than this an airport uses its other flights too
 AIRLINE, OTHER = 1, 0
-# freight airlines whose name doesn't say so, besides fn.CARGO
-FREIGHT = set("ABD ABR AJT AMF AZG AZQ BBQ BDA CHG CPT CSQ HLF JDL KMI KRE LSI MAA MNB NPT RUN SWN TNO TPA TUP VDA VEC WGN WIG YZR".split())
-FREIGHT_NAME = re.compile(r"cargo|freight|courier|\bDHL\b|logistic", re.I)
 # types that fly freight, all or nearly all of them (B77L is also the 777 freighter)
 FREIGHT_TYPES = set("A124 A306 A30B A3ST AN12 AN26 B741 B742 B744 B77L BLCF DC10 IL76 MD11".split())
 
@@ -95,7 +97,7 @@ def airlines():
     """The ICAO codes of airlines that carry passengers: those with a ticket code and at least 10 numbers on the list."""
     names, routes = fn.read_tar(fn.g.http_get(fn.SOURCE))
     n = collections.Counter(q["AirlineCode"] for q in routes)
-    return {a["Code"] for a in names if a.get("IATA") and n[a["Code"]] >= 10 and a["Code"] not in fn.CARGO | FREIGHT and not FREIGHT_NAME.search(a["Name"])}
+    return {a["Code"] for a in names if a.get("IATA") and n[a["Code"]] >= 10 and not fn.freight_airline(a["Code"], a["Name"])}
 
 
 def kind(plane, leg, carriers):
@@ -525,13 +527,13 @@ def write(work, out):
         os.remove(old)
     count = size = 0
     flights = collections.Counter()
-    for f in glob.glob(os.path.join(work, "20*.pkl")):
+    for f in glob.glob(os.path.join(work, "*.pkl")):
         with open(f, "rb") as h:
             for (c, _, _, who), n in pickle.load(h)[0].items():
                 flights[c] += n * (who == AIRLINE)
     for part in ("ABCD", "EFGHIJ", "KLMNO", "PQRS", "TUVWXYZ"):    # by first letter, or it takes more memory than there is
         total, legs = collections.Counter(), collections.defaultdict(list)
-        for f in sorted(glob.glob(os.path.join(work, "20*.pkl"))):
+        for f in sorted(glob.glob(os.path.join(work, "*.pkl"))):
             with open(f, "rb") as h:
                 n, kept = pickle.load(h)
             for (c, end, land, who), v in n.items():
