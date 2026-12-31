@@ -12,9 +12,9 @@ const spy = () => { const C = CanvasRenderingContext2D.prototype, S = window.SPY
 (async () => {
   if (OUT) require("fs").mkdirSync(OUT, { recursive: true });
   const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
-  const open = async (from, to, hours, dur, nogl, low) => {
+  const open = async (from, to, hours, dur, nogl, low) => {   // seven pages in software graphics at once: on a busy machine a click can take over 30 s
     const ctx = await browser.newContext({ reducedMotion: "reduce", viewport: { width: 412, height: 820 }, colorScheme: "dark", hasTouch: true, serviceWorkers: "block" }); await ctx.clock.setFixedTime(NOW); await ctx.route("https://**", r => r.abort());
-    const p = await ctx.newPage(); p.errs = []; p.on("pageerror", e => p.errs.push(String(e))); if (nogl) await p.addInitScript("window.NOGL = 1"); if (low) await p.addInitScript(() => { const P = WebGLRenderingContext.prototype, f = P.shaderSource; P.shaderSource = function (s, t) { if (t.includes("vec2(255.0, 3.0)")) window.LOW = 1; return f.call(this, s, t.replace("vec2(255.0, 3.0)", "vec2(254.9999, 3.0)")); }; }); await p.addInitScript(spy);
+    const p = await ctx.newPage(); p.setDefaultTimeout(90000); p.errs = []; p.on("pageerror", e => p.errs.push(String(e))); if (nogl) await p.addInitScript("window.NOGL = 1"); if (low) await p.addInitScript(() => { const P = WebGLRenderingContext.prototype, f = P.shaderSource; P.shaderSource = function (s, t) { if (t.includes("vec2(255.0, 3.0)")) window.LOW = 1; return f.call(this, s, t.replace("vec2(255.0, 3.0)", "vec2(254.9999, 3.0)")); }; }); await p.addInitScript(spy);
     const WF = { name: "TST123", from: A[from], to: A[to], depMs: NOW - hours * 3600e3, dur, cruise: 370, follow: false, src: "public" };
     await p.addInitScript(`localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify(WF))})`);
     await p.goto(BASE + "/WTD/"); await p.waitForSelector("#stage", { state: "visible", timeout: 60000 }); await sleep(1500); await p.click('[data-view="globe"]'); await sleep(900);
