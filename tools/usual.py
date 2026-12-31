@@ -4,10 +4,9 @@
     python tools/usual.py teach MAPS        the model, from zips of official maps in MAPS (tools/save_maps.py) -> tools/usual_model.txt.gz (commit it; about 10 min)
     python tools/usual.py jobs              the groups for .github/workflows/usual.yml, which reads all 25 years in about 15 min
     python tools/usual.py read GROUP OUT    that group's moments -> OUT/<CODE>-<GROUP>.npz
-    python tools/usual.py pilots OUT        pilots' reports since 2015 -> OUT/<YYYYMM>.npy (15 min, once)
-    python tools/usual.py score DIR DAYS PILOTS [LATER]     the test: months of 2023 left out in turn, and days of another year (DIR: the release
+    python tools/usual.py score DIR DAYS [LATER]    the test: months of 2023 left out in turn, and days of another year (DIR: the release
                                             "usual"; DAYS: "backtest-inputs"; LATER: days made by tools/learn_bumps.py)
-    python tools/usual.py write DIR DAYS PILOTS             site/usual/ (commit it)
+    python tools/usual.py write DIR DAYS    site/usual/ (commit it)
 
 The weather: ERA5, the European weather centre's record of the whole world by the hour since 1940 (CC BY 4.0), from Google's public copy,
 0.25 degrees, on pressure levels 25 to 50 hPa apart. One moment every STEP_H hours from 2001 to 2025, at 00, 06, 12 and 18 UTC in turn.
@@ -16,10 +15,11 @@ The model says what WTD would have shown there: how likely light and moderate (o
 the place or the date. On 2023's flights and pilots' reports it does as well as a forecast made the day before.
 Averages over 25 years need no single day to be right.
 
-What was really met (Met): from FL240 up those chances are then corrected by where airliners were shaken more often in 2023 than they say
-(tools/learn_bumps.py; the Rocky Mountains, the Alps, Italy and the Balkans most) and where pilots reported moderate or worse more often since 2015. Where
-nobody was heard, over most seas, the corrections fade to nothing. Only which places are bumpier changes: over the air really flown the
-chances are as high on average as before. What the page makes of them: usual in site/app.js.
+What was really met (Met): from FL240 up those chances are then corrected by where airliners were shaken more or less often in 2023 than
+they say (tools/learn_bumps.py): up over the Rocky Mountains, the Alps, Italy and the Balkans, down over the plains. Where nobody was heard, over most
+seas, nothing changes. Over the air really flown the chances are as high on average as before. Pilots' reports are for the test only: over the
+sea 80% of them say moderate or worse, because few write when it is smooth, so learning from them made the whole Atlantic look bumpy.
+What the page makes of them: usual in site/app.js.
 """
 import glob
 import gzip
@@ -261,26 +261,6 @@ def place(C, t, lat, lon, fl, parts=PARTS_YEAR, which=1):
 
 CELL, BANDS, SEASONS = 2, np.array((255, 285, 320, 365, 420)), 6         # degrees; the heights nearest to each of KEEP from FL240 up; two months each
 STEPS = ((9, 9, 30), (4, 9, 20), (2, 9, 15), (3, .8, 60))               # each finer than the one before: degrees, seasons (9: all year), and how many must have been shaken before it counts
-FIRST_PILOTS = 2015
-
-
-def pilots(out):
-    """Every report with a turbulence word, by month: rows [t, lat, lon, FL, said]."""
-    import back_test as bt
-    os.makedirs(out, exist_ok=True)
-    now = datetime.now(timezone.utc)
-
-    def month(y, m):
-        path = os.path.join(out, f"{y}{m:02d}.npy")
-        if os.path.exists(path) or (y, m) >= (now.year, now.month):
-            return
-        got, d = [], datetime(y, m, 1, tzinfo=timezone.utc)
-        while d.month == m:
-            got.append(bt.pilots(d))
-            d += timedelta(days=1)
-        np.save(path, np.concatenate(got))
-    with ThreadPoolExecutor(3) as ex:
-        list(ex.map(lambda a: month(*a), [(y, m) for y in range(FIRST_PILOTS, now.year + 1) for m in range(1, 13)]))
 
 
 def table(files, most=6000):
@@ -298,17 +278,6 @@ def table(files, most=6000):
     return f, s
 
 
-def said_since(folder, without=lambda ym: False, most=8000):
-    got = []
-    for f in sorted(glob.glob(os.path.join(folder, "*.npy"))):
-        if without(f[-10:-4]):
-            continue
-        p = np.load(f)
-        p = p[(p[:, 3] >= 240) & (np.abs(p[:, 1]) < 74)]
-        got.append(p[np.random.default_rng(1).permutation(len(p))[:most]])
-    return dict(zip(("t", "lat", "lon", "fl", "said"), np.concatenate(got).T))
-
-
 def around(G, deg, seasons):
     """Sums over what is near: [season, band, row, column], the same distance in every direction, a little of the bands and seasons next to it."""
     from scipy.ndimage import gaussian_filter1d as soft
@@ -324,11 +293,11 @@ def odds(v):
 
 
 class Met:
-    """How much more often one kind of witness met bumps at a place than elsewhere at the same chances C (usual) and height, as log odds."""
+    """How much more often flights were shaken at a place than elsewhere at the same chances C (usual) and height, as log odds."""
     SHAPE = (SEASONS, len(BANDS) + 1, 150 // CELL, 360 // CELL)
 
-    def __init__(self, C, q, hit):
-        X = self.sees(C, q)
+    def __init__(self, C, q):
+        X, hit = self.sees(C, q), (q["rank"] >= .95).astype(float)
         w = np.zeros(X.shape[1])
         w[0] = np.log(hit.mean() / (1 - hit.mean()))
         for _ in range(12):                                              # Newton's steps
@@ -361,19 +330,12 @@ class Met:
         return out
 
 
-def both(C, flights, said):
-    """What flights and pilots met beyond the chances C, added up."""
-    a, b = Met(C, flights, (flights["rank"] >= .95).astype(float)), Met(C, said, (said["said"] >= 2).astype(float))
-    return lambda q: a.of(q) + b.of(q)
-
-
-def score(folder, days, reports, later=None):
+def score(folder, days, later=None):
     import learn_bumps as lb
     t, p = archive(folder)
     a, b = (datetime(*d, tzinfo=timezone.utc).timestamp() for d in ((2023, 1, 15), (2024, 2, 15)))
     C = usual(t, p, (t < a) | (t > b))
     F, S = table(sorted(glob.glob(os.path.join(days, "x*.npz"))))
-    since = said_since(reports, lambda ym: "202212" <= ym <= "202401" or ym >= "202612")
 
     def tell(name, F, S, rows):
         print(f"{name}: how often a flight among the 3% shaken most stood in worse air than another (0.5: chance), by region; and a report of moderate or worse than a milder one")
@@ -385,7 +347,7 @@ def score(folder, days, reports, later=None):
     got = [np.zeros(len(q["t"])) for q in (F, S)]
     block = [(q["t"] // 86400 // 27).astype(int) for q in (F, S)]
     for k in np.unique(block[0]):                                       # four weeks at a time, and the two either side never learned from
-        f = both(C, part(F, np.abs(F["t"] // 86400 - (k * 27 + 13)) > 27), since)
+        f = Met(C, part(F, np.abs(F["t"] // 86400 - (k * 27 + 13)) > 27)).of
         for q, v, n in zip((F, S), got, block):
             v[n == k] = f(part(q, n == k))
     got = [plain(q) + v for q, v in zip((F, S), got)]
@@ -394,14 +356,14 @@ def score(folder, days, reports, later=None):
     g_ = np.minimum(9, np.argsort(np.argsort(v)) * 10 // len(v))
     print("  tenths of the air flown, smoothest first: share that shook %", [round(100 * float(hit[g_ == k].mean()), 1) for k in range(10)])
     if later:
-        f = both(C, F, since)
+        f = Met(C, F).of
         F, S = table(sorted(glob.glob(os.path.join(later, "*.npz"))), 40000)
         tell("days of another year", F, S, {"25 years of weather": (plain(F), plain(S)), "and what was met": (plain(F) + f(F), plain(S) + f(S)), "NOAA's map of the day before": (F["off"], S["off"])})
 
 
-def corrected(C, flights, said):
+def corrected(C, flights):
     """The chances C from FL240 up with what was met laid on them. Over the air flown they are as high on average as before."""
-    more, out, chance = both(C, flights, said), C.copy(), lambda o: 101 / (1 + np.exp(-o)) - .5
+    more, out, chance = Met(C, flights).of, C.copy(), lambda o: 101 / (1 + np.exp(-o)) - .5
     was, less = more(flights), []
     for k in (0, 1):
         own = place(C, flights["t"], flights["lat"], flights["lon"], flights["fl"], which=k)
@@ -422,10 +384,10 @@ def corrected(C, flights, said):
     return out
 
 
-def write(folder, days, reports):
+def write(folder, days):
     """site/usual/<part of the year>.gz: whole per cent, [light, moderate] x KEEP x rows from 75 N x columns from 180 W, every STEP_DEG degrees."""
     C, out = usual(*archive(folder)), os.path.join(HERE, "..", "site", "usual")
-    C = corrected(C, table(sorted(glob.glob(os.path.join(days, "x*.npz"))))[0], said_since(reports))
+    C = corrected(C, table(sorted(glob.glob(os.path.join(days, "x*.npz"))))[0])
     ker = np.exp(-.5 * (np.arange(-3, 4) / SMOOTH_DEG) ** 2)
     ker /= ker.sum()
     C = sum(k * np.roll(C, i - 3, -1) for i, k in enumerate(ker))
@@ -452,11 +414,9 @@ if __name__ == "__main__":
         print(json.dumps(list(range(GROUPS))))
     elif a[:1] == ["read"] and len(a) == 3:
         read(int(a[1]), a[2])
-    elif a[:1] == ["pilots"] and len(a) == 2:
-        pilots(a[1])
-    elif a[:1] == ["score"] and len(a) in (4, 5):
+    elif a[:1] == ["score"] and len(a) in (3, 4):
         score(*a[1:])
-    elif a[:1] == ["write"] and len(a) == 4:
+    elif a[:1] == ["write"] and len(a) == 3:
         write(*a[1:])
     else:
         raise SystemExit(__doc__)

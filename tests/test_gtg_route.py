@@ -1660,7 +1660,7 @@ def test_bumps_from_tracks():
 
 
 def test_usual_corrected_by_what_was_met():
-    """Where made-up flights and pilots met bumps more often than the weather says, the usual chance goes up; over a sea without any it stays."""
+    """Where made-up flights were shaken more often than the weather says, the usual chance goes up; over a sea without any it stays."""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
     import usual as us
     rng, n = np.random.default_rng(3), 60000
@@ -1669,9 +1669,9 @@ def test_usual_corrected_by_what_was_met():
     q = {"t": 1672531200 + rng.random(n) * 365 * 86400, "lat": rng.uniform(30, 50, n), "lon": rng.uniform(-120, -70, n), "fl": rng.uniform(290, 400, n)}
     rough = np.abs(q["lon"] + 108) < 5                                                      # the mountains
     hit = rng.random(n) < np.where(rough, .2, .03)
-    new = us.corrected(C, {**q, "rank": np.where(hit, 1., 0.)}, {**q, "said": np.where(hit, 2, 0)})
+    new = us.corrected(C, {**q, "rank": np.where(hit, 1., 0.)})
     at = lambda la, lo, fl: new[12, :, us.KEEP.index(fl), us.ROWS.tolist().index(la), us.COLS.tolist().index(lo)]
-    assert at(40, -108, 340)[1] > 30 > 10 > at(40, -85, 340)[1], (at(40, -108, 340), at(40, -85, 340))
+    assert at(40, -108, 340)[1] > 20 > 10 > at(40, -85, 340)[1], (at(40, -108, 340), at(40, -85, 340))
     assert (np.abs(at(-30, 80, 340) - (25, 10)) < 2.5).all() and (at(40, -108, 180) == (25, 10)).all()    # no witnesses; below FL240
     assert abs(us.place(new, q["t"], q["lat"], q["lon"], q["fl"]).mean() - 10) < 1 and (new[:, 0] >= new[:, 1]).all()
 
