@@ -96,10 +96,15 @@ def write_run(dst, made, run, shift, low_levels=False):
     return index
 
 
+def few(folder, names):
+    """Of the streets round airports (many files, copied for every check) only those of the airport looked at close up."""
+    return [n for n in names if os.path.basename(folder) == "streets" and n != "NRT.gz"]
+
+
 def main(out):
     root = os.path.join(out, "WTD")
     shutil.rmtree(out, ignore_errors=True)
-    shutil.copytree(os.path.join(HERE, "..", "..", "site"), root)
+    shutil.copytree(os.path.join(HERE, "..", "..", "site"), root, ignore=few)
     stamp(root, "2030-01-14T00:00:00+00:00")
     runs = {"A": write_run(os.path.join(out, "runs", "A"), T0, T0 - timedelta(hours=6), 0),
             "B": write_run(os.path.join(out, "runs", "B"), T0 + timedelta(hours=6), T0, 12)}
