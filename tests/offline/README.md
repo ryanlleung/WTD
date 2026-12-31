@@ -23,6 +23,7 @@ node tests/offline/flight_clock.js http://127.0.0.1:8765                  # GPS 
 node tests/offline/one_screen.js http://127.0.0.1:8765 /tmp/wtd-out        # the one-screen layout at five sizes, views, sheets, every control pressed
 node tests/offline/flight_numbers.js http://127.0.0.1:8765 /tmp/wtd-offline /tmp/wtd-out   # the flight search: airports, whole cities, countries, flights by airline, a number
 node tests/offline/aircraft.js http://127.0.0.1:8765 /tmp/wtd-offline /tmp/wtd-out   # the aircraft card
+node tests/offline/airport_zoom.js /tmp/wtd-out LHR,JFK,HND               # not a check: the airport map at eleven widths side by side, to judge how it zooms in (needs the network)
 node tests/offline/globe_warnings.js http://127.0.0.1:8765 /tmp/wtd-out     # 60 made-up warnings: none blinks while the globe is still, turned or zoomed
 node tests/offline/globe_zoom.js http://127.0.0.1:8765                    # the globe zooms in as far as the flat map, on the fingers; route and world buttons; its view is kept
 node tests/offline/hour_labels.js http://127.0.0.1:8765                   # the +3h labels: turning the globe swaps none, zooming in only adds

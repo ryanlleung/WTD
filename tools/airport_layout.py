@@ -489,7 +489,7 @@ OTHERS = re.compile(r"\bvv?ip\b|business|general aviation|aviation général|avi
                     r"\bjets?\b|royal|executive|aero ?club|signature|hangar|tower|remote|helic|helik|heliport|bristow|\bchc\b|\bnhv\b|petrobras|aramco|ongc|hydro-qu|intel corp|"
                     r"government|temrinal|presid|regierung|emiri|militar|\bamc\b|usaf|norfolk|squadron|autoridades|quân|tango|janet|cruise|contrôle|"
                     r"bridge|\blink\b|liaison|connect|starwalk|flags|greeters|customs|ticket|baggage|luggage|check-in|rental|parking|\bbus|conexi|pasarela|passerelle|"
-                    r"\bold\b|former|original|vecchio|velho|moderni|extension|extention|\bterminal \d{3}|\bb420\b|airail|operations", re.I)
+                    r"\bold\b|former|original|vecchio|velho|moderni|extension|extention|\bterminal \d{3}|\bb420\b|airail|operations|^t3ib$", re.I)
 
 
 WORDS = ("schengen", "non-schengen", "north", "south", "east", "west")
@@ -587,6 +587,7 @@ def build(o, ground, buildings):
 
 
 WORLD, AIRPORTS = {}, {}
+SHUT = {("LHR", "Terminal 1")}             # closed to passengers, still named on the map
 
 
 def write_one(a):
@@ -594,6 +595,8 @@ def write_one(a):
     j = build(AIRPORTS[code], WORLD["ground"], WORLD["buildings"])
     if not j:
         return 0
+    for t in j["t"]:
+        t[0] = "" if (code, t[0]) in SHUT else t[0]
     b = gzip.compress(json.dumps(j, ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0)
     with open(os.path.join(folder, code + ".gz"), "wb") as f:
         f.write(b)

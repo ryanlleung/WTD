@@ -1,5 +1,5 @@
-"""Streets, railways and larger buildings round each airport, for the Airports sheet's map zoomed in, so that the detail doesn't stop at
-the airport's fence. Run by hand, as it reads some 100 GB and streets rarely change:
+"""Small streets and larger buildings round each airport, for the Airports sheet's map zoomed in, so that the detail doesn't stop at
+the airport's fence. The larger roads, railways and water come from tools/airport_ground.py. Run by hand, as it reads some 100 GB and streets rarely change:
 
     python tools/airport_streets.py read WORK      (needs numpy, pyarrow and shapely; a new WORK folder each time)
     python tools/airport_streets.py write WORK site/streets [HKG,NRT]
@@ -9,8 +9,7 @@ Overture has from anyone else are left out, so OpenStreetMap is the only credit 
 
 site/streets/<code>.gz is gzipped JSON, REACH metres each way. Places are in steps of q metres east and north of the airport's middle
 (rwgeo's origin); a line is its first place, then steps from one place to the next:
-  s [[class, x, y, dx, dy, ...]]        streets: 0 motorway and trunk, 1 primary and secondary, 2 tertiary, 3 the rest
-  l [[x, y, dx, dy, ...]]               railways
+  s [[3, x, y, dx, dy, ...]]            streets smaller than tertiary roads (3: their class)
   b [[x, y, dx, dy, ...]]               outlines of buildings of BIG square metres or more
 Left out: service roads, footpaths, stubs of small streets and whatever runs in a tunnel. An airport without any streets has no file.
 """
@@ -33,8 +32,7 @@ import airport_places as places  # noqa: E402
 import airport_terrain  # noqa: E402
 
 REACH, Q, BIG = 7500, 4, 800               # metres each way from the airport; the step places are rounded to; square metres
-KIND = {"motorway": 0, "trunk": 0, "primary": 1, "secondary": 1, "tertiary": 2, "residential": 3, "living_street": 3, "unclassified": 3}
-RAILS = {"standard_gauge", "narrow_gauge", "broad_gauge", "light_rail", "monorail", "unknown"}
+KIND = {"residential": 3, "living_street": 3, "unclassified": 3}
 SPOTS, WORK = {}, ""
 
 
@@ -70,7 +68,7 @@ def read_file(a):
         x0, y0, x1, y1 = (b.field(k).to_numpy(zero_copy_only=False).astype("f8") for k in ("xmin", "ymin", "xmax", "ymax"))
         if roads:
             sub, cls = (np.array(t[k].cast(pa.string()).to_pylist(), object) for k in ("subtype", "class"))
-            good = ((sub == "road") & np.isin(cls.astype(str), list(KIND))) | ((sub == "rail") & np.isin(cls.astype(str), list(RAILS)))
+            good = (sub == "road") & np.isin(cls.astype(str), list(KIND))
         else:
             s = t["sources"].combine_chunks()
             good = (x1 - x0) * np.cos(np.radians(y0)) * 111320 * (y1 - y0) * 110574 > BIG
@@ -80,15 +78,15 @@ def read_file(a):
         if not near:
             continue
         ix = np.unique(np.concatenate(list(near.values())))
-        t = f.read_row_group(g, columns=["geometry"] + (["road_flags", "rail_flags"] if roads else [])).take(pa.array(ix))
+        t = f.read_row_group(g, columns=["geometry"] + (["road_flags"] if roads else [])).take(pa.array(ix))
         geo = shapely.from_wkb(t["geometry"].to_numpy(zero_copy_only=False))
-        flags = [x or y for x, y in zip(t["road_flags"].to_pylist(), t["rail_flags"].to_pylist())] if roads else None
+        flags = t["road_flags"].to_pylist() if roads else None
         for c, n in near.items():
             la, lo, kx, ky = SPOTS[c]
             at = np.searchsorted(ix, n)
             m = shapely.transform(geo[at], lambda p: (p - [lo, la]) * [kx, ky])
             if roads:
-                kept.setdefault(c, []).extend((KIND.get(cls[i], 3) if sub[i] == "road" else 4, shapely.to_wkb(p)) for i, j, q in zip(n, at, m) for p in above(q, flags[j]))
+                kept.setdefault(c, []).extend((3, shapely.to_wkb(p)) for i, j, q in zip(n, at, m) for p in above(q, flags[j]))
             else:
                 m = shapely.simplify(m[shapely.area(m) >= BIG], Q)
                 kept.setdefault(c, []).extend((5, w) for w in shapely.to_wkb(m))
@@ -129,22 +127,20 @@ def write_one(a):
                 except EOFError:
                     break
     kind, geo = np.array([r[0] for r in rows]), shapely.from_wkb([r[1] for r in rows])
-    out = {"q": Q, "s": [], "l": [], "b": []}
-    for k in range(5):
-        g = geo[kind == k]
-        if not len(g):
-            continue
+    out = {"q": Q, "s": [], "b": []}
+    g = geo[kind == 3]
+    if len(g):
         m = shapely.simplify(shapely.line_merge(shapely.union_all(shapely.intersection(g, box))), 6, preserve_topology=False)
         for p in shapely.get_parts(m):
-            if p.geom_type == "LineString" and p.length > (40, 40, 40, 90, 200)[k] and (z := steps(p.coords)):
-                (out["l"] if k == 4 else out["s"]).append(z if k == 4 else [k, *z])
+            if p.geom_type == "LineString" and p.length > 90 and (z := steps(p.coords)):
+                out["s"].append([3, *z])
     g = geo[kind == 5]
     g = g[shapely.area(g) >= BIG]
     for p in shapely.get_parts(g[shapely.intersects(g, box)]):
         z = steps(p.exterior.coords[:-1]) if p.geom_type == "Polygon" and not p.is_empty else None
         if z and len(z) > 5 and max(map(abs, p.bounds)) < REACH + 3000:        # not one drawn right across the country
             out["b"].append(z)
-    if not out["s"]:
+    if not (out["s"] or out["b"]):
         return code, 0
     b = gzip.compress(json.dumps(out, separators=(",", ":")).encode(), 9, mtime=0)
     with open(os.path.join(to, code + ".gz"), "wb") as f:

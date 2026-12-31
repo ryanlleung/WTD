@@ -1522,14 +1522,14 @@ function rwySet(n, end) {                  // fly this runway end; the suggested
   S.rwy = w; save("wtd:state", S); render();
 }
 // The routes' map moved by hand: how far its middle is from the fitted one's (metres east, north) and how much closer, until another
-// page or runway is opened. at: the view last drawn { s0 its scale when fitted, W, H, st the scale where streets fill it }; draw: draws it again.
+// page or runway is opened. at: the view last drawn { s0 its scale when fitted, W, H, ground: there is a file of it }; draw: draws it again.
 const APM = { k: "", z: 1, x: 0, y: 0, at: null, draw: null, raf: 0 };
 const apMoved = () => APM.z !== 1 || APM.x !== 0 || APM.y !== 0;
 function apMove(dx, dy, f, px, py) {       // by dx, dy pixels, then f times closer about the point px, py
   const a = APM.at; if (!a) return;
-  const s = a.s0 * APM.z, at = [a.lim(APM.x, a.W / 2) + (px - a.W / 2) / s, a.lim(APM.y, a.H / 2) - (py - a.H / 2) / s], edge = AP_ST - AP_ST_FADE / 2;
-  const far = f > 1 && a.st && Math.max(Math.abs(at[0]), Math.abs(at[1])) > edge;   // no closer where there are no streets, or the map would be empty there
-  const z = Math.max(a.z0 / a.s0, Math.min(far ? Math.max(APM.z, 0.7 * a.st / a.s0) : Math.max(1, AP_NEAR / a.s0), APM.z * f)), k = 1 / s - 1 / (a.s0 * z), to = (v, half) => a.st && a.s0 * z > 1.2 * a.st ? Math.max(Math.abs(v), edge - 0.8 * half / a.s0 / z, 0) : AP_REACH, tx = to(APM.x, a.W / 2), ty = to(APM.y, a.H / 2);
+  const s = a.s0 * APM.z, z = Math.max(a.z0 / a.s0, Math.min(Math.max(1, AP_NEAR / a.s0), APM.z * f)), k = 1 / s - 1 / (a.s0 * z);
+  // the closer in, the nearer to the airport the detail ends: the view slides back to where there is some instead of stopping the zoom
+  const r = a.ground ? apReach(Math.max(a.W, a.H) / a.s0 / z) : AP_REACH, tx = Math.max(0, r - a.W / 2 / a.s0 / z), ty = Math.max(0, r - a.H / 2 / a.s0 / z);
   APM.x = Math.max(-tx, Math.min(tx, a.lim(APM.x, a.W / 2) - dx / s + (px - a.W / 2) * k)); APM.y = Math.max(-ty, Math.min(ty, a.lim(APM.y, a.H / 2) + dy / s - (py - a.H / 2) * k)); APM.z = z;
   if (!APM.raf) APM.raf = requestAnimationFrame(() => { APM.raf = 0; if (APM.draw) APM.draw(); });
 }
@@ -1673,58 +1673,74 @@ function apLayout(code) {
   }).catch(() => { setTimeout(() => LAY.delete(code), 30000); });
   return null;
 }
-// Streets, railways and larger buildings within AP_ST metres of an airport (tools/airport_streets.py): streets/<code>.gz, wanted only close in.
-// In squares of 3 km, so that only those on screen are drawn: { x0, y0, x1, y1, s: streets by class, l: railways, b: buildings, as shapes }
-const STR = new Map(), AP_ST = 7500, AP_ST_FADE = 1200;
-function apStreets(code) {
-  const t = STR.get(code); if (t) return t.cells ? t : null;
-  STR.set(code, {});
-  apFile("streets", code).then(j => {
-    if (!j) return;
-    const q = j.q, run = apRun(q), by = new Map();
-    const cell = (a, from) => {
-      let x = 0, y = 0, x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = from; i < a.length; i += 2) { x += a[i]; y += a[i + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-      const k = Math.round((x0 + x1) * q / 6000) + "," + Math.round((y0 + y1) * q / 6000); let c = by.get(k);
-      if (!c) by.set(k, c = { x0: 1e9, y0: 1e9, x1: -1e9, y1: -1e9, s: [0, 0, 0, 0].map(() => new Path2D()), l: new Path2D(), b: new Path2D() });
-      c.x0 = Math.min(c.x0, x0 * q); c.y0 = Math.min(c.y0, y0 * q); c.x1 = Math.max(c.x1, x1 * q); c.y1 = Math.max(c.y1, y1 * q); return c;
-    };
-    for (const a of j.s) run(cell(a, 1).s[a[0]], a, 1);
-    for (const a of j.l) run(cell(a, 0).l, a, 0);
-    for (const a of j.b) { const c = cell(a, 0); run(c.b, a, 0); c.b.closePath(); }
-    for (const k of STR.keys()) if (STR.size > 2 && k !== code) STR.delete(k);
-    STR.set(code, { cells: [...by.values()] }); drawAirportsSoon();
-  }).catch(() => { setTimeout(() => STR.delete(code), 30000); });
+// The ground at views 5 to 50 km wide (tools/airport_ground.py): ground/<code>.gz, AP_MID metres each way, and closer in the small streets
+// and larger buildings within AP_ST metres (tools/airport_streets.py): streets/<code>.gz. In squares, so that only those on screen are drawn:
+// { x0, y0, x1, y1, <layer>: its shape }. Each file is fetched when a view comes near it.
+const GRD = new Map(), STR = new Map(), AP_MID = 25000, AP_ST = 7500, AP_ST_FADE = 1200;
+function apCells(q, size, sets) {           // sets: [layer, lines or shapes as steps of q metres, closed]
+  const by = new Map();
+  for (const [name, list, from, closed] of sets) for (const a of list) {
+    const rings = closed === 2 ? a : [a]; let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    { const r = rings[0]; let x = 0, y = 0; for (let i = from; i < r.length; i += 2) { x += r[i]; y += r[i + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
+    const k = Math.round((x0 + x1) * q / 2 / size) + "," + Math.round((y0 + y1) * q / 2 / size), layer = typeof name === "string" ? name : name[a[0]]; let c = by.get(k); if (!layer) continue;
+    if (!c) by.set(k, c = { x0: 1e9, y0: 1e9, x1: -1e9, y1: -1e9 });
+    c.x0 = Math.min(c.x0, x0 * q); c.y0 = Math.min(c.y0, y0 * q); c.x1 = Math.max(c.x1, x1 * q); c.y1 = Math.max(c.y1, y1 * q);
+    const P = c[layer] || (c[layer] = new Path2D()); for (const r of rings) { apRun(q)(P, r, from); if (closed) P.closePath(); }
+  }
+  return [...by.values()];
+}
+function apGet(map, dir, code, make) {      // the file once it is here, else null; gone: there is none
+  const t = map.get(code); if (t) return t.cells ? t : null;
+  map.set(code, {});
+  apFile(dir, code).then(j => { if (!j) { map.set(code, { gone: true }); return; } for (const k of map.keys()) if (map.size > 2 && k !== code) map.delete(k); map.set(code, make(j)); drawAirportsSoon(); }).catch(() => { setTimeout(() => map.delete(code), 30000); });
   return null;
 }
-// They are kept as a picture somewhat larger than the view, or a drag would draw thousands of lines each time. Zooming stretches it
-// at first; it is drawn again when it is off by a third, when the view leaves it, and sharp once the fingers rest.
-let ASP = null;
-function apStreetsPic(code, cells, s, x, y, W, H, d) {
-  const look = [code, css("--street"), W, H, d].join(), hw = W / 2 / s, hh = H / 2 / s, a = ASP, out = (v, h, c, k) => Math.min(v + h, AP_ST) > c + k + 1 || Math.max(v - h, -AP_ST) < c - k - 1;
-  clearTimeout(apStreetsPic.t);
+const apGround = code => apGet(GRD, "ground", code, j => ({ cells: apCells(j.q, 6000, [["u", j.u, 0, 2], ["s", j.s, 0, 2], ["w", j.w, 0, 2], ["v", j.v, 0, 0], [["r0", "r1", "r2", "r3", "r4"], j.r, 1, 0], ["l", j.l, 0, 0]]), names: j.n.map(([n, v, x, y]) => ({ k: v >= 4 ? "t" : "d", n, x: x * j.q, y: y * j.q, v })) }));
+const apStreets = code => apGet(STR, "streets", code, j => ({ cells: apCells(j.q, 3000, [[["", "", "", "s"], j.s, 1, 0], ["b", j.b, 0, 1]]) }));
+const apReach = L => { const mix = (a, b, l0, l1) => a * (b / a) ** Math.max(0, Math.min(1, Math.log(l0 / L) / Math.log(l0 / l1))); return L > 2 * AP_ST ? mix(AP_REACH, AP_MID, 3 * AP_MID, 2 * AP_ST) : mix(AP_MID, AP_ST, 2 * AP_ST, AP_ST); };   // how far from the airport a view L metres long may show
+// What is on the ground is kept as a picture somewhat larger than the view, or a drag would draw thousands of lines each time. Zooming
+// stretches it a little at first; it is drawn again when it is off by a third, when the view leaves it, and sharp once the fingers rest.
+let ASP = null, ASP2 = null;
+function apGroundPic(code, s, x, y, W, H, d, on) {
+  const look = [code, css("--street"), css("--town"), W, H, d, on.pl ? on.pl.id : 0, !!on.gr, !!on.str, !!on.ly].join(), hw = W / 2 / s, hh = H / 2 / s, a = ASP, out = (v, h, c, k) => Math.min(v + h, AP_REACH) > c + k + 1 || Math.max(v - h, -AP_REACH) < c - k - 1;
+  clearTimeout(apGroundPic.t);
   if (a && a.look === look && Math.abs(Math.log(a.s / s)) < 0.3 && !out(x, hw, a.x, a.hw) && !out(y, hh, a.y, a.hh)) {
-    if (a.s !== s) apStreetsPic.t = setTimeout(() => { if (ASP) ASP.s = 0; drawAirportsSoon(); }, 180);
+    if (a.s !== s) apGroundPic.t = setTimeout(() => { if (ASP) ASP.s = 0; drawAirportsSoon(); }, 180);
     return a;
   }
-  const q = ASP = { look, s, x, y, hw: 1.5 * hw, hh: 1.5 * hh, cv: a ? a.cv : document.createElement("canvas") }, w = Math.round(2 * q.hw * s * d), h = Math.round(2 * q.hh * s * d), k = d * s;
-  if (q.cv.width !== w || q.cv.height !== h) { q.cv.width = w; q.cv.height = h; }
-  const g = q.cv.getContext("2d"), x0 = x - q.hw, x1 = x + q.hw, y0 = y - q.hh, y1 = y + q.hh; g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = "source-over"; g.clearRect(0, 0, w, h); g.setTransform(k, 0, 0, -k, -x0 * k, y1 * k);
-  apStreetsDraw(g, cells.filter(c => c.x1 > x0 && c.x0 < x1 && c.y1 > y0 && c.y0 < y1), s);
-  g.globalCompositeOperation = "destination-in";      // thinning out towards their edge
-  for (const e of [[-AP_ST, 0, AP_ST, 0], [0, -AP_ST, 0, AP_ST]]) { const r = g.createLinearGradient(...e), f = AP_ST_FADE / 2 / AP_ST; r.addColorStop(0, "transparent"); r.addColorStop(f, "#000"); r.addColorStop(1 - f, "#000"); r.addColorStop(1, "transparent"); g.fillStyle = r; g.fillRect(x0, y0, x1 - x0, y1 - y0); }
+  const q = ASP = { look, s, x, y, hw: 1.4 * hw, hh: 1.4 * hh, cv: a ? a.cv : document.createElement("canvas") }, w = Math.round(2 * q.hw * s * d), h = Math.round(2 * q.hh * s * d);
+  apGroundDraw(q, w, h, d * s, s, Math.max(W, H) / s, on);
   return q;
 }
-function apStreetsDraw(g, cells, s) {     // the ground's own axes are set on g
-  const up = (a, b) => Math.max(0, Math.min(1, (s - a) / (b - a))), w = (m, px) => Math.max(m, px / s); g.lineCap = "round"; g.lineJoin = "round";
-  const each = (al, f) => { if (al <= 0) return; g.globalAlpha = al; for (const c of cells) f(c); };
-  g.fillStyle = css("--block"); each(up(0.04, 0.08), c => g.fill(c.b));
-  g.strokeStyle = css("--street");
-  g.lineWidth = w(6, 0.7); each(up(0.02, 0.06), c => g.stroke(c.s[3]));
-  g.lineWidth = w(8, 1.1); each(1, c => g.stroke(c.s[2]));
-  g.strokeStyle = css("--rail"); g.lineWidth = w(3, 1); each(1, c => g.stroke(c.l));
-  g.strokeStyle = css("--road"); g.lineWidth = w(10, 1.3); each(0.6, c => g.stroke(c.s[1]));
-  g.lineWidth = w(13, 2); each(1, c => g.stroke(c.s[0]));
-  g.globalAlpha = 1;
+// Everything comes in little by little as the view gets smaller, each thing from one file at a time. L: the view's longer side in metres.
+function apGroundDraw(q, w, h, k, s, L, { pl, gr, str, ly }) {
+  const x0 = q.x - q.hw, x1 = q.x + q.hw, y0 = q.y - q.hh, y1 = q.y + q.hh, start = cv => { if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; } const g = cv.getContext("2d"); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = "source-over"; g.globalAlpha = 1; g.clearRect(0, 0, w, h); g.setTransform(k, 0, 0, -k, -x0 * k, y1 * k); g.lineCap = "round"; g.lineJoin = "round"; return g; };
+  const g = start(q.cv), up = (a, b) => Math.max(0, Math.min(1, Math.log(a * 1000 / L) / Math.log(a / b))), px = (a, b, t) => (a + (b - a) * t) / s, mid = !!gr && L < 2.6 * AP_MID, seen = c => c.x1 > x0 && c.x0 < x1 && c.y1 > y0 && c.y0 < y1, cells = mid ? gr.cells.filter(seen) : [];
+  const box = f => { g.save(); g.beginPath(); g.rect(-AP_MID, -AP_MID, 2 * AP_MID, 2 * AP_MID); g.clip(); f(); g.restore(); }, rest = (f, lap = 0) => { if (!pl) return; g.save(); if (mid) { const e = AP_MID - lap; g.beginPath(); g.rect(x0, y0, x1 - x0, y1 - y0); g.rect(-e, -e, 2 * e, 2 * e); g.clip("evenodd"); } f(pl.paths); g.restore(); };
+  const fill = (c, name) => { g.fillStyle = css(name); if (c) for (const o of cells) if (o[c]) g.fill(o[c], "evenodd"); }, line = (c, wide, al = 1) => { if (al <= 0) return; g.globalAlpha = al; g.lineWidth = wide; for (const o of cells) if (o[c]) g.stroke(o[c]); g.globalAlpha = 1; };
+  if (mid && L < 2 * AP_MID) { box(() => fill("u", "--town")); rest(p => { g.fillStyle = css("--town"); g.fill(p.u, "evenodd"); }); } else if (pl) { g.fillStyle = css("--town"); g.fill(pl.paths.u, "evenodd"); }
+  if (ly && s > AP_LAY) { g.fillStyle = css("--land"); g.globalAlpha = Math.min(1, s / AP_LAY - 1); for (const P of ly.paths.b) g.fill(P, "evenodd"); g.globalAlpha = 1; }
+  // one colour for all water; the edge keeps a wide river at least as wide as its line
+  const wet = px(1.6, 2.4, up(90, 15)); g.strokeStyle = css("--sea"); g.fillStyle = css("--sea");
+  rest(p => { if (p.s) g.fill(p.s, "evenodd"); g.fill(p.w, "evenodd"); g.lineWidth = wet; g.stroke(p.w); g.stroke(p.v); }, 2 / s);   // a little over the edge, or it shows as a line
+  if (mid) box(() => { fill("s", "--sea"); fill("w", "--sea"); g.strokeStyle = css("--sea"); line("w", 0.8 / s); line("v", wet); });
+  const small = str ? up(17, 10) : 0;
+  if (small) {                              // small streets and buildings, thinning out towards their edge
+    const near = str.cells.filter(seen), o = start((ASP2 = ASP2 || document.createElement("canvas"))), blocks = up(12, 7);
+    if (blocks) { o.globalAlpha = blocks; o.fillStyle = css("--block"); for (const c of near) if (c.b) o.fill(c.b); }
+    o.globalAlpha = small; o.strokeStyle = css("--street"); o.lineWidth = Math.max(6, px(0.4, 0.9, up(17, 8))); for (const c of near) if (c.s) o.stroke(c.s);
+    o.globalAlpha = 1; o.globalCompositeOperation = "destination-in";
+    for (const e of [[-AP_ST, 0, AP_ST, 0], [0, -AP_ST, 0, AP_ST]]) { const r = o.createLinearGradient(...e), f = AP_ST_FADE / 2 / AP_ST; r.addColorStop(0, "transparent"); r.addColorStop(f, "#000"); r.addColorStop(1 - f, "#000"); r.addColorStop(1, "transparent"); o.fillStyle = r; o.fillRect(x0, y0, x1 - x0, y1 - y0); }
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(ASP2, 0, 0); g.restore();
+  }
+  const main = Math.max(13, px(1.5, 2.4, up(90, 15)));
+  rest(p => { g.strokeStyle = css("--road"); [1, 0.6, 0.45].forEach((f, i) => { g.globalAlpha = i ? 0.7 : 1; g.lineWidth = main * f; g.stroke(p.r[i]); }); });
+  if (mid) box(() => {
+    g.strokeStyle = css("--street"); line("r3", Math.max(8, px(0.5, 1.3, up(30, 12))), up(30, 20));
+    g.strokeStyle = css("--rail"); line("l", Math.max(3, 1 / s), up(36, 22));
+    g.strokeStyle = css("--road"); line("r4", Math.max(6, px(0.5, 1.1, up(20, 8))), 0.8 * up(20, 13));
+    line("r2", Math.max(9, px(0.5, 1.3, up(48, 14))), 0.6 * up(48, 32)); line("r1", Math.max(11, px(0.6, 1.7, up(72, 14))), 0.8 * up(72, 46)); line("r0", main);
+  });
 }
 function apPlaces(code) {
   const t = PLC.get(code); if (t) return t.paths ? t : null;
@@ -1732,7 +1748,8 @@ function apPlaces(code) {
   apFile("places", code).then(j => {
     if (!j) return;
     const q = j.q, run = apRun(q);
-    const paths = { r: [new Path2D(), new Path2D(), new Path2D()], w: new Path2D(), v: new Path2D(), u: new Path2D() }, names = [];
+    const paths = { r: [new Path2D(), new Path2D(), new Path2D()], w: new Path2D(), v: new Path2D(), u: new Path2D(), s: j.s ? new Path2D() : null }, names = [];
+    for (const a of j.s || []) for (const h of a) { run(paths.s, h, 0); paths.s.closePath(); }
     for (const a of j.r) run(paths.r[a[0]], a, 1);
     for (const a of j.u) for (const h of a) { run(paths.u, h, 0); paths.u.closePath(); }
     for (const a of j.w) { for (const h of a.slice(3)) { run(paths.w, h, 0); paths.w.closePath(); } if (a[0]) names.push({ k: "w", n: a[0], x: a[1] * q, y: a[2] * q, v: 4 }); }
@@ -1745,28 +1762,29 @@ function apPlaces(code) {
     j.p.forEach(([n, v, x, y], i) => names.push({ k: "p", n: `${n}  ${v.toLocaleString("en")} ft`, x: x * q, y: y * q, v: i < 2 ? 4.9 : i < 8 ? 3.9 : 3.3 }));
     names.sort((a, b) => b.v - a.v);
     for (const k of PLC.keys()) if (PLC.size > 4 && k !== code) PLC.delete(k);
-    PLC.set(code, { paths, names }); drawAirportsSoon();
+    PLC.set(code, { paths, names, id: code }); drawAirportsSoon();
   }).catch(() => { setTimeout(() => PLC.delete(code), 30000); });
   return null;
 }
-// The names that fit at a scale (px a metre), chosen on the ground, so none comes or goes while the map is dragged; more as it is zoomed in.
-function apNames(t, g, sc, busy) {
-  const key = sc.toFixed(7) + t.names.length; if (t.sel && t.sel.key === key) return t.sel;
-  const put = busy.map(b => [b[0] * sc - b[2], b[1] * sc - b[2], b[0] * sc + b[2], b[1] * sc + b[2]]), sel = [], air = Math.max(4, Math.min(26, 0.07 / sc)); g.font = "12px B612,system-ui,sans-serif";
-  for (const a of t.names) {
-    const w = g.measureText(a.n).width, x = a.x * sc, y = -a.y * sc, dot = a.k === "t" || a.k === "p", b = dot ? [x - 4, y - 8, x + w + 8, y + 8] : [x - w / 2, y - 8, x + w / 2, y + 8];
-    if (put.some(o => b[0] - air < o[2] && b[2] + air > o[0] && b[1] - air * 0.6 < o[3] && b[3] + air * 0.6 > o[1])) continue;
-    put.push(b); sel.push(a);
-  }
-  sel.key = key; return t.sel = sel;
+// The names on the map, the most important first: towns, terminals, districts, gates. Each gets the scale (px a metre) from which it
+// shows, worked out once on the ground: where it no longer touches a more important one that is there too. So zooming in only
+// ever adds names, and none comes or goes while the map is dragged. { k, n, x, y, v, from: not before that scale } -> a.at
+function apNames(g, sets, air0) {
+  const all = [], put = []; g.font = "12px B612,system-ui,sans-serif";
+  for (const a of sets.flat()) if (!all.some(o => o.n === a.n && Math.hypot(o.x - a.x, o.y - a.y) < 4000)) all.push(a);
+  const w = all.map(a => { const v = g.measureText(a.n).width, dot = a.k === "t" || a.k === "p"; return dot ? [-4, v + 8] : [-v / 2, v / 2]; });
+  const hit = (i, j, s) => { const air = Math.max(4, Math.min(26, 0.07 / s)) * (all[i].k === "d" ? 1.7 : 1), dx = (all[i].x - all[j].x) * s, dy = Math.abs(all[i].y - all[j].y) * s; return dy < 16 + 0.6 * air && dx + w[i][0] - air < w[j][1] && dx + w[i][1] + air > w[j][0]; };
+  all.forEach((a, i) => {
+    let s = a.from || 0.0005; const h = a.k === "h" || a.k === "g";
+    if (!h && air0) { const r = Math.hypot(a.x, a.y); if (r * s < 30) s = Math.min(1, 30 / Math.max(1, r)); }     // clear of the airport itself
+    for (const j of put) { if (s > AP_NEAR) break; const from = Math.max(s, all[j].at); if (!hit(i, j, from)) continue; let lo = from, hi = 1; if (hit(i, j, hi)) { s = 9; break; } for (let n = 0; n < 10; n++) { const m = Math.sqrt(lo * hi); if (hit(i, j, m)) lo = m; else hi = m; } s = hi; }
+    if (s <= AP_NEAR) { put.push(i); a.at = s; }
+  });
+  return put.map(i => all[i]);
 }
-// What can have a name at a scale: closer in the terminals come before towns, then the gates.
-function apLabels(pl, ly, sc) {
-  const step = !ly || sc <= 2 * AP_LAY ? 0 : sc < 0.12 ? 1 : 2, o = ly || pl, key = step + (pl ? "p" : "");
-  if (!o.lists || o.of !== pl) { o.lists = {}; o.of = pl; }
-  return o.lists[key] || (o.lists[key] = { names: [...(step ? ly.names.filter(a => a.k === "h") : []), ...(pl ? pl.names : []), ...(step > 1 ? ly.names.filter(a => a.k === "g") : [])] });
-}
-const AP_NEAR = 0.5, AP_LAY = 0.012;       // px a metre: closest in, where gates can be told apart; and from where the airport's layout comes in
+const apSets = (pl, gr, ly) => [pl ? pl.names.filter(a => a.k !== "i" || Math.hypot(a.x, a.y) > 5000) : [], ly ? ly.names.filter(a => a.k === "h").map(a => ({ ...a, from: 2 * AP_LAY })) : [], gr ? gr.names.map(a => ({ ...a, from: a.v >= 4 ? 0.008 : a.v >= 2.5 ? 0.014 : a.v >= 2 ? 0.02 : 0.03 })) : [], ly ? ly.names.filter(a => a.k === "g").map(a => ({ ...a, from: 0.12 })) : []];
+let APN = null;                            // the names worked out last { pl, gr, ly, list }
+const AP_NEAR = 0.5, AP_LAY = 0.016;       // px a metre: closest in, where gates can be told apart; and from where the airport's layout comes in
 const AP_REACH = 88000;                    // metres each way with roads, towns and fine terrain (90 km in the files): the view stays inside
 function apView(cv, p, pts) {
   const [g, W, H] = sizeCanvas(cv); if (!(W > 0 && H > 0)) return null;
@@ -1775,27 +1793,17 @@ function apView(cv, p, pts) {
   APM.at = { s0, z0, W, H, lim }; const cx = lim(APM.x, W / 2), cy = lim(APM.y, H / 2), ox = W / 2 - cx * s, oy = H / 2 + cy * s, kx = p.kx * s, ky = p.ky * s;
   const X = x => ox + x * s, Y = y => oy - y * s, m = (la, lo) => [(((lo - p.o[1] + 540) % 360) - 180) * p.kx, (la - p.o[0]) * p.ky];
   const box = [1 / ky, p.o[1] - ox / kx, p.o[1] + (W - ox) / kx, p.o[0] - (H - oy) / ky, p.o[0] + oy / ky], tf = shift => g.transform(kx, 0, 0, -ky, ox + (shift - p.o[1]) * kx, oy + p.o[0] * ky);
-  g.fillStyle = css("--sea"); g.fillRect(0, 0, W, H); g.fillStyle = css("--land"); landFill(g, ...box, tf);
+  const pl = apPlaces(p.code), ly = apLayout(p.code), L = Math.max(W, H) / s, gr = L < 4 * AP_MID ? apGround(p.code) : (GRD.get(p.code) || {}).cells ? GRD.get(p.code) : null, str = L < 3 * AP_ST ? apStreets(p.code) : null, seen = ly ? Math.max(0, Math.min(1, s / AP_LAY - 1)) : 0;
+  APM.at.ground = !(GRD.get(p.code) || {}).gone;
+  if (pl && pl.paths.s) { g.fillStyle = css("--land"); g.fillRect(0, 0, W, H); } else { g.fillStyle = css("--sea"); g.fillRect(0, 0, W, H); g.fillStyle = css("--land"); landFill(g, ...box, tf); }
   if (ov("terrain")) {
     terrFill("air", g, ...box, tf);
     const t = apTerr(p.code);              // finer round the airport, over the map's own
     if (t) { g.imageSmoothingQuality = "high"; g.drawImage(terrShade(t), 1, 1, t.n, t.n, X(-t.m), Y(t.m), 2 * t.m * s, 2 * t.m * s); }
   }
-  const pl = apPlaces(p.code), ly = apLayout(p.code), seen = ly ? Math.max(0, Math.min(1, (s - AP_LAY) / AP_LAY)) : 0; if (!pl) waterFill(g, ...box, tf);
+  if (!pl) waterFill(g, ...box, tf);
   const laid = f => { if (!seen) return; g.save(); g.transform(s, 0, 0, -s, ox, oy); g.lineCap = "round"; g.lineJoin = "round"; g.globalAlpha = seen; f(ly.paths); g.restore(); };
-  const s1 = Math.max(W, H) / 2 / AP_ST, str = s > s1 * 0.6 ? apStreets(p.code) : null, on = str ? Math.max(0, Math.min(1, (s / s1 - 0.7) / 0.5)) : 0;   // streets come in about when they fill the view
-  APM.at.st = str && s1;              // the scale at which the streets fill the view
-  const ground = f => { g.save(); g.transform(s, 0, 0, -s, ox, oy); g.lineCap = "round"; g.lineJoin = "round"; f(); g.restore(); }, near = Math.min(2.2, Math.max(1, Math.sqrt(s / 0.0025)));
-  const x0 = -ox / s, x1 = (W - ox) / s, y0 = (oy - H) / s, y1 = oy / s, inn = AP_ST - AP_ST_FADE, past = Math.max(-x0, x1, -y0, y1) > inn;   // past: the streets' edge is on screen
-  if (pl) ground(() => { const q = pl.paths; g.globalAlpha = 1 - on * Math.min(1, Math.max(0, (s / s1 - 1) / 2)); g.fillStyle = css("--town"); g.fill(q.u, "evenodd"); });   // too coarse close in, where buildings show it
-  laid(q => { g.fillStyle = css("--land"); for (const P of q.b) g.fill(P, "evenodd"); });
-  if (pl) ground(() => {
-    const q = pl.paths; g.fillStyle = css("--sea"); g.fill(q.w, "evenodd"); g.strokeStyle = css("--sea"); g.lineWidth = 1.6 * near / s; g.stroke(q.w); g.stroke(q.v);   // one colour for all water; the edge keeps a wide river at least as wide as its line
-    const roads = al => { g.strokeStyle = css("--road"); [1.5, 0.9, 0.7].forEach((w, i) => { g.globalAlpha = al * (i ? 0.7 : 1); g.lineWidth = w * near / s; g.stroke(q.r[i]); }); };
-    if (on < 1) roads(1 - on);
-    if (on && past) { g.beginPath(); g.rect(x0, y0, x1 - x0, y1 - y0); g.rect(-inn, -inn, 2 * inn, 2 * inn); g.clip("evenodd"); roads(on); }
-  });
-  if (on) { const q = apStreetsPic(p.code, str.cells, s, cx, cy, W, H, cv.width / W); g.globalAlpha = on; g.imageSmoothingQuality = "high"; g.drawImage(q.cv, X(q.x - q.hw), Y(q.y + q.hh), 2 * q.hw * s, 2 * q.hh * s); g.globalAlpha = 1; }
+  if (pl || gr) { const q = apGroundPic(p.code, s, cx, cy, W, H, cv.width / W, { pl, gr, str, ly }); g.imageSmoothingQuality = "high"; g.drawImage(q.cv, X(q.x - q.hw), Y(q.y + q.hh), 2 * q.hw * s, 2 * q.hh * s); }
   laid(q => { g.fillStyle = css("--apron"); for (const P of q.a) g.fill(P, "evenodd"); g.strokeStyle = css("--taxi"); g.lineWidth = Math.max(1 / s, 20); g.stroke(q.x); g.fillStyle = css("--hall"); for (const P of q.h) g.fill(P, "evenodd"); });
   g.lineCap = "round"; g.lineJoin = "round"; g.textBaseline = "middle";
   const line = (P, col, w, dash) => { g.strokeStyle = col; g.lineWidth = w; g.setLineDash(dash || []); g.beginPath(); P.forEach((q, i) => i ? g.lineTo(X(q[0]), Y(q[1])) : g.moveTo(X(q[0]), Y(q[1]))); g.stroke(); g.setLineDash([]); };
@@ -1831,13 +1839,14 @@ function apRoutes(cv, st, n, p) {          // the route near the airport, and fa
     const b = [[x + 11, y], [x - 11 - tw, y], [x - tw / 2, y - 17], [x - tw / 2, y + 17]].map(([a, c]) => [a, c - 8, a + tw, c + 8]).filter(b => !hit(b)).sort((a, c) => over(a) - over(c))[0];
     if (b) put.push(b); tags.push([x, y, text, b]);
   }
-  const pl = apPlaces(p.code), ly = apLayout(p.code);
-  if ((pl && ov("cities")) || (ly && v.sc > 2 * AP_LAY)) {
-    const list = apLabels(pl && ov("cities") ? pl : null, ly, v.sc), sel = apNames(list, g, v.sc, v.sc > 2 * AP_LAY ? [] : [[(p.ax + p.bx) / 2, -(p.ay + p.by) / 2, 22]]); g.save(); g.font = "12px B612,system-ui,sans-serif"; g.lineWidth = 3; g.lineJoin = "round"; g.strokeStyle = css("--card"); g.textBaseline = "middle";
-    for (const a of sel) {
-      const x = X(a.x), y = Y(a.y); if (x < -200 || x > W + 100 || y < -12 || y > H + 12) continue;
+  const pl = apPlaces(p.code), ly = apLayout(p.code), gr = (GRD.get(p.code) || {}).cells ? GRD.get(p.code) : null, on = ov("cities");
+  if (!APN || APN.pl !== pl || APN.gr !== gr || APN.ly !== ly || APN.on !== on) APN = { pl, gr, ly, on, list: apNames(g, apSets(on && pl, on && gr, ly), true) };
+  if (APN.list.length) {
+    g.save(); g.font = "12px B612,system-ui,sans-serif"; g.lineWidth = 3; g.lineJoin = "round"; g.strokeStyle = css("--card"); g.textBaseline = "middle";
+    for (const a of APN.list) {
+      const x = X(a.x), y = Y(a.y); if (v.s < a.at || x < -200 || x > W + 100 || y < -12 || y > H + 12) continue;
       const w = g.measureText(a.n).width, l = a.k === "t" || a.k === "p" ? x - 4 : x - w / 2; if (tags.some(t => (t[3] && l < t[3][2] + 4 && l + w + 11 > t[3][0] - 4 && y - 8 < t[3][3] && y + 8 > t[3][1]) || (l < t[0] + 8 && l + w + 11 > t[0] - 8 && Math.abs(y - t[1]) < 15))) continue;   // the route's own heights come first
-      g.fillStyle = css(a.k === "t" || a.k === "h" ? "--ink" : a.k === "w" ? "--water" : "--sub"); g.globalAlpha = a.k === "t" && a.v < 5 ? 0.8 : 1;
+      g.fillStyle = css(a.k === "t" || a.k === "h" ? "--ink" : a.k === "w" ? "--water" : "--sub"); g.globalAlpha = Math.min(1, 0.25 + (v.s / a.at - 1) * 8) * (a.k === "t" && a.v < 5 ? 0.8 : 1);
       if (a.k === "t") { g.beginPath(); g.arc(x, y, 2, 0, 7); g.fill(); } else if (a.k === "p") { g.beginPath(); g.moveTo(x, y - 4); g.lineTo(x + 4, y + 3); g.lineTo(x - 4, y + 3); g.closePath(); g.fill(); }
       g.textAlign = a.k === "t" || a.k === "p" ? "left" : "center"; const tx = g.textAlign === "left" ? x + 7 : x; g.strokeText(a.n, tx, y); g.fillText(a.n, tx, y);
     }
@@ -6614,7 +6623,7 @@ async function keepOffline() {
     const want = new Set(["./", "index.html", $("appjs").getAttribute("src"), "manifest.webmanifest", "icon.svg", ...FONTS, "airports.json", "apinfo.json", "rwgeo.json", "data/wx/airports.json", "data/sigmet/latest.json", "data/pirep/latest.json", "data/sat/index.json", LAND_URL, "geo/borders.json", "geo/water.json", "geo/regions.json", "geo/cities.json"]);
     if (SAT) want.add("data/sat/now.png?" + encodeURIComponent(SAT.meta.made));
     if (D && !D.none) for (const e of [D.from, D.to]) if (FLW[e.code.slice(0, 2)]) want.add("flown/" + e.code.slice(0, 2) + ".json");
-    if (D && !D.none) for (const e of [D.from, D.to]) if ((PLC.get(e.code) || {}).paths) want.add(`places/${e.code}.gz`);
+    if (D && !D.none) for (const e of [D.from, D.to]) if ((PLC.get(e.code) || {}).paths) { want.add(`places/${e.code}.gz`); want.add(`ground/${e.code}.gz`); }
     if (D && !D.none) for (const e of [D.from, D.to]) if ((LAY.get(e.code) || {}).paths) { want.add(`layout/${e.code}.gz`); want.add(`streets/${e.code}.gz`); }
     if (D && !D.none && await apTerrIx()) for (const e of [D.from, D.to]) { want.add("geo/airports/index.json"); if (ATX.set.has(e.code)) want.add(`geo/airports/${e.code}.bin?v=${ATX.id}`); }
     if (D && !D.none) for (const e of [D.from, D.to]) if (CITY[e.code[0]]) want.add("data/city/" + e.code[0] + ".json");

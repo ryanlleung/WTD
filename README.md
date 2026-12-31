@@ -68,7 +68,7 @@ The roads, rivers, lakes, towns, peaks and islands in `site/places/` are © [Ope
 
 The terminals, taxiways, aprons and gates in `site/layout/` are © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors as well (`tools/airport_layout.py`), under the same licence.
 
-The streets, railways and buildings in `site/streets/` are © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors too (`tools/airport_streets.py`), under the same licence.
+The sea, water, roads, railways and districts in `site/ground/` (`tools/airport_ground.py`) and the streets and buildings in `site/streets/` (`tools/airport_streets.py`) are © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors too, under the same licence; the built-up areas in `site/ground/` are ESA WorldCover's, as in `site/places/`.
 
 The runway list in `site/rwgeo.json` comes from [OurAirports](https://ourairports.com/data/) (public domain). The airport list in `site/airports.json` comes from [mwgg/Airports](https://github.com/mwgg/Airports) (MIT licence).
 

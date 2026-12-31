@@ -97,8 +97,8 @@ def write_run(dst, made, run, shift, low_levels=False):
 
 
 def few(folder, names):
-    """Of the streets round airports (many files, copied for every check) only those of the airport looked at close up."""
-    return [n for n in names if os.path.basename(folder) == "streets" and n != "NRT.gz"]
+    """Of the ground and streets round airports (many files, copied for every check) only those of the airports looked at close up."""
+    return [n for n in names if os.path.basename(folder) in ("streets", "ground") and n not in ("NRT.gz", "LAX.gz")]
 
 
 def main(out):
