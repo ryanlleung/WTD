@@ -37,7 +37,9 @@ h2{font:700 12px/1.4 var(--mono);letter-spacing:.14em;text-transform:uppercase;c
 .i{width:20px;height:20px;flex:none;display:block}
 .row{display:flex;gap:8px;align-items:center}
 button,select{font:inherit;color:var(--ink);background:var(--btn);border:1px solid var(--edge);border-radius:4px;min-height:44px;padding:0 12px}
-button{cursor:pointer;touch-action:manipulation}button:disabled{opacity:.5}
+button{cursor:pointer;touch-action:manipulation;-webkit-user-select:none;user-select:none}button:disabled{opacity:.5}
+/* a button answers the finger at once: a flat tint while it is held, in place of Android's blue flash */
+button,summary,canvas{-webkit-tap-highlight-color:transparent}button:active:not(:disabled),summary:active{box-shadow:inset 0 0 0 99px color-mix(in srgb,var(--ink) 18%,transparent)!important}
 .ib,.sb{display:inline-flex;align-items:center;justify-content:center;gap:7px}
 button.primary,button[aria-pressed=true].t,button.on{background:var(--acc);border-color:var(--acc);color:var(--onacc)}
 button.good{color:var(--good)}
@@ -86,7 +88,7 @@ main.world #flyBtn{display:flex;align-items:center}main.world .ts{display:none}
 /* the map, the globe and the 3D view share one space */
 #stage{position:relative;flex:1;min-height:120px;overflow:hidden;background:var(--sea)}
 .fig{position:absolute;inset:0}.fig canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block}.fig.off{visibility:hidden;pointer-events:none}
-.ctl{position:absolute;display:flex;gap:4px}.ctl>button,.seg{background:light-dark(rgba(255,255,255,.93),rgba(11,17,22,.92))}
+.ctl{position:absolute;display:flex;gap:4px}.ctl>button,.seg{background:var(--card)}
 .ctl>button{width:44px;height:44px;padding:0;display:grid;place-items:center}.ctl>button .i{width:22px;height:22px}.ctl>.zb{display:none}
 .ctl>button[aria-pressed=true],.ctl>button[aria-expanded=true]{background:var(--acc);border-color:var(--acc);color:var(--onacc)}
 .seg{display:flex;height:44px;border:1px solid var(--edge);border-radius:4px;overflow:hidden}
@@ -102,7 +104,7 @@ main.world #flyBtn{display:flex;align-items:center}main.world .ts{display:none}
 #chart{position:relative;overflow:hidden;flex:none;height:clamp(124px,21.5dvh,210px)}
 #chart canvas{touch-action:none;position:absolute;left:0;top:0;width:100%;height:100%;display:block}
 #xsT,#xsA{position:absolute;left:0;top:0;pointer-events:none}#xsT{width:2px;margin-left:-1px;background:var(--acc)}#xsA{height:0;border-top:1.5px dashed var(--ink);opacity:.7}
-.legend{position:absolute;right:calc(var(--pad) + 52px);top:0;height:27px;display:flex;align-items:center;gap:9px;font-size:11px;color:var(--sub);pointer-events:none}.legend.l2{top:52px}
+.legend{position:absolute;right:calc(var(--pad) + 52px);top:0;height:27px;display:flex;align-items:center;gap:9px;font-size:11px;color:var(--sub);pointer-events:none}.legend.l2{top:52px}@media(max-width:380px){.l2:has(#lgCloud:not([hidden])):has(#lgIce:not([hidden])):has(#lgStorm:not([hidden])) #lgNone{display:none}}
 .legend span{display:flex;align-items:center;gap:4px}.legend i{width:11px;height:8px;border-radius:2px}
 .legend i.hatch{background:repeating-linear-gradient(135deg,var(--sub) 0 1.5px,transparent 1.5px 4px)}
 #sliders{position:relative;flex:none;padding:0 0 3px}
@@ -303,8 +305,7 @@ main.world{--S:112px;nav{top:62px}.sheet{top:114px}#findGo,#sh-fly .x{display:no
       <button type="button" class="ov" data-ov="maybe" data-v="fgc" aria-label="Where it could be bumpy"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor"/><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.5 2.5"/></svg><span>Maybe</span></button>
       <button type="button" class="ov needs-flight" data-ov="paths" data-v="fgt" aria-label="Past flown paths and the shortest path"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19C8 19 9 5 21 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M3 19 21 5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-dasharray="2.5 2.5"/></svg><span>Paths</span></button>
     </div>
-    <div id="pickBox" role="status" hidden><button type="button" id="pickX" class="ib" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button><div id="pickBody"></div>
-      <button type="button" id="pickHere" class="ib" aria-label="I'm here: set my position to this spot"><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg><span>I'm here</span></button><button type="button" id="pickDel" class="ib" aria-label="Delete this entered position" hidden><svg class="i" aria-hidden="true"><use href="#i-x"/></svg><span>Delete</span></button></div>
+    <div id="pickBox" role="status" hidden><button type="button" id="pickX" class="ib" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button><div id="pickBody"></div><button type="button" id="pickDel" class="ib" aria-label="Delete this entered position" hidden><svg class="i" aria-hidden="true"><use href="#i-x"/></svg><span>Delete</span></button></div>
   </section>
   <section id="chart" class="needs-flight"><canvas id="xs" role="img" aria-label="Turbulence by flight time and altitude. Pinch to zoom, drag to move."></canvas><div id="xsT" hidden></div><div id="xsA" hidden></div><div class="ctl" style="right:var(--pad);bottom:64px"><button type="button" id="xsFit" aria-label="Show the whole flight" title="Whole flight" hidden><svg class="i" aria-hidden="true"><use href="#i-fit"/></svg></button></div></section>
   <section id="sliders">
@@ -340,7 +341,7 @@ main.world{--S:112px;nav{top:62px}.sheet{top:114px}#findGo,#sh-fly .x{display:no
 <section class="sheet" id="sh-pos" aria-label="Position" tabindex="-1" hidden><div>
 <div class="sh"><b>Position</b><button type="button" class="ib x" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
 <div><div id="nowDetail"></div><div class="sub" id="nowWhere"></div></div>
-<div class="row eq"><button id="gpsBtn" type="button" class="ib" aria-label="Start GPS"><svg class="i" aria-hidden="true"><use href="#i-gps"/></svg><span>GPS</span></button><button id="tookOff" type="button" class="ib" aria-label="Took off now"><svg class="i" aria-hidden="true"><use href="#i-takeoff"/></svg><span>Took off now</span></button></div>
+<div class="row eq"><button id="gpsBtn" type="button" class="ib" aria-label="Start GPS"><svg class="i" aria-hidden="true"><use href="#i-gps"/></svg><span>GPS</span></button><button id="hereMap" type="button" class="ib" aria-label="I'm here: tap your place on the map" title="Tap your place on the map"><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg><span>On map</span></button><button id="tookOff" type="button" class="ib" aria-label="Took off now"><svg class="i" aria-hidden="true"><use href="#i-takeoff"/></svg><span>Took off</span></button></div>
 <div class="sub" id="gpsMsg"></div>
 <div class="row sub"><span id="tkOut" style="flex:1"></span><button id="resetTk" type="button" class="ib" style="font-size:13px;min-height:44px" aria-label="Back to the scheduled takeoff"><svg class="i" aria-hidden="true"><use href="#i-reset"/></svg><span>Schedule</span></button></div>
 <div id="altPop" class="set"><div class="row"><h2 style="flex:1">Altitude</h2><button type="button" id="altDesc" class="ib t" aria-pressed="false" title="Descending from here" style="min-height:44px;font-size:13px" hidden><svg class="i" aria-hidden="true"><use href="#i-land"/></svg><span>Descending</span></button><b id="altVal" style="font-size:18px"></b></div>

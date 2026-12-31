@@ -20,12 +20,15 @@ const WF = { name: "", from: { code: "LAX", icao: "KLAX", name: "Los Angeles", l
   await page.goto(BASE + "/WTD/"); await sleep(3000);
   const st = () => page.evaluate(() => ({ here: JSON.parse(localStorage.getItem("wtd:here") || "{}"), S: JSON.parse(localStorage.getItem("wtd:state") || "{}"),
     rows: document.querySelectorAll("#hereList .row").length, pick: !document.getElementById("pickBox").hidden, del: !document.getElementById("pickDel").hidden,
-    hereBtn: !document.getElementById("pickHere").hidden, body: document.getElementById("pickBody").textContent }));
+    lines: document.getElementById("pickBody").children.length, body: document.getElementById("pickBody").textContent }));
   const entries = s => Object.values(s.here)[0] || [];
   const tap = async (fx, fy, dy = 0) => { const b = await page.locator("#map").boundingBox(); await page.mouse.click(b.x + b.width * fx, b.y + b.height * fy + dy); await sleep(400); await page.waitForSelector("#pickBox", { state: "visible", timeout: 5000 }).catch(() => {}); };   // the card waits 0.28 s for a second tap, then for a drawing
   await tap(0.3, 0.45); let s = await st();
-  check(s.pick && s.hereBtn && !s.del, "a tap on the map offers I'm here", s);
-  await page.click("#pickHere"); await sleep(500); s = await st();
+  check(s.pick && !s.del && s.lines <= 3 && !entries(s).length, "a tap on the map says what is there in three lines at most, and sets nothing", s);
+  await page.click("#pickX"); await page.click("#posBtn"); await page.click("#hereMap"); await sleep(200);
+  check(await page.isVisible("#updMsg") && !await page.isVisible("#sh-pos"), "Position > On map goes to the map and asks for a tap", await page.innerText("#updMsg"));
+  await page.click("#updMsg .nx"); await tap(0.3, 0.45); s = await st(); check(s.pick && !entries(s).length, "closed, a tap is only a look again", s); await page.click("#pickX");
+  await page.click("#posBtn"); await page.click("#hereMap"); const mb = await page.locator("#map").boundingBox(); await page.mouse.click(mb.x + mb.width * 0.3, mb.y + mb.height * 0.45); await sleep(900); s = await st();
   const e1 = entries(s)[0];
   check(entries(s).length === 1 && e1.ts === NOW && e1.how === "map tap", "the entry is kept with the time it was entered", s.here);
   check(e1 && Math.abs(s.S.takeoff - (e1.ts - e1.t * 60000)) < 1, "the clock is worked back from the entry's time", { tk: s.S.takeoff, e1 });
@@ -49,7 +52,7 @@ const WF = { name: "", from: { code: "LAX", icao: "KLAX", name: "Los Angeles", l
   await sleep(300);
   await page.screenshot({ path: OUT + "/here_map.png", clip: await page.locator("#map").boundingBox() });
   await tap(0.5, 0.5, 26); s = await st();   // following the position: the newest entry is at the map's middle (MTOP lower, clear of the buttons)
-  check(s.pick && s.del && !s.hereBtn && /\+\d+ (h|min)/.test(s.body), "tapping an entry shows when it was entered, with Delete", s);
+  check(s.pick && s.del && /\+\d+ (h|min)/.test(s.body), "tapping an entry shows when it was entered, with Delete", s);
   await page.click("#pickDel"); await sleep(500); s = await st();
   check(entries(s).length === 1 && entries(s)[0].ts === NOW && !s.pick, "Delete removes that entry", entries(s));
   check(Math.abs(s.S.takeoff - (e1.ts - e1.t * 60000)) < 1 && !s.S.pace, "the clock goes back to the remaining entry", s.S);

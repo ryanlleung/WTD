@@ -72,7 +72,7 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
       check(s.nav === "Map,Flight,Setup" && !s.sheet && !s.gone.length && s.blue > 500 && s.scroll.every(x => x <= 0) && !s.text, `${w}×${h}, no flight yet: the world map, with the search above it`, s); return p; };
     const p = await small(412, 820); await (await small(360, 640)).context().close();
     await p.click('nav [data-go="set"]:visible'); check(await p.locator("#updNow").isVisible(), "Setup opens without a flight"); await p.click('nav [data-go=""]:visible');
-    const box = await p.locator("#map").boundingBox(); await p.mouse.click(box.x + 200, box.y + 250); await sleep(600); check(await p.locator("#pickBox").isVisible() && !await p.locator("#pickHere").isVisible(), "a tap on the world map says what is there");
+    const box = await p.locator("#map").boundingBox(); await p.mouse.click(box.x + 200, box.y + 250); await sleep(600); check(await p.locator("#pickBox").isVisible(), "a tap on the world map says what is there");
     await p.click('[data-view="globe"]'); await sleep(1500); check(await p.locator("#map").isVisible() && !p.errs.length, "the globe works without a flight", p.errs);
     await p.click("#findGo"); check(await p.locator("#qFrom").isVisible(), "the search opens the Flight sheet");
     await p.fill("#qFrom", "LAX"); await p.press("#qFrom", "Enter"); await p.fill("#qTo", "NRT"); await p.press("#qTo", "Enter"); await p.click("#qAny"); await p.waitForSelector("#status", { state: "visible", timeout: 30000 }); await sleep(1500);
@@ -128,7 +128,7 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
   await page.click("#warnTop"); check(await page.locator("#wxFig .wxl.hot").first().waitFor({ timeout: 2000 }).then(() => true, () => false), "a tap on it opens Weather");
   await page.keyboard.press("Escape"); await sleep(200); check(await page.locator("#stage").isVisible() && !await page.locator(".sheet:visible").count(), "Escape (Android's back) closes the sheet");
   // 2 days: the whole route, and moving the time leaves the view and the altitude alone
-  const spot = async () => { await page.mouse.click(150, 420); await sleep(450); const t = await page.locator("#pickBox").innerText(); await page.click("#pickX"); return { off: (t.match(/[\d,]+ km off|on your route/) || [t])[0], fl: await page.inputValue("#layerFl"), alt: await page.innerText("#layerOut") }; };
+  const spot = async () => { await page.mouse.click(150, 420); await sleep(450); const at = await page.getAttribute("#pickBody", "data-at"); await page.click("#pickX"); return { at, fl: await page.inputValue("#layerFl"), alt: await page.innerText("#layerOut") }; };
   if (OUT) await page.screenshot({ path: `${OUT}/flight_tab.png` }); await page.click("#tabAll"); await sleep(400); const two = []; for (const f of [0.1, 0.17, 0.3, 0.9]) { await set("mapT", f); await sleep(200); two.push(await spot()); }
   check(two.every(t => JSON.stringify(t) === JSON.stringify(two[0])) && /cruise/.test(two[0].alt), "2 days: moving the time moves neither the map nor the altitude", two);
   if (OUT) await page.screenshot({ path: `${OUT}/two_days.png` }); await page.click("#tabFlight"); await sleep(300); if (OUT) await page.screenshot({ path: `${OUT}/flight_tab2.png` });
@@ -141,7 +141,7 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
     await page.click("#ovBtn"); const n = await page.locator(".ov:visible").count(); check(v === "3d" ? n < 6 : v === "globe" ? n === 10 : n === 13, `${v}: the layers menu lists what can be seen (${n})`); await page.click("#ovBtn");
   }
   // every control there is, in every view and sheet
-  const skip = new Set(["hardReload", "updNow", "keep", "full", "install", "file"]);
+  const skip = new Set(["hereMap", "hardReload", "updNow", "keep", "full", "install", "file"]);
   for (const v of ["flat", "globe", "3d"]) { await page.click(`[data-view="${v}"]`); await page.click("#ovBtn");
     for (const b of await page.locator("#ovMenu button:visible, .ctl button:visible:not([data-view]):not(#ovBtn)").elementHandles()) if (await sleep(60), await b.isVisible()) await b.click({ timeout: 3000 }).catch(e => page.errs.push(v + " " + String(e).split("\n")[0]));
     await page.click("#tabFlight"); await set("mapT", 1); await set("mapT", 0); if (v === "3d") await set("v3Top", 0.6); else { await page.mouse.click(200, 300); await page.mouse.wheel(0, -300); } await sleep(150); }
