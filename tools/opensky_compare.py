@@ -4,12 +4,10 @@
     OPENSKY_CLIENT_ID=... OPENSKY_CLIENT_SECRET=... WTD_SITE=https://... python tools/opensky_compare.py
 
 Run by .github/workflows/opensky.yml when this file changes in a pull request. One whole day of every airline flight leaving some
-large airports, as OpenSky lists them, against the site's own files of the same day (data/ways, from adsb.lol), and a sample of
-paths from both. Prints counts and pairs of airports, publishes nothing. Uses most of an account's credits for the day.
+large airports, as OpenSky lists them, against the site's own files of the same day (data/ways, from adsb.lol). Prints counts and pairs of airports, publishes nothing. Uses most of an account's credits for the day.
 """
 import json
 import os
-import random
 import re
 import sys
 import time
@@ -22,10 +20,8 @@ import opensky as sky  # noqa: E402
 import tracks as tr  # noqa: E402
 
 FROM = "HKG SIN BKK NRT HND ICN TPE SYD LAX SFO ORD JFK EWR YYZ LHR FRA CDG IST DXB DOH JNB GRU".split()
-WEEK = "HKG SYD EWR".split()               # these for six days: is a pair missing on one day there on another?
-PATHS = 24                                 # asked of OpenSky; each costs 30 of the day's 4,000 credits
-TRACES = 300                               # flights only OpenSky could place, looked up in adsb.lol's archive as WTD did until 30 Dec
-COMMIT = "e06fefba867f4979fddb2907db926c21265271e0"                           # the last version that did
+WEEK = "HKG".split()                       # this for six days: is a pair missing on one day there on another?
+EACH = 3                                   # flights looked up on each pair
 CARGO = set("ABW ABX AHK ATN BCS BOX CAO CKK CKS CLX CSS CYZ DAE DHK DHX FDX GEC GTI ICL KYE MPH NCA PAC SOO SQC TAY UPS".split())
 
 
@@ -51,38 +47,30 @@ def judge(pts, a, b):
     return max((x[0] for x in d if x[0] >= 400 and not ocean(x[1], x[2])), default=0) / way <= 0.65, sum(x[0] for x in d if x[0] < 400) / way
 
 
-def combined(rows, at):
-    """What the two gave together: OpenSky says where a flight went, adsb.lol's archive has the path."""
-    import importlib.util
-    import subprocess
-    root = os.path.join(HERE, "..")
-    subprocess.run(["git", "-C", root, "fetch", "-q", "--depth", "1", "origin", COMMIT], check=True)
-    old = os.path.join(HERE, "was_tracks.py")
-    with open(old, "wb") as f:
-        f.write(subprocess.run(["git", "-C", root, "show", COMMIT + ":tools/tracks.py"], check=True, stdout=subprocess.PIPE).stdout)
-    spec = importlib.util.spec_from_file_location("was_tracks", old)
-    was = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(was)
-    rows = random.sample(rows, min(TRACES, len(rows)))
-    days = {}
+def combined(rows, at, ways):
+    """What the two give together on pairs of airports the site has nothing of: OpenSky says where a flight went, adsb.lol's
+    archive has the path."""
+    few, rows2 = Counter(), []
     for r in rows:
-        for t in (r[2]["firstSeen"], r[2].get("lastSeen") or r[2]["firstSeen"]):
-            days.setdefault(tr.utc_day(t), set()).add(r[2]["icao24"].lower())
-    got = {d: was.read_archive(d, hexes, time.time() + 600) or {} for d, hexes in sorted(days.items())}
-    n, pairs = Counter(), Counter()
-    for a, b, f, _ in rows:
-        trace = [x for d in sorted(got) for x in got[d].get(f["icao24"].lower(), [])]
-        pts, _ = was.cut_trace(trace, f["firstSeen"], f.get("lastSeen"))
-        if len(pts) < 8:
-            n["nothing in the archive"] += 1
-            continue
-        lost = tr.km(pts[0], at[a]) > 150, tr.km(pts[-1], at[b]) > 150
-        ok = judge(tr.drop_jumps(pts), at[a], at[b])
-        n["can be followed" if ok[0] else "ends elsewhere or not heard near it" if any(lost) else "too little heard"] += 1
-        if ok[0]:
-            pairs[f"{a}-{b} {ok[1]:.2f}"] += 1
-    print(f"Of {len(rows)} flights whose airports only OpenSky knew, with the path from adsb.lol's archive:", dict(n))
-    print("   " + " ".join(sorted(pairs)))
+        if few[r[:2]] < EACH:
+            few[r[:2]] += 1
+            rows2.append(r)
+    days = {}
+    for _, _, f in rows2:
+        for t in (f["firstSeen"], f.get("lastSeen") or f["firstSeen"]):
+            days.setdefault(tr.utc_day(t), set()).add(f["icao24"].lower())
+    got = {d: sky.read_archive(d, hexes, tr.archive_parts) for d, hexes in sorted(days.items())}
+    best, near = {}, {}
+    for a, b, f in rows2:
+        pts, _ = sky.cut_trace([x for d in sorted(got) for x in got[d].get(f["icao24"].lower(), [])], f["firstSeen"], f.get("lastSeen"))
+        way, slow = tr.km(at[a], at[b]), (f["lastSeen"] - f["firstSeen"]) / 3600 > tr.km(at[a], at[b]) / 700 + 2     # two flights taken for one
+        ok = judge(tr.drop_jumps(pts), at[a], at[b]) if len(pts) >= 8 and not slow else (False, 0)
+        best[a, b] = max(best.get((a, b), (False, 0)), ok)
+        near[a, b] = any(way > 4000 and tr.km(at[a], at[p[:3]]) < 600 and tr.km(at[b], at[p[3:]]) < 600 for p in ways if p[:3] in at and p[3:] in at)
+    good = sorted(p for p, v in best.items() if v[0])
+    print(f"Pairs of 3,000 km or more the site has nothing of: {len(best)}; with a path to follow from both together: {len(good)}; "
+          f"of the others {sum(near[p] for p in best if p not in good)} have flights between airports nearby")
+    print("   " + " ".join(f"{a}-{b} {best[a, b][1]:.2f}{'~' if near[a, b] else ''}" for a, b in good) + "   (~: and flights between airports nearby)")
 
 
 def main():
@@ -106,7 +94,7 @@ def main():
     o = sky.OpenSky(tr.http)
     if not o.auth:
         raise SystemExit("OpenSky doesn't let us in.")
-    n, pairs, sample, far_off = Counter(), {}, {"both": [], "only OpenSky": []}, []
+    n, pairs, gone = Counter(), {}, []
     for a in FROM:
         for back in range(6 if a in WEEK else 1):
             t0 = midnight - back * 86400
@@ -125,8 +113,8 @@ def main():
                                                                          not x[2] and x[1] == to and abs(x[0] - f["firstSeen"]) < 1200)), None)
                 if hit:
                     used.add(id(hit[3]))
-                if to and to != a and not hit and not india(to) and tr.km(at[a], at[to]) > 9000 and a in WEEK:
-                    far_off.append((a, to, f))
+                if to and to != a and not hit and not india(to) and a + to not in ways:
+                    gone.append((a, to, f))
                 if to and to != a and not india(to):
                     pairs.setdefault((a, to), [0, 0])[0] += 1
                 if not day0 or to and india(to) or hit and india(hit[1]):
@@ -139,8 +127,6 @@ def main():
                     continue
                 band = "short" if tr.km(at[a], at[end]) < 3000 else "long"
                 n[band, "both" if hit and known else "only adsb.lol" if hit else "only OpenSky"] += 1
-                if band == "long" and known and (not hit or hit[1] == to and hit[3][3]):
-                    sample["both" if hit else "only OpenSky"].append((a, end, f, hit and hit[3]))
             for x in mine:
                 if t0 <= x[0] < t0 + 86400 and not india(x[1]):
                     pairs.setdefault((a, x[1]), [0, 0])[1] += 1
@@ -157,14 +143,7 @@ def main():
             on_site = [p for p in far if "".join(p) in ways]
             print(f"   ({len(on_site)} of those are on the site from another day)")
             print("   " + " ".join(f"{a}-{b}:{max(got[a, b])}{'*' if a + b in ways else ''}" for a, b in far))
-    random.seed(4)
-    combined(sample["only OpenSky"], at)
-    print("Very long flights only OpenSky placed, and where its own path starts and ends (km from each airport):")
-    for a, b, f in random.sample(far_off, min(PATHS, len(far_off))):
-        got = o.ask(f"/tracks/all?icao24={f['icao24']}&time={f['firstSeen'] + 900}")
-        pts = sky.thin((got or {}).get("path")) if isinstance(got, dict) else None
-        print("  ", a, b, sky.call(f)[:3], f"{(f['lastSeen'] - f['firstSeen']) / 3600:.1f} h", "no answer" if got is None else len(pts or []),
-              [round(tr.km(pts[0], at[a])), round(tr.km(pts[-1], at[b]))] if pts else "")
+    combined([x for x in gone if tr.km(at[x[0]], at[x[1]]) >= 3000], at, ways)
 
 
 if __name__ == "__main__":
