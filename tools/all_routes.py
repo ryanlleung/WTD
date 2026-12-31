@@ -47,7 +47,7 @@ LAST = 60               # and between airports with no path to follow since, the
 BACK = 28               # days read when starting from nothing
 KEEP = 3                # paths kept per number on a pair
 OTHERS = 4              # and of flights whose number isn't known
-UNHEARD_KM, FOLLOW, BETTER = 400, 0.65, 0.05     # a step this long wasn't heard (as in site/app.js); an older path is kept when this much more of it was
+UNHEARD_KM, FOLLOW, BETTER = 400, 0.75, 0.05     # a step this long wasn't heard (as in site/app.js); an older path is kept when this much more of it was
 END_KM = 150            # a path lost further than this from an airport doesn't count as reaching it (fitsEnds in site/app.js)
 LOW_FT, NEAR_KM, AT_KM = 6000, 25, 4     # seen this low (above the field) and near: that airport; under 1,500 ft and this near: surely
 TOL_KM = 1.5            # how far the kept path may be off the one flown
@@ -334,6 +334,12 @@ def merge(ways, flights, now):
     return ways
 
 
+def followable(ways):
+    """The pairs of airports with a path the page follows, for tools/coverage.py: of flights without a number only the newest stay, so once a
+    day is in, nothing else says that there was a path before it."""
+    return [p for p, nos in ways.items() if any(r[3] and heard(r) >= 1 for rows in nos.values() for r in rows)]
+
+
 def dump(path, doc):
     with gzip.open(path + ".tmp", "wt", encoding="utf-8", compresslevel=6) as f:
         json.dump(doc, f, separators=(",", ":"))
@@ -374,6 +380,7 @@ def read(work, now=None, source=files_of, minutes=60, numbers=None, least=10000)
             if day != todo[-1] and isinstance(e, LookupError):
                 continue                   # a day the archive doesn't have
             break
+        d["had"] = followable(d["ways"])
         d.update(days=[x for x in d["days"] if x >= days[-DAYS]] + [day], ways=merge(d["ways"], flights, now), tails=tails, tails_of=day)
         dump(os.path.join(work, "ways.json.gz"), d)
         n += 1

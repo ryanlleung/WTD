@@ -890,6 +890,9 @@ def test_coverage_counts_passengers():
     seats, have = co.routes(ways)
     assert seats == {("LHR", "FCO"): 178, ("DXB", "CPT"): 350, ("JFK", "LHR"): 350, ("EWR", "HKG"): 300}, seats
     assert have == set(seats) - {("DXB", "CPT")}, have
+    assert set(ar.followable(ways)) == {"LHRFCO", "JFKHKG"}, ar.followable(ways)
+    assert ("LHR", "FCO") in co.routes({"LHRFCO": {"": [row(0, "A320", way("LHR", "FCO"))]}}, ["LHRFCO"])[1]     # only the newest flights without a number are kept
+    assert ("LHR", "FCO") not in co.routes({"LHRFCO": {"": [row(0, "A320", way("LHR", "FCO"))]}})[1]
     assert abs(co.share(seats, lambda a, b: (a, b) in have) - 828 / 1178) < 1e-9
     assert co.heard(ways)["LHR", "FCO"] == 356 and ("LHR", "JFK") not in co.heard(ways)
     assert co.listed({"l": {"from": {"LHR": {"JFK": "BA1,2|VS3"}}}}) == {("LHR", "JFK"): 3}

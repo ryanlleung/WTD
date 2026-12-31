@@ -10,7 +10,7 @@ last week, by the aircraft flown (hardly any in China and India), and "listed", 
   ways    takeoff and landing ways really flown at both airports (site/flown/), heard
   route   a way between them from real flights of the days before (of their number, their airports or airports nearby),
           or over the northern oceans from the winds: the flights of the newest day, as somebody looking the evening before had it
-The first and the last must be GOAL or more. "ways" can't be where nobody receives aircraft low down; the page draws those dashed, as a guess.
+"map" and "route" must be GOAL or more. "ways" can't be where nobody receives aircraft low down; the page draws those dashed, as a guess.
 Run once a day by .github/workflows/routes.yml, so new airports and routes show up here and not first to a user.
 """
 import collections
@@ -35,7 +35,7 @@ SEATS = {t: n for n, ts in {500: "A388", 370: "B744 B748", 350: "B77W B773 A35K"
                             230: "B763 B762 A306 A310 B753", 200: "A21N A321 B39M B752", 178: "B738 B38M B739 A20N A320 C919", 145: "A319 A19N B737 B37M B734 B733 BCS3 MD82 MD83 MD88 MD90",
                             115: "A318 B735 B736 B712 BCS1 E195 E295 T154", 95: "E190 E290 SU95 AJ27 F100 RJ85 B463", 75: "E170 E75L E75S CRJ9 CRJX CRJ7 DH8D AT76 AT75 AT72 AT73 F70 AN24",
                             50: "CRJ2 CRJ1 E145 E45X E135 AT45 AT46 AT43 DH8A DH8B DH8C F50", 30: "SF34 JS41 E120 D328 SH36", 15: "B190 JS32 SW4 DHC6 DH3T C408 L410", 8: "C208 PC12 BE99 C402 P212"}.items() for t in ts.split()}
-LONG_KM, NEAR_KM, SOON_KM = 4000, 100, 600      # nearTracks in site/app.js
+LONG_KM, LEAST_KM, NEAR_KM, SOON_KM = 4000, 300, 100, 600      # nearTracks in site/app.js
 
 
 def airports():
@@ -103,12 +103,12 @@ def followed(path, a, b):
     return big <= ar.FOLLOW * sum(d)
 
 
-def routes(ways):
-    """({(from, to): passengers} of the newest day, those with a route from the days before)."""
+def routes(ways, had=()):
+    """({(from, to): passengers} of the newest day, those with a route from the days before). had: followable() in all_routes.py, before that day."""
     newest = max(r[5] for nos in ways.values() for rows in nos.values() for r in rows)
     since = newest - newest % 86400
     since -= 86400 * (newest - since < 43200)      # a day hardly begun
-    now, before = collections.Counter(), set()
+    now, before = collections.Counter(), {(p[:3], p[3:]) for p in had}
     for pair, nos in ways.items():
         a, b = pair[:3], pair[3:]
         for no, rows in nos.items():
@@ -127,7 +127,7 @@ def routes(ways):
         if (a, b) in before or ocean(AT[a], AT[b]):
             return True
         far = NEAR_KM if way < LONG_KM else SOON_KM
-        return way >= 1000 and any((x, y) in before and tr.km(AT[a], AT[x]) + tr.km(AT[b], AT[y]) < way / 4 for x in near(a, far) for y in near(b, far))
+        return way >= LEAST_KM and any((x, y) in before and tr.km(AT[a], AT[x]) + tr.km(AT[b], AT[y]) < way / 4 for x in near(a, far) for y in near(b, far))
     now = +now
     return now, {p for p in now if there(*p)}
 
@@ -149,7 +149,7 @@ def lists(work):
         raise SystemExit("no routes read yet")
     with open(os.path.join(SITE, "airports.json"), encoding="utf-8") as f:
         iata = fn.airport_info.by_icao(json.load(f))
-    return d["ways"], heard(d["ways"]), listed(fn.by_pair(*fn.read_tar(fn.g.http_get(fn.SOURCE)), iata))
+    return d, heard(d["ways"]), listed(fn.by_pair(*fn.read_tar(fn.g.http_get(fn.SOURCE)), iata))
 
 
 def worst(flights, good, by_airport=True):
@@ -162,16 +162,20 @@ def worst(flights, good, by_airport=True):
 
 
 def check(work):
-    ways, by_ear, by_list = lists(work)
+    d, by_ear, by_list = lists(work)
     drawn = {f[:-3] for f in os.listdir(os.path.join(SITE, "ground"))}
     out, land = flown()
-    today, have = routes(ways)
+    today, have = routes(d["ways"], d.get("had", ()))
+    good = lambda a, b: (a, b) in have
     got = {"map, heard": share(by_ear, lambda a, b: a in drawn and b in drawn), "map, listed": share(by_list, lambda a, b: a in drawn and b in drawn),
-           "route": share(today, lambda a, b: (a, b) in have), "ways": share(by_ear, lambda a, b: a in out and b in land)}
+           "route": share(today, good), "ways": share(by_ear, lambda a, b: a in out and b in land)}
     print("::notice title=Passengers covered::" + ", ".join(f"{k} {100 * v:.2f}%" for k, v in got.items()))
     print("maps missing, heard:", worst(by_ear, drawn.__contains__), "\nmaps missing, listed:", worst(by_list, drawn.__contains__),
-          "\nroutes missing:", worst(today, lambda a, b: (a, b) in have, False), "\nways missing:", worst(by_ear, (out & land).__contains__))
+          "\nroutes missing:", worst(today, good, False), "\nways missing:", worst(by_ear, (out & land).__contains__))
     low = [f"{k} {100 * v:.2f}%" for k, v in got.items() if k != "ways" and v < GOAL]
+    if "had" not in d and low == [x for x in low if x.startswith("route")]:
+        print("the routes there were before the newest day weren't kept yet: counted too low, so not judged until the next day is read")
+        return 0
     if low:
         print(f"::error title=Under {100 * GOAL:.0f}% of passengers::{', '.join(low)}: see tools/coverage.py")
     return 1 if low else 0
