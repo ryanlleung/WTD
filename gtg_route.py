@@ -1006,7 +1006,7 @@ BUMP_LEVELS = (240, 270, 300, 320, 340, 363, 390, 414, 450)
 BUMP_ALL = ("official", "official max 3", "official mean 7", "official below", "official above", "official worst", "est", "est mean 5", "est below", "est above",
             *("p " + n for n in BETWEEN_PARTS), *("mean " + n for n in ("ellrod1", "brown2", "frontRi", "deformation", "mountain_wave", "storm")))     # what is kept of each day
 SEVERE = 0.45
-BUMP_MAP = 0.45         # the official maps' own say in the mix (BumpMix)
+BUMP_MAP = 0.25         # the official maps' own say in the mix (BumpMix)
 
 
 def official_at(edr, fl):
@@ -1032,9 +1032,10 @@ def bump_inputs(edr, est, parts, fl, names=BUMP_ALL):
 
 
 class BumpMix:
-    """The learned model and the official maps mixed: how rough each says a place is among all places flown, as log odds, BUMP_MAP to the maps.
+    """The learned model and the official maps mixed: how rough each says a place is among all places flown, as log odds, `share` to the maps.
     Without a say of their own the maps' Met Office half would be lost where the model, learned on NOAA's half, says little (East Asia)."""
-    def __init__(self, booster, mix):
+    def __init__(self, booster, mix, share=None):
+        self.share = BUMP_MAP if share is None else share
         self.booster, self.mix = booster, mix        # mix: {"official", "learned": [the values, their log odds]}
 
     def predict(self, x, raw_score=True):
@@ -1042,7 +1043,7 @@ class BumpMix:
 
     def of(self, official, learned):
         import numpy as np
-        return BUMP_MAP * np.interp(official, *self.mix["official"]) + (1 - BUMP_MAP) * np.interp(learned, *self.mix["learned"])
+        return self.share * np.interp(official, *self.mix["official"]) + (1 - self.share) * np.interp(learned, *self.mix["learned"])
 
 
 def bump_model(site):
@@ -1052,9 +1053,9 @@ def bump_model(site):
         import lightgbm
         get = lambda name: http_get(f"{site.rstrip('/')}/data/bumps/{name}", timeout=60, tries=2)
         ix = json.loads(get("index.json"))
-        if not ix.get("better") or ix["inputs"] != list(BUMP_ALL) or ix.get("map") != BUMP_MAP:
+        if not ix.get("better") or ix["inputs"] != list(BUMP_ALL):
             return None
-        return BumpMix(lightgbm.Booster(model_str=gzip.decompress(get("model.txt.gz")).decode()), ix["mix"]), ix["cuts"]
+        return BumpMix(lightgbm.Booster(model_str=gzip.decompress(get("model.txt.gz")).decode()), ix["mix"], ix["map"]), ix["cuts"]
     except Exception as e:
         log(f"  no model from flights, so the official maps as they are: {e}")
         return None
