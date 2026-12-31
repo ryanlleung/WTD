@@ -5270,9 +5270,11 @@ async function stateFile(id) {
   throw new Error("no answer from GitHub");
 }
 const trackSet = j => j && j.from && j.to && Array.isArray(j.tracks) ? j : null;
+const TRKF = new Map();                   // files just collected (askTracks), before the site has them
 const hasTracks = f => !!(f && (f.fetched || f.tracks.length));
 async function trackFile(name, ready) {    // null if this flight isn't collected; ready: a promise of readyTracks, enough when it has this number's own paths
-  const id = flightNo(name), j = trackSet(await sealed(id)); if (hasTracks(j)) return j;
+  const id = flightNo(name); if (TRKF.has(id)) return TRKF.get(id);
+  const j = trackSet(await sealed(id)); if (hasTracks(j)) return j;
   const w = ready && await ready; if (w && !w.pair) return w;
   try { const n = trackSet(await stateFile(id)); if (n) return n; }   // collected since the site was last built?
   catch (e) { try { const c = await caches.match(new URL(trackUrl(await trackKey(id)), location.href).href); if (c) return trackSet(await unseal(await trackKey(id), c)) || j; } catch (e) {} }
@@ -5329,6 +5331,50 @@ async function nearTracks(from, to, max = 3) {
     }));
     return got.flat().filter(t => t.pts.length > 3);
   } catch (e) { PAIRS = null; return []; }
+}
+// A flight with no path of its pair to follow: GitHub adds it to the sealed list and asks OpenSky as well (tools/opensky.py,
+// .github/workflows/track.yml, about 30 s), and the page reads the file from the branch the run saves to (stateFile). Meanwhile
+// it shows the best guess. Needs the token from Setup; asked at most once in 6 h per flight. OPENSKY: the page's half of the switch.
+const OPENSKY = true, TRK = load("wtd:trkask") || {}, TRKW = new Set(), TRKE = new Set();
+function askTracks(nm, from, to, file) {    // true while an answer may still come
+  const k = (nm || "") + " " + from + " " + to;
+  if (!OPENSKY || !nm || TRKE.has(k) || (file && Date.now() / 1000 - (file.sky || 0) < 20 * 3600)) return false;
+  if (!(TRK[k] && Date.now() - TRK[k] < 6 * 3600e3)) {
+    if (!ghTok() || !navigator.onLine) return false;
+    TRK[k] = Date.now();
+    gh("/workflows/track.yml/dispatches", { method: "POST", body: JSON.stringify({ ref: "main", inputs: { flight: nm, from, to } }) })
+      .then(() => save("wtd:trkask", TRK)).catch(() => { delete TRK[k]; TRKE.add(k); trkShow(null); });
+  }
+  if (!TRKW.has(k)) { TRKW.add(k); trkPoll(k, nm, from, to).finally(() => TRKW.delete(k)); }
+  return true;
+}
+// The bar over the map while past routes are fetched: the GitHub run's progress, then the file. p: 0..1, null hides it; bad: the run failed.
+let trkShut = false;                     // closed with its ×: stays closed until this fetch ends
+function trkShow(p, bad) {
+  const e = $("trkProg"); if (p == null) trkShut = false; e.hidden = p == null || (trkShut && !bad); if (p == null) return;
+  if (!e.querySelector(".nx")) closeX(e, () => { trkShut = true; });
+  e.querySelector("b").textContent = bad ? "Past routes: fetch failed" : `Fetching past routes ${Math.round(p * 100)}%`;
+  e.classList.toggle("bad", !!bad); e.querySelector("i").style.width = Math.round(p * 100) + "%"; e.setAttribute("aria-valuenow", Math.round(p * 100));
+}
+async function trkPoll(k, nm, from, to) {
+  const t0 = TRK[k], mine = () => WF && flightNo(WF.name) === nm && WF.from.code === from && WF.to.code === to && !TRKE.has(k);
+  let bad = false, done = false;
+  for (let i = 0; mine(); i++) {
+    const age = Date.now() - t0;
+    if (i % 3 === 2 && !done) try {        // how the run is doing, now and then
+      const j = await gh(`/runs?per_page=10&created=${encodeURIComponent(">=" + new Date(t0 - 60000).toISOString())}`);
+      const tr = (j.workflow_runs || []).find(r => /track\.yml$/.test(r.path || "") && r.event !== "schedule");
+      if (tr && tr.status === "completed") { done = tr.conclusion === "success"; bad = !done; }
+    } catch (e) {}
+    trkShow(done ? 0.97 : 0.05 + 0.9 * (1 - Math.exp(-age / 20000)), bad); if (bad) { TRKE.add(k); break; }
+    let f; const was = done; try { f = trackSet(await stateFile(nm)); } catch (e) {}
+    if (f && f.from === from && f.to === to && f.sky * 1000 > t0 - 60000 || (was && f !== undefined)) {
+      if (f) TRKF.set(nm, f); TRKE.add(k); trkShow(1); await new Promise(r => setTimeout(r, 300)); if (WF && flightNo(WF.name) === nm && WF.from.code === from && WF.to.code === to) buildWorld(); break;
+    }
+    if (age > 15 * 60000) { TRKE.add(k); break; }
+    await nap(age < 120000 ? 2000 : 15000);
+  }
+  if (!bad) trkShow(null);
 }
 // Which airports a flight number means. One number can be listed for several routes (the
 // list can be out of date), so a flight whose flown paths the site keeps wins over the list.
@@ -5466,7 +5512,8 @@ async function buildWorld(lead = "") {
       if (file && file === pairFile && f !== near) pairFile = f;
       file = f;
     }
-    if (follow && file !== undefined && !(file && file.tracks.some(good))) {   // nobody to follow between these two airports: between others near them
+    const none = follow && file !== undefined && !(file && file.tracks.some(good)), waitTr = none && askTracks(flightNo(WF.name), WF.from.code, WF.to.code, file);
+    if (none) {                            // nobody to follow between these two airports: between others near them
       const more = await nearTracks(WF.from, WF.to);
       if (more.length) { const own = file && file !== pairFile; file = own ? { ...file, tracks: [...file.tracks, ...more] } : { flight: nm, from: WF.from.code, to: WF.to.code, fetched: 1, tracks: more, levels: [], flown: [], planes: [], pair: true }; if (!own) pairFile = null; }
     }
@@ -5540,7 +5587,7 @@ async function buildWorld(lead = "") {
       alts: alts.map(a => ({ day: a.day, hand: a.hand, route: r3(a.route), edr: a.edr })), profile: WF.own ? null : prof,
       source: { kind: "wafs-maps", note: WX.note + " " + how, official_from_utc: WX.times[0].utc, official_to_utc: WX.times[WX.times.length - 1].utc,
                 wafs_runs: [...new Set(WX.times.map(x => x.run))], run_utc: WX.times[WX.times.length - 1].run },
-      generated_utc: WX.generated_utc, how, win: [dep, arr], sig: inside && !bent && file !== undefined && !lost && !(windy && !wd) ? worldSig() : null   // paths that failed to load: build again next time
+      generated_utc: WX.generated_utc, how, win: [dep, arr], sig: inside && !bent && file !== undefined && !waitTr && !lost && !(windy && !wd) ? worldSig() : null   // paths that failed to load: build again next time
     };
     try { localStorage.removeItem("wtd:flight:" + [d.from.code, d.to.code].sort().join("-")); } catch (e) {}
     setData(d); say(how); worldBusy = false;

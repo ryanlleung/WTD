@@ -441,6 +441,50 @@ def test_kept_routes():
         tr.http = real
 
 
+def test_opensky_only_where_needed():
+    """OpenSky is asked only about flights without a good path of their own, not again the same day, and what it gave goes when it is
+    switched off."""
+    sys.path.insert(0, TOOLS)
+    import opensky as sky, tracks as tr
+    now, asked = 1893456000, []
+    at = {"LHR": (51.47, -0.46, "EGLL"), "JFK": (40.64, -73.78, "KJFK")}
+    good = {"day": 1000 * now, "src": "adsb.lol", "pts": [[51.47 - .18 * k, -.46 - 1.22 * k] for k in range(61)]}
+    seen = {"icao24": "abc123", "callsign": "TST7 ", "firstSeen": now - 40000, "lastSeen": now - 12000, "estArrivalAirport": "KJFK"}
+
+    def http(url, data=None, headers=None, timeout=40):
+        asked.append(url)
+        if "token" in url:
+            return 200, '{"access_token": "x"}'
+        if url.endswith("index.json"):
+            return 200, '{"codes": {"TST": "ZZ"}}'
+        if "/tracks/" in url:
+            return 200, json.dumps({"path": [[0, a, b, 9000, 0, False] for a, b in good["pts"]]})
+        return 200, json.dumps([seen, {**seen, "callsign": "XXX1"}] if int(url.split("begin=")[1].split("&")[0]) <= seen["firstSeen"] <= int(url.split("end=")[1]) else [])
+    real, read = tr.http, sky.read_archive
+    try:
+        tr.http, sky.read_archive = http, lambda *a: {}
+        files = {n: tr.blank({"flight": n, "from": "LHR", "to": "JFK"}) for n in ("ZZ7", "ZZ8", "ZZ9")}
+        files["ZZ9"]["tracks"] = [good]
+        s = sky.OpenSky(http, ("id", "secret"))
+        tr.fetch_sky(files, at, "https://x", now=now, sky=s)
+        assert [(t["src"], t.get("other")) for t in files["ZZ7"]["tracks"]] == [("OpenSky", None)] and files["ZZ7"]["flown"] == [[now - 40000, now - 12000]]
+        assert files["ZZ8"]["tracks"][0]["other"] and files["ZZ8"]["flown"] == []          # not seen itself: others on the pair, never their times
+        assert files["ZZ9"]["tracks"] == [good] and "sky" not in files["ZZ9"]
+        assert sum("departure" in u for u in asked) == sky.DAYS                            # one airport, asked once
+        n = len(asked)
+        tr.fetch_sky(files, at, "https://x", now=now + 3600, sky=s)
+        assert len(asked) == n
+        sky.read_archive = lambda day, *a: {"abc123": [[seen["firstSeen"] + 400 * k, a, b, 35000] for k, (a, b) in enumerate(good["pts"])]}
+        d = tr.blank({"flight": "ZZ7", "from": "LHR", "to": "JFK"})
+        tr.fetch_sky({"ZZ7": d}, at, "https://x", True, now, s)
+        assert d["tracks"][0]["prof"] and len(d["tracks"][0]["pts"]) > 50                  # the archive's path, with its levels
+        sky.ON = False
+        tr.fetch_sky(files, at, "https://x", now=now + 90000)
+        assert not files["ZZ7"]["tracks"] and "sky" not in files["ZZ7"] and files["ZZ9"]["tracks"] == [good]
+    finally:
+        tr.http, sky.read_archive, sky.ON = real, read, True
+
+
 def test_followed_flights_list():
     """A looked-up flight goes on the list once, flights without "auto" stay, and only the newest looked-up ones are kept."""
     sys.path.insert(0, TOOLS)
@@ -583,14 +627,14 @@ def test_track_run_from_start_to_end():
 
 
 def test_only_permitted_sources():
-    """No code asks the sources WTD may not use (THIRD_PARTY.md says why)."""
+    """No code asks the sources WTD may not use (THIRD_PARTY.md says why). OpenSky, back "for now", stays behind its one switch."""
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-    hosts = ("opensky-network.org", "adsbdb.com", "adsb.fi", "airplanes.live", "tar1090-db", "Mictronics/")
+    hosts = ("https://opensky-network.org/api", "auth.opensky-network.org", "adsbdb.com", "adsb.fi", "airplanes.live", "tar1090-db", "Mictronics/")
     for folder in ("tools", "site", ".github/workflows", "."):
         for name in sorted(os.listdir(os.path.join(root, folder))):
             if name.endswith((".py", ".js", ".html", ".yml")):
                 text = open(os.path.join(root, folder, name), encoding="utf-8").read()
-                assert not [h for h in hosts if h in text], (folder, name)
+                assert not [h for h in hosts if h in text and not (name == "opensky.py" and "opensky" in h)], (folder, name)
 
 
 def test_avoidance_score():
@@ -873,7 +917,7 @@ def test_routes_of_every_flight():
         assert over[:3] == [day1 + 60000, day1 + 60000 + 12 * 3600, "B77W X-AA0001"], over
         assert ways["LAXNRT"]["ZZ55"][0][1] == 0             # its landing wasn't seen
         ar.publish(o, w)
-        assert len(os.listdir(o)) == ar.BUCKETS + 2
+        assert len(os.listdir(o)) == ar.BUCKETS + 3 and re.fullmatch("([A-Z]{6}[0-9])*", json.load(open(os.path.join(o, "pairs.json"))))
         assert json.load(open(os.path.join(o, "noZ.json"))) == {"ZZ": "55LAXNRT,56LAXNRT,123LHRJFK,124JFKLHR"}      # which way each number flew
         if shutil.which("node"):
             r = subprocess.run(["node", os.path.join(os.path.dirname(os.path.abspath(__file__)), "ways.mjs"), o], capture_output=True, text=True)

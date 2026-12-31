@@ -49,6 +49,15 @@ const cors = { "access-control-allow-origin": "*" };
   o = await open("TST779"); await o.until(async () => (await o.d()).route_kind, 15); d = await o.d();
   check(d.route_kind === "track" && d.alts.length === 2, "a kept file without a path of its own gains the others heard on the route", { k: d.route_kind, a: d.alts.map(a => a.day) }); await o.ctx.close(); fs.unlinkSync(kept);
 
+  // nobody flies the pair, but flights between airports near both ends were heard: made-up LHR-NRT flights, for LGW-HND
+  const nfile = c => { let k = 0; for (const x of c) k = (k * 31 + x.charCodeAt(0)) % 1000003; return path.join(wdir, k % 2048 + ".json"); }, over = []; for (let i = 0; i <= 60; i++) over.push([Math.round(5147 - 1570 * i / 60 + 1800 * Math.sin(Math.PI * i / 60)), Math.round(-46 + 14085 * i / 60)]);
+  fs.writeFileSync(nfile("LHRNRT"), JSON.stringify({ LHRNRT: { TST1: [[off, off + 45000, "B789 X-TEST", line(over), flat]] } })); fs.writeFileSync(path.join(wdir, "pairs.json"), JSON.stringify("LHRFRA9LHRNRT9SYDMEL9"));
+  o = await open("TST999", null, ctx => ctx.addInitScript(() => { const w = JSON.parse(localStorage.getItem("wtd:wf")); if (w.name === "TST999" && w.to.code === "FRA") { w.from = { code: "LGW", icao: "EGKK", name: "London", lat: 51.148, lon: -0.19, tz: 0 }; w.to = { code: "HND", icao: "RJTT", name: "Tokyo", lat: 35.552, lon: 139.78, tz: 0 }; w.dur = 780; localStorage.setItem("wtd:wf", JSON.stringify(w)); } }));
+  await o.until(async () => (await o.d()).route_kind, 15); d = await o.d();
+  check(d.route_kind === "track" && /as flights LHR → NRT flew/.test(d.how) && !d.flown.length && !d.planes.length, "nobody on the pair: flights between airports nearby are followed, never their times or aircraft", { k: d.route_kind, how: d.how, f: d.flown, p: d.planes });
+  check(d.route[0].gs && !d.route[Math.round(d.route.length / 2)].gs && Math.abs(d.route[0].lat - 51.148) < 0.01 && Math.abs(d.route.at(-1).lon - 139.78) < 0.01, "from and to this flight's own airports, where joining them is marked a guess", [d.route[0], d.route.at(-1)]);
+  await o.ctx.close();
+
   fs.unlinkSync(wfile);                    // from here on the path is only on the branch
   const git = (r, u) => /\/contents\/tracks\//.test(u) ? r.fulfill({ body: sealed, contentType: "application/octet-stream", headers: cors }) : r.fulfill({ status: 204, headers: cors });
   let hang = true; o = await open("TST555", git, ctx => ctx.route("**/data/wafs/*.gz", r => hang ? undefined : r.continue())); await sleep(4000); hang = false; const was = (await o.d()).route_kind; await o.away(1);

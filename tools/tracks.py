@@ -340,7 +340,7 @@ def fetch_sky(routes, airports, site, asked=False, now=None, sky=None):
         opensky.drop(d, now)
         a, b = airports[d["from"]], airports[d["to"]]
         good = any(t.get("hand") or t.get("src") == "adsb.lol" and not t.get("other") and heard(t["pts"], a, b) >= HEARD for t in d["tracks"])
-        if opensky.ON and not good and (asked or now - d.get("sky", 0) > SKY_S):
+        if opensky.ON and not good and now - d.get("sky", 0) > (3600 if asked else SKY_S):
             todo.append(name)
     if not todo:
         return

@@ -3,7 +3,7 @@
 
     OPENSKY_CLIENT_ID=... OPENSKY_CLIENT_SECRET=... WTD_SITE=https://... python tools/opensky_compare.py
 
-Run by .github/workflows/opensky.yml when this file changes in a pull request. One whole day of every airline flight leaving some
+Run by .github/workflows/opensky.yml when asked. One whole day of every airline flight leaving some
 large airports, as OpenSky lists them, against the site's own files of the same day (data/ways, from adsb.lol). Prints counts and pairs of airports, publishes nothing. Uses most of an account's credits for the day.
 """
 import json

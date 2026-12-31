@@ -1,10 +1,10 @@
 name: Compare with OpenSky
 
-# Only on a pull request that changes the comparison itself. Prints how many flights and routes WTD knows with OpenSky and without
+# Only when asked: gh api -X POST repos/ryanlleung/WTD/dispatches -f event_type=opensky (it uses most of a day's OpenSky credits). Prints how many flights and routes WTD knows with OpenSky and without
 # it (tools/opensky_compare.py), publishes nothing.
 on:
-  pull_request:
-    paths: ["tools/opensky_compare.py", ".github/workflows/opensky.yml"]
+  repository_dispatch:
+    types: [opensky]
 
 permissions:
   contents: read
