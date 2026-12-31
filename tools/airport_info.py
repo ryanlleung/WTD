@@ -27,6 +27,64 @@ def rows(name, folder):
         return list(csv.DictReader(io.StringIO(r.read().decode("utf-8"))))
 
 
+def update(folder=None):
+    """Brings site/airports.json, a list made years ago, up to date for the airports airlines fly to: where they are now
+    (Kunming, Nouakchott and some 70 others moved), their ICAO code (Uzbekistan's are new; the old one goes to "was", as flight
+    lists still have it), codes given to another airport since, and new airports. Needs timezonefinder."""
+    from timezonefinder import TimezoneFinder
+    path, zone = os.path.join(HERE, "site", "airports.json"), TimezoneFinder()
+    with open(path, encoding="utf-8") as f:
+        doc = json.load(f)
+    now, rank = {}, {"small_airport": 0, "medium_airport": 1, "large_airport": 2}
+    for a in rows("airports.csv", folder):
+        code = (a.get("iata_code") or "").strip()
+        if len(code) == 3 and a["scheduled_service"] == "yes" and a["type"] in rank and (code not in now or rank[now[code]["type"]] < rank[a["type"]]):
+            now[code] = a
+    was, taken, count = doc.get("was", {}), {a[1] for a in doc["airports"]}, {"moved": 0, "new codes": 0, "added": 0}
+
+    def tz(lat, lon):
+        name = zone.timezone_at(lat=lat, lng=lon)
+        if name not in doc["tz"]:
+            doc["tz"].append(name)
+        return doc["tz"].index(name)
+
+    def icao(a):
+        return next((x for x in (a.get("icao_code"), a.get("gps_code"), a["ident"]) if x and len(x) == 4 and x.isalpha()), "")
+    have = {a[0]: a for a in doc["airports"]}
+    for code, a in sorted(now.items()):
+        lat, lon, new, old = round(float(a["latitude_deg"]), 3), round(float(a["longitude_deg"]), 3), icao(a), have.get(code)
+        km = 111 * math.hypot(lat - old[3], ((lon - old[4] + 180) % 360 - 180) * math.cos(math.radians(lat))) if old else 1e9
+        if old and km > 60 and a["ident"] != old[1]:
+            if a["type"] == "small_airport":
+                continue                   # its code is another field's in one of the two lists: left as it is
+            was.pop(old[1], None)
+        if not old or km > 60 and a["ident"] != old[1]:
+            row = [code, new, (a.get("municipality") or a["name"]).split(" (")[0].split(",")[0], lat, lon, tz(lat, lon)]
+            if old:
+                old[:] = row
+            else:
+                doc["airports"].append(row)
+            count["added"] += 1
+            continue
+        if km > 1:
+            old[3], old[4] = lat, lon
+            count["moved"] += km > 3
+        if new and new != old[1] and new not in taken:
+            if old[1]:
+                was[old[1]] = code
+            old[1] = new
+            count["new codes"] += 1
+    names = {a[1] for a in doc["airports"]}
+    for code, a in now.items():            # and the codes OurAirports knows it by besides
+        was.update({x: code for x in (a.get("icao_code"), a.get("gps_code"), a["ident"]) if x and len(x) == 4 and x.isalpha() and x not in names})
+    doc["airports"].sort(key=lambda a: a[0])
+    doc = {k: v for k, v in doc.items() if k not in ("quiet", "was", "airports")} | {"was": dict(sorted(was.items())), "quiet": doc.get("quiet", ""), "airports": doc["airports"]}
+    doc["source"] = "github.com/mwgg/Airports (MIT licence), OurAirports (public domain)"
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(doc, f, ensure_ascii=False, separators=(",", ":"))
+    return count
+
+
 def quiet(folder=None):
     """Marks the airports no airline flies to (air bases, airfields, closed ones) in site/airports.json as "quiet", a string
     of codes: the page's flight search leaves them out unless the exact code is typed."""
@@ -64,6 +122,11 @@ def towns():
     with open(path, "w", encoding="utf-8") as f:
         json.dump(doc, f, ensure_ascii=False, separators=(",", ":"))
     return len(TOWN)
+
+
+def by_icao(doc):
+    """{ICAO code: IATA code} of site/airports.json, with the codes airports had before."""
+    return {**doc.get("was", {}), **{a[1]: a[0] for a in doc["airports"] if a[1]}}
 
 
 def build(folder=None):
@@ -120,6 +183,7 @@ def build(folder=None):
 
 
 if __name__ == "__main__":
+    print("airports:", update(sys.argv[1] if len(sys.argv) > 1 else None))
     print("towns put right:", towns())
     print("airports without airline flights:", quiet(sys.argv[1] if len(sys.argv) > 1 else None))
     print("airports, with placed runways:", *build(sys.argv[1] if len(sys.argv) > 1 else None))

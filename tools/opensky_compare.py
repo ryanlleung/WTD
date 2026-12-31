@@ -16,13 +16,13 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import flight_numbers as fn  # noqa: E402
 import opensky as sky  # noqa: E402
 import tracks as tr  # noqa: E402
 
 FROM = "HKG SIN BKK NRT HND ICN TPE SYD LAX SFO ORD JFK EWR YYZ LHR FRA CDG IST DXB DOH JNB GRU".split()
 WEEK = "HKG".split()                       # this for six days: is a pair missing on one day there on another?
 EACH = 3                                   # flights looked up on each pair
-CARGO = set("ABW ABX AHK ATN BCS BOX CAO CKK CKS CLX CSS CYZ DAE DHK DHX FDX GEC GTI ICL KYE MPH NCA PAC SOO SQC TAY UPS".split())
 
 
 def ocean(a, b):
@@ -105,7 +105,7 @@ def main():
             mine, used, day0 = [x for x in leaving.get(a, []) if t0 - 7200 <= x[0] < t0 + 93600], set(), back == 0
             for f in rows:
                 m = re.match(r"^([A-Z]{3})0*([1-9]\d{0,3})?", sky.call(f))
-                if not m or m[1] in CARGO or m[1] not in codes:
+                if not m or m[1] in fn.CARGO or m[1] not in codes:
                     continue
                 full, to = re.fullmatch(r"[A-Z]{3}\d{1,4}", sky.call(f)), iata.get(f.get("estArrivalAirport") or "")
                 no = codes[m[1]] + m[2] if full and m[2] else None

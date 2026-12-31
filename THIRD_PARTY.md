@@ -6,7 +6,9 @@ These keep their own licences. WTD's [LICENSE](LICENSE) doesn't cover them.
 |---|---|---|
 | `site/b612*.woff2` | [B612](https://github.com/polarsys/b612) | SIL OFL 1.1, in `site/b612-OFL.txt` |
 | `site/airports.json` | [mwgg/Airports](https://github.com/mwgg/Airports) | MIT, below |
-| `site/rwgeo.json`, `site/apinfo.json` | [OurAirports](https://ourairports.com/data/) | Public domain |
+| Corrections and additions in `site/airports.json`, `site/rwgeo.json`, `site/apinfo.json` | [OurAirports](https://ourairports.com/data/) | Public domain |
+| Runways in `site/rwgeo.json` of the airports in its `osm` list | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, through [Overture Maps](https://overturemaps.org/) | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
+| Time zones of airports added to `site/airports.json` | [timezonefinder](https://github.com/jannikmi/timezonefinder), from OpenStreetMap | MIT; ODbL 1.0 |
 | `site/flown/` | Derived from [adsb.lol](https://www.adsb.lol/) | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
 | `site/places/` | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, through [Overture Maps](https://overturemaps.org/) | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
 | `site/ground/`, `site/streets/` | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, through [Overture Maps](https://overturemaps.org/) | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |

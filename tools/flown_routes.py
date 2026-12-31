@@ -52,9 +52,6 @@ WAYS = 12               # groups kept per runway end and direction
 LEAST = 3               # flights a group needs
 FEW = 40                # with fewer airline flights than this an airport uses its other flights too
 AIRLINE, OTHER = 1, 0
-# freight airlines whose name doesn't say so, besides fn.CARGO
-FREIGHT = set("ABD ABR AJT AMF AZG AZQ BBQ BDA CHG CPT CSQ HLF JDL KMI KRE LSI MAA MNB NPT RUN SWN TNO TPA TUP VDA VEC WGN WIG YZR".split())
-FREIGHT_NAME = re.compile(r"cargo|freight|courier|\bDHL\b|logistic", re.I)
 # types that fly freight, all or nearly all of them (B77L is also the 777 freighter)
 FREIGHT_TYPES = set("A124 A306 A30B A3ST AN12 AN26 B741 B742 B744 B77L BLCF DC10 IL76 MD11".split())
 
@@ -95,7 +92,7 @@ def airlines():
     """The ICAO codes of airlines that carry passengers: those with a ticket code and at least 10 numbers on the list."""
     names, routes = fn.read_tar(fn.g.http_get(fn.SOURCE))
     n = collections.Counter(q["AirlineCode"] for q in routes)
-    return {a["Code"] for a in names if a.get("IATA") and n[a["Code"]] >= 10 and a["Code"] not in fn.CARGO | FREIGHT and not FREIGHT_NAME.search(a["Name"])}
+    return {a["Code"] for a in names if a.get("IATA") and n[a["Code"]] >= 10 and not fn.freight_airline(a["Code"], a["Name"])}
 
 
 def kind(plane, leg, carriers):

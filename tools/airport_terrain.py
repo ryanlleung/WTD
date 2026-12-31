@@ -6,17 +6,15 @@ list of airports), as the ground doesn't change.
 
 Each airport has a square of 2 * REACH metres round its middle (site/rwgeo.json's origin), a height every CELL metres
 east and north, as tools/terrain.py's encode() packs it, with a border of one cell: OUT_DIR/<code>.bin, listed in
-index.json. The airports are those with flown routes (site/flown/) and the large ones in the page's HUBS. Heights
+index.json. The airports are those in tools/airport_list.txt (tools/coverage.py picks them). Heights
 from the AWS open terrain tiles, zoom 9 (about 300 m a pixel at the equator).
 AIRPORTS=HKG,NRT limits it, for testing.
 """
 import concurrent.futures as cf
-import glob
 import hashlib
 import json
 import math
 import os
-import re
 import shutil
 import sys
 
@@ -33,11 +31,8 @@ N = 2 * REACH // CELL
 def airports():
     with open(os.path.join(HERE, "..", "site", "rwgeo.json")) as f:
         origin = json.load(f)["origin"]
-    with open(os.path.join(HERE, "..", "site", "app.js"), encoding="utf-8") as f:
-        want = set(re.search(r'const HUBS = new Set\("([A-Z ]+)"', f.read())[1].split())
-    for p in glob.glob(os.path.join(HERE, "..", "site", "flown", "*.json")):
-        with open(p) as f:
-            want |= set(json.load(f))
+    with open(os.path.join(HERE, "airport_list.txt")) as f:
+        want = set(f.read().split())
     if os.environ.get("AIRPORTS"):
         want = set(os.environ["AIRPORTS"].split(","))
     return {c: origin[c] for c in sorted(want) if c in origin}

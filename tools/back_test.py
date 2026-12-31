@@ -93,7 +93,7 @@ def flights(day, files=None, workers=None):
     if not ar.AIRPORTS:
         ar.load(numbers={})
     rows, n = [], 0
-    with Pool(workers, initializer=ar.share, initargs=(ar.AIRPORTS, ar.GRID, ar.NAMES, ar.LISTED, ar.FLIES)) as pool:
+    with Pool(workers, initializer=ar.share, initargs=(ar.AIRPORTS, ar.GRID, ar.NAMES, ar.LISTED, ar.FLIES, ar.QUIET)) as pool:
         for got in pool.imap_unordered(legs, (raw for _, raw in (files or ar.files_of)(f"{day:%Y.%m.%d}")), chunksize=32):
             for k, off, seen, s in got:
                 rows.append((n + k, off, seen, *s))
