@@ -1658,6 +1658,33 @@ def test_bumps_from_tracks():
     assert np.allclose(r, [1 / 6, 1 / 2, 5 / 6, 5 / 6, 1 / 2, 1 / 6])                    # ranked among its own type
 
 
+def test_usual_bumps():
+    """How bumpy it usually is by place, height and time of year: made-up moments in, the page's files out; the page reads them the way they are written."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+    import usual as us
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    want = us.moments()
+    assert {t.hour for t in want} == {0, 6, 12, 18} and sorted(t for k in range(us.GROUPS) for t in us.moments(k)) == want and want[0].year == 2001 and want[-1].year == 2025
+    t = np.array([x.timestamp() for x in want[::40]], "i8")
+    # rougher east of 0 degrees, and only round the turn of the year
+    p = np.zeros((len(t), 2, len(us.KEEP), len(us.ROWS), len(us.COLS)), "u1")
+    d = us.year_share(t)
+    p[(d < .1) | (d > .9), 1, :, :, 180:] = 40
+    C = us.usual(t, p, parts=4)
+    assert abs(us.year_share([datetime(2023, 7, 2, 12, tzinfo=timezone.utc).timestamp()])[0] - .5) < 1e-6
+    assert C[0, 1, 0, 0, 300] > 5 * max(C[1, 1, 0, 0, 300], .1) and C[:, 1, :, :, :180].max() == 0 and C[:, 0].max() == 0
+    at = us.place(C, np.array([t[0], t[0]]), np.array([10., 10.]), np.array([60., -60.]), np.array([350., 350.]), parts=4)
+    assert abs(at[0] - C[0, 1, 0, 0, 300]) < .01 and at[1] == 0
+    # the page's own idea of the files, and the files there are
+    app = open(os.path.join(root, "site", "app.js"), encoding="utf-8").read()
+    line = next(x for x in app.splitlines() if x.startswith("const USUAL ="))
+    assert str(list(us.KEEP)) in line and f"step: {us.STEP_DEG}," in line and f"/ 365.25 * {us.PARTS_YEAR})" in app
+    size = 2 * len(us.KEEP) * int(150 / us.STEP_DEG + 1) * int(360 / us.STEP_DEG)
+    for k in range(us.PARTS_YEAR):
+        v = np.frombuffer(gzip.decompress(open(os.path.join(root, "site", "usual", f"{k:02d}.gz"), "rb").read()), "u1").reshape(2, -1)
+        assert v.size == size and v.max() <= 100 and v[0].mean() > v[1].mean() > 2, k
+
+
 def test_back_test():
     """Old flights are read against the maps that were out at takeoff, scored on the open days only. Made-up flights and maps."""
     import learn_bumps as lb

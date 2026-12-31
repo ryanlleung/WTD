@@ -9,6 +9,7 @@ const ctx = { Math, Date };
 vm.createContext(ctx);
 vm.runInContext(["const rad = Math.PI / 180;", extractConst(src, "PROF_UP"), ...["xyz", "angle", "gcKm", "ILS", "trackOn", "rampFl", "rwyKey", "rwyWant", "FLY", "bearingTo", "flownTo", "tOf"].map(n => extractConst(src, n)),
   ...["bracket", "planFl", "capFl", "altSteps", "altFrom", "altAt", "altFl", "herePace", "apWind", "rwyPick", "rwyPath", "rounded", "flownUse", "wayOdds", "endPath", "ilsSync"].map(n => extractFunction(src, n)),
+  "const obsFor = () => true;",
   "var ALTK = null, F = null, R = {}, S = {}, D = null, AWX = null, LIVE_ENDS = null, RWO = {}, RWG = {}, INFO = {}, FLOWN = {};",
   "const flownGet = c => FLOWN[c], rwGeo = c => RWG[c], apInfo = c => INFO[c], tafAt = () => null;",
   "const liveSum = c => LIVE_ENDS && LIVE_ENDS[c] ? { L: { t: Date.now() }, ends: LIVE_ENDS[c] } : null;",

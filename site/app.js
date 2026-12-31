@@ -203,6 +203,7 @@ function buildFlight() {
       const [k0, k1, wk] = bracket(T, when), xv = past ? R.levels_fl.map((_, j) => xp(j, x, (when - tEnd) / 3.6e6)) : null;
       const [e0, e1, we] = frames(edr, mv, k0, k1, wk), E = [e0, e1];
       pts.push({ ...(past ? { xt: 1 } : {}),
+        ...(R.usual && route === R.route ? { us: R.usual[wi > .5 ? i1 : i0] } : {}),
         ...(a.gs ? { gs: 1 } : {}),   // nobody heard the flight here: drawn as a guess
         t, lat: a.lat + (b.lat - a.lat) * wi, lon: a.lon + dl * wi,
         fl: t <= 0 || t >= dur ? 0 : Math.round(ownRamp ? level(f) : Math.min(level(f), level(0) * t / climb, level(1) * (dur - t) / descent)),
@@ -324,6 +325,54 @@ function bracket(arr, v, key) {
 // together: between places, levels and times alike. 0.12 gives back about as much light turbulence as the official maps have
 // when one of them is held back (tools/interpolation); with zero, a patch would vanish as soon as you left its level or hour.
 const CALM = 0.12;
+// ---------- flights no forecast reaches: how bumpy it usually is
+// From a day after NOAA's last map on, that map carried forward is no better a guide than what is usual there (December 2026: tools/usual.py),
+// so the flight is read from site/usual/ instead: for each half month, how many days in a hundred WTD would have shown light and moderate
+// (or worse) at each place and height, from 25 years of past weather. They stand in as two more "maps" at the end of the list, one before
+// the flight and one after, so the map, globe, 3D and profile work as ever. There a colour means "often": blue where it is light or worse on
+// USUAL.light % of days, orange where moderate or worse on USUAL.moderate %. The status counts the days on the whole route (usualDays).
+const USUAL = { after: 24 * 36e5, fl: [180, 240, 270, 300, 340, 390, 450], la: 75, step: 1.5, light: 25, moderate: 20, tau: [21, 22] };
+const NOAAS = (j = WX) => j.times.filter(x => !x.usual), lastMap = () => NOAAS().pop();
+const usualOn = () => !!(R && R.usual);
+function usualList(j, wf) {                // NOAA's times, and the two of the usual when the flight is that far off
+  const T = NOAAS(j), end = Date.parse(T[T.length - 1].utc), out = { ...j, times: T }; if (!wf || !(wf.depMs > end + USUAL.after)) return out;
+  const d = new Date(wf.depMs), n = Math.min(23, Math.floor((d - Date.UTC(d.getUTCFullYear(), 0, 1)) / 864e5 / 365.25 * 24)), at = ms => ({ utc: new Date(ms).toISOString(), run: T[T.length - 1].run, file: `../../usual/${pad(n)}.gz`, usual: true });
+  out.times = [...T, at(wf.depMs - 3 * 36e5), at(wf.depMs + wf.dur * 60000 + 3 * 36e5)]; return out;
+}
+const UCH = new Map();                     // file -> the chances, [light, moderate] x heights x rows from the north x columns from 180 W
+async function usualTile(file) {
+  const r = await fetch("data/wafs/" + file, { signal: live(60000) }); if (!r.ok) throw new Error("The usual bumps didn't load (HTTP " + r.status + ").");
+  const c = new Uint8Array(await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()), nx = 360 / USUAL.step, ny = 2 * USUAL.la / USUAL.step + 1, nl = USUAL.fl.length; UCH.set(file, c);
+  const [w, h] = WX.size, out = new Uint8Array(tileSize(file)), n = nl * ny * nx, v = new Float32Array(n), top = Math.log(Math.tan(Math.PI / 4 + WX.lat * rad / 2));
+  for (let i = 0; i < n; i++) { const l = c[i], m = c[n + i]; v[i] = m >= USUAL.moderate ? Math.min(34, 20 + (m - USUAL.moderate) / 2) : Math.min(19.4, 14 * l / USUAL.light); }
+  const X = new Int32Array(w), A = new Float32Array(w), row = new Float32Array(nx + 1); for (let x = 0; x < w; x++) { const q = (WX.lon * (2 * (x + .5) / w - 1) + 180) / USUAL.step; X[x] = Math.floor(q) % nx; A[x] = q - Math.floor(q); }
+  WX.levels_fl.forEach((fl, k) => {
+    const o = k * w * h; if (fl < USUAL.fl[0]) return;   // not worked out so low: nothing drawn, and the sliders and profile say no data
+    const [l0, l1, wl] = bracket(USUAL.fl, fl);
+    for (let y = 0; y < h; y++) {
+      const la = (2 * Math.atan(Math.exp(top * (1 - 2 * (y + .5) / h))) - Math.PI / 2) / rad, q = Math.max(0, Math.min(ny - 1.001, (USUAL.la - la) / USUAL.step)), r0 = Math.floor(q), b = q - r0, at = (l, r) => (l * ny + r) * nx, i0 = at(l0, r0), i1 = at(l0, r0 + 1), j0 = at(l1, r0), j1 = at(l1, r0 + 1);
+      for (let x = 0; x < nx; x++) row[x] = (v[i0 + x] * (1 - b) + v[i1 + x] * b) * (1 - wl) + (v[j0 + x] * (1 - b) + v[j1 + x] * b) * wl; row[nx] = row[0];
+      for (let x = 0; x < w; x++) out[o + y * w + x] = row[X[x]] * (1 - A[x]) + row[X[x] + 1] * A[x] + .5;
+    }
+  });
+  return out;
+}
+// The chances at a place, [light, moderate] a height after the other, in days in a hundred.
+function usualAt(c, lat, lon) {
+  const nx = 360 / USUAL.step, ny = 2 * USUAL.la / USUAL.step + 1, nl = USUAL.fl.length, y = Math.max(0, Math.min(ny - 1.001, (USUAL.la - lat) / USUAL.step)), x = (((lon + 180) % 360 + 360) % 360) / USUAL.step, r = Math.floor(y), q = Math.floor(x) % nx, b = y - r, a = x - Math.floor(x), out = [];
+  for (let l = 0; l < 2 * nl; l++) { const g = (dy, dx) => c[(l * ny + r + dy) * nx + (q + dx) % nx]; out.push(Math.round((g(0, 0) * (1 - a) + g(0, 1) * a) * (1 - b) + (g(1, 0) * (1 - a) + g(1, 1) * a) * b)); }
+  return out;
+}
+// On how many days in ten light (k 0) or moderate (k 1) shows somewhere on the flight, and the minutes of it when it does.
+// fl(t): the height at a minute. Minutes with a chance add up; a spell lasts a while, so they don't count as separate throws (tau: fitted so that the days said match 65 of December 2026's maps on 900 pairs of airports).
+function usualDays(P, dur, fl, k) {
+  const nl = USUAL.fl.length; let sum = 0;
+  for (let t = 0; t <= dur; t += 5) {
+    const f = fl(t), u = P[bracket(P, t, "t")[0]].us; if (!u || f < USUAL.fl[0] - 20) continue;
+    const [a, b, w] = bracket(USUAL.fl, f), c = (u[k * nl + a] * (1 - w) + u[k * nl + b] * w) / 100; sum += c * 5;
+  }
+  const p = 1 - Math.exp(-sum / USUAL.tau[k]); return { p, days: Math.round(10 * p), min: p > 0 ? sum / p : 0 };
+}
 // Two maps' values a share w of the way from one to the next, in every view: half way a little nearer the rougher of the two, since
 // a plain mean is smoother than either map and moderate patches would shrink and swell once a map.
 const MORE = 0.6, betweenMaps = (a, b, w) => a * (1 - w) + b * w + MORE * w * (1 - w) * Math.abs(a - b);
@@ -755,6 +804,12 @@ function render() {
     const made = !over && F && F.guess && !(WF && WF.usual) && !S.takeoff && !/^(GPS|last position)/.test(st.how); $("status").classList.toggle("guess", !!made); if (made) $("nowLeft").textContent = "Takeoff?";
     $("nowEnd").textContent = made ? "guess " + clock(st.tk) : over ? "" : flying ? "lands " + clock(land) : late ? "due off " + clock(st.depMs) : "takeoff " + clock(st.tk);
   }
+  if (usualOn() && !over) {                 // no forecast reaches it: on how many days it is bumpy there at that time of year, and for how long then
+    const [l, m] = [0, 1].map(k => usualDays(D.points, st.dur, t => futureFl(st, t), k)), c = m.p >= .5 ? 2 : l.p >= .5 ? 1 : 0, q = c === 1 || !m.days ? l : m, often = q.days >= 10 ? "nearly every day" : `${q.days} day${q.days === 1 ? "" : "s"} in 10`;
+    $("nowCat").textContent = c === 2 ? "Bumps possible" : SAYS[c]; $("nowCat").classList.toggle("pos", c === 2); $("nowCat").style.color = c ? catColor(c) : "";
+    $("nextHour").textContent = `Usual in ${new Date(st.depMs).toLocaleDateString("en", { month: "long" })}: ` + (q.days ? `${q === m ? "moderate" : "light"} ${often}, ~${hm(5 * Math.max(1, Math.round(q.min / 5)))}` : "smooth");
+    [...$("dial").children].forEach((b, i) => { b.style.background = i < c ? catColor(c) : ""; });
+  }
   const src = st.how.startsWith("GPS") ? "from GPS" : st.how.startsWith("last position") ? "from your last GPS fix" : st.how.startsWith("map tap") ? "from your map tap" : st.how.startsWith("coordinates") ? "from coordinates" : st.how.startsWith("seat-back") ? "from the seat-back map" : st.how === "set by hand" ? "set by hand" : S.takeoff ? "from your takeoff time" : "guess from the schedule";
   $("nowDetail").textContent = ex ? "A flight leaving now, not yours" : $("status").classList.contains("guess") ? "Takeoff time not set" : st.t < 0 ? (st.gate && st.depMs < Date.now() ? `Late: due off at ${clock(st.depMs)}` : `Takes off in ${span(-st.t)}`) : st.t > st.dur ? `Landed ${span(-left)} ago` : `${span(st.t)} after takeoff · ${feet(st.fl)}`;
   const me0 = st.at || trackAt(st.tc), gone = gcKm(D.from, me0), bent = R && R.world && R.bend;
@@ -846,7 +901,7 @@ function tracks(st, mm) {
   const LL = D.levels_fl, lo = LL[0], hi = LL[LL.length - 1], set = S.layerFl, key = [R && R.sig, D.generated_utc, D.dep_utc, D.points.length, D.from.code, altKey(), set, S.v3top, cut3(), warnsAhead(st).map(w => w.s.hazard + w.t0 + "-" + w.t1).join("/"), Math.round(st.t), Math.round(mm.tv), mm.ring, mm.all, viewNow(), darkNow(), $("xs").clientWidth, $("xs").clientHeight].join();
   xsLines(mm); if (TRACKS === key) return; TRACKS = key;
   const grad = (n, f) => { const out = []; let was = null, i0 = 0; for (let i = 0; i <= n; i++) { const c = i < n ? f((i + .5) / n) : null; if (c !== was) { if (was) out.push(`${was} ${i0 / n * 100}% ${i / n * 100}%`); was = c; i0 = i; } } return `linear-gradient(90deg,${out.join()})`; };
-  const catOf = (t, fl) => t < 0 || t > st.dur ? -1 : cat(edrAt(t, fl)), paint = c => c < 0 ? css("--na") : catColor(c), col = (t, fl) => paint(catOf(t, fl)), all = set != null ? set : mm.all ? layerLevel(st) : null;
+  const catOf = (t, fl) => t < 0 || t > st.dur || usualOn() && !mm.all && fl < USUAL.fl[0] ? -1 : cat(edrAt(t, fl)), paint = c => c < 0 ? css("--na") : catColor(c), col = (t, fl) => paint(catOf(t, fl)), all = set != null ? set : mm.all ? layerLevel(st) : null;
   const minOf = f => mm.all ? mOf(st, mm.T0 + f * (mm.T1 - mm.T0)) : tsMin(f * TS_N, st.dur), at = t => catOf(t, all != null ? all : futureFl(st, Math.max(0, Math.min(st.dur, t))));
   $("mapTG").style.background = grad(90, f => paint(trackCat(at, minOf(f - .5 / 90), minOf(f + .5 / 90))));
   { const at = t => (mm.all ? (tOf(st, t) - mm.T0) / (mm.T1 - mm.T0) : tsFrac(t, st.dur)) * 100;   // warnings: a dashed line over the time they cover
@@ -1005,7 +1060,8 @@ const LG = {};                              // what the chart shows that needs a
 function legendSync(st) {                  // the second key: only what the screen you are on shows
   const chart = $("xs").clientHeight > 0, stage = SHEET !== "prof";
   for (const [id, k] of [["lgStorm", "storm"], ["lgNone", "none"], ["lgCloud", "cloud"], ["lgIce", "ice"]]) setProp($(id), "hidden", !(chart && LG[k]));
-  setProp($("lgJet"), "hidden", !(stage && !cut3() && WN && LAYER && ov("jet") && layerLevel(st) >= JET_FL));
+  { const u = usualOn() && !allTab(), a = $("lgMod"), b = $("lgLight"), n = (w, x) => `${innerWidth < 480 ? "" : w + " "}≥1 in ${Math.round(100 / x)}`; setProp($("lgSev"), "hidden", u); $("lgSev").parentNode.classList.toggle("often", u); setProp(a, "textContent", u ? n("Mod", USUAL.moderate) : "Mod"); setProp(b, "textContent", u ? n("Light", USUAL.light) : "Light"); }
+  setProp($("lgJet"), "hidden", !(stage && !cut3() && WN && LAYER && ov("jet") && layerLevel(st) >= JET_FL && !(usualOn() && !allTab())));
 }
 function drawSection(st) {
   { const k = D.from.code + D.to.code + D.dep_utc.slice(0, 10); if (XV.k !== k) Object.assign(XV, { k, z: 1, x: 0, y: 0 }); setProp($("xsFit"), "hidden", XV.z === 1); }
@@ -1055,7 +1111,7 @@ function drawSection(st) {
     for (let q = 1; q < pt.length; q++) { const m = (pt[q - 1][0] + pt[q][0]) / 2; g.bezierCurveTo(m, pt[q - 1][1], m, pt[q][1], pt[q][0], pt[q][1]); }
     const e = pt[pt.length - 1][1]; g.lineTo(Math.max(pt[pt.length - 1][0], x1 - k), e); g.quadraticCurveTo(x1, e, x1, e + k); g.lineTo(x1, low); g.closePath(); g.fillStyle = gr; g.fill(); seen.storm = true; i = j;
   }
-  const none = xsPaint(g, W, A, xsHatch(g, sub));   // no forecast for a time: hatched, not a colour
+  const lowest = usualOn() && Y(USUAL.fl[0]), none = !!lowest | xsPaint(g, W, A, xsHatch(g, sub)); if (lowest) { g.fillStyle = xsHatch(g, sub); g.fillRect(0, lowest, W, Math.max(0, A.pb - lowest)); }   // no forecast for a time: hatched, not a colour
   g.globalAlpha = 1; LG.none = none;
   { const xs = P.find(p => p.xt);            // from here on: the last map carried forward
     if (xs) { const x = Math.round(X(xs.t)) + .5; g.save(); g.setLineDash([2, 3]); g.strokeStyle = sub; g.globalAlpha = .7; g.lineWidth = 1;
@@ -1244,10 +1300,11 @@ function rwGeo(code) {
 // (straight in on the runway's extended centreline, 3° glide path), takeoffs straight out along the runway.
 // Which runways have an ILS isn't in any open worldwide list, so every runway is given the standard one.
 const ILS = { gs: 318, faf: 10, icpt: 14, join: 25, fin: 140, man: 210, roll: 90, climb: 180, out: 5, turn: 2 };   // ft per nm (3°); nm out; kt
+const obsFor = when => when - Date.now() < 48 * 36e5;   // today's report says nothing about a day further off
 function apWind(code, when) {             // wind at an airport at a moment: the TAF, else the latest METAR
   const w = AWX && AWX.airports && AWX.airports[code]; if (!w) return null;
   const fc = w.taf && tafAt(w.taf, when / 1000); if (fc) return fc.base;
-  return w.obs || null;                     // as the airports card does, so the two agree
+  return obsFor(when) && w.obs || null;     // as the airports card does, so the two agree
 }
 // The ways aircraft really flew into and out of an airport on thirteen days spread over a year, from 83 km (45 nm) out:
 // site/flown/<first two letters>.json (tools/flown_routes.py), { in: { end: [[flights, [[x, y, ft, gap], ...], sectors], ...] }, out: ... }
@@ -1893,7 +1950,7 @@ function drawAirports(st) {
   const word = sky ? sky.word : "No forecast yet", temp = sky && sky.temp != null ? deg(sky.temp) : s && s.temp;
   const from = f && f.wspd && f.wdir !== "VRB" && f.wdir != null ? +f.wdir : null, sin = from != null && pk ? Math.abs(Math.sin((from - pk.hd) * rad)) : 0, cross = f && f.wspd ? f.wspd * sin : 0, side = Math.max(cross, (f && f.wgst || 0) * sin);
   const col = !f ? "" : side > 25 ? "var(--c3)" : cross > 15 || f.wgst >= 25 ? "var(--c2)" : "";
-  let bump = -1; for (let t = n ? Math.max(0, dur - 30) : 0; t <= (n ? dur : 30); t += 2) bump = Math.max(bump, cat(edrAt(t, altFl(t))));
+  let bump = -1; for (let t = n ? Math.max(0, dur - 30) : 0; !usualOn() && t <= (n ? dur : 30); t += 2) bump = Math.max(bump, cat(edrAt(t, altFl(t))));
   const bad = [...new Set(sigLive(when).filter(x => x.pts && inRing(x.pts, a.lat, a.lon)).map(x => HAZ[x.hazard][0]))];
   if (s && s.fc && s.art !== "storm" && s.fc.temp.some(t => /TS/.test(t.wxString || ""))) bad.push("Storms at times");
   let live = "";                            // what a tap on Live found
@@ -1926,7 +1983,7 @@ const uico = n => `<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>
 const SKY = { sun: "Sunny", moon: "Clear", partday: "Partly cloudy", partnight: "Partly cloudy", cloud: "Cloudy", drizzle: "Light rain", rain: "Rain", heavy: "Heavy rain", snow: "Snow", heavysnow: "Heavy snow", fog: "Mist", storm: "Thunderstorms" };
 // The sky at an end of the flight at a moment: the forecast, else the latest report. { f, art, word, temp }
 function skyAt(a, when) {
-  const w = AWX && AWX.airports && AWX.airports[a.code], fc = w && w.taf && tafAt(w.taf, when / 1000), obs = w && w.obs, f = fc ? fc.base : obs; if (!f) return null;
+  const w = AWX && AWX.airports && AWX.airports[a.code], fc = w && w.taf && tafAt(w.taf, when / 1000), obs = w && obsFor(when) && w.obs, f = fc ? fc.base : obs; if (!f) return null;
   const w0 = f.wxString || "", kind = wxArt(f, sunElev(a.lat, a.lon, when) > -0.833), art = kind === "rain" ? (/\+(?!FC)/.test(w0) ? "heavy" : /(^|\s)-|DZ/.test(w0) ? "drizzle" : kind) : kind === "snow" && /\+/.test(w0) ? "heavysnow" : kind, near = obs && obs.temp != null && Math.abs(obs.obsTime * 1000 - when) < 3 * 3600e3;
   return { f, fc, obs, art, word: SKY[art], temp: near ? Math.round(obs.temp) + "°" : "" };
 }
@@ -2080,7 +2137,7 @@ const allTab = () => !!((S.mapAll || R && R.none) && WX && WX.times && WX.times.
 // tv: the minute of the flight (kept within it); ring: whether to mark where the flight is then.
 function mapMoment(st) {
   if (allTab()) {
-    const T0 = Date.parse(WX.times[0].utc), T1 = Date.parse(WX.times[WX.times.length - 1].utc);
+    const T0 = Date.parse(WX.times[0].utc), T1 = Date.parse(lastMap().utc);
     const when = Math.max(T0, Math.min(T1, MAPA != null ? MAPA : Date.now())), tv = mOf(st, when);
     return { all: true, when, T0, T1, tv: Math.max(0, Math.min(st.dur, tv)), ring: tv >= 0 && tv <= st.dur, set: MAPA != null };
   }
@@ -2764,6 +2821,7 @@ let tileSlots = 2; const tileQueue = [];   // two downloads at a time, in the or
 const tileSlot = () => tileSlots > 0 ? (tileSlots--, Promise.resolve()) : new Promise(r => tileQueue.push(r));
 const tileFree = () => { const r = tileQueue.shift(); if (r) r(); else tileSlots++; };
 async function readTile(file) {
+  if (/usual\//.test(file)) return usualTile(file);
   if (!/\.png$/.test(file) && "caches" in window) try {   // a file the phone already keeps: straight from its store, without waking the service worker
     const hit = await caches.match(new URL("data/wafs/" + file, location.href).href);
     if (hit) return unpack(new Uint8Array(await hit.arrayBuffer()), file);
@@ -3141,7 +3199,7 @@ function layerTrim(lay) {                  // besides the flight's own maps, 4 a
   for (const k of o.slice(4)) { lay.tl[k] = null; lay.ask[k] = 0; }
   if (lay.th) lay.th.forEach((t, k) => { if (t && !(lay.tl[k] && lay.tl[k + 1])) { lay.th[k] = null; lay.hask[k] = 0; } });
 }
-const nearTile = (lay, ms) => { let best = null, bd = Infinity; lay.tl.forEach((t, k) => { const d = Math.abs(lay.T[k] - ms); if (t && d < bd) { bd = d; best = t; } }); return best; };   // stands in while a map comes
+const nearTile = (lay, ms) => { let best = null, bd = Infinity; const z = usualOn() ? Date.parse(lastMap().utc) : Infinity; lay.tl.forEach((t, k) => { const d = Math.abs(lay.T[k] - ms); if (t && d < bd && lay.T[k] > z === ms > z) { bd = d; best = t; } }); return best; };   // stands in while a map comes
 const layHas = lay => lay.tl.map((t, k) => (t ? 1 : 0) + (lay.th && lay.th[k] ? 2 : 0)).join("");   // which maps are here, for the keys of kept pictures
 // The two maps round a minute, the share of the later one, and the way between them at level k in cells (null: they fade). One of them
 // may be a map half way (lay.th). Those have the turbulence only: for storms, cloud and how sure, a, b, w are NOAA's own two, and first: a is nearer.
@@ -4639,6 +4697,12 @@ function showPick(st, when, H) {
     put(HAZ[s.hazard][1], sigKind(s), [t[0].toUpperCase() + t.slice(1), [on, on && go ? go.toLowerCase() : go].filter(Boolean).join(", ")].filter(Boolean)); return;
   }
   const { lat, lon } = PICK, lay = R && R.world && LAYER ? LAYER : null, k = layerLevel(st), minute = Math.round(when / 60000) * 60000, LL = D.levels_fl;
+  const uf = lay && usualOn() && when > Date.parse(lastMap().utc) && UCH.get(WX.times[WX.times.length - 1].file);
+  if (uf) {                                // too far off for a forecast: how often it is bumpy there
+    const c = usualAt(uf, lat, lon), n = USUAL.fl.length, [a, b, w] = bracket(USUAL.fl, k), [l, m] = [0, n].map(o => c[o + a] * (1 - w) + c[o + b] * w), hc = Math.abs(lat) > USUAL.la || k < USUAL.fl[0] ? -1 : m >= USUAL.moderate ? 2 : l >= USUAL.light ? 1 : 0;
+    const often = x => x >= 10 ? `${Math.round(x / 10)} day${Math.round(x / 10) === 1 ? "" : "s"} in 10` : x >= 1 ? `1 day in ${Math.round(100 / x)}` : "hardly ever";
+    put(hc >= 0 ? catColor(hc) : css("--na"), hc < 0 ? "No data here" : ["Usually smooth", "Light at times", "Moderate at times"][hc], hc < 0 ? [] : ["Moderate " + often(m), "Light " + often(Math.max(0, l - m))]); return;
+  }
   let head = "No forecast here", hc = -1; const lines = [];   // by how much they matter: warning, storm, rough heights, cloud, ground, pilots, jet
   if (lay) {
     const y = Math.floor((lat - lay.la0) / lay.step), x = Math.min(lay.nx - 1, Math.floor((((lon - lay.lo0) % 360) + 360) % 360 / lay.step));
@@ -5611,7 +5675,7 @@ function usualDep(flown, dur, ms) {
 let worldBusy = false, worldBad = false;    // a flight is being loaded; the last one didn't load
 async function buildWorld(lead = "") {
   if (!WX || !WF) return;
-  flightClock();
+  WX = usualList(WX, WF); flightClock();
   worldBusy = true; worldBad = false;
   const run = ++worldRun, say = (t, bad) => { if (run === worldRun) qSay(lead + t, bad); };
   try {
@@ -5710,15 +5774,16 @@ async function buildWorld(lead = "") {
       was = t;
     }
     if (run !== worldRun) return;
+    const uf = WX.times[WX.times.length - 1], uc = uf.usual && UCH.get(uf.file);
     const r3 = pts => pts.map(p => ({ lat: +p.lat.toFixed(3), lon: +p.lon.toFixed(3), ...(p.gs ? { gs: 1 } : {}) }));
     const d = {
       version: 2, world: true, from: WF.from, to: WF.to,
       default_flight: { flight: WF.name, from: WF.from.code, dep_utc: new Date(WF.depMs).toISOString(), duration_min: WF.dur, cruise_fl: WF.cruise, guess: !!WF.guess },
-      corridor_km: 60, thresholds: WX.thresholds, levels_fl: L, times_utc: WX.times.map(x => x.utc), runs: WX.times.map(x => x.run),
-      route: r3(route), edr, mv, cb, hi, pc, wx: WL ? wxs : null, wx_levels_fl: WL, est_below_fl: WX.est_below_fl || null, wind: null, sky: [], wind_levels_fl: null, wind_run: null, tracks, flown, planes, route_kind: kind, base: base && r3(base), bend: bent || hand, here,
+      corridor_km: 60, thresholds: WX.thresholds, levels_fl: L, times_utc: WX.times.map(x => x.utc), runs: uc ? null : WX.times.map(x => x.run),
+      route: r3(route), edr, mv, cb, hi, pc, wx: WL ? wxs : null, wx_levels_fl: WL, est_below_fl: WX.est_below_fl || null, wind: null, sky: [], wind_levels_fl: null, wind_run: null, usual: uc ? route.map(p => usualAt(uc, p.lat, p.lon)) : null, tracks, flown, planes, route_kind: kind, base: base && r3(base), bend: bent || hand, here,
       alts: alts.map(a => ({ day: a.day, hand: a.hand, route: r3(a.route), edr: a.edr })), profile: WF.own ? null : prof,
-      source: { kind: "wafs-maps", note: WX.note + " " + how, official_from_utc: WX.times[0].utc, official_to_utc: WX.times[WX.times.length - 1].utc,
-                wafs_runs: [...new Set(WX.times.map(x => x.run))], run_utc: WX.times[WX.times.length - 1].run },
+      source: { kind: "wafs-maps", note: WX.note + " " + how, official_from_utc: WX.times[0].utc, official_to_utc: lastMap().utc,
+                wafs_runs: [...new Set(WX.times.map(x => x.run))], run_utc: lastMap().run },
       generated_utc: WX.generated_utc, how, win: [dep, arr], sig: inside && !bent && file !== undefined && !waitTr && !lost && !(windy && !wd) ? worldSig() : null   // paths that failed to load: build again next time
     };
     try { localStorage.removeItem("wtd:flight:" + [d.from.code, d.to.code].sort().join("-")); } catch (e) {}
@@ -5727,10 +5792,10 @@ async function buildWorld(lead = "") {
     makeLayer(run).then(() => { if (run === worldRun) mapSoon(); afterLoad(); snapSoon(); });
     addWinds(d, run);                      // the winds follow when they arrive, without reading the turbulence again
     const sw = "serviceWorker" in navigator && navigator.serviceWorker.controller, need = flightFiles(WX), wx = WX;
-    $("dataMsg").textContent = `Forecast to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}.`;
+    $("dataMsg").textContent = `Forecast to ${day(Date.parse(lastMap().utc))}.`;
     if (sw) setTimeout(async () => {       // "saved" only once this flight's files are really in the store
       const ok = need.length > 0 && await allInStore("data/wafs/", need); if (run !== worldRun || wx !== WX) return;
-      $("dataMsg").textContent = `Forecast to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}. ` + (ok ? "Saved offline." : "Not saved offline yet.");
+      $("dataMsg").textContent = `Forecast to ${day(Date.parse(lastMap().utc))}. ` + (ok ? "Saved offline." : "Not saved offline yet.");
       if (ok) prunePost();
     }, 800);
   } catch (e) { if (run !== worldRun) return; worldBusy = false; worldBad = true; jumpTop = false; say(e.message || "Something went wrong.", true); afterLoad(); }
@@ -5747,7 +5812,7 @@ function worldEdited(id) {
 }
 // What a built flight depends on: the forecast files and the flight. The same again means
 // the saved flight is still right and only the map layer needs reading.
-const BUILD = 20;                          // bump when buildWorld changes what it makes, so saved flights are built again
+const BUILD = 21;                          // bump when buildWorld changes what it makes, so saved flights are built again
 const worldSig = () => JSON.stringify([BUILD, WX && WX.generated_utc, WX && WX.times.map(x => x.file + (x.mid || "")).join(), WF, hereSig()]);
 let layerFor = null, loaded = false;
 function layerNow() {                      // the map layer for the saved flight, without building it again
@@ -5763,7 +5828,7 @@ function afterLoad() {                     // lists not needed to show a flight:
 function quickStart() {
   const wx = load("wtd:wx"); if (!wx || !R || !R.world || !R.sig || !WF) return;
   try { if (pool === null) warmPool(); } catch (e) { pool = false; }
-  WX = wx; if (R.sig !== worldSig()) { WX = null; return; }
+  WX = usualList(wx, WF); if (R.sig !== worldSig()) { WX = null; return; }
   $("findCard").hidden = false; fillFind(); showSaved(); if (R.how) qSay(R.how);
   layerNow();
 }
@@ -5784,7 +5849,7 @@ async function stageRun(j) {
   const need = flightFiles(j, LATE);
   for (let i = 0; i < need.length; i += 2) await Promise.all(need.slice(i, i + 2).map(async f => {
     const r = await fetch("data/wafs/" + f, { signal: live(120000) }); if (!r.ok) throw new Error("HTTP " + r.status);
-    const b = new Uint8Array(await r.arrayBuffer()), size = tileSize(f, j); if (/\.png$/.test(f)) return;
+    const b = new Uint8Array(await r.arrayBuffer()), size = tileSize(f, j); if (/\.png$|usual\//.test(f)) return;
     let out; try { if (pool === false) throw 0; out = await unpackOff(b.slice(0).buffer, size); } catch (e) { out = await unpackRuns(b, size); }   // damaged or cut short: throws
     if (tiles.size >= 12) tiles.delete(tiles.keys().next().value);
     tiles.set(f, Promise.resolve(out));      // buildWorld reads it from here
@@ -5798,7 +5863,7 @@ async function stageRun(j) {
 // nothing unless every file the flight needs is in the store.
 function prunePost() {
   const c = "serviceWorker" in navigator && navigator.serviceWorker.controller; if (!c || !WX) return;
-  c.postMessage({ prune: "data/wafs/", keep: WX.times.flatMap(x => x.mid ? [x.file, x.mid] : [x.file]), need: flightFiles(WX, LATE) });
+  c.postMessage({ prune: "data/wafs/", keep: WX.times.flatMap(x => x.mid ? [x.file, x.mid] : [x.file]), need: flightFiles(WX, LATE).filter(f => !/usual\//.test(f)) });
   if (WN) c.postMessage({ prune: "data/wind/", keep: WN.times.map(x => x.file), need: flightFiles(WN) });
 }
 let stageFailed = false; const LATE = 6;   // hours of delay a saved forecast covers
@@ -5823,12 +5888,12 @@ async function startWorld() {
     const old = WX || load("wtd:wx"), was = old && WF ? flightFiles(old) : [];
     stageFailed = false;
     if (old && Array.isArray(old.times) && j.generated_utc !== old.generated_utc && was.length && await allInStore("data/wafs/", was)) {
-      try { await stageRun(j); } catch (e) { stageFailed = true; }   // offline (the cached list) or cut off: keep the saved one
+      try { await stageRun(usualList(j, WF)); } catch (e) { stageFailed = true; }   // offline (the cached list) or cut off: keep the saved one
     }
-    if (stageFailed) { WX = old; tiles.clear(); } else { WX = j; save("wtd:wx", j); }
+    if (stageFailed) { WX = usualList(old, WF); tiles.clear(); } else { WX = usualList(j, WF); save("wtd:wx", j); }
   } catch (e) { return !!WX; } finally { starting = false; }
   $("findCard").hidden = false; fillFind(); showSaved(); windsIn = loadWinds(); if (loaded) { loadAirportWx(); loadSigmets(); loadReports(); loadSat(); }   // a check for a new forecast: the small lists again too
-  $("dataMsg").textContent = `Forecast to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}.` +
+  $("dataMsg").textContent = `Forecast to ${day(Date.parse(lastMap().utc))}.` +
     (stageFailed ? ` A newer forecast didn't finish downloading; using the saved one, copied ${fromNow(Date.parse(WX.generated_utc))}.` : "");
   if (WF && WF.from && WF.to) {
     if (R && R.world && R.sig && R.sig === worldSig()) { if (R.how) qSay(R.how); if (layerFor !== WX.generated_utc) layerNow(); }   // nothing new: keep the flight
@@ -6672,7 +6737,7 @@ async function keepOffline() {
       /\/wafs\//.test(u) ? "other forecast times" : /\/wind\//.test(u) ? "winds" : /\/wx\//.test(u) ? "airport weather" : /sigmet/.test(u) ? "warnings" : /\/(tracks|ways)\//.test(u) ? "past routes" : /runways/.test(u) ? "runways" : /terrain/.test(u) ? "terrain" : "map outlines"))];
     let used = ""; try { const e = navigator.storage && navigator.storage.estimate && await navigator.storage.estimate(); if (e && e.usage) used = ` WTD uses ${(e.usage / 1e6).toFixed(1)} MB on this phone.`; } catch (e) {}
     if (bad.length || !need.size) say(`Not ready: ${bad.length} needed file${bad.length === 1 ? "" : "s"} didn't save (${bad.slice(0, 3).join(", ")}${bad.length > 3 ? "…" : ""}). Press again on a better connection.`);
-    else { say(`Saved offline at ${clock(Date.now())}: ${(bytes / 1e6).toFixed(1)} MB` + (WX ? `, forecast to ${day(Date.parse(WX.times[WX.times.length - 1].utc))}` : "") + "." +
+    else { say(`Saved offline at ${clock(Date.now())}: ${(bytes / 1e6).toFixed(1)} MB` + (WX ? `, forecast to ${day(Date.parse(lastMap().utc))}` : "") + "." +
       (opt.length ? ` Not saved: ${opt.join(", ")}.` : "") + used +
       (kept ? "" : " Test it once in airplane mode before you board."));
       prunePost(); save("wtd:offok", offKey()); render(); }
