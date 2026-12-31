@@ -16,7 +16,7 @@ Nothing is read that wasn't out yet: a run counts from OUT_H hours after its tim
 takeoff wasn't heard, it is taken to be UNSEEN_H before the aircraft was first heard.
 
 Two judges:
-  tracks  how much the vertical rate wobbled in each ten minutes of level cruise (stretches in tools/learn_bumps.py). "Shaken": the
+  tracks  how much the vertical rate and the ground speed wobbled in each ten minutes of level cruise (stretches in tools/learn_bumps.py). "Shaken": the
           worst 3% for its type on the open days. Worldwide, but a rough sign.
   pilots  their reports, from Iowa State University's archive (public domain): moderate or worse against smooth or light. Nearly all
           from North America. The maps are those out LEAD_H before the report, as the flight isn't known.
@@ -44,7 +44,7 @@ import all_routes as ar  # noqa: E402
 import gtg_route as g  # noqa: E402
 import learn_bumps as lb  # noqa: E402
 
-CODE = 1                # raise it when a day's file changes: every day is read again
+CODE = 2                # raise it when a day's file changes: every day is read again
 FIRST, N = datetime(2023, 3, 3, tzinfo=timezone.utc), 326             # to 22 Jan 2024
 LOCKED = {k for k in range(N) if k // 5 % 13 in (1, 4, 7, 10)}         # 100 of them, spread over the year
 SHORT = {"20230309", "20230331", "20230403"}                            # the archive holds only part of these days (150 to 290 MB, else 700 or more): not read
@@ -241,7 +241,7 @@ def one_day(day, out, rows=None, reports=None, maps=both):
     n, doc = len(rows), {}
     for name, v in got.items():
         doc[name], doc["said_" + name] = v[:, :n].astype("float16"), v[:, n:].astype("float16")
-    doc.update({k: rows[k].astype(d) for k, d in (("flight", "i4"), ("seen", "?"), ("lat", "f2"), ("lon", "f2"), ("fl", "f2"), ("type", "u1"), ("rms", "f2"))},
+    doc.update({k: rows[k].astype(d) for k, d in (("flight", "i4"), ("seen", "?"), ("lat", "f2"), ("lon", "f2"), ("fl", "f2"), ("type", "u1"), ("rms", "f4"))},
                t=(rows["t"] - day.timestamp()).astype("i4"), age=age[:n].astype("f2"), said=reports[:, 4].astype("i1"), said_lat=reports[:, 1].astype("f2"),
                said_lon=reports[:, 2].astype("f2"))
     os.makedirs(out, exist_ok=True)

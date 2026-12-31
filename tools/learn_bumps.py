@@ -5,7 +5,7 @@
     python tools/learn_bumps.py publish OUT        (model.txt.gz and index.json, from the branch "bumps")
     python tools/learn_bumps.py score WORK         the model against NOAA's maps on the days in WORK
 
-A bump here is how much the vertical rate wobbles over ten minutes of level cruise (stretches), from adsb.lol's daily archive of
+A bump here is how much the vertical rate and the ground speed wobble over ten minutes of level cruise (stretches), from adsb.lol's daily archive of
 every aircraft its receivers saw (ODbL 1.0), ranked among aircraft of its type. On 22, 27 and 28 Dec 2026 it rose step by step
 with what 1,938 pilots nearby reported (US only: there are hardly any reports elsewhere). For each stretch near a forecast map's
 time and height the model sees NOAA's official maps and WTD's own GFS estimate there (bump_inputs in gtg_route.py), never the
@@ -38,7 +38,7 @@ except ImportError:
     loads = json.loads
 
 MODEL = os.path.join(HERE, "bumps_model.txt.gz")        # written by tools/learn_old.py
-CODE = 1                # raise it when what is kept changes: every day NOAA still has is read again
+CODE = 2                # raise it when what is kept changes: every day NOAA still has is read again
 DAYS, MINUTES = 27, 60  # NOAA keeps its maps about four weeks; the days that don't fit in a run wait for the next
 KEEP, PLACES = 45, 40000        # days it is tested on, the newest; stretches kept of each
 LEAST = 8               # days before it is tested
@@ -56,7 +56,10 @@ ROW = [("t", "i4"), ("lat", "f4"), ("lon", "f4"), ("fl", "f4"), ("type", "u1"), 
 # ---- the bumps ----
 
 def stretches(raw):
-    """One aircraft's day: [(second of the day, lat, lon, FL, type, wobble in ft/min)], one per ten minutes of level cruise."""
+    """One aircraft's day: [(second of the day, lat, lon, FL, type, wobble)], one per ten minutes of level cruise. The wobble is that of the
+    vertical rate (ft/min) times that of the ground speed (kt), as a logarithm: only for telling which of two aircraft of a type was shaken more.
+    Left out: vertical rates in steps of 32 ft/min instead of 64 or more. They are another instrument's (Mode S, not ADS-B), which jumps about in
+    smooth air too; until 31 Dec 2026 they were counted, and made up most of what was called shaken over Australia, India and South East Asia."""
     try:
         raw = gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw
         at = raw.find(b'"t":"', 0, 400)
@@ -68,7 +71,7 @@ def stretches(raw):
     if j.get("t") not in JETS:
         return []
     t0, kind, by, out = j["timestamp"] % 86400, TYPES.index(j["t"]), {}, []
-    rows = [(t0 + p[0], p[1], p[2], p[3], p[7], p[13] if len(p) > 13 and isinstance(p[13], (int, float)) else 0) for p in j.get("trace", []) if isinstance(p[3], (int, float)) and p[3] >= MIN_FT and p[9] in ("adsb_icao", "adsb_icao_nt", "adsr_icao")]
+    rows = [(t0 + p[0], p[1], p[2], p[3], p[7], p[13] if len(p) > 13 and isinstance(p[13], (int, float)) else 0, p[4] if isinstance(p[4], (int, float)) else np.nan) for p in j.get("trace", []) if isinstance(p[3], (int, float)) and p[3] >= MIN_FT and p[9] in ("adsb_icao", "adsb_icao_nt", "adsr_icao")]
     for r in rows:
         by.setdefault(int(r[0] // 600), []).append(r)
     all_t, all_ft = np.array([r[0] for r in rows]), np.array([r[3] for r in rows], float)
@@ -82,11 +85,18 @@ def stretches(raw):
             continue
         if max(abs(x[5]) for x in r) > ROLL:                            # turning
             continue
-        v, w = np.array([x[4] for x in r], float), np.clip(np.gradient(t), 0, 20)[1:-1]
+        v, gs, w = np.array([x[4] for x in r], float), np.array([x[6] for x in r], float), np.clip(np.gradient(t), 0, 20)[1:-1]
+        if np.gcd.reduce(np.abs(v).astype(int)) % 64:
+            continue
         gap = t[2:] - t[:-2]                                            # against the line between the points either side: a smooth wave or a slow drift is no bump
-        off, w = np.minimum(np.abs(v[1:-1] - (v[:-2] * (t[2:] - t[1:-1]) + v[2:] * (t[1:-1] - t[:-2])) / np.maximum(gap, 1e-3)), 400), w * (gap < 60)
+        w = w * (gap < 60)
+
+        def wobble(v, most):
+            off = np.minimum(np.abs(v[1:-1] - (v[:-2] * (t[2:] - t[1:-1]) + v[2:] * (t[1:-1] - t[:-2])) / np.maximum(gap, 1e-3)), most)
+            ok = np.isfinite(off)
+            return float(np.sqrt((w[ok] * off[ok] ** 2).sum() / max(w[ok].sum(), 1e-6)))
         m = r[len(r) // 2]
-        out.append((int(m[0]), m[1], m[2], mid / 100, kind, float(np.sqrt((w * off ** 2).sum() / max(w.sum(), 1e-6)))))
+        out.append((int(m[0]), m[1], m[2], mid / 100, kind, float(np.log(wobble(v, 400) + 5) + np.log(wobble(gs, 20) + .05))))
     return out
 
 
@@ -148,7 +158,8 @@ def told(day, workers=3, reports=None):
     with ThreadPoolExecutor(workers) as ex:
         got = [x for x in ex.map(lambda j: seen(j, 5400), [(rows, day, h) for h in HOURS]) if x]
     k, X, off = (np.concatenate([x[i] for x in got]) for i in range(3))
-    return {"said": np.array([r[4] for r in reports], "i1")[k], "said_X": X.astype("float16"), "said_off": off}
+    return {"said": np.array([r[4] for r in reports], "i1")[k], "said_X": X.astype("float16"), "said_off": off,
+            **{f"said_{n}": rows[n][k].astype("f4") for n in ("lat", "lon", "fl", "t")}}
 
 
 def day_table(day, workers=3, late=False, rows=None, reports=None):
@@ -160,7 +171,8 @@ def day_table(day, workers=3, late=False, rows=None, reports=None):
     k, X, off = (np.concatenate([x[i] for x in got]) for i in range(3))
     some = np.sort(np.random.default_rng(1).permutation(len(k))[:PLACES])
     whole = lambda a: np.round(a[k][some]).astype("i2")
-    return {**({} if late else told(day, workers, reports)), "type": rows["type"][k][some], "rms": rows["rms"][k][some], "lat": whole(rows["lat"]), "lon": whole(rows["lon"]), "X": X[some].astype("float16"), "off": off[some]}
+    return {**({} if late else told(day, workers, reports)), "type": rows["type"][k][some], "rms": rows["rms"][k][some], "lat": whole(rows["lat"]), "lon": whole(rows["lon"]), "fl": rows["fl"][k][some].astype("f2"),
+            "t": rows["t"][k][some], "X": X[some].astype("float16"), "off": off[some]}
 
 
 # ---- learning ----

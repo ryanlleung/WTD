@@ -1604,10 +1604,10 @@ def test_false_jumps_dropped_from_flown_paths():
     assert tr.drop_jumps([]) == [] and tr.drop_jumps(line[:2]) == line[:2]
 
 
-def bump_trace(shake, turn=0, climb=0, kind="B789"):
-    """A made-up aircraft (no real one): 50 min of cruise, a point every 20 s, its vertical rate jumping by `shake` ft/min each time."""
+def bump_trace(shake, turn=0, climb=0, kind="B789", step=64):
+    """A made-up aircraft (no real one): 50 min of cruise, a point every 20 s, its vertical rate jumping by `shake` ft/min each time and its speed by a hundredth of that in kt."""
     return json.dumps({"icao": "000000", "t": kind, "timestamp": 1000000 * 86400.0, "trace": [
-        [20.0 * i, 10 + i / 100, 20.0, 35000 + climb * i, 480, 90, 0, shake * (-1) ** i + 200 * math.sin(i / 30), None, "adsb_icao", None, None, None, turn] for i in range(150)]}).encode()
+        [20.0 * i, 10 + i / 100, 20.0, 35000 + climb * i, 480 + shake / 100 * (-1) ** i, 90, 0, step * round((shake * (-1) ** i + 200 * math.sin(i / 30)) / step), None, "adsb_icao", None, None, None, turn] for i in range(150)]}).encode()
 
 
 def test_maps_saved():
@@ -1651,11 +1651,29 @@ def test_bumps_from_tracks():
     """The wobble is what jumps from point to point: not a smooth wave, not a climb, not a turn, and jets only."""
     import learn_bumps as lb
     calm, rough = lb.stretches(bump_trace(0)), lb.stretches(gzip.compress(bump_trace(150)))
-    assert len(calm) == len(rough) == 3 and max(x[5] for x in calm) < 5 and min(x[5] for x in rough) > 200, (calm, rough)
+    assert len(calm) == len(rough) == 3 and max(x[5] for x in calm) < 2 and min(x[5] for x in rough) > 5, (calm, rough)
     assert abs(rough[0][3] - 350) < 1 and lb.TYPES[rough[0][4]] == "B789"
     assert not lb.stretches(bump_trace(150, turn=20)) and not lb.stretches(bump_trace(150, climb=100)) and not lb.stretches(bump_trace(150, kind="C172")) and not lb.stretches(b"no")
+    assert not lb.stretches(bump_trace(150, step=32))                                    # another instrument's vertical rate, which jumps in smooth air too
     r = lb.bumpiness(np.array([0, 0, 0, 1, 1, 1]), np.array([1., 2, 3, 30, 20, 10]))
     assert np.allclose(r, [1 / 6, 1 / 2, 5 / 6, 5 / 6, 1 / 2, 1 / 6])                    # ranked among its own type
+
+
+def test_usual_corrected_by_what_was_met():
+    """Where made-up flights were shaken more often than the weather says, the usual chance goes up; over a sea without any it stays."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+    import usual as us
+    rng, n = np.random.default_rng(3), 60000
+    C = np.full((us.PARTS_YEAR, 2, len(us.KEEP), len(us.ROWS), len(us.COLS)), 10., "float32")
+    C[:, 0] = 25
+    q = {"t": 1672531200 + rng.random(n) * 365 * 86400, "lat": rng.uniform(30, 50, n), "lon": rng.uniform(-120, -70, n), "fl": rng.uniform(290, 400, n)}
+    rough = np.abs(q["lon"] + 108) < 5                                                      # the mountains
+    hit = rng.random(n) < np.where(rough, .2, .03)
+    new = us.corrected(C, {**q, "rank": np.where(hit, 1., 0.)})
+    at = lambda la, lo, fl: new[12, :, us.KEEP.index(fl), us.ROWS.tolist().index(la), us.COLS.tolist().index(lo)]
+    assert at(40, -108, 340)[1] > 20 > 10 > at(40, -85, 340)[1], (at(40, -108, 340), at(40, -85, 340))
+    assert (np.abs(at(-30, 80, 340) - (25, 10)) < 2.5).all() and (at(40, -108, 180) == (25, 10)).all()    # no witnesses; below FL240
+    assert abs(us.place(new, q["t"], q["lat"], q["lon"], q["fl"]).mean() - 10) < 1 and (new[:, 0] >= new[:, 1]).all()
 
 
 def test_usual_bumps():
