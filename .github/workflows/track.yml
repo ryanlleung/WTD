@@ -1,7 +1,7 @@
 name: Keep past routes
 
 # Keeps the paths that followed flights flew (tools/tracks.py), out of the site's own files of every airline flight: twice a
-# day for all of them, and for one flight when a route is given by hand. The flights and their routes are kept sealed on the
+# day for all of them, and for one flight when the page asks (nobody was heard on it) or a route is given by hand. The flights and their routes are kept sealed on the
 # branch "state" (tools/vault.py), and this log is public: the flight asked for is read from the event file, never put in a
 # step's environment, a run name or a message.
 on:
@@ -16,7 +16,7 @@ on:
     types: [track]
   push:
     branches: [main]
-    paths: ["tools/tracks.py", "tools/vault.py", ".github/workflows/track.yml"]
+    paths: ["tools/tracks.py", "tools/opensky.py", "tools/vault.py", ".github/workflows/track.yml"]
 
 permissions:
   contents: write      # the state branch, and starting the forecast workflow
@@ -45,9 +45,12 @@ jobs:
         id: collect
         env:
           FLIGHTS_KEY: ${{ secrets.FLIGHTS_KEY }}
-          # Only a key here, as the list was locked with it before 30 Dec 2026; OpenSky itself isn't used. Once FLIGHTS_KEY is
-          # set, one run locks the list with that, and this line and the secret can go.
+          # A key here, as the list was locked with it before 30 Dec 2026. Once FLIGHTS_KEY is set, one run locks the list with
+          # that, and this line can go.
           OLD_FLIGHTS_KEY: ${{ secrets.OPENSKY_CLIENT_SECRET }}
+          # For flights adsb.lol has no good path of, for now (tools/opensky.py has the switch).
+          OPENSKY_CLIENT_ID: ${{ secrets.OPENSKY_CLIENT_ID }}
+          OPENSKY_CLIENT_SECRET: ${{ secrets.OPENSKY_CLIENT_SECRET }}
           WTD_SITE: https://ryanlleung.github.io/WTD
         run: python3 tools/tracks.py
       # The page doesn't wait for this: it reads a flight's file from the branch.

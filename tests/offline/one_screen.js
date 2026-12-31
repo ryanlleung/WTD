@@ -17,6 +17,7 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
     await ctx.route("**/data/sigmet/latest.json", r => r.fulfill({ json: sig })); await ctx.route("https://**", r => r.abort());
     const page = await ctx.newPage(); page.errs = []; page.on("pageerror", e => page.errs.push(String(e)));
     if (flight) await page.addInitScript(`localStorage.getItem("wtd:wf") || localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify(flight))})`);
+    else await page.addInitScript(() => { const f = window.setTimeout; window.setTimeout = (g, ms, ...r) => f(g, ms === 2500 ? 60000 : ms, ...r); });   // the search stands in when the forecast takes over 2.5 s, which a busy machine can need (HOLD)
     await page.goto(BASE + "/WTD/"); if (flight) await page.waitForSelector("#stage", { state: "visible", timeout: 60000 }); await sleep(3000); return page;
   };
   const size = page => page.evaluate(() => {

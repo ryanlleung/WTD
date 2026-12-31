@@ -395,6 +395,17 @@ def publish(out, work):
     for name, airlines in nos.items():
         with open(os.path.join(out, name + ".json"), "w") as f:
             json.dump({al: ",".join(f"{n}{pair}" for n, _, pair in sorted(rows)) for al, rows in sorted(airlines.items())}, f, separators=(",", ":"))
+    tenths = []                            # which pairs have a path to follow, and how many tenths of it were heard: nearTracks in site/app.js
+    for pair, rows in sorted(d["ways"].items()):
+        best = 0
+        for r in sorted((r for rs in rows.values() for r in rs if r[3]), key=lambda r: -len(r[3])):
+            best = max(best, heard(r))
+            if best > 1.8:
+                break
+        if best > 1:
+            tenths.append(pair + str(min(9, int((best - 1) * 10))))
+    with open(os.path.join(out, "pairs.json"), "w") as f:
+        json.dump("".join(tenths), f)
     with open(os.path.join(out, "index.json"), "w") as f:
         json.dump({"code": CODE, "days": d["days"], "source": "adsb.lol daily archive (ODbL 1.0)"}, f)
     print(f"::notice title=Routes::{len(d['ways'])} pairs of airports to {max(d['days'])}, {size / 1e6:.0f} MB, largest file {big / 1024:.0f} KB")

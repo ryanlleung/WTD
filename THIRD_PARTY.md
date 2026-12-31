@@ -24,13 +24,20 @@ These keep their own licences. WTD's [LICENSE](LICENSE) doesn't cover them.
 
 Flight paths and routes collected later from adsb.lol, on the site and on this repository's data branches, are under the ODbL too. Anyone may download, share and reuse those files under it.
 
+## For now only
+
+| Source | Terms | Used for |
+|---|---|---|
+| [OpenSky Network](https://opensky-network.org) | Research and non-commercial use; a written licence for any live product; no passing on | Which aircraft flew a followed flight that adsb.lol has no good path of, and when |
+
+Used since 31 December 2026 because WTD is the owner's own research and not a product yet. **Switch it off before WTD is sold, advertised or shared widely**: `ON` in `tools/opensky.py` and `OPENSKY` in `site/app.js`. What it gave then leaves the saved files at the next run of `track.yml`.
+
 ## Not to be used
 
 Looked at on 30 December 2026. WTD must not take data from these unless their owners agree or a plan is paid for, even while it earns nothing:
 
 | Source | Why |
 |---|---|
-| OpenSky Network | Research and non-commercial use only, no passing on |
 | adsbdb | Its routes need David J Taylor's permission |
 | adsb.fi | Personal use only |
 | airplanes.live | Commercial use needs a paid plan |
