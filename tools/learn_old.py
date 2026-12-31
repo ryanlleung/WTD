@@ -28,7 +28,7 @@ import back_test as bt  # noqa: E402
 import gtg_route as g  # noqa: E402
 import learn_bumps as lb  # noqa: E402
 
-CODE = 1
+CODE = 2
 SHARE, PLACES = 0.95, 6000        # stretches of each day
 TREES = 150
 FREE = [n for n in g.BUMP_ALL if any(x in n for x in ("speed", "stability", "vorticity", "divergence", "theta", "mountain", "storm"))]     # may go either way; the rest only make it rougher

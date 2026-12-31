@@ -1604,10 +1604,10 @@ def test_false_jumps_dropped_from_flown_paths():
     assert tr.drop_jumps([]) == [] and tr.drop_jumps(line[:2]) == line[:2]
 
 
-def bump_trace(shake, turn=0, climb=0, kind="B789"):
-    """A made-up aircraft (no real one): 50 min of cruise, a point every 20 s, its vertical rate jumping by `shake` ft/min each time."""
+def bump_trace(shake, turn=0, climb=0, kind="B789", step=64):
+    """A made-up aircraft (no real one): 50 min of cruise, a point every 20 s, its vertical rate jumping by `shake` ft/min each time and its speed by a hundredth of that in kt."""
     return json.dumps({"icao": "000000", "t": kind, "timestamp": 1000000 * 86400.0, "trace": [
-        [20.0 * i, 10 + i / 100, 20.0, 35000 + climb * i, 480, 90, 0, shake * (-1) ** i + 200 * math.sin(i / 30), None, "adsb_icao", None, None, None, turn] for i in range(150)]}).encode()
+        [20.0 * i, 10 + i / 100, 20.0, 35000 + climb * i, 480 + shake / 100 * (-1) ** i, 90, 0, step * round((shake * (-1) ** i + 200 * math.sin(i / 30)) / step), None, "adsb_icao", None, None, None, turn] for i in range(150)]}).encode()
 
 
 def test_maps_saved():
@@ -1651,9 +1651,10 @@ def test_bumps_from_tracks():
     """The wobble is what jumps from point to point: not a smooth wave, not a climb, not a turn, and jets only."""
     import learn_bumps as lb
     calm, rough = lb.stretches(bump_trace(0)), lb.stretches(gzip.compress(bump_trace(150)))
-    assert len(calm) == len(rough) == 3 and max(x[5] for x in calm) < 5 and min(x[5] for x in rough) > 200, (calm, rough)
+    assert len(calm) == len(rough) == 3 and max(x[5] for x in calm) < 2 and min(x[5] for x in rough) > 5, (calm, rough)
     assert abs(rough[0][3] - 350) < 1 and lb.TYPES[rough[0][4]] == "B789"
     assert not lb.stretches(bump_trace(150, turn=20)) and not lb.stretches(bump_trace(150, climb=100)) and not lb.stretches(bump_trace(150, kind="C172")) and not lb.stretches(b"no")
+    assert not lb.stretches(bump_trace(150, step=32))                                    # another instrument's vertical rate, which jumps in smooth air too
     r = lb.bumpiness(np.array([0, 0, 0, 1, 1, 1]), np.array([1., 2, 3, 30, 20, 10]))
     assert np.allclose(r, [1 / 6, 1 / 2, 5 / 6, 5 / 6, 1 / 2, 1 / 6])                    # ranked among its own type
 
