@@ -18,6 +18,8 @@ These keep their own licences. WTD's [LICENSE](LICENSE) doesn't cover them.
 | Volcanic ash, Himawari images | [Japan Meteorological Agency](https://www.jma.go.jp/jma/en/copyright.html) (images through NOAA) | Free with credit |
 | `geo/terrain/`, `geo/airports/` | Mapzen Terrain Tiles on AWS | [Credit to each source](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) |
 | Coastlines, borders, lakes, cities | [Natural Earth](https://www.naturalearthdata.com/) | Public domain |
+| `.claude/skills/make-interfaces-feel-better/` (for working on WTD, not part of the site) | [jakubkrehel/make-interfaces-feel-better](https://github.com/jakubkrehel/make-interfaces-feel-better), commit 120bddc | MIT, in its `LICENSE` |
+| `.claude/skills/mobile-native/` (the same) | [emilkowalski/skills](https://github.com/emilkowalski/skills), commit 3ee2f06 | MIT, in its `LICENSE` |
 | Idea of decoding NOAA's map images | [jetcalm-data](https://github.com/JuicyPasta/jetcalm-data) | MIT, below |
 
 Flight paths and routes collected later from adsb.lol, on the site and on this repository's data branches, are under the ODbL too. Anyone may download, share and reuse those files under it.
