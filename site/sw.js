@@ -50,7 +50,7 @@ async function pruneLand(url, res) {
   for (const req of await data.keys()) if (req.url.startsWith(dir) && /\.(json|bin)\?v=/.test(req.url) && !req.url.endsWith("?v=" + j.id)) await data.delete(req);
 }
 const keepCopy = (req, res, url) => {
-  const copy = res.clone(), isData = url.origin !== self.location.origin || /\/(data|geo)\//.test(url.pathname);   // map files outlive page versions
+  const copy = res.clone(), isData = url.origin !== self.location.origin || /\/(data|geo|usual)\//.test(url.pathname);   // map files outlive page versions
   const done = caches.open(isData ? DATA : APP).then(c => c.put(req, copy));
   if (isData && /\/geo\/(land|terrain|airports)\/index\.json$/.test(url.pathname)) { const again = res.clone(); done.then(() => pruneLand(url, again)).catch(() => {}); }
 };

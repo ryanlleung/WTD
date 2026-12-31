@@ -8,7 +8,7 @@
     python tools/usual.py write DIR         site/usual/ (commit it)
 
 The weather: ERA5, the European weather centre's record of the whole world by the hour since 1940 (CC BY 4.0), from Google's public copy,
-0.25 degrees, on pressure levels 25 to 50 hPa apart. One moment every STEP_H hours from 2001 to 2025, so every hour of the day comes up.
+0.25 degrees, on pressure levels 25 to 50 hPa apart. One moment every STEP_H hours from 2001 to 2025, at 00, 06, 12 and 18 UTC in turn.
 The model says what WTD would have shown there: how likely light and moderate (or worse) are on its maps, as a flight reads them
 (reading in tools/accuracy.py). It learned that from December 2026, when both the maps and ERA5 are there, from the weather alone; it is never told
 the place or the date. On 2023's flights and pilots' reports it does as well as a forecast made the day before.
@@ -226,7 +226,7 @@ def year_share(t):
     """How far into its year each moment is, 0 to 1."""
     a = np.asarray(t, "i8").astype("datetime64[s]")
     y = a.astype("datetime64[Y]")
-    return (a - y.astype("datetime64[s]")).astype(float) / ((y + 1).astype("datetime64[s]") - y.astype("datetime64[s]")).astype(float)
+    return (a - y.astype("datetime64[s]")).astype(float) / ((y + np.timedelta64(1, "Y")).astype("datetime64[s]") - y.astype("datetime64[s]")).astype(float)
 
 
 def usual(t, p, keep=None, parts=PARTS_YEAR, days=20):
@@ -262,7 +262,7 @@ def score(folder, days):
     for f in sorted(glob.glob(os.path.join(days, "*.npz"))):
         z = np.load(f)
         d = datetime.strptime(f[-12:-4], "%Y%m%d").replace(tzinfo=timezone.utc).timestamp()
-        F.append([z[k].astype(float) for k in ("type", "rms", "lat", "lon", "fl")] + [z["t"] + d, z["noaa"][1].astype(float)])
+        F.append([z[k][::5].astype(float) for k in ("type", "rms", "lat", "lon", "fl")] + [z["t"][::5] + d, z["noaa"][1][::5].astype(float)])        # every fifth is plenty
     ty, rms, la, lo, fl, when, noaa = (np.concatenate(x) for x in zip(*F))
     hit, ok = lb.bumpiness(ty, rms) >= .97, (np.abs(la) < 74) & (fl >= 240) & np.isfinite(noaa)
     rows = {**{n: place(c, when, la, lo, fl) for n, c in C.items()}, "NOAA's forecast of the day before": noaa}

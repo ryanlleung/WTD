@@ -4,7 +4,7 @@
 //   node tests/offline/one_clock.js [http://127.0.0.1:8765] [out dir]
 const { chromium } = require("playwright");
 const BASE = process.argv[2] || "http://127.0.0.1:8765", OUT = process.argv[3] || "";
-const H = 3600e3, NOW = Date.parse("2030-01-15T07:00:00Z"), sleep = ms => new Promise(r => setTimeout(r, ms));
+const H = 3600e3, NOW = Date.parse("2030-01-15T07:00:00Z"), FAR = 60 * H, sleep = ms => new Promise(r => setTimeout(r, ms));
 let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "FAIL ") + what + (ok ? "" : "  " + JSON.stringify(extra))); if (!ok) bad++; };
 const WF = { name: "TST123", from: { code: "LAX", icao: "KLAX", name: "Los Angeles", lat: 33.943, lon: -118.408, tz: 2 },
   to: { code: "NRT", icao: "RJAA", name: "Tokyo", lat: 35.765, lon: 140.386, tz: 230 }, depMs: NOW - 2 * H, dur: 640, cruise: 370, follow: false, src: "public" };
@@ -38,9 +38,9 @@ const flat = s => s.replace(/\s+/g, " ");
       await at(p, land + 5 * 60000); check(await text(p, "nowCat") === "Landed" && await text(p, "nextHour") === "5 min ago", "landed after it", await text(p, "nextHour")); await done(p);
     })(),
     (async () => {   // past the last map: the real times everywhere, no turbulence missing
-      const p = await open({ depMs: NOW + 5 * 24 * H }), tk = NOW + 5 * 24 * H + 20 * 60000, a = await sheet(p, "air");
+      const p = await open({ depMs: NOW + FAR }), tk = NOW + FAR + 20 * 60000, a = await sheet(p, "air");
       const s = { route: await text(p, "route"), end: await text(p, "nowEnd"), slider: await text(p, "mapTOut"), left: await text(p, "nowLeft"), cat: await text(p, "nowCat") };
-      check([s.route, s.end, s.slider].every(x => x.includes(utc(tk))) && s.left === "in 5 days", "past the forecast: header, status and slider have the real takeoff", s);
+      check([s.route, s.end, s.slider].every(x => x.includes(utc(tk))) && s.left === "in 60 h", "past the forecast: header, status and slider have the real takeoff", s);
       check(a.includes(tokyo(tk + 610 * 60000)) && s.cat !== "No data" && await p.isVisible("#xtIco"), "Airports too, with the forecast's last turbulence and the mark", [a.slice(0, 80), s.cat]);
       const cut = await p.evaluate(() => { const e = document.getElementById("route").parentNode; return e.scrollWidth - e.clientWidth; }); check(cut <= 0, "the header fits at 360", cut);
       if (OUT) await p.screenshot({ path: OUT + "/far.png" }); await done(p);
