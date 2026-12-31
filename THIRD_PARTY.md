@@ -19,9 +19,19 @@ These keep their own licences. WTD's [LICENSE](LICENSE) doesn't cover them.
 | Volcanic ash, Himawari images | [Japan Meteorological Agency](https://www.jma.go.jp/jma/en/copyright.html) (images through NOAA) | Free with credit |
 | `geo/terrain/`, `geo/airports/` | Mapzen Terrain Tiles on AWS | [Credit to each source](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) |
 | Coastlines, borders, lakes, cities | [Natural Earth](https://www.naturalearthdata.com/) | Public domain |
+| `.claude/skills/make-interfaces-feel-better/` (for working on WTD, not part of the site) | [jakubkrehel/make-interfaces-feel-better](https://github.com/jakubkrehel/make-interfaces-feel-better), commit 120bddc | MIT, in its `LICENSE` |
+| `.claude/skills/mobile-native/` (the same) | [emilkowalski/skills](https://github.com/emilkowalski/skills), commit 3ee2f06 | MIT, in its `LICENSE` |
 | Idea of decoding NOAA's map images | [jetcalm-data](https://github.com/JuicyPasta/jetcalm-data) | MIT, below |
 
 Flight paths and routes collected later from adsb.lol, on the site and on this repository's data branches, are under the ODbL too. Anyone may download, share and reuse those files under it.
+
+## For now only
+
+| Source | Terms | Used for |
+|---|---|---|
+| [OpenSky Network](https://opensky-network.org) | Research and non-commercial use; a written licence for any live product; no passing on | Which aircraft flew a followed flight that adsb.lol has no good path of, and when |
+
+Used since 31 December 2026 because WTD is the owner's own research and not a product yet. **Switch it off before WTD is sold, advertised or shared widely**: `ON` in `tools/opensky.py` and `OPENSKY` in `site/app.js`. What it gave then leaves the saved files at the next run of `track.yml`.
 
 ## Not to be used
 
@@ -29,7 +39,6 @@ Looked at on 30 December 2026. WTD must not take data from these unless their ow
 
 | Source | Why |
 |---|---|
-| OpenSky Network | Research and non-commercial use only, no passing on |
 | adsbdb | Its routes need David J Taylor's permission |
 | adsb.fi | Personal use only |
 | airplanes.live | Commercial use needs a paid plan |

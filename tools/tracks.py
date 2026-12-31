@@ -7,6 +7,7 @@ Run by .github/workflows/track.yml, twice a day for every flight followed, and f
 hand (its event says which). The paths of every airline flight of the last week are on the site already (data/ways,
 tools/all_routes.py, from adsb.lol's daily archive, ODbL 1.0); this keeps those of the followed flights for longer, and
 scores them (tools/avoid.py). The list and the routes are kept sealed on the branch "state" (tools/vault.py).
+Of flights adsb.lol has no good path of, the OpenSky Network is asked too, for now (tools/opensky.py, which has the switch).
 No other source may be added here without looking at its terms: see THIRD_PARTY.md.
 
 The log is public, so flights are "flight 1", "flight 2" in it, never their number or airports.
@@ -23,6 +24,7 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import opensky  # noqa: E402
 import vault  # noqa: E402
 
 UA = "wtd-tracks/2.0"
@@ -36,6 +38,8 @@ ARCHIVE_API = "https://api.github.com/repos/adsblol/globe_history_{y}/releases/t
 KEEP = 7                # paths to keep per flight
 OTHERS = 4              # paths of other flight numbers on the same pair (same direction) to keep as well
 TIMES = 10              # takeoffs and aircraft to keep per flight, one per day flown
+SKY_S = 20 * 3600       # OpenSky is asked about a flight at most this often by the scheduled runs
+UNHEARD_KM, HEARD = 400, 0.8   # and only when no path of its own has this share heard, in steps under UNHEARD_KM
 SAME_S = 6 * 3600       # seen starting this close together: the same day's flight
 AUTO_KEEP = 25          # flights added by a request: the newest this many are kept
 FLIGHT_RE = re.compile(r"^[A-Z0-9]{2}[A-Z]?\d{1,4}[A-Z]?$")
@@ -322,6 +326,37 @@ def fetch(routes, site, now=None):
         log(f"  {name}: {sum(not t.get('other') for t in d['tracks'])} paths, {sum(bool(t.get('other')) for t in d['tracks'])} of other numbers")
 
 
+def heard(pts, a, b):
+    """The share of a path between two airports that receivers heard (trackCover in site/app.js)."""
+    p = [a, *pts, b]
+    d = [km(x, y) for x, y in zip(p, p[1:])]
+    return sum(x for x in d if x < UNHEARD_KM) / (sum(d) or 1)
+
+
+def fetch_sky(routes, airports, site, asked=False, now=None, sky=None):
+    """Ask OpenSky about the flights adsb.lol has no good path of, in place. airports: {code: (lat, lon, ICAO code)}."""
+    now, todo = now or time.time(), []
+    for name, d in routes.items():
+        opensky.drop(d, now)
+        a, b = airports[d["from"]], airports[d["to"]]
+        good = any(t.get("hand") or t.get("src") == "adsb.lol" and not t.get("other") and heard(t["pts"], a, b) >= HEARD for t in d["tracks"])
+        if opensky.ON and not good and now - d.get("sky", 0) > (3600 if asked else SKY_S):
+            todo.append(name)
+    if not todo:
+        return
+    sky = sky or opensky.OpenSky(http, log=log)
+    status, text = http(site + "/data/flights/index.json")
+    codes = json.loads(text).get("codes", {}) if status == 200 else {}
+    for name in todo:
+        d, m = routes[name], re.match(r"([A-Z0-9]{2})0*(\d+)", name)
+        calls = {al + zeros + m[2] for al, two in codes.items() if m and two == m[1] for zeros in ("", "0", "00")}
+        try:
+            if opensky.add(d, sky, airports[d["from"]][2], airports[d["to"]][2], calls, now, archive_parts, drop_jumps):
+                log(f"  {name}: {sum(t.get('src') == opensky.SRC for t in d['tracks'])} paths from OpenSky")
+        except Exception as e:             # it is only an extra
+            log(f"  {name}: OpenSky {type(e).__name__}")
+
+
 def blank(f):
     return {"flight": f["flight"], "from": f["from"], "to": f["to"], "fetched": 0, "tracks": [], "levels": [], "flown": [], "pair": False, "source": SOURCE}
 
@@ -355,7 +390,9 @@ def main():
     before = copy.deepcopy(routes)
     if q:
         by_hand(routes[todo[0]["flight"]], q)
-    fetch(routes, os.environ.get("WTD_SITE", "").rstrip("/"))
+    site = os.environ.get("WTD_SITE", "").rstrip("/")
+    fetch(routes, site)
+    fetch_sky(routes, {a[0]: (a[3], a[4], a[1]) for a in ap}, site, bool(q))
     try:                                   # did each path go round the rough air? (needs numpy and pillow; a request leaves it to the next scheduled run)
         if not q:
             import avoid
