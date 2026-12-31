@@ -18,6 +18,7 @@ These keep their own licences. WTD's [LICENSE](LICENSE) doesn't cover them.
 | `data/flights/` | [Virtual Radar Server standing data](https://github.com/vradarserver/standing-data) | CC0 |
 | Forecasts, airport reports, warnings, reports from aircraft, GOES images | NOAA / US National Weather Service | Public domain; the turbulence maps are made with the UK Met Office |
 | Pilots' reports of 2023 and 2024, for testing and teaching (`tools/back_test.py`, `tools/learn_old.py`) | [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu/), Iowa State University | Public domain, credit appreciated |
+| `site/usual/`, `tools/usual_model.txt.gz` | Contains modified Copernicus Climate Change Service information 2001 to 2026: [ERA5](https://doi.org/10.24381/cds.bd0915c6) (Hersbach et al.), through [Google's public copy](https://github.com/google-research/arco-era5). Neither the European Commission nor ECMWF is responsible for any use of it | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | Volcanic ash, Himawari images | [Japan Meteorological Agency](https://www.jma.go.jp/jma/en/copyright.html) (images through NOAA) | Free with credit |
 | `geo/terrain/`, `geo/airports/` | Mapzen Terrain Tiles on AWS | [Credit to each source](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) |
 | Coastlines, borders, lakes, cities | [Natural Earth](https://www.naturalearthdata.com/) | Public domain |

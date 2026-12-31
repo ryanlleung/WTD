@@ -1,0 +1,57 @@
+name: Usual bumps
+
+# Reads 25 years of past weather (ERA5) and works out how likely WTD would have shown bumps everywhere at each of 2,800 moments
+# (tools/usual.py), into the release "usual". Runs only when the tool or its model changes, or when asked; groups read with the
+# same CODE are not read again.
+on:
+  pull_request:
+    paths: ["tools/usual.py", "tools/usual_model.txt.gz", ".github/workflows/usual.yml"]
+  repository_dispatch:
+    types: [usual]
+
+permissions:
+  contents: write      # the release
+
+concurrency:
+  group: usual
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  groups:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      groups: ${{ steps.groups.outputs.groups }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt
+      - id: groups
+        run: echo "groups=$(python tools/usual.py jobs)" >> "$GITHUB_OUTPUT"
+      - run: |
+          gh release view usual > /dev/null || gh release create usual --prerelease --latest=false --title "Usual bumps" \
+            --notes "Worked out by tools/usual.py. Contains modified Copernicus Climate Change Service information (ERA5, CC BY 4.0) 2001 to 2025; neither the European Commission nor ECMWF is responsible for any use of it."
+
+  read:
+    needs: groups
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.groups.outputs.groups) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt numcodecs
+      - name: Read the group if it isn't there yet
+        run: |
+          name=$(printf "%s-%02d.npz" "$(python -c "import sys; sys.path.insert(0, 'tools'); import usual; print(usual.CODE)")" ${{ matrix.group }})
+          gh release view usual --json assets -q '.assets[].name' | grep -qx "$name" && exit 0
+          python tools/usual.py read ${{ matrix.group }} out
+          gh release upload usual "out/$name" --clobber
