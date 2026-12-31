@@ -23,7 +23,9 @@ import tracks as tr  # noqa: E402
 
 FROM = "HKG SIN BKK NRT HND ICN TPE SYD LAX SFO ORD JFK EWR YYZ LHR FRA CDG IST DXB DOH JNB GRU".split()
 WEEK = "HKG SYD EWR".split()               # these for six days: is a pair missing on one day there on another?
-PATHS = 100
+PATHS = 24                                 # asked of OpenSky; each costs 30 of the day's 4,000 credits
+TRACES = 300                               # flights only OpenSky could place, looked up in adsb.lol's archive as WTD did until 30 Dec
+COMMIT = "e06fefba867f4979fddb2907db926c21265271e0"                           # the last version that did
 CARGO = set("ABW ABX AHK ATN BCS BOX CAO CKK CKS CLX CSS CYZ DAE DHK DHX FDX GEC GTI ICL KYE MPH NCA PAC SOO SQC TAY UPS".split())
 
 
@@ -49,6 +51,40 @@ def judge(pts, a, b):
     return max((x[0] for x in d if x[0] >= 400 and not ocean(x[1], x[2])), default=0) / way <= 0.65, sum(x[0] for x in d if x[0] < 400) / way
 
 
+def combined(rows, at):
+    """What the two gave together: OpenSky says where a flight went, adsb.lol's archive has the path."""
+    import importlib.util
+    import subprocess
+    root = os.path.join(HERE, "..")
+    subprocess.run(["git", "-C", root, "fetch", "-q", "--depth", "1", "origin", COMMIT], check=True)
+    old = os.path.join(HERE, "was_tracks.py")
+    with open(old, "wb") as f:
+        f.write(subprocess.run(["git", "-C", root, "show", COMMIT + ":tools/tracks.py"], check=True, stdout=subprocess.PIPE).stdout)
+    spec = importlib.util.spec_from_file_location("was_tracks", old)
+    was = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(was)
+    rows = random.sample(rows, min(TRACES, len(rows)))
+    days = {}
+    for r in rows:
+        for t in (r[2]["firstSeen"], r[2].get("lastSeen") or r[2]["firstSeen"]):
+            days.setdefault(tr.utc_day(t), set()).add(r[2]["icao24"].lower())
+    got = {d: was.read_archive(d, hexes, time.time() + 600) or {} for d, hexes in sorted(days.items())}
+    n, pairs = Counter(), Counter()
+    for a, b, f, _ in rows:
+        trace = [x for d in sorted(got) for x in got[d].get(f["icao24"].lower(), [])]
+        pts, _ = was.cut_trace(trace, f["firstSeen"], f.get("lastSeen"))
+        if len(pts) < 8:
+            n["nothing in the archive"] += 1
+            continue
+        lost = tr.km(pts[0], at[a]) > 150, tr.km(pts[-1], at[b]) > 150
+        ok = judge(tr.drop_jumps(pts), at[a], at[b])
+        n["can be followed" if ok[0] else "ends elsewhere or not heard near it" if any(lost) else "too little heard"] += 1
+        if ok[0]:
+            pairs[f"{a}-{b} {ok[1]:.2f}"] += 1
+    print(f"Of {len(rows)} flights whose airports only OpenSky knew, with the path from adsb.lol's archive:", dict(n))
+    print("   " + " ".join(sorted(pairs)))
+
+
 def main():
     site = os.environ["WTD_SITE"].rstrip("/")
     ap = json.load(open(os.path.join(HERE, "..", "site", "airports.json"), encoding="utf-8"))["airports"]
@@ -70,7 +106,7 @@ def main():
     o = sky.OpenSky(tr.http)
     if not o.auth:
         raise SystemExit("OpenSky doesn't let us in.")
-    n, pairs, sample, total = Counter(), {}, {"both": [], "only OpenSky": []}, Counter()
+    n, pairs, sample, x = Counter(), {}, {"both": [], "only OpenSky": []}, []
     for a in FROM:
         for back in range(6 if a in WEEK else 1):
             t0 = midnight - back * 86400
@@ -89,6 +125,8 @@ def main():
                                                                          not x[2] and x[1] == to and abs(x[0] - f["firstSeen"]) < 1200)), None)
                 if hit:
                     used.add(id(hit[3]))
+                if to and to != a and not hit and not india(to) and tr.km(at[a], at[to]) > 9000 and a in WEEK:
+                    far_off.append((a, to, f))
                 if to and to != a and not india(to):
                     pairs.setdefault((a, to), [0, 0])[0] += 1
                 if not day0 or to and india(to) or hit and india(hit[1]):
@@ -120,15 +158,13 @@ def main():
             print(f"   ({len(on_site)} of those are on the site from another day)")
             print("   " + " ".join(f"{a}-{b}:{max(got[a, b])}{'*' if a + b in ways else ''}" for a, b in far))
     random.seed(4)
-    for name, rows in sample.items():
-        rows = random.sample(rows, min(PATHS // 2, len(rows)))
-        with ThreadPoolExecutor(4) as pool:
-            got = list(pool.map(lambda s: judge(tr.drop_jumps(o.path(s[2])), at[s[0]], at[s[1]]), rows))
-        ours = [judge([(x / 100, y / 100) for x, y in tr.unline(s[3][3])], at[s[0]], at[s[1]]) if s[3] else (False, 0) for s in rows]
-        mean = lambda v: sum(v) / max(1, len(v))
-        print(f"Paths of {len(rows)} long flights in {name}: can be followed OpenSky {sum(g[0] for g in got)}, adsb.lol {sum(g[0] for g in ours)}; "
-              f"share heard OpenSky {mean([g[1] for g in got]):.2f}, adsb.lol {mean([g[1] for g in ours]):.2f}; "
-              f"OpenSky heard 10% more of the way in {sum(g[1] > q[1] + .1 for g, q in zip(got, ours))}, adsb.lol in {sum(q[1] > g[1] + .1 for g, q in zip(got, ours))}")
+    combined(sample["only OpenSky"], at)
+    print("Very long flights only OpenSky placed, and where its own path starts and ends (km from each airport):")
+    for a, b, f in random.sample(far_off, min(PATHS, len(far_off))):
+        got = o.ask(f"/tracks/all?icao24={f['icao24']}&time={f['firstSeen'] + 900}")
+        pts = sky.thin((got or {}).get("path")) if isinstance(got, dict) else None
+        print("  ", a, b, sky.call(f)[:3], f"{(f['lastSeen'] - f['firstSeen']) / 3600:.1f} h", "no answer" if got is None else len(pts or []),
+              [round(tr.km(pts[0], at[a])), round(tr.km(pts[-1], at[b]))] if pts else "")
 
 
 if __name__ == "__main__":
