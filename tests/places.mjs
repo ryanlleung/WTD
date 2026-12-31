@@ -22,8 +22,8 @@ for (const f of list) {
   const names = j.t.map(([n, v, x, y]) => ({ k: "t", n, x: x * j.q, y: y * j.q, v: Math.log10(v) })), sel = [...ctx.names(g, [names])];
   for (const s of [0.0025, 0.01]) shown[s > 0.005 ? 1 : 0] += sel.filter(a => a.at <= s).length, touch += touching(sel, s);
 }
-check(list.length > 1000 && !bad.length, `${list.length} airports' files read, all inside their square`, bad.slice(0, 9));
-check(big < 150000 && total < 60e6, `largest ${Math.round(big / 1000)} KB, together ${(total / 1e6).toFixed(1)} MB`, [big, total]);
+check(list.length >= 2898 && !bad.length, `${list.length} airports' files read, all inside their square`, bad.slice(0, 9));
+check(big < 150000 && total < 90e6, `largest ${Math.round(big / 1000)} KB, together ${(total / 1e6).toFixed(1)} MB`, [big, total]);
 check(!touch && shown[1] > shown[0], `no two names touch, more of them zoomed in (${(shown[0] / list.length).toFixed(0)} an airport, then ${(shown[1] / list.length).toFixed(0)})`, [touch, shown]);
 const laid = [];
 // how the airports are laid out (site/layout/, tools/airport_layout.py): the same for terminals, taxiways and gates, close up
@@ -39,7 +39,7 @@ const laid = [];
     const ly = { names: [...j.t.filter(a => a[0]).map(([n, x, y]) => ({ k: "h", n, x: x * j.q, y: y * j.q })), ...j.g.map(([n, x, y]) => ({ k: "g", n, x: x * j.q, y: y * j.q }))] };
     const sel = [...ctx.names(g, ctx.sets(null, null, ly))]; for (const s of [0.06, 0.5]) { shown[s > 0.1 ? 1 : 0] += sel.filter(a => a.at <= s).length; hit += touching(sel, s); }
   }
-  check(files.length > 1000 && !wrong.length && n.some > 900, `${files.length} airports' layouts read: ${n.halls} terminals at ${n.some} of them, ${n.gates} gates`, [wrong.slice(0, 9), n]);
+  check(files.length > 2500 && !wrong.length && n.some > 1500, `${files.length} airports' layouts read: ${n.halls} terminals at ${n.some} of them, ${n.gates} gates`, [wrong.slice(0, 9), n]);
   check(most < 60000 && sum < 12e6, `largest ${Math.round(most / 1000)} KB, together ${(sum / 1e6).toFixed(1)} MB`, [most, sum]);
   check(!hit && shown[1] > 2 * shown[0], "no two of their names touch, gates only close up", [hit, shown]);
 }
@@ -51,8 +51,8 @@ const laid = [];
     most = Math.max(most, raw.length); sum += raw.length; n.s += j.s.length; n.b += j.b.length;
     if (!(j.s.length || j.b.length) || !j.s.every(a => a[0] === 3 && a.length > 4 && run(a, 1, 7504 / j.q)) || !j.b.every(a => a.length > 5 && run(a, 0, 10504 / j.q))) wrong.push(f);   // a building across the edge is kept whole
   }
-  const none = laid.filter(f => !files.includes(f)); check(files.length > 1300 && !wrong.length && !none.length, `${files.length} airports' streets read, for every airport with a layout: ${n.s} streets, ${n.b} buildings`, [wrong.slice(0, 9), none.slice(0, 20)]);
-  check(most < 400000 && sum < 90e6, `largest ${Math.round(most / 1000)} KB, together ${(sum / 1e6).toFixed(1)} MB`, [most, sum]);
+  const none = laid.filter(f => !files.includes(f)); check(files.length >= 2898 && !wrong.length && !none.length, `${files.length} airports' streets read, for every airport with a layout: ${n.s} streets, ${n.b} buildings`, [wrong.slice(0, 9), none.slice(0, 20)]);
+  check(most < 400000 && sum < 130e6, `largest ${Math.round(most / 1000)} KB, together ${(sum / 1e6).toFixed(1)} MB`, [most, sum]);
 }
 // the ground between the two (site/ground/, tools/airport_ground.py): sea, water, roads, built-up areas and districts
 {
@@ -63,7 +63,7 @@ const laid = [];
     n.r += j.r.length; n.s += j.s.length > 0; n.n += j.n.length;
     const sel = [...ctx.names(g, ctx.sets(null, { names: j.n.map(([n, v, x, y]) => ({ k: v >= 4 ? "t" : "d", n, x: x * j.q, y: y * j.q, v })) }, null))]; for (const s of [0.01, 0.03, 0.2]) hit += touching(sel, s);
   }
-  const none = laid.filter(f => !files.includes(f)); check(files.length > 1300 && !wrong.length && !none.length && !hit, `${files.length} airports' ground read: ${n.r} roads, the sea at ${n.s}, ${n.n} districts whose names don't touch`, [wrong.slice(0, 9), none.slice(0, 20), hit]);
-  check(most < 700000 && sum < 160e6, `largest ${Math.round(most / 1000)} KB, together ${(sum / 1e6).toFixed(1)} MB`, [most, sum]);
+  const none = laid.filter(f => !files.includes(f)); check(files.length >= 2898 && !wrong.length && !none.length && !hit, `${files.length} airports' ground read: ${n.r} roads, the sea at ${n.s}, ${n.n} districts whose names don't touch`, [wrong.slice(0, 9), none.slice(0, 20), hit]);
+  check(most < 700000 && sum < 220e6, `largest ${Math.round(most / 1000)} KB, together ${(sum / 1e6).toFixed(1)} MB`, [most, sum]);
 }
 process.exit(fail ? 1 : 0);

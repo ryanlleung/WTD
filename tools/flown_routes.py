@@ -2,6 +2,7 @@
 
     python tools/flown_routes.py read DAY WORK/DAY.pkl      (DAY like 2026.12.22; about 2 min and 2.5 GB of download)
     python tools/flown_routes.py write WORK site/flown      (all days read so far, together)
+    python tools/flown_routes.py fill site/flown OLD        (what a copy of the files before has and these don't)
 
 Routes change a few times a year, so nothing here runs by the clock. .github/workflows/flown.yml reads DAYS on many machines at
 once (10 minutes) when a pull request changes this file and CODE or DAYS with it, and keeps them in the release "flown"; then
@@ -33,6 +34,7 @@ import random
 import re
 import sys
 import tarfile
+import tempfile
 import time
 from multiprocessing import Pool
 
@@ -49,7 +51,8 @@ except ImportError:
 SITE = os.path.join(HERE, "..", "site")
 CODE = 1                # raise it when what is read from a day changes
 DAYS = """2026.01.07 2026.01.24 2026.02.05 2026.02.21 2026.03.15 2026.03.29 2026.04.03 2026.04.20 2026.05.02 2026.05.19 2026.06.08 2026.06.23 2026.07.12
-2026.07.29 2026.08.09 2026.08.27 2026.09.04 2026.09.19 2026.10.05 2026.10.14 2026.10.24 2026.11.13 2026.11.26 2026.12.02 2026.12.16 2026.12.24"""
+2026.07.29 2026.08.09 2026.08.27 2026.09.04 2026.09.19 2026.10.05 2026.10.14 2026.10.24 2026.11.13 2026.11.26 2026.12.02 2026.12.16 2026.12.20 2026.12.24
+2026.12.28 2026.12.30"""
 RADIUS = 83000          # metres from the airport's middle where a leg is cut
 KEEP = 300              # legs kept per runway end, direction and day
 GAP_S, GAP_M = 90, 15000   # silent for longer, or further, than this: a gap
@@ -521,28 +524,56 @@ def job(a):
     return c, end, land, [[max(1, round(w[0] / n * total)), w[1], w[2]] for w in ways]
 
 
+def fill(out, old):
+    """Add from another folder of files the airports and directions out has nothing for (heard on other days only)."""
+    n = 0
+    for p in glob.glob(os.path.join(old, "*.json")):
+        path = os.path.join(out, os.path.basename(p))
+        with open(p) as f:
+            was = json.load(f)
+        now = {}
+        if os.path.exists(path):
+            with open(path) as f:
+                now = json.load(f)
+        for c, ways in was.items():
+            here = now.setdefault(c, {"in": {}, "out": {}})
+            for side in ("in", "out"):
+                if ways[side] and not here[side]:
+                    here[side], n = ways[side], n + 1
+        with open(path, "w") as f:
+            json.dump(dict(sorted(now.items())), f, separators=(",", ":"))
+    print(f"{n} filled from {old}")
+
+
 def write(work, out):
     os.makedirs(out, exist_ok=True)
     for old in glob.glob(os.path.join(out, "*.json")):
         os.remove(old)
     count = size = 0
-    flights = collections.Counter()
-    for f in glob.glob(os.path.join(work, "*.pkl")):
+    flights, count_of, tmp = collections.Counter(), collections.Counter(), tempfile.TemporaryDirectory()
+    for f in sorted(glob.glob(os.path.join(work, "*.pkl"))):       # one letter at a time, or it takes more memory than there is
         with open(f, "rb") as h:
-            for (c, _, _, who), n in pickle.load(h)[0].items():
-                flights[c] += n * (who == AIRLINE)
-    for part in ("ABCD", "EFGHIJ", "KLMNO", "PQRS", "TUVWXYZ"):    # by first letter, or it takes more memory than there is
+            n, kept = pickle.load(h)
+        count_of.update(n)
+        for (c, _, _, who), v in n.items():
+            flights[c] += v * (who == AIRLINE)
+        by = collections.defaultdict(list)
+        for leg in kept:
+            by[leg[0][0]].append(leg)
+        for letter, some in by.items():
+            with open(os.path.join(tmp.name, letter), "ab") as h:
+                pickle.dump(some, h)
+        del n, kept, by, some
+    for letter in sorted(os.listdir(tmp.name)):
         total, legs = collections.Counter(), collections.defaultdict(list)
-        for f in sorted(glob.glob(os.path.join(work, "*.pkl"))):
-            with open(f, "rb") as h:
-                n, kept = pickle.load(h)
-            for (c, end, land, who), v in n.items():
-                if c[0] in part and (who == AIRLINE or flights[c] < FEW):
-                    total[c, end, land] += v
-            for c, end, land, who, pts, brg in kept:
-                if c[0] in part and (who == AIRLINE or flights[c] < FEW):
-                    legs[c, end, land].append((pts, brg))
-            del n, kept
+        for (c, end, land, who), v in count_of.items():
+            if c[0] == letter and (who == AIRLINE or flights[c] < FEW):
+                total[c, end, land] += v
+        with open(os.path.join(tmp.name, letter), "rb") as h:
+            while h.peek(1):
+                for c, end, land, who, pts, brg in pickle.load(h):
+                    if who == AIRLINE or flights[c] < FEW:
+                        legs[c, end, land].append((pts, brg))
         jobs = ((k, legs.pop(k), total[k]) for k in sorted(legs) if len(legs[k]) >= LEAST)
         files = collections.defaultdict(dict)
         with Pool() as pool:
@@ -559,5 +590,7 @@ def write(work, out):
 if __name__ == "__main__":
     if sys.argv[1] == "read":
         read_day(sys.argv[2], sys.argv[3])
+    elif sys.argv[1] == "fill":
+        fill(sys.argv[2], sys.argv[3])
     else:
         write(sys.argv[2], sys.argv[3])

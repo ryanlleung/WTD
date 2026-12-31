@@ -313,15 +313,27 @@ def write_one(a):
 
 
 def write(work, folder, only=None):
+    import numpy as np
     import shapely
     os.makedirs(folder, exist_ok=True)
     AIRPORTS.update({c: o for c, o in airport_terrain.airports().items() if not only or c in only})
     for kind in KINDS:
         with open(os.path.join(work, kind + ".pkl"), "rb") as f:
             rows = pickle.load(f)
-        shapes = shapely.from_wkb([r[4] for r in rows])
-        WORLD[kind] = [r[:4] for r in rows], shapes, shapely.STRtree(shapes)
-        del rows
+        rows.reverse()
+        kept, shapes = [], []              # only what is near these airports, a part at a time: all of it takes 7 GB
+        while rows:
+            some = [rows.pop() for _ in range(min(200000, len(rows)))]
+            g = shapely.from_wkb([r[4] for r in some])
+            b = shapely.bounds(g)
+            on = np.zeros(len(some), bool)
+            for lat, lon in AIRPORTS.values():
+                dy, dx = 92000 / 110574, min(179, 92000 / (math.cos(math.radians(lat)) * 111320))
+                on |= (b[:, 1] < lat + dy) & (b[:, 3] > lat - dy) & ((b[:, 0] < lon + dx) & (b[:, 2] > lon - dx) | (abs(lon) + dx > 180) & (np.minimum(abs(b[:, 0]), abs(b[:, 2])) > 360 - abs(lon) - dx))
+            kept += [r[:4] for r, k in zip(some, on) if k]
+            shapes.append(g[on])
+        shapes = np.concatenate(shapes)
+        WORLD[kind] = kept, shapes, shapely.STRtree(shapes)
     gc.disable()                           # the workers share all this: don't touch it
     gc.freeze()
     with Pool(4) as pool:

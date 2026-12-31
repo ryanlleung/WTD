@@ -1278,13 +1278,15 @@ function rwyPick(code, when, toward, land, want, other) {
   const lv = typeof liveSum === "function" ? liveSum(code) : null, live = lv && lv.L.t && Date.now() - lv.L.t < 30 * 60000 && Math.abs(when - Date.now()) < 3.6e6 ? new Map(lv.ends) : null;
   const all = [], fw = (flownGet(code) || {})[land ? "in" : "out"] || {}, brg = other ? bearingTo({ lat: o[0], lon: o[1] }, other) : 0, used = {}, way = {};
   for (const e in fw) { let m = 0; used[e] = 0; for (const w of fw[e]) { const u = flownUse(w, brg); used[e] += u; if (u > m && flownTo(w, brg)) { m = u; way[e] = w; } } }
-  const top = Math.max(1e-9, ...Object.values(used));
+  const top = Math.max(1e-9, ...Object.values(used)), most = Math.max(...g.map(r => Math.hypot(r[4] - r[2], r[5] - r[3])));
+  // nobody heard here: a runway under 3/4 of the longest needs 10 kt more headwind (at 366 of 453 airports with one it has under a tenth of the flights)
+  const small = L => top < 1e-6 && L < 0.75 * most ? 200 : 0;
   for (const r of g) for (const [end, ax, ay, bx, by] of [[r[0], r[2], r[3], r[4], r[5]], [r[1], r[4], r[5], r[2], r[3]]]) {
     const L = Math.hypot(bx - ax, by - ay) || 1, ux = (bx - ax) / L, uy = (by - ay) / L, hd = (Math.atan2(ux, uy) / rad + 360) % 360;
     // in line: landing, the route comes from behind the threshold; taking off, it goes on past the far end
     const dx = ex - (ax + bx) / 2, dy = ey - (ay + by) / 2, line = (land ? -1 : 1) * (dx * ux + dy * uy) / (Math.hypot(dx, dy) || 1);
     const head = wind ? wind.wspd * Math.cos((wind.wdir - hd) * rad) : 0, c = live && live.get(end), seen = c ? (land ? c.arr : c.dep) + c.roll : 0;
-    const score = seen * 1e4 + head * 20 + line * 3 + L / 1000 + 200 * (used[end] || 0) / top;
+    const score = seen * 1e4 + head * 20 + line * 3 + L / 1000 + 200 * (used[end] || 0) / top - small(L);
     all.push({ code, end, why: seen ? "live" : wind ? "wind" : "route", score, hd, head, ax, ay, bx, by, ux, uy, L, o, kx, ky, ex, ey, wind: !!wind, brg, way: way[end] || null });
   }
   all.sort((a, b) => b.score - a.score);
@@ -5442,11 +5444,11 @@ async function readyTracks(nm, from, to) { try { return waysOf(await waysGet(fro
 // Nobody was heard between two airports (none flies it nonstop, or no receiver heard both ends): what flights between airports near
 // them flew (Hong Kong to New York JFK for Newark), without the parts by those airports. Tried on 5,900 pairs with a path of
 // their own (23-29 Dec 2026): over 4,000 km, where such a path left the shortest one by over 500, it lay a median 150 km from the
-// real one with the ends up to 600 km away, the shortest path 579. Under 4,000 km only airports within 100 km helped.
+// real one with the ends up to 600 km away, the shortest path 579. Under 4,000 km only airports within 100 km helped, from 300 km up.
 // data/ways/pairs.json: "HKGJFK5…", every pair with a path to follow and how much of it was heard, in tenths (tools/all_routes.py).
 let PAIRS = null;
 async function nearTracks(from, to, max = 3) {
-  const way = gcKm(from, to), far = way < 4000 ? 100 : 600; if (way < 1000) return [];
+  const way = gcKm(from, to), far = way < 4000 ? 100 : 600; if (way < 300) return [];
   try {
     PAIRS = PAIRS || fetch("data/ways/pairs.json", { signal: live(8000) }).then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); });
     const all = await PAIRS, ap = await airports(), km = new Map(), hit = [];
@@ -5529,7 +5531,7 @@ function trackGap(path) {
   for (let i = 1; i < path.length; i++) { const d = gcKm(path[i - 1], path[i]); all += d; if (d >= UNHEARD && !windOcean(path[i - 1], path[i])) big = Math.max(big, d); }
   return all ? big / all : 1;
 }
-const trackOk = path => trackGap(path) <= 0.65;
+const trackOk = path => trackGap(path) <= 0.75;
 function trackCover(path) {
   let seen = 0, all = 0;
   for (let i = 1; i < path.length; i++) { const d = gcKm(path[i - 1], path[i]); all += d; if (d < UNHEARD) seen += d; }
@@ -5745,7 +5747,7 @@ function worldEdited(id) {
 }
 // What a built flight depends on: the forecast files and the flight. The same again means
 // the saved flight is still right and only the map layer needs reading.
-const BUILD = 19;                          // bump when buildWorld changes what it makes, so saved flights are built again
+const BUILD = 20;                          // bump when buildWorld changes what it makes, so saved flights are built again
 const worldSig = () => JSON.stringify([BUILD, WX && WX.generated_utc, WX && WX.times.map(x => x.file + (x.mid || "")).join(), WF, hereSig()]);
 let layerFor = null, loaded = false;
 function layerNow() {                      // the map layer for the saved flight, without building it again

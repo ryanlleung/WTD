@@ -890,6 +890,9 @@ def test_coverage_counts_passengers():
     seats, have = co.routes(ways)
     assert seats == {("LHR", "FCO"): 178, ("DXB", "CPT"): 350, ("JFK", "LHR"): 350, ("EWR", "HKG"): 300}, seats
     assert have == set(seats) - {("DXB", "CPT")}, have
+    assert set(ar.followable(ways)) == {"LHRFCO", "JFKHKG"}, ar.followable(ways)
+    assert ("LHR", "FCO") in co.routes({"LHRFCO": {"": [row(0, "A320", way("LHR", "FCO"))]}}, ["LHRFCO"])[1]     # only the newest flights without a number are kept
+    assert ("LHR", "FCO") not in co.routes({"LHRFCO": {"": [row(0, "A320", way("LHR", "FCO"))]}})[1]
     assert abs(co.share(seats, lambda a, b: (a, b) in have) - 828 / 1178) < 1e-9
     assert co.heard(ways)["LHR", "FCO"] == 356 and ("LHR", "JFK") not in co.heard(ways)
     assert co.listed({"l": {"from": {"LHR": {"JFK": "BA1,2|VS3"}}}}) == {("LHR", "JFK"): 3}
@@ -1826,6 +1829,8 @@ def test_airport_labels():
         assert say(n) == "", n
     assert say("Terminl 8") == "Terminal 8" and say("- Domestic Terminal") == "Domestic Terminal" and say("El Prat Barcelona – T2A") == "T2A"
     assert say("Terminal 3 Copenhagen Airport") == "Terminal 3" and say("Terminal 3 (check-in)", ref="115") == "Terminal 3" and say("", ref="5") == "Terminal 5"
+    assert say("Terminal -2") == say("Terminal #2") == say("Terminal No.2") == "Terminal 2" and say("TERMINAL DE PASSAGEIROS") == "Terminal de Passageiros"
+    assert not any(map(say, ("CIP Terminal", "UN Terminal", "Gate C", "Ancien terminal"))) and say("Gates 5-8") == "Gates 5-8"
     assert all(al.FREIGHT.search(n) for n in ("None FDX", "None UPS", "Terminal Kargo", "Terminal de Frêt")) and not al.FREIGHT.search("Terminal 1")
     root = os.path.dirname(al.HERE) if al.HERE.endswith("tools") else al.HERE
     for f in glob.glob(os.path.join(root, "site", "layout", "*.gz")):

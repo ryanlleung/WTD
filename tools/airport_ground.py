@@ -218,10 +218,11 @@ def write_one(a):
     out["r"] = [[k, *z] for k in range(5) for z in lines(geo[kind == k], REACH if k < 3 else SMALL, 120 if k < 4 else 60)]
     out["l"] = lines(geo[kind == RAIL], REACH, 400)
     out["u"] = towns(geo[(kind == TOWN) & solid], 90, 18, 1.2e5, Q)
-    own = os.path.join(to, "layout", code + ".gz")             # the airport's own ground, which isn't a district
-    if os.path.exists(own):
-        with gzip.open(own) as f:
-            j = json.loads(f.read())
+    path, j = os.path.join(to, "layout", code[:2] + ".gz"), None      # the airport's own ground, which isn't a district
+    if os.path.exists(path):
+        with gzip.open(path) as f:
+            j = json.loads(f.read()).get(code)
+    if j:
         own = shapely.union_all(shapely.make_valid([shapely.Polygon(np.cumsum(np.reshape(r[0], (-1, 2)), 0) * j["q"]) for r in j["b"] if len(r[0]) > 5]))
     else:
         own = shapely.Point(0, 0).buffer(800)
