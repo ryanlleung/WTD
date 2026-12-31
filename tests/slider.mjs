@@ -77,6 +77,15 @@ check(middle(90, 60)[0] === 8 && rd(90, 60, 160, 7) === rd(90, 60, 160, 717), "n
   check(spot([21, 0, 0, 0, 0, 0, 0, 0, 0]) === .21, "moderate anywhere near the route counts", null);
   check(spot([15, 0, 0, 0, 0, 0, 0, 0, 0]) < .14 && spot(Array(9).fill(15)) === .15, "a touch of light beside the route is smooth, light all round is light", spot([15, 0, 0, 0, 0, 0, 0, 0, 0]));
   check(spot(Array(9).fill(0)) === 0 && spot([15, 0, 0, 0, 0, 0, 0, 0, 0], 60) === .15, "calm stays calm; WTD's estimate low down counts at its worst", null); }
+// ---------- the official maps' patches: smooth edges, as large as they were, and none lost
+{ const R = new Function(cut("let RND = [];", "function layerFine(") + "; return { patchRound, mixPx };")(), w = 40, h = 40, I = new Float32Array(w * h), put = (y0, x0, a, b) => { for (let y = y0; y < y0 + a; y++) for (let x = x0; x < x0 + b; x++) I[y * w + x] = 1; };
+  for (let y = 5; y < 25; y++) put(y, 5, 1, y); put(32, 5, 1, 1); put(36, 5, 1, 20); const S = R.patchRound(I, w, h), at = (y, x) => S[y * w + x]; let n = 0, m = 0;
+  for (let y = 4; y < 27; y++) for (let x = 0; x < w; x++) { n += I[y * w + x]; m += at(y, x) >= .5; }
+  check(Math.abs(m / n - 1) < .05, "a rounded patch is as large as before", [n, m]);
+  let step = 0; const edge = y => { let x = 6; while (at(y, x + 1) >= .5) x++; return x + (at(y, x) - .5) / (at(y, x) - at(y, x + 1)); }; for (let y = 9; y < 20; y++) step = Math.max(step, Math.abs(edge(y + 1) - edge(y) - 1)); check(step < .05, "a slanting edge is straight, not stairs", step);
+  check(at(32, 5) > .8 && at(36, 12) > .7, "a patch of one cell and a strip one cell wide stay", [at(32, 5), at(36, 12)]);
+  const J = I.slice(); let worst = 0, last = S; for (let q = 1; q <= 10; q++) { J[32 * w + 5] = 1 - q / 10; const T = R.patchRound(J, w, h); for (let i = 0; i < T.length; i++) worst = Math.max(worst, Math.abs(T[i] - last[i])); last = T; } check(worst < .11, "one that fades goes without a jump", worst);
+  check(R.mixPx(0, 0x80ffffff | 0, .5) >>> 24 === 64 && R.mixPx(0xff0000ff, 0xffff0000, .5) === 0xff800080, "an edge's colour is half way", [R.mixPx(0xff0000ff, 0xffff0000, .5).toString(16)]); }
 // ---------- storms: the satellites' picture near now, NOAA's forecast of storm cloud at every other time and where they don't see
 { const st = { nx: 720, ny: 300, la0: -75, lo0: -180, step: .5, id: 1, T: [0, 180, 360, 540].map(t => t * 60000), plane: 720 * 300, rowOff: Int32Array.from({ length: 300 }, (_, y) => y * 720), cols: Int32Array.from({ length: 720 }, (_, x) => x) }, HR = 3600e3, top = new Uint8Array(720 * 360), flat = v => new Uint8Array(2 * st.plane).fill(v, st.plane);
   const SAT = { meta: { images: { "Himawari-9": "" } }, w: 720, h: 360, step: .5, top, fl: [], at: 3 * HR }; for (let y = 160; y < 200; y++) for (let x = 600; x < 640; x++) top[y * 720 + x] = 45;   // 10N-10S, 120-140E

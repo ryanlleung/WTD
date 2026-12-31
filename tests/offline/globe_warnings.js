@@ -66,7 +66,11 @@ const spy = () => {                          // notes each icon and each faint a
     const inside = i => i[0] > 25 && i[0] < box.width - 25 && i[1] > 25 && i[1] < box.height - 25; let was = await snap(p), icons = 0, zaps = 0, n = 0, m = 0;
     await p.mouse.move(mx, my); await p.mouse.down(); await p.mouse.move(mx - 9, my); was = await snap(p);
     for (let i = 4; i < 40; i++) { await p.mouse.move(mx - 3 * i, my); const s = await snap(p); n += s.icons.length; icons += gone(was, s, inside, 8) + gone(s, was, inside, 8); m += s.bolts.length; zaps += gone(bolts(was), bolts(s), inside, 5) + gone(bolts(s), bolts(was), inside, 5); was = s; }
-    await p.mouse.up(); check(n && !icons, "flat map, dragged: no icon comes or goes", [n, icons]); check(m && !zaps, "flat map, dragged: no lightning bolt comes or goes", [m, zaps]); check(!p.errs.length, "flat map: no page errors", p.errs); await p.context().close();
+    await p.mouse.up(); check(n && !icons, "flat map, dragged: no icon comes or goes", [n, icons]); check(m && !zaps, "flat map, dragged: no lightning bolt comes or goes", [m, zaps]); 
+    { const s = await snap(p), i = s.icons.find(i => i[0] > 60 && i[0] < box.width - 90 && i[1] > 90 && i[1] < box.height - 60 && !s.icons.some(j => j !== i && Math.hypot(i[0] - j[0], i[1] - j[1]) < 40)), look = async (x, y) => { await p.mouse.click(box.x + x, box.y + y); await sleep(700); return (await p.innerText("#pickBody")).trim().split("\n"); };
+      const t = i ? await look(i[0] + 9, i[1] - 9) : ["no icon"], names = /^(Thunderstorms|Severe turbulence|Severe icing|Volcanic ash)/; check(names.test(t[0]) && /^Up to 40k ft, until /.test(t[1]) && t.length <= 3, "a tap on a warning's icon says what it is, how high and until when", t);
+      await p.click("#pickX"); const free = []; for (let y = 100; y < box.height - 60; y += 20) for (let x = 30; x < box.width - 90; x += 20) if (!s.icons.some(j => Math.hypot(x - j[0], y - j[1]) < 40)) free.push([x, y]); const u = await look(...free[free.length >> 1]); check(!names.test(u[0]) && u.length <= 3, "a tap elsewhere says what is there, in three lines at most", u); }
+    check(!p.errs.length, "flat map: no page errors", p.errs); await p.context().close();
   })();
   await Promise.all([globe, flat]); await browser.close(); process.exit(bad ? 1 : 0);
 })();

@@ -46,8 +46,8 @@ const flat = s => s.replace(/\s+/g, " ");
       if (OUT) await p.screenshot({ path: OUT + "/far.png" }); await done(p);
     })(),
     (async () => {   // undo gives the clock back
-      const p = await open({ depMs: NOW - 20 * 60000 }), cut = await p.evaluate(() => { const e = document.getElementById("route").parentNode; return e.scrollWidth - e.clientWidth; }); check(cut <= 0, "the header fits at 360 with the flight's number", cut); await p.click("#posBtn"); await p.click("#tookOff"); const was = (await state(p)).takeoff; await at(p, NOW + H); await p.click('nav [data-go=""]');
-      const b = await p.locator("#map").boundingBox(); await p.mouse.click(b.x + b.width * .3, b.y + b.height * .45); await sleep(400); await p.click("#pickHere"); await sleep(700); const mid = (await state(p)).takeoff;
+      const p = await open({ depMs: NOW - 20 * 60000 }), cut = await p.evaluate(() => { const e = document.getElementById("route").parentNode; return e.scrollWidth - e.clientWidth; }); check(cut <= 0, "the header fits at 360 with the flight's number", cut); await p.click("#posBtn"); await p.click("#tookOff"); const was = (await state(p)).takeoff; await at(p, NOW + H); await p.click("#hereMap");
+      const b = await p.locator("#map").boundingBox(); await p.mouse.click(b.x + b.width * .3, b.y + b.height * .45); await sleep(1100); const mid = (await state(p)).takeoff;
       await p.click("#updMsg button.primary"); await sleep(700); const s = await state(p), n = await p.evaluate(() => Object.values(JSON.parse(localStorage.getItem("wtd:here") || "{}")).flat().length);
       check(was === NOW && mid !== was && s.takeoff === was && !n, "Undo after I'm here keeps the takeoff you gave", { was, mid, now: s.takeoff, n }); await done(p);
     })(),
