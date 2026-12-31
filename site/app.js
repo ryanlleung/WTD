@@ -6338,7 +6338,7 @@ function applyTheme() {
   const t = S.theme === "light" || S.theme === "dark" ? S.theme : null, dark = darkNow();
   if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
   document.querySelectorAll("#themes button").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.t === (t || "auto"))));
-  const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = dark ? "#05080b" : "#f4f7f8";
+  const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = dark ? "#101113" : "#f4f3ef";
 }
 const setTheme = t => { S.theme = t; save("wtd:state", S); applyTheme(); render(); };   // render reads the colours again
 document.querySelectorAll("#themes button").forEach(b => b.addEventListener("click", () => setTheme(b.dataset.t)));
