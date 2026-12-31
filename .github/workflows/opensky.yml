@@ -1,0 +1,22 @@
+name: Compare with OpenSky
+
+# Only on a pull request that changes the comparison itself. Prints how many flights and routes WTD knows with OpenSky and without
+# it (tools/opensky_compare.py), publishes nothing.
+on:
+  pull_request:
+    paths: ["tools/opensky_compare.py", ".github/workflows/opensky.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          OPENSKY_CLIENT_ID: ${{ secrets.OPENSKY_CLIENT_ID }}
+          OPENSKY_CLIENT_SECRET: ${{ secrets.OPENSKY_CLIENT_SECRET }}
+          WTD_SITE: https://ryanlleung.github.io/WTD
+        run: python3 tools/opensky_compare.py
