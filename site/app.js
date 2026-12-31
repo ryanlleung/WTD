@@ -5307,6 +5307,29 @@ function waysOf(j, nm, from, to) {
   return { flight: nm, from, to, fetched: 1, tracks: [...own, ...rest], levels: [], flown: rows.filter(r => r[0] > 0).map(r => [r[0], r[1] || null]), planes: rows.filter(r => r[2]).map(r => [Math.abs(r[0]) * 1000, r[2]]), pair: !own.length };
 }
 async function readyTracks(nm, from, to) { try { return waysOf(await waysGet(from, to), nm, from, to); } catch (e) { return null; } }
+// Nobody was heard between two airports (none flies it nonstop, or no receiver heard both ends): what flights between airports near
+// them flew (Hong Kong to New York JFK for Newark), without the parts by those airports. Tried on 5,900 pairs with a path of
+// their own (23-29 Dec 2026): over 4,000 km, where such a path left the shortest one by over 500, it lay a median 150 km from the
+// real one with the ends up to 600 km away, the shortest path 579. Under 4,000 km only airports within 100 km helped.
+// data/ways/pairs.json: "HKGJFK5…", every pair with a path to follow and how much of it was heard, in tenths (tools/all_routes.py).
+let PAIRS = null;
+async function nearTracks(from, to, max = 3) {
+  const way = gcKm(from, to), far = way < 4000 ? 100 : 600; if (way < 1000) return [];
+  try {
+    PAIRS = PAIRS || fetch("data/ways/pairs.json", { signal: live(8000) }).then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); });
+    const all = await PAIRS, ap = await airports(), km = new Map(), hit = [];
+    const off = (code, end) => { const k = code + end.code; if (!km.has(k)) { const a = ap.get(code); km.set(k, a ? gcKm(a, end) : 1e9); } return km.get(k); };
+    for (let i = 0; i < all.length; i += 7) {
+      const a = all.slice(i, i + 3), d = off(a, from); if (d > far) continue;
+      const b = all.slice(i + 3, i + 6), e = off(b, to); if (e <= far && d + e > 0 && d + e < way / 4) hit.push({ a, b, d, e, s: d + e - 20 * all[i + 6] });
+    }
+    const got = await Promise.all(hit.sort((x, y) => x.s - y.s).slice(0, max).map(async h => {
+      const w = await readyTracks("", h.a, h.b), A = ap.get(h.a), B = ap.get(h.b), keep = (p, X, x) => !x || gcKm({ lat: p[0], lon: p[1] }, X) > Math.max(60, 2 * x);
+      return (w ? w.tracks : []).filter(t => fitsEnds(t, A, B)).slice(0, 2).map(t => ({ ...t, prof: null, pts: t.pts.filter(p => keep(p, A, h.d) && keep(p, B, h.e)), via: h.a + " \u2192 " + h.b, off: Math.round(h.d + h.e) }));
+    }));
+    return got.flat().filter(t => t.pts.length > 3);
+  } catch (e) { PAIRS = null; return []; }
+}
 // Which airports a flight number means. One number can be listed for several routes (the
 // list can be out of date), so a flight whose flown paths the site keeps wins over the list.
 // listed: the site's track file or null; looked: the list's {from, to} or null (codes).
@@ -5317,7 +5340,7 @@ function chooseEnds(listed, looked) {
 // A flown path that starts and ends at the right airports (within km), so a day the number
 // flew somewhere else is never followed.
 function fitsEnds(t, from, to, km = 150) {
-  const p = t && t.pts; if (!Array.isArray(p) || !p.length || t.hand) return !!(p && p.length);
+  const p = t && t.pts; if (!Array.isArray(p) || !p.length || t.hand || t.via) return !!(p && p.length);
   const a = { lat: p[0][0], lon: p[0][1] }, b = { lat: p[p.length - 1][0], lon: p[p.length - 1][1] };
   return gcKm(a, from) <= km && gcKm(b, to) <= km;
 }
@@ -5419,7 +5442,7 @@ async function buildWorld(lead = "") {
     const want = i => !(T[i] < dep - 3 * 3600e3 || T[i] > arr + 3 * 3600e3);
     WX.times.forEach((x, i) => { if (want(i)) { loadTile(x.file).catch(() => {}); if (x.mid && i + 1 < T.length && want(i + 1)) loadTile(x.mid).catch(() => {}); } });   // all at once, while the paths are looked up
     let path = [WF.from, WF.to], tracks = [], flown = [], file = null, kind = "direct", how = "Shortest path.";
-    const whole = t => [WF.from, ...t.pts.map(([lat, lon]) => ({ lat, lon })), WF.to];
+    const whole = t => { const p = t.pts.map(([lat, lon]) => ({ lat, lon })); if (t.via) p[p.length - 1].gs = 1; return [t.via ? { ...WF.from, gs: 1 } : WF.from, ...p, WF.to]; };   // gs: a guess, how flights between airports nearby would join this one's
     // only the airports typed: follow the listed flight that flies this pair, if there is one (tools/tracks.py's index)
     // (also when the number typed has no paths on this pair: a typo, or a number the public list knows another way)
     const follow = WF.follow !== false;
@@ -5443,6 +5466,10 @@ async function buildWorld(lead = "") {
       if (file && file === pairFile && f !== near) pairFile = f;
       file = f;
     }
+    if (follow && file !== undefined && !(file && file.tracks.some(good))) {   // nobody to follow between these two airports: between others near them
+      const more = await nearTracks(WF.from, WF.to);
+      if (more.length) { const own = file && file !== pairFile; file = own ? { ...file, tracks: [...file.tracks, ...more] } : { flight: nm, from: WF.from.code, to: WF.to.code, fetched: 1, tracks: more, levels: [], flown: [], planes: [], pair: true }; if (!own) pairFile = null; }
+    }
     if (run !== worldRun) return;
     if (file && file !== pairFile && Array.isArray(file.flown)) flown = file.flown;   // another number's paths, never its times
     const planes = file && file !== pairFile ? planesOf(file) : [];
@@ -5456,13 +5483,13 @@ async function buildWorld(lead = "") {
         if (file === undefined) throw new Error("no answer");
         const got = file;
         tracks = got ? got.tracks.filter(t => t && Array.isArray(t.pts) && t.pts.length && fitsEnds(t, WF.from, WF.to)) : [];
-        tracks = [...tracks.filter(t => t.hand), ...tracks.filter(t => !t.hand).map(t => [(trackOk(whole(t)) ? 40 : 0) + (t.other ? 0 : 20) + Math.round(trackCover(whole(t)) * 10), t]).sort((a, b) => b[0] - a[0] || b[1].day - a[1].day).map(x => x[1])];   // those that can be followed first (another flight's too, when this one's can't), then its own, the fullest, the newest
+        tracks = [...tracks.filter(t => t.hand), ...tracks.filter(t => !t.hand).map(t => [(trackOk(whole(t)) ? 40 : 0) + (t.other ? 0 : 20) + Math.round(trackCover(whole(t)) * 10 - (t.off || 0) / 20), t]).sort((a, b) => b[0] - a[0] || b[1].day - a[1].day).map(x => x[1])];   // those that can be followed first (another flight's too, when this one's can't), then its own, the fullest, the newest
         if (tracks.length) {
           const flown = whole(tracks[0]), cover = trackCover(flown);
           if (tracks[0].hand) { path = flown; kind = "track"; throw { sparse: "Route: entered by hand.", done: true }; }
           if (!trackOk(flown)) throw { sparse: `Receivers on the ground saw only ${Math.round(cover * 100)}% of this flight's latest path, mostly near the airports, which is too little to follow. ` };
           path = flown; kind = "track";
-          how = `Route: as ${file && file.pair || tracks[0].other ? "others on this route" : nm} flew on ${new Date(tracks[0].day).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}.`;
+          how = `Route: as ${tracks[0].via ? "flights " + tracks[0].via : file && file.pair || tracks[0].other ? "others on this route" : nm} flew on ${new Date(tracks[0].day).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}.`;
         } else {
           how = "No recent path seen. " + how;
         }
@@ -5541,7 +5568,7 @@ function worldEdited(id) {
 }
 // What a built flight depends on: the forecast files and the flight. The same again means
 // the saved flight is still right and only the map layer needs reading.
-const BUILD = 18;                          // bump when buildWorld changes what it makes, so saved flights are built again
+const BUILD = 19;                          // bump when buildWorld changes what it makes, so saved flights are built again
 const worldSig = () => JSON.stringify([BUILD, WX && WX.generated_utc, WX && WX.times.map(x => x.file + (x.mid || "")).join(), WF, hereSig()]);
 let layerFor = null, loaded = false;
 function layerNow() {                      // the map layer for the saved flight, without building it again
