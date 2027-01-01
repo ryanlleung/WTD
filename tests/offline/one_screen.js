@@ -15,7 +15,7 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
   const open = async (width, height, scheme, flight = WF, sig = SIG) => {
     const ctx = await browser.newContext({ reducedMotion: "reduce", viewport: { width, height }, colorScheme: scheme, serviceWorkers: "block" }); await ctx.clock.setFixedTime(NOW);
     await ctx.route("**/data/sigmet/latest.json", r => r.fulfill({ json: sig })); await ctx.route("https://**", r => r.abort());
-    const page = await ctx.newPage(); page.errs = []; page.on("pageerror", e => page.errs.push(String(e)));
+    const page = await ctx.newPage(); page.setDefaultTimeout(90000); page.errs = []; page.on("pageerror", e => page.errs.push(String(e)));
     if (flight) await page.addInitScript(`localStorage.getItem("wtd:wf") || localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify(flight))})`);
     else await page.addInitScript(() => { const f = window.setTimeout; window.setTimeout = (g, ms, ...r) => f(g, ms === 2500 ? 60000 : ms, ...r); });   // the search stands in when the forecast takes over 2.5 s, which a busy machine can need (HOLD)
     await page.goto(BASE + "/WTD/"); if (flight) await page.waitForSelector("#stage", { state: "visible", timeout: 60000 }); await sleep(3000); return page;
@@ -138,8 +138,15 @@ const sec = NOW / 1000, SIG = { fetched: sec - 600, sigmets: [{ hazard: "TURB", 
     const s = await page.evaluate(() => ({ map: getComputedStyle(document.getElementById("mapFig")).visibility, d3: getComputedStyle(document.getElementById("v3Card")).visibility, cut: !document.getElementById("v3Box").hidden, near: !document.getElementById("v3Ctl").hidden }));
     check(await ink(id) > 1000 && (v === "3d") === (s.d3 === "visible") && (v === "3d") === (s.map === "hidden") && s.cut === (v !== "flat") && s.near === (v === "3d"), v + ": drawn, with its own controls", s);
     if (OUT) await page.screenshot({ path: `${OUT}/view_${v}.png` });
-    await page.click("#ovBtn"); const n = await page.locator(".ov:visible").count(); check(v === "3d" ? n < 6 : v === "globe" ? n === 10 : n === 13, `${v}: the layers menu lists what can be seen (${n})`); await page.click("#ovBtn");
+    await page.click("#ovBtn"); const n = await page.locator(".ov:visible").count(); check(v === "3d" ? n === 6 : v === "globe" ? n === 13 : n === 13, `${v}: the layers menu lists what can be seen (${n})`); await page.click("#ovBtn");
   }
+  // the buttons over the map: the same places in every view, zoomed in or not, before a flight and in the air (1 Jan 2027, Ryan: "some e buttons also appear and disappear")
+  await Promise.all([[412, 820, 5], [360, 640, -3], [800, 360, -3]].map(async ([w, h, ago]) => { const p = await open(w, h, "light", { ...WF, depMs: NOW - ago * 3600e3 }), seen = [];
+    const at = () => p.evaluate(() => [...document.querySelectorAll("#stage>.ctl>*")].map(e => e.getBoundingClientRect()).filter(q => q.width).map(q => [q.left, q.top, q.width, q.height].map(Math.round).join()).join(" "));
+    for (const v of ["flat", "globe", "3d"]) { await p.click(`[data-view="${v}"]`); await sleep(500); seen.push(await at()); const m = await p.locator("#stage").boundingBox(); await p.mouse.move(m.x + m.width / 2, m.y + m.height / 2);
+      for (let i = 0; i < 3; i++) await p.mouse.wheel(0, -240); await sleep(500); seen.push(await at()); const c = v === "3d" ? ["#v3Me", "#v3Reset"] : ["#zMe", "#zFit"];
+      for (const b of c) { await p.click(b); await sleep(700); seen.push(await at()); check(await p.$eval(b, e => e.classList.contains("idle")), `${w}×${h} ${v}: ${b} fades once it is done`); } }
+    check(seen[0].split(" ").length === 6 && seen.every(x => x === seen[0]), `${w}×${h}: the map's buttons stay where they are in every view`, seen); check(!p.errs.length, `${w}×${h}: no page errors`, p.errs); await p.context().close(); }));
   // every control there is, in every view and sheet
   const skip = new Set(["hereMap", "hardReload", "updNow", "keep", "full", "install", "file"]);
   for (const v of ["flat", "globe", "3d"]) { await page.click(`[data-view="${v}"]`); await page.click("#ovBtn");

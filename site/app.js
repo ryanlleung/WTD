@@ -682,9 +682,13 @@ function viewSync() {
   const v = viewNow(); $("stage").dataset.v = v;
   document.querySelectorAll("[data-view]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.view === v)));
   $("mapFig").classList.toggle("off", v === "3d"); $("v3Card").classList.toggle("off", v !== "3d");
-  for (const id of ["gTilt", "gTall", "gNear"]) setProp($(id), "hidden", v !== "globe" || !(R && R.world) || GG.failed || (id !== "gTilt" && !g3()) || (id === "gNear" && R.none)); $("gTilt").setAttribute("aria-pressed", String(g3())); $("gNear").setAttribute("aria-pressed", String(!!S.g3near));
+  const high = v === "3d" || g3();         // the view's own switches are in the layers menu, so the buttons over the map are the same in every view
+  setProp($("gTilt"), "hidden", v !== "globe" || !(R && R.world) || GG.failed); setProp($("gTall"), "hidden", !high); setProp($("gNear"), "hidden", !high || !!(R && R.none));
+  $("gTilt").setAttribute("aria-pressed", String(g3())); $("gNear").setAttribute("aria-pressed", String(v === "3d" ? v3Near() : !!S.g3near));
   setProp($("mapCtl"), "hidden", v === "3d"); setProp($("v3Ctl"), "hidden", v !== "3d");
 }
+// A button over the map never comes or goes (1 Jan 2027, Ryan): with nothing to do it is faded.
+const idle = (id, on) => { const c = $(id).classList; if (c.contains("idle") !== !!on) c.toggle("idle", !!on); };
 // a notice over the foot of the map: an icon and one line of text; a tap opens the sheet it is about
 const note = (id, icon, text) => { const el = $(id); setProp(el, "hidden", !text); if (text && el.dataset.v !== text) { el.dataset.v = text; el.title = text; el.innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-${icon}"/></svg>`; const t = document.createElement("span"); t.textContent = text; el.append(t); } };
 // The worst category of the flight and its longest spell, the first of equals: [category, from, to] in minutes.
@@ -2248,6 +2252,14 @@ function gMove(dx, dy, r) {
   const lim = x => Math.max(-0.5, Math.min(0.5, x)), c = Math.max(0.35, Math.cos(g3() ? MV.gp || 0 : 0)), k = Math.max(Math.cos(MV.glat * rad), Math.min(0.5, 0.5 * (MV.gR1 || r) / r));
   MV.glon = ((MV.glon - lim(dx / r) / k / rad) % 360 + 540) % 360 - 180; MV.glat = Math.max(-GLAT, Math.min(GLAT, MV.glat + lim(dy / r / c) / rad));
 }
+// The latitude to look at so that the place q stands n points higher on the screen: seen at an angle the ground is foreshortened, so step by step.
+function gLift(q, n) {
+  const la = q.lat * rad, lo = q.lon * rad, v = [Math.cos(la) * Math.cos(lo), Math.cos(la) * Math.sin(lo), Math.sin(la)], r = MV.gR || 150, p = g3() ? MV.gp || 0 : 0, a = MV.glat;
+  const y = () => { const U = gAxes(MV.glat, MV.glon, p).U; return -r * (U[0] * v[0] + U[1] * v[1] + U[2] * v[2]); }, y0 = y();
+  let b = a, top = y0;                     // at the globe's side edge a place can't be lifted so far: then only as far as it goes
+  for (let i = 0; i < 20; i++) { const left = y0 - n - top; if (left > -0.5) break; gMove(0, Math.max(-60, left), r); const t = y(); if (t > top - 0.5) break; top = t; b = MV.glat; }
+  MV.glat = a; return b;
+}
 // Seen at an angle, with the time slider moved: the globe stays still, so that what moves is the turbulence, and only follows once the
 // flight would leave the screen.
 function gKeep(p, r, W, H) {
@@ -2333,11 +2345,11 @@ gMove(dx, dy, MV.gR || 150); mapSoon(); return;
     else MV.gz = Math.max(1, MV.gz || 1);
     render();
   });
-  $("gNear").addEventListener("click", () => { S.g3near = !S.g3near; save("wtd:state", S); viewSync(); mapSoon(); });
-  $("gTall").addEventListener("click", () => { S.v3h = ((S.v3h != null ? S.v3h : 1) + 1) % G3H.length; save("wtd:state", S); mapSoon(); });
-  $("zMe").addEventListener("click", () => {
-    if (allTab()) { const st = current(), me = st.at || trackAt(st.tc); if (S.globe) gFly({ lat: me.lat, lon: me.lon, p: MV.gp || 0, z: MV.gz || 1 }); else flatFly(MV.z, me.lon, me.lat, () => {}); return; }   // there once, without following
-    const m = S.globe ? MV.lastMe : MV.then, on = () => { MV.follow = true; MV.gAll = false; }; if (!m) { on(); mapSoon(); } else if (S.globe) gFly({ lat: m.lat, lon: m.lon, p: MV.gp || 0, z: MV.gz || 1 }, on); else flatFly(MV.z, m.lon, m.lat, on); });
+  $("gNear").addEventListener("click", () => { const v3 = viewNow() === "3d"; if (v3) S.v3near = !v3Near(); else S.g3near = !S.g3near; save("wtd:state", S); viewSync(); (v3 ? v3Soon : mapSoon)(); });
+  $("gTall").addEventListener("click", () => { S.v3h = ((S.v3h != null ? S.v3h : 1) + 1) % G3H.length; save("wtd:state", S); (viewNow() === "3d" ? v3Soon : mapSoon)(); });
+  $("zMe").addEventListener("click", () => { const z = MV.z > 1 ? MV.z : 3;   // from the whole route it goes closer, as Now does
+    if (allTab()) { const st = current(), me = st.at || trackAt(st.tc); if (S.globe) gFly({ lat: me.lat, lon: me.lon, p: MV.gp || 0, z: MV.gz || 1 }); else flatFly(z, me.lon, me.lat, () => {}); return; }   // there once, without following
+    const m = S.globe ? MV.lastMe : MV.then, on = () => { MV.follow = true; MV.gAll = false; }; if (!m) { on(); mapSoon(); } else if (S.globe) gFly({ lat: m.lat, lon: m.lon, p: MV.gp || 0, z: MV.gz || 1 }, on); else flatFly(z, m.lon, m.lat, on); });
   $("layerMine").addEventListener("click", () => { xvShow(null, current().fl); S.layerFl = null; save("wtd:state", S); mapSoon(); });
   // the layers menu: icons that turn map overlays on and off (saved)
   // which views each layer reaches (data-v in index.html: f flat map, g globe, t the globe seen at an angle, d 3D view, c the altitude chart, which
@@ -2421,7 +2433,7 @@ function drawMap(st, quick) {
   const s = s1 * MV.z, cLon = MV.lon == null ? (lo0 + lo1) / 2 : MV.lon, cLat = MV.lat == null ? ((la0 + la1) / 2) * wf : MV.lat;
   MV.s = s; MV.k0 = k0; MV.cLon = cLon; MV.cLat = cLat; MV.mLon = (lo0 + lo1) / 2; MV.mLat = (la0 + la1) / 2; MV.then = then;
   const ox = W / 2 - (cLon - lo0) * k0 * s, oy = H / 2 + MTOP - (la1 - cLat) * s, mid = cLon;
-  setProp($("zFit"), "hidden", !!D.none || MV.z === 1 && MV.lon == null); setProp($("zWorld"), "hidden", MV.z <= MV.zMin + 1e-6); setProp($("zMe"), "hidden", !!D.none || MV.z <= 1 || MV.follow);
+  idle("zFit", MV.z === 1 && MV.lon == null); idle("zWorld", MV.z <= MV.zMin + 1e-6); idle("zMe", MV.z > 1 && MV.follow);
   const X = lo => ox + (lo + 360 * Math.round((mid - lo) / 360) - lo0) * k0 * s, Y = la => oy + (la1 - la) * s;
   const Xraw = lo => ox + (lo - lo0) * k0 * s;
   MV.inv = { ox, oy, lo0, la1, k0, s }; MV.W = W; MV.H = H; MV.pxy = PICK && [PICK.x != null && Math.abs(Xraw(PICK.x) - W / 2) <= W / 2 ? Xraw(PICK.x) : X(PICK.lon), Y(PICK.lat)];   // for taps: screen back to a place
@@ -4126,8 +4138,9 @@ function v3TopSync() {                     // the altitude cut's slider, for the
   { const f = $("v3Top"); setProp(f, "min", String(LL[0])); setProp(f, "max", String(top)); setProp(f, "value", String(cutFl));
     { const o = $("v3TopOut"), a = cut ? (cutFl * 100).toLocaleString() : "All"; if (o.dataset.v !== a) { o.dataset.v = a; const x = document.createElement("span"), y = document.createElement("span"); y.className = "sub"; x.textContent = a; y.textContent = cut ? "ft · top" : "heights"; o.replaceChildren(x, y); } }
     setProp($("v3All"), "className", "sb" + (cut ? "" : " idle"));
-    { const b = $("v3Near"), on = String(v3Near()); if (b.getAttribute("aria-pressed") !== on) b.setAttribute("aria-pressed", on); } }
+  }
 }
+const v3Close = () => Math.min(12, 2.5 * (V3.first ? V3.first[2] : 1));   // how close Me goes
 function draw3D(st, own) {
   const card = $("v3Card"), lay = R && R.world && LAYER ? LAYER : null;
   if (viewNow() !== "3d" || !lay || MV.when == null) { V3.stale = true; return; }
@@ -4154,10 +4167,11 @@ function draw3D(st, own) {
       const k = Math.min((W - L0 - R0) / (x[1] - x[0]), (H - 130) / (y[1] - y[0])); if (!best || k > best.k * 1.01) best = { az, k, x: (x[0] + x[1]) / 2, y: (y[0] + y[1]) / 2 };
     }
     const k = Math.max(0.6, Math.min(8, best.k / room)), c = Math.cos(best.az), s = Math.sin(best.az);
-    Object.assign(V3, { az: best.az, z: k, px: k * room * (Z.cu * c - Z.cv * s - best.x), py: k * room * (-((Z.cu * s + Z.cv * c) * se + Z.cz * ce) - best.y) });
+    Object.assign(V3, { az: best.az, z: k, px: k * room * (Z.cu * c - Z.cv * s - best.x), py: k * room * (-((Z.cu * s + Z.cv * c) * se + Z.cz * ce) - best.y) }); V3.first = [V3.az, V3.el, V3.z, V3.px, V3.py];
   }
+  idle("v3Reset", V3.first && [V3.az, V3.el, V3.z, V3.px, V3.py].every((v, i) => Math.abs(v - V3.first[i]) < 1e-6));
   { const [la, lo] = Fr.geo(0, 0), a = pos(Fr.local(la, lo), 0), b = pos(Fr.local(la + (la > 0 ? -0.5 : 0.5), lo), 0), k = la > 0 ? -1 : 1;   // what a hand needs: the flight's length on screen at zoom 1, the middle, and which way north is
-    V3.at = { k: room * Z.d, W, H, cx: L0 + (W - L0 - R0) / 2, cy: H / 2 + 6, n: [k * (b[0] - a[0]), k * (b[1] - a[1])] }; needle("v3North", CAMS.v3.north()); }
+    V3.at = { k: room * Z.d, W, H, cx: L0 + (W - L0 - R0) / 2, cy: H / 2 + 6, n: [k * (b[0] - a[0]), k * (b[1] - a[1])] }; { const n = CAMS.v3.north(); needle("v3North", n); idle("v3North", Math.cos(n) > 0.9999); } }
   const ca = Math.cos(V3.az), sa = Math.sin(V3.az), ce = Math.cos(V3.el), se = Math.sin(V3.el);
   const prj = ([u, v, z]) => [u * ca - v * sa, -((u * sa + v * ca) * se + z * ce)];
   // one scale and centre for every angle, from the flight's size, so turning it only turns it (fitting its outline at
@@ -4224,7 +4238,7 @@ function draw3D(st, own) {
   for (const [i, name] of [[0, D.from.code], [P.length - 1, D.to.code]]) { const [x, y, see] = on(L[i], 0); if (see) apLabel(g, x, y, ...leaves(P, p => at(p.lat, p.lon, 0), i > 0), name, W, H); }
   { const tv = MV.tv != null ? MV.tv : st.tc, q = youAt(st, tv),
       yf = Math.abs(tv - st.tc) < 0.5 && st.t >= 0 && st.t <= st.dur ? st.fl : plan(tv),   // now: your altitude, as the chart and map (GPS when it has one)
-      [x, y, see] = at(q.lat, q.lon, yf);
+      [x, y, see] = at(q.lat, q.lon, yf); V3.me = [x, y]; idle("v3Me", Math.hypot(x - V3.at.cx, y - V3.at.cy) < 3 && V3.z >= v3Close() - 1e-6);
     if (see) { g.fillStyle = css("--you"); g.strokeStyle = "#fff"; g.lineWidth = 2.5; g.beginPath(); g.arc(x, y, 6, 0, 7); g.stroke(); g.fill(); } }
   v3TopSync();
   const fl = V3GL.floor, note = (fl && fl.hmax > 0 && fl.gx > 1.05 ? `Ground ×${Math.round(fl.gx * 10) / 10}` : ""); if ($("v3Note").textContent !== note) $("v3Note").textContent = note;
@@ -4241,8 +4255,9 @@ function draw3D(st, own) {
   $("v3Reset").addEventListener("click", () => { moStop(); Object.assign(V3, { az: null, el: 0.62, z: 1, px: 0, py: 0 }); v3Soon(); });
   $("v3Top").addEventListener("input", () => { const LL = D && D.levels_fl, v = Number($("v3Top").value); S.v3top = LL && v >= LL[LL.length - 1] ? null : v; xvShow(null, S.v3top); save("wtd:state", S); mapSoon(); });
   $("v3All").addEventListener("click", () => { S.v3top = null; save("wtd:state", S); mapSoon(); });
-  $("v3Near").addEventListener("click", () => { S.v3near = !v3Near(); save("wtd:state", S); v3Soon(); });
-  $("v3H").addEventListener("click", () => { S.v3h = ((S.v3h != null ? S.v3h : 1) + 1) % V3H.length; save("wtd:state", S); v3Soon(); });
+  $("v3Me").addEventListener("click", () => { const a = V3.at, m = V3.me; if (!a || !m) return;   // the aircraft to the middle, and closer unless it is already
+    const z0 = V3.z, z1 = Math.max(z0, v3Close()), x0 = V3.px, y0 = V3.py, x1 = (x0 + a.cx - m[0]) / z0 * z1, y1 = (y0 + a.cy - m[1]) / z0 * z1;
+    moFly(CAMS.v3, e => { V3.z = z0 + (z1 - z0) * e; V3.px = x0 + (x1 - x0) * e; V3.py = y0 + (y1 - y0) * e; v3Soon(); }); });
   if ("IntersectionObserver" in window) new IntersectionObserver(es => { if (es.some(x => x.isIntersecting) && V3.stale) v3Soon(); }).observe($("v3Card"));
 }
 // ---------- the last map shading, kept on the phone so a reopened page shows it in its first frame, while
@@ -4671,9 +4686,20 @@ function pickAt(cx0, cy0) {
   if (ask) { const back = hereBack(); $("updMsg").hidden = true; setHere(p.lat, p.lon, "map tap"); updUndo("Position set.", back); return; }
   PICK = p; if (!S.globe) p.x = lo; mapSoon();   // x: which of the map's copies of the world was tapped
 }
-// The card stands beside its spot and goes with it: over it where there is room, else under it or to a side, clear of the
+// On a phone the card stands at the foot of the map with the notices, always the same place and width (1 Jan 2027, Ryan: beside the
+// spot it was somewhere else each time); a spot it would cover is moved up clear of it.
+// On a laptop it stands beside its spot and goes with it: over it where there is room, else under it or to a side, clear of the
 // map's buttons and notices. With the spot off the screen or behind the globe it is away until the spot is back.
 function pickPlace(box, W, H) {
+  const wide = WIDE.matches, home = $(wide ? "stage" : "pops"); if (box.parentNode !== home) { home.append(box); box._p = box._t = null; box.style.cssText = ""; }
+  if (!wide) {
+    setProp(box, "hidden", false); const first = box._p !== PICK; if (first) { box._p = PICK; box._h = 0; box.style.minHeight = ""; }
+    const h = box.offsetHeight; if (h > box._h) { box._h = h; box.style.minHeight = h + "px"; }   // as the sliders change its words it may grow, or its edge would twitch
+    const p = MV.pxy; if (!first || !p) return;
+    const s = $("stage").getBoundingClientRect(), q = box.getBoundingClientRect(), up = p[1] + 24 - (q.top - s.top); if (up <= 0 || p[0] > q.right - s.left + 14) return;
+    requestAnimationFrame(() => { if (PICK !== box._p) return; if (S.globe) { const a = MV.glat, b = gLift(PICK, up); MV.follow = false; moFly(CAMS.map, e => { MV.glat = a + (b - a) * e; mapSoon(); }); return; }
+      let was = 0; moFly(CAMS.map, e => { CAMS.map.move(0, (was - e) * up); was = e; }); }); return;
+  }
   const p = MV.pxy; if (!p || p[0] < 0 || p[0] > W || p[1] < 0 || p[1] > H) { setProp(box, "hidden", true); return; }
   setProp(box, "hidden", false); if (box._p !== PICK) { box._p = PICK; box._w = 0; box.style.minWidth = ""; }
   const w = box.offsetWidth, h = box.offsetHeight, o = $("stage").getBoundingClientRect(), G = 20, [x, y] = p;
@@ -5097,8 +5123,8 @@ function drawGlobe(g, W, H, st, o) {
     } }
   g.restore();
   if (!tilt && gReach >= 1) { g.beginPath(); g.arc(cx, cy, r, 0, 2 * Math.PI); g.strokeStyle = css("--line"); g.lineWidth = 1; g.stroke(); }
-  const fit = tilt ? gFit3() : gFit(), z = MV.gz || 1; setProp($("zFit"), "hidden", !!D.none || (!tilt || Math.abs(MV.gp - fit.p) < 0.01) && Math.abs(z / fit.z - 1) < 0.01 && Math.abs(MV.glon - fit.lon) < 0.01 && Math.abs(MV.glat - fit.lat) < 0.01);
-  const gw = tilt && gWhole(); setProp($("zWorld"), "hidden", tilt ? Math.abs(z / gw.z - 1) < 0.02 && MV.gp < gw.p + 0.02 : z <= 1); if (tilt) v3TopSync(); setProp($("zMe"), "hidden", !!D.none || MV.follow && !(tilt && MV.gAll && MV.lastMe && st.t >= 0 && st.t <= st.dur));
+  const fit = tilt ? gFit3() : gFit(), z = MV.gz || 1; idle("zFit", (!tilt || Math.abs(MV.gp - fit.p) < 0.01) && Math.abs(z / fit.z - 1) < 0.01 && Math.abs(MV.glon - fit.lon) < 0.01 && Math.abs(MV.glat - fit.lat) < 0.01);
+  const gw = tilt && gWhole(); idle("zWorld", tilt ? Math.abs(z / gw.z - 1) < 0.02 && MV.gp < gw.p + 0.02 : z <= 1); if (tilt) v3TopSync(); idle("zMe", MV.follow && !(tilt && MV.gAll && MV.lastMe && st.t >= 0 && st.t <= st.dur));
 }
 // ---------- the globe's terrain and shading on the graphics chip (WebGL1): one quad, each pixel projected back to a
 // place and looked up, with linear blending, in the world's shading picture and a terrain picture of the area in view.

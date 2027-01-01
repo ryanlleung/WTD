@@ -4,6 +4,7 @@
 //   node tests/offline/globe_tilt.js [http://127.0.0.1:8765] [out dir]   (prints PASS/FAIL lines)
 const { chromium } = require("playwright");
 const BASE = process.argv[2] || "http://127.0.0.1:8765", OUT = process.argv[3] || "", NOW = Date.parse("2030-01-15T07:00:00Z"), sleep = ms => new Promise(r => setTimeout(r, ms));
+const idle = (p, id) => p.$eval(id, e => e.classList.contains("idle")), inMenu = async (p, id) => { await p.click("#ovBtn"); await p.click(id); if (await p.locator("#ovMenu").isVisible()) await p.click("#ovBtn"); };   // the map's buttons fade, they don't go; the view's own switches are in the layers menu
 let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "FAIL ") + what + (ok ? "" : "  " + JSON.stringify(extra))); if (!ok) bad++; };
 const A = { LAX: { code: "LAX", icao: "KLAX", name: "Los Angeles", lat: 33.943, lon: -118.408, tz: 2 }, NRT: { code: "NRT", icao: "RJAA", name: "Tokyo", lat: 35.765, lon: 140.386, tz: 230 }, LHR: { code: "LHR", icao: "EGLL", name: "London", lat: 51.47, lon: -0.45, tz: 1 }, IST: { code: "IST", icao: "LTFM", name: "Istanbul", lat: 41.27, lon: 28.75, tz: 1 }, JFK: { code: "JFK", icao: "KJFK", name: "New York", lat: 40.64, lon: -73.78, tz: 2 }, QQA: { code: "QQA", icao: "QQQA", name: "North", lat: 14, lon: 10, tz: 1 }, QQB: { code: "QQB", icao: "QQQB", name: "South", lat: -14, lon: 10, tz: 1 }, HKG: { code: "HKG", icao: "VHHH", name: "Hong Kong", lat: 22.31, lon: 113.92, tz: 230 } };
 const spy = () => { const C = CanvasRenderingContext2D.prototype, S = window.SPY = { hours: [] }, wrap = (k, f) => { const o = C[k]; C[k] = function (...a) { if (this.canvas.id === "map") f(a, this); return o.apply(this, a); }; };
@@ -34,12 +35,12 @@ const spy = () => { const C = CanvasRenderingContext2D.prototype, S = window.SPY
     await set(p, "mapT", 1); await sleep(400); const b = await rough(p); check(a[0] > 300 && a[1] !== b[1], "the turbulence stands there and changes with the time", [a, b]);
     await set(p, "v3Top", 0); await sleep(300); const c = await rough(p); check(c[0] < b[0] / 2, "the altitude slider cuts it off", [b, c]); await p.click("#v3All");
     await set(p, "mapT", 0.5); await sleep(500); await p.click("#zWorld"); await sleep(500); const w = await rough(p), k = await seen(p); if (OUT) await p.screenshot({ path: OUT + "/world.png" });
-    check(await p.getAttribute("#gTilt", "aria-pressed") === "true" && !await p.locator("#zWorld").isVisible() && k.rim[0] - k.rim[2] > 0 && k.rim[0] + k.rim[2] < p.box.width && k.rim[1] + k.rim[2] < p.box.height, "World: the whole globe, still at an angle", k.rim);
-    await p.click("#gNear"); await sleep(500); const nr = await rough(p); check(w[0] > nr[0] * 3, "turbulence all over the globe; Near route keeps only the flight's", [w, nr]); await p.click("#gNear"); await p.click("#zFit"); await sleep(300); await set(p, "mapT", 1); await sleep(300);
+    check(await p.getAttribute("#gTilt", "aria-pressed") === "true" && await idle(p, "#zWorld") && k.rim[0] - k.rim[2] > 0 && k.rim[0] + k.rim[2] < p.box.width && k.rim[1] + k.rim[2] < p.box.height, "World: the whole globe, still at an angle", k.rim);
+    await inMenu(p, "#gNear"); await sleep(500); const nr = await rough(p); check(w[0] > nr[0] * 3, "turbulence all over the globe; Near route keeps only the flight's", [w, nr]); await inMenu(p, "#gNear"); await p.click("#zFit"); await sleep(300); await set(p, "mapT", 1); await sleep(300);
     { const at = []; for (const f of [0.3, 0.45, 0.6, 0.75]) { await set(p, "mapT", f); await sleep(150); at.push((await seen(p)).hours[0]); } check(at.every(q => gap(q, at[0]) < 0.5), "the time slider: the globe stays still under the turbulence", at); await set(p, "mapT", 1); await sleep(300); }
-    await p.click("#gTall"); await sleep(200); const t = await seen(p); check(t.hours[1][1] < s.hours[1][1] - 5, "the heights button makes it taller", [s.hours, t.hours]);
+    await inMenu(p, "#gTall"); await sleep(200); const t = await seen(p); check(t.hours[1][1] < s.hours[1][1] - 5, "the heights button makes it taller", [s.hours, t.hours]);
     await p.click("#tabAll"); await sleep(300); await set(p, "mapT", 0.9); await sleep(700); check((await rough(p))[1] !== b[1], "2 days: it follows the moment shown"); await p.click("#tabFlight");
-    await p.click("#gTilt"); await sleep(300); const f = await seen(p); check(await hidden("v3Box") && !await hidden("layerBox") && f.hours.length > 1, "the tilt button: straight down, with the altitude slider", f);
+    await inMenu(p, "#gTilt"); await sleep(300); const f = await seen(p); check(await hidden("v3Box") && !await hidden("layerBox") && f.hours.length > 1, "the tilt button: straight down, with the altitude slider", f);
     check(!p.errs.length, "no page errors", p.errs); await p.context().close();
   };
   const touch = async () => {
@@ -50,7 +51,7 @@ const spy = () => { const C = CanvasRenderingContext2D.prototype, S = window.SPY
     await fingers(p, [[150, 330], [250, 330]], [[150, 250], [250, 250]]); s = await seen(p); check(down(s.rim) / s.rim[2] > down(was.rim) / was.rim[2] + 0.1 && Math.abs(s.rim[2] - was.rim[2]) < 1, "two fingers up: it tilts, and doesn't zoom", [was.rim, s.rim]);
     was = s; await fingers(p, [[140, 260], [260, 260]], [[90, 260], [310, 260]]); s = await seen(p); check(s.rim[2] / was.rim[2] > 1.4 && Math.abs(down(s.rim) / s.rim[2] - down(was.rim) / was.rim[2]) < 0.01, "apart: it zooms, and doesn't tilt", [was.rim, s.rim]);
     was = s; const dir = h => Math.atan2(h[i + 1][1] - h[i][1], h[i + 1][0] - h[i][0]); await fingers(p, [[140, 260], [260, 260]], [[170, 200], [230, 320]]); s = await seen(p);
-    check(Math.abs(Math.sin(dir(s.hours) - dir(was.hours))) < 0.03, "round: it doesn't turn", [dir(was.hours), dir(s.hours)]); await p.click("#zFit"); await sleep(200); check(!await p.locator("#zFit").isVisible(), "the route button goes back to the whole flight");
+    check(Math.abs(Math.sin(dir(s.hours) - dir(was.hours))) < 0.03, "round: it doesn't turn", [dir(was.hours), dir(s.hours)]); await p.click("#zFit"); await sleep(200); check(await idle(p, "#zFit"), "the route button goes back to the whole flight");
     check(!p.errs.length, "gestures: no page errors", p.errs); await p.context().close();
   };
   const pole = async () => {                 // in the air, over the top of the world
@@ -63,7 +64,7 @@ const spy = () => { const C = CanvasRenderingContext2D.prototype, S = window.SPY
     const go = (dx, dy) => fingers(p, [[m[0] - dx / 2, m[1] - dy / 2]], [[m[0] + dx / 2, m[1] + dy / 2]]);
     for (const [dx, dy] of [[90, 0], [0, 60], [-90, 0], [0, -60]]) await go(dx, dy); l = lean(await seen(p)); check(ok(l, 8), "dragged round in a square: north is still up", l);
     await p.click("#zFit"); await fingers(p, [[m[0] - 60, m[1]], [m[0] + 60, m[1]]], [[m[0] - 20, m[1] - 60], [m[0] + 20, m[1] + 60]]); l = lean(await seen(p)); check(ok(l, 8), "two fingers twisted: north is still up", l);
-    await p.click("#gTilt"); await sleep(200); await fingers(p, [[m[0] - 60, m[1]], [m[0] + 60, m[1]]], [[m[0] - 20, m[1] - 60], [m[0] + 20, m[1] + 60]]); check(await p.getAttribute("#gTilt", "aria-pressed") === "false", "straight down, twisted: it doesn't tilt by itself");
+    await inMenu(p, "#gTilt"); await sleep(200); await fingers(p, [[m[0] - 60, m[1]], [m[0] + 60, m[1]]], [[m[0] - 20, m[1] - 60], [m[0] + 20, m[1] + 60]]); check(await p.getAttribute("#gTilt", "aria-pressed") === "false", "straight down, twisted: it doesn't tilt by itself");
     check(!p.errs.length, "north up: no page errors", p.errs); await p.context().close();
   };
   const top = async () => {                  // over the top of the world: it opens with both ends in sight and keeps the aircraft in view
@@ -72,7 +73,7 @@ const spy = () => { const C = CanvasRenderingContext2D.prototype, S = window.SPY
     const out = []; for (let f = 0.1; f < 0.95; f += 0.05) { await set(p, "mapT", f); await sleep(60); const q = await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(SPY.ring))))); if (!on(q)) out.push([f, q]); }
     check(!out.length, "over the pole, zoomed in: the time slider keeps the aircraft on the screen", out); check(!p.errs.length, "over the pole: no page errors", p.errs); await p.context().close();
   };
-  const plain = async () => { const p = await open("LHR", "IST", -2, 220, true); check(await p.$eval("#layerBox", e => !e.hidden) && !await p.locator("#gTilt").isVisible() && !p.errs.length, "without a graphics chip: straight down, no tilt button", p.errs); await p.context().close(); };
+  const plain = async () => { const p = await open("LHR", "IST", -2, 220, true); check(await p.$eval("#layerBox", e => !e.hidden) && await p.$eval("#gTilt", e => e.hidden) && !p.errs.length, "without a graphics chip: straight down, no tilt switch", p.errs); await p.context().close(); };
   const phone = async () => {                // a phone's chip reads whole numbers a hair low: that once drew one meridian's weather all round the world
     const q = await Promise.all([false, true].map(async low => { const p = await open("LAX", "NRT", -2, 640, false, low); await set(p, "mapT", 0.5); await p.click("#zWorld"); await sleep(1500);
       const d = await p.evaluate(() => { const c = document.getElementById("map"); return [...c.getContext("2d").getImageData(0, 0, c.width, c.height).data]; }), was = await p.evaluate(() => window.LOW); await p.context().close(); return [d, was]; }));
@@ -80,8 +81,8 @@ const spy = () => { const C = CanvasRenderingContext2D.prototype, S = window.SPY
     check(q[1][1] === 1 && n < 200, "a chip that rounds a little low draws the same picture", [q[1][1], n]); };
   const air = async () => {                  // in the air it opens on the whole flight too, not round the aircraft
     const p = await open("LHR", "JFK", 2, 480), s = await seen(p), on = q => q[0] > 30 && q[0] < p.box.width - 30 && q[1] > 52 && q[1] < p.box.height; if (OUT) await p.screenshot({ path: OUT + "/air.png" });
-    check(s.hours.length === 7 && s.hours.every(on) && !await p.locator("#zFit").isVisible(), "in the air: the whole flight is on the screen", s.hours);
-    await p.click("#zMe"); await sleep(300); const m = await seen(p); check(gap(s.hours[3], m.hours[3]) > 40 && !await p.locator("#zMe").isVisible(), "Me: round the aircraft", [s.hours, m.hours]); check(!p.errs.length, "in the air: no page errors", p.errs); await p.context().close();
+    check(s.hours.length === 7 && s.hours.every(on) && await idle(p, "#zFit"), "in the air: the whole flight is on the screen", s.hours);
+    await p.click("#zMe"); await sleep(300); const m = await seen(p); check(gap(s.hours[3], m.hours[3]) > 40 && await idle(p, "#zMe"), "Me: round the aircraft", [s.hours, m.hours]); check(!p.errs.length, "in the air: no page errors", p.errs); await p.context().close();
   };
   await Promise.all([short(), touch(), pole(), air(), plain(), upright(), top()]); await phone(); await browser.close(); process.exit(bad ? 1 : 0);
 })();
