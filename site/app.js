@@ -2424,7 +2424,7 @@ function drawMap(st, quick) {
   setProp($("zFit"), "hidden", !!D.none || MV.z === 1 && MV.lon == null); setProp($("zWorld"), "hidden", MV.z <= MV.zMin + 1e-6); setProp($("zMe"), "hidden", !!D.none || MV.z <= 1 || MV.follow);
   const X = lo => ox + (lo + 360 * Math.round((mid - lo) / 360) - lo0) * k0 * s, Y = la => oy + (la1 - la) * s;
   const Xraw = lo => ox + (lo - lo0) * k0 * s;
-  MV.inv = { ox, oy, lo0, la1, k0, s }; MV.W = W; MV.H = H; MV.pxy = PICK && [X(PICK.lon), Y(PICK.lat)];   // for taps: screen back to a place
+  MV.inv = { ox, oy, lo0, la1, k0, s }; MV.W = W; MV.H = H; MV.pxy = PICK && [PICK.x != null && Math.abs(Xraw(PICK.x) - W / 2) <= W / 2 ? Xraw(PICK.x) : X(PICK.lon), Y(PICK.lat)];   // for taps: screen back to a place
   const lay = R && R.world && LAYER ? LAYER : null;   // always shown: the whole world at the slider's altitude and time
   const flown = ov("paths") && R && R.world && R.tracks ? R.tracks : [];
   setProp($("layerBox"), "hidden", !lay || cut3()); setProp($("v3Box"), "hidden", !lay || !cut3());
@@ -2630,7 +2630,7 @@ function drawMap(st, quick) {
   if (!quick && $("mapNote")) $("mapNote").textContent = (fresh ? "Blue dot: you (GPS)." : "Blue dot: you (schedule).") + " Ring: you at the slider's time. Shading: blue light, orange moderate, red severe; stripes: less sure. Line: your altitude." +
     (flown.length ? " Thin: recent paths. Dashed: shortest path." : "") + " Dashed outlines: warnings." + (land ? "" : " Coastlines load online.") + (ov("terrain") ? " Terrain ×" + texag() + ": AWS open terrain tiles." : "");
   if (viewNow() === "globe") drawGlobe(gMap, W, H, st, { then, when, me, fresh, ring: mm.ring, tv, flown });
-  showPick(st, when, H);
+  showPick(st, when, W, H);
   MV.when = when; MV.tv = tv; draw3D(st);
 }
 
@@ -4669,26 +4669,43 @@ function pickAt(cx0, cy0) {
   } else { const M = MV.inv; if (!M) return; lo = M.lo0 + (x - M.ox) / (M.k0 * M.s); la = M.la1 - (y - M.oy) / M.s; }
   const p = { lat: Math.max(-89.9, Math.min(89.9, la)), lon: ((lo % 360) + 540) % 360 - 180 };
   if (ask) { const back = hereBack(); $("updMsg").hidden = true; setHere(p.lat, p.lon, "map tap"); updUndo("Position set.", back); return; }
-  PICK = p; mapSoon();
+  PICK = p; if (!S.globe) p.x = lo; mapSoon();   // x: which of the map's copies of the world was tapped
 }
-function showPick(st, when, H) {
+// The card stands beside its spot and goes with it: over it where there is room, else under it or to a side, clear of the
+// map's buttons and notices. With the spot off the screen or behind the globe it is away until the spot is back.
+function pickPlace(box, W, H) {
+  const p = MV.pxy; if (!p || p[0] < 0 || p[0] > W || p[1] < 0 || p[1] > H) { setProp(box, "hidden", true); return; }
+  setProp(box, "hidden", false); if (box._p !== PICK) { box._p = PICK; box._w = 0; box.style.minWidth = ""; }
+  const w = box.offsetWidth, h = box.offsetHeight, o = $("stage").getBoundingClientRect(), G = 20, [x, y] = p;
+  if (w > box._w) { box._w = w; box.style.minWidth = w + "px"; }   // as the sliders change its words it may grow, or its edges would twitch
+  const B = [[x - 15, y - 15, x + 15, y + 15, 9e3]], xs = [x - w / 2, x + G, x - G - w], ys = [y - G - h, y + G, y - h / 2];
+  for (const e of document.querySelectorAll("#stage>.ctl,#ovMenu,#pops>*")) { const q = e.getBoundingClientRect(); if (!q.width) continue;
+    const b = [q.left - o.left - 6, q.top - o.top - 6, q.right - o.left + 6, q.bottom - o.top + 6, 1e3]; B.push(b); xs.push(b[0] - w, b[2]); ys.push(b[1] - h, b[3]); }
+  let best = 1e9, bx = 0, by = 0;
+  for (const X0 of xs) for (const Y0 of ys) {
+    const X = Math.max(12, Math.min(W - 12 - w, X0)), Y = Math.max(8, Math.min(H - 8 - h, Y0));
+    let c = Math.hypot(Math.max(0, X - x, x - X - w), Math.max(0, Y - y, y - Y - h)) + 0.2 * Math.abs(X + w / 2 - x) + (Y + h <= y ? 0 : Y >= y ? 24 : 30);
+    for (const b of B) if (X < b[2] && X + w > b[0] && Y < b[3] && Y + h > b[1]) c += b[4];
+    if (c < best) { best = c; bx = X; by = Y; }
+  }
+  const t = `translate(${Math.round(bx)}px,${Math.round(by)}px)`; if (box._t !== t) box.style.transform = box._t = t;
+}
+function showPick(st, when, W, H) {
   const box = $("pickBox"), body = $("pickBody"); if (!PICK || !D) { box.hidden = true; return; }
   setProp($("pickDel"), "hidden", PICK.here == null);
+  const put = (col, head, lines) => {      // a line in bold with its colour, and at most two under it (31 Dec, Ryan: less verbose)
+    const k = [col, head, ...lines].join("\n");
+    if (body.dataset.k !== k) {             // written only when it says something else: this runs on every picture
+      body.dataset.k = k; const h = document.createElement("b"), sw = document.createElement("i"); body.textContent = "";
+      if (col) { sw.style.background = col; h.append(sw); } h.append(head); body.append(h); body.className = col ? "sw" : "";
+      for (const t of lines) { const e = document.createElement("div"); e.textContent = t; body.append(e); }
+    }
+    body.dataset.at = [PICK.lat.toFixed(1), PICK.lon.toFixed(1)]; pickPlace(box, W, H);
+  };
   if (PICK.here != null && !D.none) {      // an entered position: when, how far into the flight, how
     const e = hereList().find(z => z.ts === PICK.here); if (!e) { PICK = null; box.hidden = true; return; }
-    body.textContent = ""; const h = document.createElement("b"); h.textContent = clock(e.ts) + " · " + fromNow(e.ts);
-    const sub = document.createElement("div"); sub.className = "sub"; sub.textContent = `+${span(e.t)} · ${HERE_HOW[e.how] || e.how}`;
-    body.append(h, sub); box.hidden = false;
-    const low = MV.pxy && MV.pxy[1] > H / 2; box.style.top = low ? "58px" : ""; box.style.bottom = low ? "" : "8px"; return;
+    put("", clock(e.ts) + " · " + fromNow(e.ts), [`+${span(e.t)} · ${HERE_HOW[e.how] || e.how}`]); return;
   }
-  const put = (col, head, lines) => {      // a line in bold with its colour, and at most two under it (31 Dec, Ryan: less verbose)
-    const h = document.createElement("b"), sw = document.createElement("i"); body.textContent = "";
-    sw.style.cssText = `display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:6px;background:${col}`; h.append(sw, head); body.append(h);
-    for (const t of lines) { const e = document.createElement("div"); e.textContent = t; body.append(e); }
-    body.dataset.at = [PICK.lat.toFixed(1), PICK.lon.toFixed(1)]; box.hidden = false;
-    const low = MV.pxy && MV.pxy[1] > H / 2;   // keep the card off the spot: at the top when the spot is low
-    box.style.top = low ? "58px" : ""; box.style.bottom = low ? "" : "8px";
-  };
   const kft = (a, b) => (a ? Math.round(a / 10) + "\u2013" : "up to ") + Math.round(b / 10) + "k ft";   // heights in hundreds of feet
   if (PICK.sig) {                          // a warning's icon: its kind, heights, how long, where it goes and when you are in it
     const s = sigLive(when).find(z => sigKey(z) === PICK.sig); if (!s || !ov("warn")) { PICK = null; box.hidden = true; return; }
