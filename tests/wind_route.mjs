@@ -4,9 +4,9 @@ import { fileURLToPath } from "node:url";
 import { extractFunction, extractConst, readApp } from "../replay/lib/extract.mjs";
 
 const src = readApp(fileURLToPath(new URL("../site/app.js", import.meta.url)));
-const o = new Function(["const rad = Math.PI / 180; let WN = null;", ...["xyz", "angle", "gcKm", "UNHEARD", "EASE", "guessed", "trackOk"].map(n => extractConst(src, n)),
-  ...["bracket", "gcPoint", "densify", "trackGap", "windOcean", "windWay", "windField", "easeGap", "headTo", "heardHead", "windFill", "dashOf"].map(n => extractFunction(src, n)),
-  "return { gcKm, gcPoint, densify, trackOk, windOcean, windWay, windFill, dashOf, winds: w => { WN = w; } };"].join("\n"))();
+const o = new Function(["const rad = Math.PI / 180; let WN = null;", ...["xyz", "angle", "gcKm", "UNHEARD", "EASE", "JOIN_KM", "guessed", "trackOk"].map(n => extractConst(src, n)),
+  ...["bracket", "gcPoint", "densify", "trackGap", "windOcean", "windWay", "windField", "easeGap", "headTo", "heardHead", "windFill", "borrow", "dashOf"].map(n => extractFunction(src, n)),
+  "return { gcKm, gcPoint, densify, trackOk, windOcean, windWay, windFill, borrow, dashOf, winds: w => { WN = w; } };"].join("\n"))();
 let bad = 0; const check = (ok, what, x) => { console.log((ok ? "PASS " : "FAIL ") + what + (ok ? "" : "  " + JSON.stringify(x))); if (!ok) bad++; };
 const HND = { lat: 35.55, lon: 139.78 }, LAX = { lat: 33.94, lon: -118.4 }, JFK = { lat: 40.64, lon: -73.78 }, LHR = { lat: 51.47, lon: -0.46 }, SIN = { lat: 1.36, lon: 103.99 }, SYD = { lat: -33.95, lon: 151.18 }, FRA = { lat: 50.03, lon: 8.57 };
 const near = (p, a, b) => Math.min(...Array.from({ length: 401 }, (_, i) => o.gcKm(p, o.gcPoint(a, b, i / 400)))), off = (P, a, b) => Math.max(...P.map(p => near(p, a, b)));
@@ -54,6 +54,19 @@ const back = o.windFill([LHR, { lat: 48, lon: 14 }, { lat: 50, lon: 11 }, { lat:
 check(back.every(p => isFinite(p.lat) && isFinite(p.lon) && p.lat > 39 && p.lat < 52.5), "a path heard turning away comes round close by", back.map(p => p.lat.toFixed(1)).join(" "));
 const polar = o.windFill([LHR, { lat: 75, lon: 20 }, { lat: 84, lon: 60 }, { lat: 70, lon: 175 }, { lat: 60, lon: -178 }, { lat: 40, lon: -178 }], null, T0, T0 + 36e6, 370).path;
 check(turns(polar) < 25 && polar.every(p => isFinite(p.lat + p.lon)), "also over the pole and across the 180th meridian", turns(polar));
+
+// a gap goes the way others on the route were heard to fly there, joined without a corner
+const line = (...P) => o.densify(P, 150), own = [LHR, ...sea.slice(1, -1), ...line({ lat: 39.2, lon: 117 }, { lat: 36.5, lon: 130 }, HND)], A1 = { lat: 47, lon: 72 }, A2 = { lat: 46, lon: 90 }, fillAs = w => { const b = o.borrow(own, w), r = o.windFill(b.path, null, T0, T0 + 36e6, 370).path; return { used: b.used, r, to: (x, y) => Math.max(...line(x, y).map(q => Math.min(...o.densify(r, 20).map(p => o.gcKm(p, q))))) }; };
+const other = [LHR, ...line({ lat: 50, lon: 5 }, { lat: 42, lon: 46 }), ...line(A1, A2), HND], one = fillAs([other, other, own]), none = fillAs([]), sides = P => { const i = P.findIndex(p => p.gs), j = P.length - 1 - [...P].reverse().findIndex(p => p.gs); return [i, j + 1]; };
+check(one.used && one.to(A1, A2) < 60 && none.to(A1, A2) > 150 && !none.used, "a gap goes where another flight was heard", [one.to(A1, A2), none.to(A1, A2)]);
+{ const [i, j] = sides(one.r); check(one.r.slice(i, j).every(p => p.gs) && own.slice(0, -2).every(q => one.r.some(p => p.lat === q.lat && p.lon === q.lon)) && o.densify(one.r).some(p => !p.gs), "all of it still a guess, and this flight's own part stays", [i, j]); }
+check(turns(one.r) < 15, "with no corner where it joins", turns(one.r));
+const nigh = line({ lat: 50, lon: 5 }, { lat: 42, lon: 46 }); check(!fillAs([other, own]).used && !fillAs([other, other, own, own, own]).used, "but only where at least half of them were heard, and two");
+const two = fillAs([[LHR, ...nigh, ...line({ lat: 47, lon: 66 }, { lat: 47.3, lon: 76 }), HND], [LHR, ...nigh, ...line({ lat: 46.5, lon: 84 }, { lat: 45, lon: 98 }), HND]].flatMap(w => [w, w]));
+check(two.to({ lat: 47, lon: 68 }, { lat: 47.3, lon: 75 }) < 60 && two.to({ lat: 46.3, lon: 86 }, { lat: 45.3, lon: 95 }) < 60, "one flight for one part, another for the next", [two.to({ lat: 47, lon: 68 }, { lat: 47.3, lon: 75 }), two.to({ lat: 46.3, lon: 86 }, { lat: 45.3, lon: 95 })]);
+const round = [LHR, ...line({ lat: 65, lon: 5 }, { lat: 82, lon: 30 }, { lat: 78, lon: 170 }, { lat: 60, lon: -175 }, { lat: 45, lon: 160 }), HND], pole = fillAs([round, round]), sea2 = [HND, ...line({ lat: 42, lon: 150 }, { lat: 52, lon: 180 }, { lat: 45, lon: -140 }), LAX];
+check(!pole.used && !fillAs([[LHR, { lat: 48, lon: 14 }, { lat: 41, lon: 110 }, HND]]).used, "not one that went the other way round, nor where nobody was heard");
+check(!o.borrow(path, [sea2, sea2]).used, "over the two oceans the winds decide");
 
 // the dashes: whole where heard, fixed to the minutes, and zooming in only doubles or halves them
 const P = d.map((p, i) => ({ ...p, t: i * 5 })), at = km => { const q = o.dashOf(P, km); return P.slice(1).flatMap((_, i) => q(i).map(([x, y]) => [(i + x) * 5, (i + y) * 5])); };

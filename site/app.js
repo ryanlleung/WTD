@@ -3093,11 +3093,59 @@ function heardHead(path, guess, i, dir) {  // guess[i]: from path[i - 1] to path
   const [p, q, r, t] = dir < 0 ? [path[k - 1], path[k], path[i], path[i + 1]] : [path[i - 1], path[i], path[k], path[k + 1]], u = headTo(p, q), v = headTo(r, t), a = gcKm(p, q), b = gcKm(r, t);
   return u && v ? u.map((x, j) => (x * b + v[j] * a) / (a + b)) : null;
 }
+// Where nobody heard this flight over land, the way others between the same airports were heard to fly there. path: the flight's; ways:
+// every path heard between them, airport to airport. Only where at least half of them were heard, and two: in some places receivers hear
+// whoever comes by, but few do (one in ten of the flights from Tokyo to Los Angeles pass Alaska), and such odd ones were half of what the
+// first try took. In each gap the one heard over most of it and passing nearest to its ends; what that leaves open goes to the next. A piece
+// begins where the flight can have got to without a sharp turn (JOIN_KM for each degree turned, at most JOIN_MAX at once).
+// Tried on gaps in an earlier day's path, held against later flights heard there (Dec 2026): of 557 it changes, a median 46 km off instead
+// of 87 where the gap is over 2,500 km, 21 instead of 40 from 1,000; 7% got worse. About two in three later flights went by the pieces
+// taken. Over the two oceans under half did, and the winds of the day say more. JOIN_SIDE: km a way may pass beside the gap's ends.
+const JOIN_KM = 9, JOIN_MAX = 45, JOIN_MIN = 2, JOIN_PART = 0.5, JOIN_SIDE = 500;
+function borrow(path, ways, sets = new Map()) {
+  const R = 6371, out = [], ang = (p, q) => Math.atan2(q[1] - p[1], q[0] - p[0]), turn = (x, y) => x === null || y === null ? 0 : Math.abs(Math.atan2(Math.sin(x - y), Math.cos(x - y))) / rad; let used = false;
+  const flat = (a, b) => { const A = xyz(a), B = xyz(b), N = [A[1] * B[2] - A[2] * B[1], A[2] * B[0] - A[0] * B[2], A[0] * B[1] - A[1] * B[0]], q = Math.hypot(...N) || 1; for (let i = 0; i < 3; i++) N[i] /= q;
+    const E = [N[1] * A[2] - N[2] * A[1], N[2] * A[0] - N[0] * A[2], N[0] * A[1] - N[1] * A[0]], dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    return P => [R * Math.atan2(dot(P, E), dot(P, A)), R * Math.asin(Math.max(-1, Math.min(1, dot(P, N))))]; };    // km along the shortest path from a to b, and to the left of it
+  const fine = P => {                      // a point each 50 km; cut: nobody heard the way to it; air: nor it
+    if (sets.has(P)) return sets.get(P); const o = [{ p: P[0], v: xyz(P[0]), cut: true, air: true }];
+    for (let i = 1; i < P.length; i++) { const d = gcKm(P[i - 1], P[i]), cut = d >= UNHEARD || i === 1 || i === P.length - 1 && d > 100, n = Math.max(1, Math.ceil(d / 50)); for (let j = 1; j <= n; j++) { const p = j < n ? gcPoint(P[i - 1], P[i], j / n) : P[i]; o.push({ p, v: xyz(p), cut, air: cut && j < n }); } }
+    sets.set(P, o); return o;
+  };
+  const gap = (a, b, pa, pb, deep) => {    // pa, pb: the points heard before a and after b, null at an airport
+    const G = gcKm(a, b); if (G < UNHEARD || !deep) return []; const f = flat(a, b), A = [0, 0], B = [G, 0], ha = pa && ang(f(xyz(pa)), A), hb = pb && ang(B, f(xyz(pb))), wide = 0.45 * G, side = Math.min(JOIN_SIDE, wide); let best = null;
+    const fits = (p, hp, q, hq) => { const t = ang(p, q), u = turn(t, hp), w = turn(hq, t); return Math.max(u, w) <= JOIN_MAX && JOIN_KM * (u + w) <= Math.hypot(p[0] - q[0], p[1] - q[1]); };
+    const like = [], bins = new Map();     // the ways that pass both ends of the gap, and where in it each was heard: [which, km to the left] per 50 km along
+    for (const P of ways) {
+      const z = fine(P), q = z.map(x => f(x.v)), at = [gcKm(P[0], a) < 50 ? 0 : null, gcKm(P[P.length - 1], b) < 50 ? 0 : null];   // at: how far from a and b it passes
+      for (let i = 1; i < q.length; i++) for (const e of [0, 1]) { const s = e * G, [x, y] = q[i - 1], [x1, y1] = q[i]; if (x <= s && x1 > s && x1 - x < 5000) { const o = Math.abs(y + (s - x) / (x1 - x) * (y1 - y)); if (o < side && (at[e] === null || o < at[e])) at[e] = o; } }
+      if (at[0] === null || at[1] === null) continue;
+      q.forEach(([x, y], i) => { if (x <= 0 || x >= G || z[i].air) return; const k = Math.round(x / 50); if (!bins.has(k)) bins.set(k, []); bins.get(k).push([like.length, y]); });
+      like.push({ z, q, at });
+    }
+    const least = Math.max(JOIN_MIN, like.length * JOIN_PART), usual = ([x, y]) => { const k = Math.round(x / 50), on = new Set(); for (let i = k - 1; i <= k + 1; i++) for (const [n, o] of bins.get(i) || []) if (Math.abs(o - y) < 100) on.add(n); return on.size >= least; };   // is that where they fly?
+    if (like.length >= least) for (const { z, q, at } of like) {
+      const runs = [], cuts = []; let r = null, km = 0;
+      z.forEach((x, i) => { if (x.cut) r = null; if (x.air || q[i][0] < 60 || q[i][0] > G - 60 || Math.abs(q[i][1]) > wide || !usual(q[i])) { r = null; return; } if (!r) runs.push(r = [i, i]); r[1] = i; });
+      for (let [i, j] of runs) {
+        if (i === j) { const t = ang(A, q[i]), u = ang(q[i], B); if (fits(A, ha, q[i], u) && fits(q[i], t, B, hb)) { cuts.push([i, i]); km += 50; } continue; }   // heard for a moment only
+        while (i < j && !fits(A, ha, q[i], ang(q[i], q[i + 1]))) i++; while (j > i && !fits(q[j], ang(q[j - 1], q[j]), B, hb)) j--;
+        if (j > i && q[j][0] - q[i][0] >= 80) { cuts.push([i, j]); km += q[j][0] - q[i][0]; }
+      }
+      const s = km / G - (at[0] + at[1]) / 600; if (cuts.length && (!best || s > best.s)) best = { s, z, cuts };
+    }
+    if (!best) return []; const res = []; let p = a, before = pa;
+    for (const [i, j] of best.cuts) { const Q = best.z.slice(i, j + 1).map(x => x.p); res.push(...gap(p, Q[0], before, Q[1] || b, deep - 1)); Q.forEach((x, k) => res.push({ lat: x.lat, lon: x.lon, gs: k < Q.length - 1 ? 2 : 1 })); before = Q[Q.length - 2] || p; p = Q[Q.length - 1]; }
+    res.push(...gap(p, b, before, pb, deep - 1)); used = true; return res;
+  };
+  path.forEach((p, i) => { const q = path[i + 1], w = q && gcKm(p, q) >= UNHEARD && !windOcean(p, q) ? gap(p, q, i > 1 ? path[i - 1] : null, i + 2 < path.length - 1 ? path[i + 2] : null, 3) : []; out.push(w.length ? { ...p, gs: 1 } : p, ...w); });
+  return { path: out, used };
+}
 // A path's unheard stretches: over those two oceans filled with the quickest way for the winds, and eased into what was heard (easeGap).
-// gs marks a guess, from a point to the next. off, on: takeoff and landing. Without the winds (wd null) they stay the shortest path.
+// gs marks a guess, from a point to the next (2: another flight's path, kept as it is; see borrow). off, on: takeoff and landing. Without the winds (wd null) they stay the shortest path.
 const UNHEARD = 400;                       // km between two points of a flown path that count as not heard
 function windFill(path, wd, off, on, fl) {
-  const d = path.map((p, i) => i ? gcKm(path[i - 1], p) : 0), all = d.reduce((a, b) => a + b, 0) || 1, out = [], guess = path.map((p, i) => i > 0 && (d[i] >= UNHEARD || !!path[i - 1].gs)); let s = 0, used = false;
+  const d = path.map((p, i) => i ? gcKm(path[i - 1], p) : 0), all = d.reduce((a, b) => a + b, 0) || 1, out = [], guess = path.map((p, i) => i > 0 && (d[i] >= UNHEARD || path[i - 1].gs === 1)); let s = 0, used = false;
   path.forEach((p, i) => {
     const q = path[i + 1], far = q && d[i + 1] >= UNHEARD; s += d[i]; out.push(far || path.length === 2 ? { ...p, gs: 1 } : p); if (!q || !guess[i + 1]) return;
     const windy = far && wd && windOcean(p, q), way = windy ? windWay(p, q, windField(wd.T, wd.px, fl, off + (on - off) * s / all)) : []; if (windy) used = true;
@@ -5587,6 +5635,8 @@ function waysOf(j, nm, from, to) {
   if (!own.length && !rest.length) return null;
   return { flight: nm, from, to, fetched: 1, tracks: [...own, ...rest], levels: [], flown: rows.filter(r => r[0] > 0).map(r => [r[0], r[1] || null]), planes: rows.filter(r => r[2]).map(r => [Math.abs(r[0]) * 1000, r[2]]), pair: !own.length };
 }
+// Every path heard between two airports in those files, for borrow.
+async function heardWays(from, to) { try { return Object.values((await waysGet(from, to))[from + to] || {}).flat().filter(r => r[3]).map(r => ({ day: Math.abs(r[0]) * 1000, pts: unline(r[3]).map(([a, b]) => [a / 100, b / 100]) })); } catch (e) { return []; } }
 async function readyTracks(nm, from, to) { try { return waysOf(await waysGet(from, to), nm, from, to); } catch (e) { return null; } }
 // Nobody was heard between two airports (none flies it nonstop, or no receiver heard both ends): what flights between airports near
 // them flew (Hong Kong to New York JFK for Newark), without the parts by those airports. Tried on 5,900 pairs with a path of
@@ -5827,8 +5877,11 @@ async function buildWorld(lead = "") {
     const byHand = !!(tracks[0] && tracks[0].hand), later = tracks.filter(t => t.hand || trackOk(whole(t))).slice(0, 10), ocean = P => P.some((p, i) => i && gcKm(P[i - 1], p) >= UNHEARD && windOcean(P[i - 1], p));
     const windy = !byHand && ocean(path) || later.some(t => !t.hand && ocean(whole(t))), wd = windy ? await windsFor(dep, arr) : null, cr = prof && !WF.own ? median(prof.filter(q => q[0] > 0.25 && q[0] < 0.75).map(q => q[1])) || WF.cruise : WF.cruise;
     if (run !== worldRun) return;
-    const fill = P => windFill(P, wd, dep + TAXI_OUT * 60000, arr - TAXI_IN * 60000, cr);
-    if (!byHand) { const w = fill(path); path = w.path; if (w.used) { if (kind === "track") how += " Dashed: a guess from the winds."; else { kind = "wind"; how = how.replace(/(No flight number: s|S)hortest path\.$/, "A guess from the winds."); } } }
+    const heard = !follow || byHand ? [] : (await heardWays(WF.from.code, WF.to.code)).filter(t => t.pts.length > 3 && fitsEnds(t, WF.from, WF.to));
+    const others = [...heard, ...(byHand ? [] : tracks.filter(t => !t.hand && !heard.some(o => Math.abs(o.day - t.day) < 6e5)))].map(whole);   // a flight in both counts once
+    if (run !== worldRun) return;
+    const sets = new Map(), fill = P => { const b = P.length > 2 ? borrow(P, others, sets) : { path: P }; return { ...windFill(b.path, wd, dep + TAXI_OUT * 60000, arr - TAXI_IN * 60000, cr), others: b.used }; };
+    if (!byHand) { const w = fill(path); path = w.path; if (w.others) how += " Gaps: as others flew."; if (w.used) { if (kind === "track") how += " Dashed: a guess from the winds."; else { kind = "wind"; how = how.replace(/(No flight number: s|S)hortest path\.$/, "A guess from the winds."); } } }
     let route = densify(path), base = null, bent = null;
     const mv = {}; let was = null, lost = false;         // was: the map before, if wanted
     const L = WX.levels_fl, edr = [], cb = [], hi = [], pc = [], wxs = [], WL = WX.wx_planes ? WX.wx_levels_fl : null;
@@ -5895,7 +5948,7 @@ function worldEdited(id) {
 }
 // What a built flight depends on: the forecast files and the flight. The same again means
 // the saved flight is still right and only the map layer needs reading.
-const BUILD = 22;                          // bump when buildWorld changes what it makes, so saved flights are built again
+const BUILD = 23;                          // bump when buildWorld changes what it makes, so saved flights are built again
 const worldSig = () => JSON.stringify([BUILD, WX && WX.generated_utc, WX && WX.times.map(x => x.file + (x.mid || "")).join(), WF, hereSig()]);
 let layerFor = null, loaded = false;
 function layerNow() {                      // the map layer for the saved flight, without building it again
