@@ -3054,14 +3054,54 @@ function windField(T, px, fl, t0) {        // T: the images' times; px: their pi
     out[0] = (u - z0) * f; out[1] = (v - z0) * f;
   };
 }
-// A path's unheard stretches: over those two oceans filled with the quickest way for the winds. gs marks a guess, from a point to the
-// next. off, on: takeoff and landing. Without the winds (wd null) they stay the shortest path.
+// A guessed stretch from a to b, curved so that the flight leaves a and reaches b on the headings it was heard on, with no corner where
+// the guess begins. way: the places between for the winds, [] for the shortest path. ha, hb: the headings there as vectors on the
+// sphere, null at an airport. Each bend fades out within EASE km, less for a sharp turn. Hidden stretches of 6,700 paths of an earlier
+// day, filled and held against what a later one flew: a median 20 km off instead of 24 (400 to 880 km long), 39 instead of 44 (to
+// 2,200 km), no different beyond that and over the two oceans. Fading over the whole stretch was worse for long ones.
+const EASE = 1000;
+function easeGap(a, b, way, ha, hb) {
+  const R = 6371, A = xyz(a), B = xyz(b), N = [A[1] * B[2] - A[2] * B[1], A[2] * B[0] - A[0] * B[2], A[0] * B[1] - A[1] * B[0]], q = Math.hypot(...N); if (q < 1e-6 || !ha && !hb) return way;
+  for (let i = 0; i < 3; i++) N[i] /= q;
+  const E = [N[1] * A[2] - N[2] * A[1], N[2] * A[0] - N[0] * A[2], N[0] * A[1] - N[1] * A[0]], dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+  const along = s => { const x = Math.cos(s / R), y = Math.sin(s / R); return [0, 1, 2].map(i => E[i] * x - A[i] * y); };   // ahead, s km from a; N is to the left
+  const P = [a, ...way, b], d = [0]; for (let i = 1; i < P.length; i++) d.push(d[i - 1] + gcKm(P[i - 1], P[i]));
+  const G = d[d.length - 1], unit = (v, H) => { const x = dot(v, H), y = dot(v, N), r = Math.hypot(x, y) || 1; return [x / r, y / r]; };
+  const end = (h, p, r, H) => { if (!h) return null;       // from the way's own heading there to the one heard, and how far the bend reaches
+    const u = unit(h, H), w = unit(headTo(p, r), H); return { x: u[0] - w[0], y: u[1] - w[1], L: Math.min(G, EASE) * Math.max(0.15, u[0] * w[0] + u[1] * w[1]) }; };
+  const e0 = end(ha, P[0], P[1], along(0)), e1 = end(hb, P[P.length - 2], b, along(R * Math.atan2(dot(B, E), dot(B, A)))), bump = (e, s) => { const x = e ? s / e.L : 1; return x < 1 ? e.L * x * (1 - x) ** 2 / (1 + 0.3 * Math.sqrt(x)) : 0; };
+  const n = Math.max(2, Math.ceil(G / 30)), out = [];
+  for (let k = 1, j = 1; k < n; k++) {
+    const s = G * k / n; while (j < P.length - 1 && d[j] < s) j++;
+    const Q = xyz(gcPoint(P[j - 1], P[j], (s - d[j - 1]) / (d[j] - d[j - 1] || 1))), H = along(R * Math.atan2(dot(Q, E), dot(Q, A))), b0 = bump(e0, s), b1 = -bump(e1, G - s);
+    const x = (e0 ? e0.x * b0 : 0) + (e1 ? e1.x * b1 : 0), y = (e0 ? e0.y * b0 : 0) + (e1 ? e1.y * b1 : 0), V = [0, 1, 2].map(i => Q[i] + (H[i] * x + N[i] * y) / R);
+    out.push({ lat: Math.atan2(V[2], Math.hypot(V[0], V[1])) / rad, lon: Math.atan2(V[1], V[0]) / rad });
+  }
+  return out;
+}
+// The heading from a to b, at their middle, as a vector on the sphere of length 1 (null when they are one place).
+function headTo(a, b) { const A = xyz(a), B = xyz(b), v = [0, 1, 2].map(i => B[i] - A[i]), r = Math.hypot(...v); return r < 1e-7 ? null : v.map(x => x / r); }
+// The heading on which a path was heard at point i, over the last 40 km before it (dir -1) or the first 40 after it (dir 1). Heard for
+// less than that between two guesses: between the headings of both, nearer the shorter one's. Less than that from an airport: null.
+function heardHead(path, guess, i, dir) {  // guess[i]: from path[i - 1] to path[i] nobody heard it
+  const leg = k => dir < 0 ? guess[k] : guess[k + 1], on = k => k + dir >= 0 && k + dir < path.length; let k = i, s = 0;
+  while (on(k) && !leg(k)) {
+    const d = gcKm(path[k], path[k + dir]); if (s + d >= 40) { const p = gcPoint(path[k], path[k + dir], (40 - s) / d); return dir < 0 ? headTo(p, path[i]) : headTo(path[i], p); }
+    s += d; k += dir;
+  }
+  if (!on(k)) return null;
+  const [p, q, r, t] = dir < 0 ? [path[k - 1], path[k], path[i], path[i + 1]] : [path[i - 1], path[i], path[k], path[k + 1]], u = headTo(p, q), v = headTo(r, t), a = gcKm(p, q), b = gcKm(r, t);
+  return u && v ? u.map((x, j) => (x * b + v[j] * a) / (a + b)) : null;
+}
+// A path's unheard stretches: over those two oceans filled with the quickest way for the winds, and eased into what was heard (easeGap).
+// gs marks a guess, from a point to the next. off, on: takeoff and landing. Without the winds (wd null) they stay the shortest path.
 const UNHEARD = 400;                       // km between two points of a flown path that count as not heard
 function windFill(path, wd, off, on, fl) {
-  const d = path.map((p, i) => i ? gcKm(path[i - 1], p) : 0), all = d.reduce((a, b) => a + b, 0) || 1, out = []; let s = 0, used = false;
+  const d = path.map((p, i) => i ? gcKm(path[i - 1], p) : 0), all = d.reduce((a, b) => a + b, 0) || 1, out = [], guess = path.map((p, i) => i > 0 && (d[i] >= UNHEARD || !!path[i - 1].gs)); let s = 0, used = false;
   path.forEach((p, i) => {
-    const q = path[i + 1], far = q && d[i + 1] >= UNHEARD; s += d[i]; out.push(far || path.length === 2 ? { ...p, gs: 1 } : p);
-    if (far && wd && windOcean(p, q)) { used = true; windWay(p, q, windField(wd.T, wd.px, fl, off + (on - off) * s / all)).forEach(x => out.push({ ...x, gs: 1 })); }
+    const q = path[i + 1], far = q && d[i + 1] >= UNHEARD; s += d[i]; out.push(far || path.length === 2 ? { ...p, gs: 1 } : p); if (!q || !guess[i + 1]) return;
+    const windy = far && wd && windOcean(p, q), way = windy ? windWay(p, q, windField(wd.T, wd.px, fl, off + (on - off) * s / all)) : []; if (windy) used = true;
+    easeGap(p, q, way, heardHead(path, guess, i, -1), heardHead(path, guess, i + 1, 1)).forEach(x => out.push({ ...x, gs: 1 }));
   });
   return { path: out, used };
 }
@@ -5855,7 +5895,7 @@ function worldEdited(id) {
 }
 // What a built flight depends on: the forecast files and the flight. The same again means
 // the saved flight is still right and only the map layer needs reading.
-const BUILD = 21;                          // bump when buildWorld changes what it makes, so saved flights are built again
+const BUILD = 22;                          // bump when buildWorld changes what it makes, so saved flights are built again
 const worldSig = () => JSON.stringify([BUILD, WX && WX.generated_utc, WX && WX.times.map(x => x.file + (x.mid || "")).join(), WF, hereSig()]);
 let layerFor = null, loaded = false;
 function layerNow() {                      // the map layer for the saved flight, without building it again
