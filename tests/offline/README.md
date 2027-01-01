@@ -18,6 +18,7 @@ node tests/offline/route_pick.js http://127.0.0.1:8765 /tmp/wtd-offline   # a fl
 node tests/offline/one_clock.js http://127.0.0.1:8765 /tmp/wtd-out        # every screen has the same landing and takeoff time; undo; slow lists
 node tests/offline/usual.js http://127.0.0.1:8765 /tmp/wtd-out            # flights months away: how bumpy it usually is there
 node tests/offline/here_history.js http://127.0.0.1:8765 /tmp/wtd-out     # entered positions: kept with their time, drawn, pace, delete
+node tests/offline/tap_card.js http://127.0.0.1:8765 /tmp/wtd-out         # the card of a tap on the map: beside the spot, whole, clear of the buttons, goes with the map
 node tests/offline/alt_quick.js http://127.0.0.1:8765 /tmp/wtd-out        # the Position sheet's altitude: stepper, quick levels, Auto
 node tests/offline/track_ask.js http://127.0.0.1:8765 /tmp/wtd-offline    # a flight with no paths asks GitHub (mocked) to collect them, then follows the file
 node tests/offline/flight_clock.js http://127.0.0.1:8765                  # GPS before, during and after a flight, switching flights, the date line, the age of warnings
