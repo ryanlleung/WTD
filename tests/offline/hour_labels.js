@@ -3,6 +3,7 @@
 //   node tests/offline/hour_labels.js [http://127.0.0.1:8765] [out dir]   (prints PASS/FAIL lines)
 const { chromium } = require("playwright");
 const BASE = process.argv[2] || "http://127.0.0.1:8765", OUT = process.argv[3] || "", NOW = Date.parse("2030-01-15T07:00:00Z"), sleep = ms => new Promise(r => setTimeout(r, ms));
+const idle = (p, id) => p.$eval(id, e => e.classList.contains("idle")), inMenu = async (p, id) => { await p.click("#ovBtn"); await p.click(id); if (await p.locator("#ovMenu").isVisible()) await p.click("#ovBtn"); };   // the map's buttons fade, they don't go; the view's own switches are in the layers menu
 let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "FAIL ") + what + (ok ? "" : "  " + JSON.stringify(extra))); if (!ok) bad++; };
 const WF = { name: "TST123", from: { code: "LAX", icao: "KLAX", name: "Los Angeles", lat: 33.943, lon: -118.408, tz: 2 }, to: { code: "HKG", icao: "VHHH", name: "Hong Kong", lat: 22.31, lon: 113.92, tz: 230 }, depMs: NOW + 2 * 3600e3, dur: 900, cruise: 370, follow: false, src: "public" };
 const spy = () => {                          // per picture of each canvas: the hour dots and the labels with where and how strong
@@ -25,7 +26,7 @@ const spy = () => {                          // per picture of each canvas: the 
   const over = f => f.reduce((n, { l }) => { const a = Object.values(l).filter(q => q[2] > .5); return n + a.filter((q, i) => a.some((o, j) => j > i && Math.abs(q[0] - o[0]) < 18 && Math.abs(q[1] - o[1]) < 8)).length; }, 0);
   const lost = (f, W, H) => { let n = 0; for (let i = 1; i < f.length; i++) for (const h in f[i - 1].l) { const q = f[i - 1].l[h]; if (!f[i].l[h] && q[0] > 60 && q[0] < W - 60 && q[1] > 60 && q[1] < H - 60) n++; } return n; };
   const sets = f => [...new Set(f.map(x => Object.keys(x.l).join()))];
-  const globe = async tilt => { const p = await open(), name = tilt ? "tilted globe" : "globe from above"; await p.click('[data-view="globe"]'); await sleep(500); if (!tilt) await p.click("#gTilt"); if (await p.locator("#zWorld").isVisible()) await p.click("#zWorld"); await sleep(400);
+  const globe = async tilt => { const p = await open(), name = tilt ? "tilted globe" : "globe from above"; await p.click('[data-view="globe"]'); await sleep(500); if (!tilt) await inMenu(p, "#gTilt"); await p.click("#zWorld"); await sleep(400);
     if (OUT) await p.screenshot({ path: `${OUT}/hours-${tilt ? "tilted" : "above"}.png` });
     for (const [dx, dy] of [[260, 0], [-290, 0], [80, 200]]) { const f = await film(p, "map", drag(p, dx, dy)); check(f.length > 15 && !jumps(f) && !over(f), `${name}: a turn of ${dx}, ${dy} swaps no hour label and prints none over another`, [f.length, jumps(f), over(f), sets(f)]); }
     if (OUT) await p.screenshot({ path: `${OUT}/hours-${tilt ? "tilted" : "above"}-turned.png` });

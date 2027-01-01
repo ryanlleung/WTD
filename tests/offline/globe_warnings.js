@@ -4,6 +4,7 @@
 const { chromium } = require("playwright");
 const BASE = process.argv[2] || "http://127.0.0.1:8765", OUT = process.argv[3] || "";
 const NOW = Date.parse("2030-01-15T07:00:00Z"), sec = NOW / 1000, H = 3600, sleep = ms => new Promise(r => setTimeout(r, ms));
+const idle = (p, id) => p.$eval(id, e => e.classList.contains("idle")), inMenu = async (p, id) => { await p.click("#ovBtn"); await p.click(id); if (await p.locator("#ovMenu").isVisible()) await p.click("#ovBtn"); };   // the map's buttons fade, they don't go; the view's own switches are in the layers menu
 let bad = 0; const check = (ok, what, extra) => { console.log((ok ? "PASS " : "FAIL ") + what + (ok ? "" : "  " + JSON.stringify(extra))); if (!ok) bad++; };
 const WF = { name: "TST123", from: { code: "LAX", icao: "KLAX", name: "Los Angeles", lat: 33.943, lon: -118.408, tz: 2 }, to: { code: "NRT", icao: "RJAA", name: "Tokyo", lat: 35.765, lon: 140.386, tz: 230 }, depMs: NOW - 2 * H * 1000, dur: 640, cruise: 370, follow: false, src: "public" };
 let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647, kinds = ["TS", "TS", "TS", "TURB", "ICE", "VA"], sigmets = [];
@@ -33,7 +34,7 @@ const spy = () => {                          // notes each icon and each faint a
     const p = await ctx.newPage(); p.errs = []; p.on("pageerror", e => p.errs.push(String(e))); await p.addInitScript(spy);
     await p.addInitScript(`localStorage.setItem("wtd:wf", ${JSON.stringify(JSON.stringify(WF))})`);
     await p.goto(BASE + "/WTD/"); await p.waitForSelector("#stage", { state: "visible", timeout: 60000 }); await sleep(2500);
-    if (globe) { await p.click('[data-view="globe"]'); await sleep(600); await p.click("#gTilt", { timeout: 90000 }); if (await p.locator("#zWorld").isVisible()) await p.click("#zWorld"); await sleep(300); } return p;   // straight down, the whole globe
+    if (globe) { await p.click('[data-view="globe"]'); await sleep(600); await p.click("#ovBtn", { timeout: 90000 }); await p.click("#gTilt"); await p.click("#zWorld"); await sleep(300); } return p;   // straight down, the whole globe
   };
   const snap = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r({ icons: SPY.icons, areas: SPY.areas, bolts: SPY.bolts, n: SPY.n })))));
   // icons in one picture with no icon of the same colour near in the other, leaving out what is near the globe's rim or the map's edge
